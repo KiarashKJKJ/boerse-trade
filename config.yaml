@@ -189,6 +189,9 @@ watchlist:
   - {symbol: ADS.DE,  name: Adidas,            region: DE, suche: ["Adidas"]}
   - {symbol: AIR.DE,  name: Airbus,            region: DE, suche: ["Airbus"]}
   - {symbol: MUV2.DE, name: Munich Re,         region: DE, suche: ["Munich Re", "Münchener Rück"]}
+  - {symbol: ENR.DE,  name: Siemens Energy,    region: DE, suche: ["Siemens Energy"]}
+  - {symbol: CBK.DE,  name: Commerzbank,       region: DE, suche: ["Commerzbank"]}
+  - {symbol: HAG.DE,  name: Hensoldt,          region: DE, suche: ["Hensoldt"]}
   # USA
   - {symbol: AAPL,  name: Apple,     region: US, suche: ["Apple"]}
   - {symbol: MSFT,  name: Microsoft, region: US, suche: ["Microsoft"]}
@@ -204,6 +207,19 @@ watchlist:
   - {symbol: PLTR,  name: Palantir,  region: US, suche: ["Palantir"]}
   - {symbol: ORCL,  name: Oracle,    region: US, suche: ["Oracle"]}
   - {symbol: COIN,  name: Coinbase,  region: US, suche: ["Coinbase"]}
+  - {symbol: MU,    name: Micron,    region: US, suche: ["Micron"]}
+  - {symbol: INTC,  name: Intel,     region: US, suche: ["Intel"]}
+  - {symbol: SMCI,  name: Super Micro, region: US, suche: ["Super Micro", "Supermicro"]}
+  - {symbol: ARM,   name: Arm,       region: US, suche: ["Arm Holdings"]}
+  - {symbol: TSM,   name: TSMC,      region: US, suche: ["TSMC", "Taiwan Semiconductor"]}
+  - {symbol: MSTR,  name: Strategy (MicroStrategy), region: US, suche: ["MicroStrategy", "Strategy Inc"]}
+  - {symbol: UBER,  name: Uber,      region: US, suche: ["Uber"]}
+  - {symbol: LLY,   name: Eli Lilly, region: US, suche: ["Eli Lilly"]}
+  # Rohstoffe & Krypto (Kurse in Dollar; Knock-outs gibt es bei Trade Republic auf Gold, Silber, Öl, Bitcoin)
+  - {symbol: GC=F,    name: Gold,    region: US, suche: ["Goldpreis", "gold price"]}
+  - {symbol: SI=F,    name: Silber,  region: US, suche: ["Silberpreis", "silver price"]}
+  - {symbol: CL=F,    name: Öl (WTI), region: US, suche: ["Ölpreis", "oil price"]}
+  - {symbol: BTC-USD, name: Bitcoin, region: US, suche: ["Bitcoin"]}
 
 # ---------------------------------------------------------------------
 # Benachrichtigung aufs Handy per ntfy (kostenlos, ohne Konto, ohne Token)
