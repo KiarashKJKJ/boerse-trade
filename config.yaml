@@ -161,6 +161,8 @@ x:
 # ---------------------------------------------------------------------
 markt:
   vix: "^VIX"
+  nasdaq: "^IXIC"    # Nasdaq Composite: US-Start um 15:30 Uhr bewerten
+  us_future: "NQ=F"  # Nasdaq-100-Future: Ausblick vor dem US-Start
   indizes:
     DE: "^GDAXI"     # DAX für deutsche Aktien
     US: "^GSPC"      # S&P 500 für US-Aktien

@@ -41,6 +41,14 @@ from .tiefenanalyse import tiefenanalyse
 
 BERLIN = ZoneInfo("Europe/Berlin")
 WT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+NEW_YORK = ZoneInfo("America/New_York")
+
+
+def us_eroeffnung_berlin(jetzt: datetime) -> datetime:
+    """US-Börsenstart (9:30 New York) in deutscher Zeit – meist 15:30, wegen unterschiedlicher
+    Sommerzeit-Umstellung ein paar Wochen im Jahr 14:30."""
+    ny = jetzt.astimezone(NEW_YORK)
+    return ny.replace(hour=9, minute=30, second=0, microsecond=0).astimezone(BERLIN)
 BALKEN_MIN = 5
 GRUND = {"stop": "Stop", "knockout": "Knock-out", "ziel": "Ziel", "zeit": "Haltedauer",
          "zahlen": "vor Quartalszahlen", "news": "Nachricht", "manuell": "manuell"}
@@ -201,7 +209,7 @@ class LiveEngine:
         start = len(self.protokoll)
         self._neuer_tag(jetzt)
         self._markt_ik = {}
-        for schritt in (self._tagesbericht, self._makro_vorwarnung, self._markt_check, self._news,
+        for schritt in (self._tagesbericht, self._makro_vorwarnung, self._markt_check, self._us_eroeffnung, self._news,
                         self._positionen, self._einstiege, self._abendbilanz):
             try:
                 schritt(jetzt)
@@ -264,6 +272,67 @@ class LiveEngine:
                 zeilen.append("Offene Positionen: " + ", ".join(f"{p.name} {p.richtung.title()}" for p in offen)
                               + " – Stops prüfen.")
             self.senden("\n".join(zeilen))
+
+    # 3a. US-Eröffnung (meist 15:30 Uhr) ------------------------------
+    def _us_eroeffnung(self, jetzt: datetime):
+        """Die Nasdaq-/NYSE-Eröffnung bewegt auch deutsche Aktien. Vorher: Ausblick über den
+        Nasdaq-Future, danach: wie der Start gelaufen ist. Einstiegs-Pause rund um die Eröffnung
+        und der US-Markt als zusätzlicher Filter für deutsche Aktien stehen in _einstiege."""
+        if jetzt.weekday() >= 5:
+            return
+        auf = us_eroeffnung_berlin(jetzt)
+        gewarnt = self.zustand["gewarnt"]
+        minuten = (jetzt - auf).total_seconds() / 60
+        if -30 <= minuten < 0 and "us|vorab" not in gewarnt:
+            gewarnt.append("us|vorab")
+            self.senden(self._us_vorab_text(jetzt, auf))
+        elif 10 <= minuten < 60 and "us|start" not in gewarnt:
+            ik = self._markt_ik.get("US") or self._intraday(self.cfg["markt"]["indizes"].get("US", "^GSPC"), jetzt)
+            if ik is None:
+                return
+            gewarnt.append("us|start")
+            sym = self.cfg["markt"].get("nasdaq", "^IXIC")
+            nasdaq = self._intraday(sym, jetzt) if sym else None
+            self.senden(self._us_start_text(auf, ik, nasdaq))
+
+    def _us_vorab_text(self, jetzt: datetime, auf: datetime) -> str:
+        z = [f"🇺🇸 Gleich {auf:%H:%M} Uhr: US-Börsen öffnen (Nasdaq, NYSE)"]
+        try:
+            future = self.cfg["markt"].get("us_future", "NQ=F")
+            if not future:
+                raise KeineDaten("kein Future eingestellt")
+            _, info = lade_intraday(future)
+            v = info["kurs"] / info["vortag"] - 1
+            stimmung = ("eher freundlicher Start erwartet" if v > 0.003 else
+                        "eher schwacher Start erwartet" if v < -0.003 else "kaum verändert – Richtung offen")
+            z.append(f"Nasdaq-Future {_pm_prozent(v)} seit gestern → {stimmung}")
+        except (KeineDaten, KeyError, TypeError, ZeroDivisionError):
+            z.append("Nasdaq-Future gerade nicht abrufbar.")
+        z.append(f"• {auf:%H:%M}–{auf + timedelta(minutes=15):%H:%M}: keine neuen Einstiege – die ersten Minuten "
+                 "sind die wildesten, auch deutsche Aktien springen dann oft.")
+        offen = self.depot.offene()
+        if offen:
+            z.append("• Offene Positionen im Blick behalten: " + ", ".join(f"{p.name} {p.richtung.title()}" for p in offen))
+        us = [f"{s['name']} ({s['_richtung'].title()})" for s in self._live_kandidaten(self.signale(jetzt) or [])
+              if s.get("region") == "US"]
+        if us:
+            z.append(f"• US-Kandidaten ab {auf + timedelta(minutes=30):%H:%M}: " + ", ".join(us[:8]))
+        return "\n".join(z)
+
+    def _us_start_text(self, auf: datetime, sp: dict, nasdaq: dict | None) -> str:
+        v = (nasdaq or sp)["veraenderung"]
+        teile = [f"S&P 500 {_pm_prozent(sp['veraenderung'])}"]
+        if nasdaq:
+            teile.insert(0, f"Nasdaq {_pm_prozent(nasdaq['veraenderung'])}")
+        grenze = self.cfg["live"]["markt_filter_prozent"] / 100
+        if v > grenze:
+            fazit = "Rückenwind für Longs – auch bei deutschen Aktien. Shorts jetzt besonders vorsichtig."
+        elif v < -grenze:
+            fazit = "Gegenwind für Longs – keine neuen Long-Einstiege, solange die USA so schwach sind. Shorts haben Rückenwind."
+        else:
+            fazit = "Ruhiger Start, keine klare Richtung – die Einzelsignale zählen."
+        return (f"🇺🇸 US-Start ({auf:%H:%M} Uhr): {' · '.join(teile)} seit gestern\n{fazit}\n"
+                f"Ab {auf + timedelta(minutes=30):%H:%M} prüfe ich auch US-Einstiege.")
 
     # 3. Markt-Schock ------------------------------------------------
     def _markt_check(self, jetzt: datetime):
@@ -398,6 +467,10 @@ class LiveEngine:
         kal = self.kalender(jetzt)
         if kal.makro_sperre(jetzt, self.cfg.get("termine", {}).get("makro_sperre_minuten", 30)):
             return
+        auf = us_eroeffnung_berlin(jetzt)
+        if auf - timedelta(minutes=5) <= jetzt < auf + timedelta(minutes=15):
+            return  # US-Eröffnung: die wildesten Minuten abwarten
+        us_markt = self._markt_ik.get("US") if jetzt >= auf + timedelta(minutes=15) else None
         frei = self.cfg["konto"]["max_positionen"] - len(self.depot.offene())
         beobachtet = self.zustand["beobachtet"]
         for sig in self._live_kandidaten(signale):
@@ -407,6 +480,14 @@ class LiveEngine:
             if not einstiegsfenster(region, jetzt) or self.depot.offen_fuer(sym) or sym in self.zustand["einstiege"]:
                 continue
             richtung, kandidat = sig["_richtung"], sig["_kandidat"]
+            if region != "US" and us_markt is not None:
+                # Nach der US-Eröffnung zieht Amerika auch deutsche Aktien mit: nicht gegen den US-Markt handeln
+                vz = 1 if richtung == "LONG" else -1
+                if vz * us_markt["veraenderung"] < -self.cfg["live"]["markt_filter_prozent"] / 100:
+                    beobachtet[sym] = {"name": sig["name"], "richtung": richtung,
+                                       "fehlt": [f"US-Markt dagegen ({_pm_prozent(us_markt['veraenderung'])})"],
+                                       "zeit": jetzt.isoformat(timespec="minutes")}
+                    continue
             news = self._news_dagegen(sym, richtung)
             if news:
                 beobachtet[sym] = {"name": sig["name"], "richtung": richtung, "fehlt": [f"Nachricht dagegen: {news['titel']}"],
@@ -469,9 +550,12 @@ class LiveEngine:
         for zeit, titel in makro.items():
             punkte.append((zeit, f"⚠️ {', '.join(titel)} – 30 Min davor bis 30 Min danach keine neuen Einstiege, "
                                  "danach oft starke Bewegungen"))
-        punkte += [("15:30", "US-Börsen öffnen – oft der aktivste Moment des Tages"),
-                   ("16:00", "ab jetzt Einstiege bei US-Aktien möglich"),
-                   ("17:30", "Xetra schließt"), ("22:00", "US-Börsen schließen")]
+        auf = us_eroeffnung_berlin(jetzt)
+        punkte += [(f"{auf - timedelta(minutes=30):%H:%M}", "Ausblick auf den US-Start (Nasdaq-Future) kommt per Nachricht"),
+                   (f"{auf:%H:%M}", "US-Börsen öffnen (Nasdaq, NYSE) – bewegt auch deutsche Aktien; bis "
+                                    f"{auf + timedelta(minutes=15):%H:%M} keine neuen Einstiege"),
+                   (f"{auf + timedelta(minutes=30):%H:%M}", "ab jetzt Einstiege bei US-Aktien möglich"),
+                   ("17:30", "Xetra schließt"), (f"{auf + timedelta(hours=6, minutes=30):%H:%M}", "US-Börsen schließen")]
         namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
         zahlen = [t for t in kal.termine if t.art == "zahlen" and t.tag == heute and t.symbol in namen]
         z = [f"🗓 Fahrplan heute ({WT[jetzt.weekday()]} {jetzt:%d.%m.})"]
@@ -481,7 +565,8 @@ class LiveEngine:
             z += [f"📅 Zahlen heute: {namen[t.symbol]} {t.zusatz}".rstrip() + " – vorher keine neuen Trades darauf"
                   for t in zahlen]
         kandidaten = self._live_kandidaten(self.signale(jetzt) or [])
-        for region, titel in (("DE", "🇩🇪 Im Blick ab 09:30"), ("US", "🇺🇸 Im Blick ab 16:00")):
+        for region, titel in (("DE", "🇩🇪 Im Blick ab 09:30"),
+                              ("US", f"🇺🇸 Im Blick ab {auf + timedelta(minutes=30):%H:%M}")):
             liste = [f"{s['name']} ({s['_richtung'].title()})" for s in kandidaten if s.get("region", "DE") == region]
             if liste:
                 z += ["", f"{titel}: " + ", ".join(liste[:10])]

@@ -1044,3 +1044,10 @@ def test_vorwarnung_gleich_interessant():
     LiveEngine._vorwarnung(e, {**sig, "symbol": "X"}, "LONG", weit, ["kein Ausbruch aus der Eröffnungsspanne"])
     LiveEngine._vorwarnung(e, {**sig, "symbol": "Y"}, "LONG", ik, ["a", "b"])  # fehlt noch zu viel
     assert len(gesendet) == 1
+
+
+def test_us_eroeffnung_in_deutscher_zeit():
+    from signal_system.live_engine import us_eroeffnung_berlin
+    assert f"{us_eroeffnung_berlin(datetime(2026, 12, 10, 9, 0, tzinfo=BERLIN)):%H:%M}" == "15:30"
+    # Mitte März: USA schon Sommerzeit, Deutschland noch nicht -> 14:30
+    assert f"{us_eroeffnung_berlin(datetime(2027, 3, 17, 9, 0, tzinfo=BERLIN)):%H:%M}" == "14:30"

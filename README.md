@@ -186,6 +186,8 @@ Läuft dauerhaft und prüft alle 5 Minuten:
 | 📅 Vor den Zahlen schließen | Quartalszahlen morgen früh oder heute Abend |
 | ⏱ Jetzt schließen | Maximale Haltedauer erreicht |
 | 📰 News | Neue Meldung mit starker Wirkung, mit Hinweis, wenn sie deiner Position widerspricht. Bei offener Position: Ausstieg im Papierdepot |
+| 🇺🇸 US-Start | 30 Min vor der US-Eröffnung (meist 15:30) Ausblick über den Nasdaq-Future, danach die Start-Bilanz. Von der Eröffnung bis 15 Min danach keine neuen Einstiege; danach keine deutschen Einstiege gegen einen klar laufenden US-Markt |
+| 🗓 Fahrplan, 👀 Gleich interessant | Morgens nach dem Bericht: wann was wichtig wird. Tagsüber: Einstieg steht kurz bevor |
 | 🚨 Markt-Schock | DAX oder S&P 500 heute ±1,5 % oder VIX +15 % |
 | 🌙 Bilanz | Abends 22:15 Uhr, freitags mit Wochenbilanz und Terminen der nächsten Woche |
 
@@ -537,7 +539,7 @@ pip install pytest
 python -m pytest tests
 ```
 
-61 Tests, alle ohne Internet: Indikatoren, Signale, Positionsgröße, Kalender, Risikomodell,
+62 Tests, alle ohne Internet: Indikatoren, Signale, Positionsgröße, Kalender, Risikomodell,
 Finnhub/X (inkl. Budget), Kostenlos-Modus, KI über API und Abo (mit gefälschtem Claude Code,
 das echte wird nie gestartet), Papierdepot, ntfy (es geht nie eine echte Push-Nachricht raus),
 Telegram-Bot, Telegram-Einrichtung, Starter und ein

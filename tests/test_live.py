@@ -107,8 +107,15 @@ def test_handelstag_einstieg_stop_bilanz(umgebung):
     heute = tagesbalken(TAG, "09:30", len(preise), preise, volumen=2000, spanne=0.01 * atr)
     schreibe_intraday(u.pfad, "NVDA", vortag + heute, vortag=p0)
 
-    # 15:50 – US-Börse offen, aber Eröffnungsphase (Einstieg erst ab 16:00)
-    assert e.tick(_um(15, 50)) == []
+    # 15:10 – Ausblick auf den US-Start
+    msgs = e.tick(_um(15, 10))
+    assert len(msgs) == 1 and msgs[0].startswith("🇺🇸 Gleich 15:30 Uhr: US-Börsen öffnen")
+    assert "15:30–15:45: keine neuen Einstiege" in msgs[0] and "Nvidia (Long)" in msgs[0]
+
+    # 15:50 – US-Börse offen: Start-Bilanz, aber noch Eröffnungsphase (Einstieg erst ab 16:00)
+    msgs = e.tick(_um(15, 50))
+    assert len(msgs) == 1 and msgs[0].startswith("🇺🇸 US-Start (15:30 Uhr): S&P 500"), msgs
+    assert e.tick(_um(15, 55)) == []
 
     # 16:21 (10:21 New York) – Ausbruch bestätigt -> JETZT LONG, Papierdepot kauft
     msgs = e.tick(_um(16, 21))
@@ -169,7 +176,7 @@ def test_news_gegen_position_und_pause(umgebung):
     alt = Meldung("Nvidia stellt neue Chips vor", "l", "Q", datetime.now(BERLIN))
     alt.symbole.add("NVDA")
     u.nachrichten["inhalt"] = {"NVDA": [alt]}
-    assert e.tick(_um(16, 20)) == []
+    assert [m[:12] for m in e.tick(_um(16, 20))] == ["🇺🇸 US-Start "], "nur die US-Start-Meldung, keine News"
 
     # Pause: neue SAP-News ohne Position werden verschluckt, Nvidia-News (offene Position) nicht
     e.befehl("pause")
