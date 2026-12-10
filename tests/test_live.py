@@ -194,3 +194,21 @@ def test_news_gegen_position_und_pause(umgebung):
     assert e.depot.trades[0].grund == "news"
     e.befehl("weiter")
     assert e.zustand["pause"] is False
+
+
+def test_trend_kandidaten_an_absturztag(umgebung):
+    e = umgebung.engine
+    sig = {"symbol": "NVDA", "name": "Nvidia", "region": "US", "aktion": "LONG", "score": 0.5, "atr": 4.0,
+           "position": {"hebel": 5}}
+    schon = e._live_kandidaten([sig])
+    assert [s["_richtung"] for s in schon] == ["LONG"]
+    # Nasdaq/S&P stark im Minus → zusätzlich SHORT-Kandidat, ohne den Long-Plan vom Morgen
+    trend = e._trend_kandidaten([sig], schon, {"US": {"veraenderung": -0.015}})
+    assert len(trend) == 1 and trend[0]["_richtung"] == "SHORT" and trend[0]["_kandidat"]
+    assert trend[0]["position"] is None and "Minus" in trend[0]["_trend"]
+    # Kleine Bewegung oder anderer Markt → nichts
+    assert e._trend_kandidaten([sig], schon, {"US": {"veraenderung": -0.005}}) == []
+    assert e._trend_kandidaten([sig], schon, {"DE": {"veraenderung": -0.02}}) == []
+    # Schon als SHORT markiert → nicht doppelt
+    short = {**sig, "aktion": "SHORT"}
+    assert e._trend_kandidaten([short], e._live_kandidaten([short]), {"US": {"veraenderung": -0.02}}) == []

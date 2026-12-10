@@ -458,6 +458,28 @@ class LiveEngine:
                 res.append({**s, "_richtung": "LONG" if s["score"] > 0 else "SHORT", "_kandidat": True})
         return sorted(res, key=lambda s: (s["_kandidat"], -abs(s["score"])))
 
+    def _trend_kandidaten(self, signale: list[dict], schon: list[dict], markt: dict) -> list[dict]:
+        """Bewegt sich der Gesamtmarkt heute stark (z. B. Nasdaq −1,5 %), auch Aktien mitnehmen,
+        die morgens nicht in diese Richtung markiert waren – etwa Nvidia SHORT an einem Absturztag.
+        Gleiche strenge Tagesverlauf-Prüfung wie Kandidaten (Ausbruch, VWAP, Trend, Volumen)."""
+        tc = self.cfg["live"].get("trend", {})
+        if not tc.get("aktiv", True):
+            return []
+        grenze = float(tc.get("markt_prozent", 1.0)) / 100
+        vorhanden = {(s["symbol"], s["_richtung"]) for s in schon}
+        res = []
+        for s in signale:
+            ik = markt.get(s.get("region", "DE"))
+            if not ik or not s.get("atr") or abs(ik["veraenderung"]) < grenze:
+                continue
+            richtung = "LONG" if ik["veraenderung"] > 0 else "SHORT"
+            if (s["symbol"], richtung) in vorhanden:
+                continue
+            res.append({**s, "position": None, "konfidenz": 0.0, "_richtung": richtung, "_kandidat": True,
+                        "_trend": f"{'Markt stark im Plus' if richtung == 'LONG' else 'Markt stark im Minus'} "
+                                  f"({_pm_prozent(ik['veraenderung'])}) – Aktie folgt dem Trend"})
+        return res
+
     def _einstiege(self, jetzt: datetime):
         if self.zustand["pause"]:
             return
@@ -473,7 +495,9 @@ class LiveEngine:
         us_markt = self._markt_ik.get("US") if jetzt >= auf + timedelta(minutes=15) else None
         frei = self.cfg["konto"]["max_positionen"] - len(self.depot.offene())
         beobachtet = self.zustand["beobachtet"]
-        for sig in self._live_kandidaten(signale):
+        kandidaten = self._live_kandidaten(signale)
+        kandidaten += self._trend_kandidaten(signale, kandidaten, self._markt_ik)
+        for sig in kandidaten:
             if frei <= 0:
                 break
             sym, region = sig["symbol"], sig.get("region", "DE")
@@ -656,7 +680,10 @@ class LiveEngine:
         z = [f"{'🟢 JETZT LONG' if lang else '🔴 JETZT SHORT'}: {sig['name']} ({sig['symbol']})",
              f"Kurs {eur(t.einstieg, symbol=w)} – der Tagesverlauf bestätigt das Signal:"]
         z += [f"✓ {e}" for e in erfuellt]
-        if kandidat:
+        if sig.get("_trend"):
+            z.append(f"⚡ Trend-Trade: {sig['_trend']}. Nicht im Tagesbericht – kleiner Hebel, eng am Stop bleiben, "
+                     "Gegenbewegungen nach Abstürzen kommen oft plötzlich.")
+        elif kandidat:
             z.append("(Schwächeres Tagessignal – deshalb nur kleiner Hebel)")
         z.append("")
         if pos.produkt == "Knock-out":

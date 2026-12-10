@@ -132,6 +132,9 @@ live:
   news_ausstieg: true           # Papierdepot: bei kritischer Gegen-Nachricht aussteigen
   papier_spread: 0.004          # Kosten je Trade im Papierdepot (Spread)
   finanzierung_pa: 0.07         # Haltekosten der Knock-outs pro Jahr
+  trend:                        # An starken Markttagen auch gegen das Morgensignal mitgehen
+    aktiv: true                 # (z. B. Nvidia SHORT, wenn der Nasdaq stark fällt)
+    markt_prozent: 1.0          # ab dieser Tagesbewegung des Index (S&P 500 bzw. DAX)
   # Zock-Variante in jeder „JETZT LONG/SHORT“-Meldung: sehr hoher Hebel für Spielgeld.
   # KO-Schwelle = Stop, nur 1/Hebel vom Kurs entfernt. Wird NICHT im Papierdepot mitgerechnet.
   zock:
