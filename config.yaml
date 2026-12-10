@@ -131,6 +131,13 @@ live:
   news_ausstieg: true           # Papierdepot: bei kritischer Gegen-Nachricht aussteigen
   papier_spread: 0.004          # Kosten je Trade im Papierdepot (Spread)
   finanzierung_pa: 0.07         # Haltekosten der Knock-outs pro Jahr
+  # Zock-Variante in jeder „JETZT LONG/SHORT“-Meldung: sehr hoher Hebel für Spielgeld.
+  # KO-Schwelle = Stop, nur 1/Hebel vom Kurs entfernt. Wird NICHT im Papierdepot mitgerechnet.
+  zock:
+    aktiv: true
+    einsatz_eur: 10
+    hebel: [150, 100, 50]       # der höchste, der zur Schwankung der Aktie noch halbwegs passt
+    min_abstand_atr: 0.3        # KO-Abstand mind. 30 % der typischen Tagesschwankung
 
 # ---------------------------------------------------------------------
 # Zusätzliche schnelle Nachrichtenquellen (optional)

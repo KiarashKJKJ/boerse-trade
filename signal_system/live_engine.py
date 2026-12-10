@@ -83,16 +83,31 @@ def _pm_prozent(x: float | None) -> str:
     return ("+" if x > 0 else "−" if x < 0 else "±") + f"{zahl(abs(x) * 100, 1)} %"
 
 
-def hebel_hinweis(atr_anteil: float, lang: bool, kurs: float, waehrung: str) -> str:
-    """Was ein sehr hoher Hebel (50x/100x) bei dieser Aktie bedeuten würde – ehrlich vorgerechnet."""
-    teile = []
-    for h in (50, 100):
-        abstand = 1 / h
-        ko = kurs * (1 - abstand) if lang else kurs * (1 + abstand)
-        teile.append(f"{h}x: KO bei {eur(ko, symbol=waehrung)} ({prozent(abstand)} entfernt)")
-    return (f"🎲 Mehr Hebel? {' · '.join(teile)}. Die Aktie schwankt im Schnitt {prozent(atr_anteil)} "
-            f"am Tag – {'ein normaler Tag' if atr_anteil >= 0.02 else 'ein etwas unruhiger Tag'} "
-            "reicht für den Knock-out. Dann nur mit Geld, das du ganz verlieren kannst.")
+def zock_vorschlag(atr_anteil: float, lang: bool, kurs: float, waehrung: str, cfg: dict) -> str:
+    """Zock-Variante mit sehr hohem Hebel (50x–150x) für Spielgeld, ehrlich vorgerechnet.
+
+    Bei Hebel h liegt die KO-Schwelle nur 1/h vom Kurs entfernt und ist zugleich der Stop.
+    Gewählt wird der höchste Hebel, dessen KO-Abstand noch mindestens `min_abstand_atr` der
+    typischen Tagesschwankung (ATR) beträgt – sonst der kleinste. Ziel: doppelter KO-Abstand,
+    noch am selben Tag schließen."""
+    z = cfg.get("live", {}).get("zock") or {}
+    if not z.get("aktiv", True):
+        return ""
+    hebel_liste = sorted(z.get("hebel", [150, 100, 50]), reverse=True)
+    min_abstand = float(z.get("min_abstand_atr", 0.3)) * atr_anteil
+    hebel = next((h for h in hebel_liste if 1 / h >= min_abstand), hebel_liste[-1])
+    abstand = 1 / hebel
+    vz = 1 if lang else -1
+    ko = kurs * (1 - vz * abstand)
+    ziel = kurs * (1 + vz * 2 * abstand)
+    einsatz = z.get("einsatz_eur", 10)
+    pz = lambda x: f"{x * 100:.1f} %".replace(".", ",")  # noqa: E731 – eine Nachkommastelle
+    gewinn = einsatz * 2  # Ziel = doppelter KO-Abstand -> Zertifikat ca. +200 %
+    return (f"🎰 Zock-Variante (nur Spielgeld, {eur(einsatz, 0)}): Knock-out {'Long' if lang else 'Short'} "
+            f"ca. {hebel}x, KO-Schwelle {'höchstens' if lang else 'mindestens'} {eur(ko, symbol=waehrung)} "
+            f"({pz(abstand)} entfernt) · Ziel {eur(ziel, symbol=waehrung)} (≈ +{eur(gewinn, 0)}) · "
+            f"heute noch schließen. Die Aktie schwankt im Schnitt {pz(atr_anteil)} am Tag – "
+            "der Knock-out (Einsatz weg) ist hier deutlich wahrscheinlicher als das Ziel.")
 
 
 class LiveEngine:
@@ -474,7 +489,8 @@ class LiveEngine:
         if sig.get("naechste_zahlen"):
             z.append(f"📅 Nächste Zahlen: {sig['naechste_zahlen']}")
         if pos.produkt == "Knock-out" and sig.get("atr") and t.einstieg:
-            z.append(hebel_hinweis(float(sig["atr"]) / t.einstieg, lang, t.einstieg, w))
+            if zock := zock_vorschlag(float(sig["atr"]) / t.einstieg, lang, t.einstieg, w, self.cfg):
+                z.append(zock)
         z.append("⏱ Kurse können bis zu 15 Min verzögert sein – Preis in der App prüfen. Das Papierdepot handelt mit.")
         return "\n".join(z)
 

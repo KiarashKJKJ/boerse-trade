@@ -110,7 +110,7 @@ def test_handelstag_einstieg_stop_bilanz(umgebung):
     msgs = e.tick(_um(16, 21))
     assert len(msgs) == 1, msgs
     assert msgs[0].startswith("🟢 JETZT LONG: Nvidia (NVDA)")
-    assert "🎲 Mehr Hebel? 50x: KO bei" in msgs[0] and "100x" in msgs[0], "ehrliche Rechnung für sehr hohe Hebel"
+    assert "🎰 Zock-Variante" in msgs[0] and "heute noch schließen" in msgs[0], "Spielgeld-Variante mit hohem Hebel"
     assert "Ausbruch über die Eröffnungsspanne" in msgs[0] and "Knock-out Long" in msgs[0]
     assert "Risiko" in msgs[0] and "Knock-out-Wahrscheinlichkeit" in msgs[0]
     offen = e.depot.offene()

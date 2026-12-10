@@ -1018,3 +1018,13 @@ def test_yahoo_429_schnell_auf_yfinance(monkeypatch):
     df, info = intraday.lade_intraday("SAP.DE")
     assert len(df) == 150 and info["tz"] == "Europe/Berlin" and info["kurs"] == 100.5 and info["vortag"] == 100.0
     assert len(aufrufe) == 1
+
+
+def test_zock_variante_hebel_passt_zur_schwankung():
+    from signal_system.live_engine import zock_vorschlag
+    cfg = {"live": {"zock": {"einsatz_eur": 10, "hebel": [150, 100, 50], "min_abstand_atr": 0.3}}}
+    assert "150x" in zock_vorschlag(0.015, True, 100.0, "€", cfg)   # 0,67 % ≥ 0,45 %
+    assert "100x" in zock_vorschlag(0.03, True, 100.0, "€", cfg)    # 1 % ≥ 0,9 %
+    text = zock_vorschlag(0.10, False, 100.0, "€", cfg)             # sehr wild: kleinster Hebel
+    assert "50x" in text and "mindestens 102,00 €" in text and "96,00 €" in text
+    assert zock_vorschlag(0.02, True, 100.0, "€", {"live": {"zock": {"aktiv": False}}}) == ""
