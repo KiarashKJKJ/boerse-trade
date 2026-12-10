@@ -5,6 +5,7 @@ import hashlib
 import html
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -136,12 +137,14 @@ def sammle_nachrichten(cfg: dict, pause_s: float = 0.3, modus: str = "voll",
             vorhanden.symbole.add(symbol)
 
     if modus == "voll":
-        for aktie in cfg["watchlist"]:
-            for url, quelle in feeds_fuer_aktie(aktie):
-                for m in hole_feed(url, quelle):
-                    # Nur zuordnen, wenn der Name wirklich in der Schlagzeile steht
-                    aufnehmen(m, aktie["symbol"] if _passt(m.titel, aktie["suche"]) else None)
-                time.sleep(pause_s)
+        # Bis zu 6 Feeds gleichzeitig: ~80 Feeds nacheinander dauerten auf GitHub rund 2 Minuten
+        auftraege = [(aktie, url, quelle) for aktie in cfg["watchlist"] for url, quelle in feeds_fuer_aktie(aktie)]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            ergebnisse = list(pool.map(lambda a: hole_feed(a[1], a[2]), auftraege))
+        for (aktie, _, _), meldungen in zip(auftraege, ergebnisse):  # Reihenfolge wie bisher
+            for m in meldungen:
+                # Nur zuordnen, wenn der Name wirklich in der Schlagzeile steht
+                aufnehmen(m, aktie["symbol"] if _passt(m.titel, aktie["suche"]) else None)
 
     for feed in cfg["news"]["allgemeine_feeds"]:
         for m in hole_feed(feed["url"], feed["name"]):
