@@ -115,12 +115,13 @@ termine:
 # Live-Modus (live.py): "JETZT LONG/SHORT", Ausstiegs-Alarme, Papierdepot
 # ---------------------------------------------------------------------
 live:
-  intervall_minuten: 5          # Dauerbetrieb: alle 5 Minuten prüfen
+  intervall_minuten: 3          # Dauerbetrieb: alle 3 Minuten prüfen
   news_voll_minuten: 30         # Alle Quellen (inkl. Suche je Aktie) höchstens alle 30 Min,
                                 # dazwischen nur die schnellen Quellen (Feeds, Finnhub, X)
   news_sperre_stunden: 6        # Nach starker Nachricht: so lange kein Einstieg dagegen
   makro_vorwarnung_minuten: 45  # Vorwarnung vor Zinsentscheiden, Inflationsdaten & Co.
   tagesbericht_uhrzeit: "07:45" # Tagesbericht automatisch erstellen
+  marktupdate_stunden: [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]  # „📈 Marktupdate“ zur vollen Stunde
   abendbilanz_uhrzeit: "21:40"  # Tagesbilanz des Papierdepots (vor dem letzten GitHub-Lauf)
   kandidat_schwelle: 0.20       # Auch schwächere Signale live beobachten …
   kandidat_min_relvolumen: 1.2  # … aber nur bei erhöhtem Volumen kaufen
@@ -163,6 +164,11 @@ markt:
   vix: "^VIX"
   nasdaq: "^IXIC"    # Nasdaq Composite: US-Start um 15:30 Uhr bewerten
   us_future: "NQ=F"  # Nasdaq-100-Future: Ausblick vor dem US-Start
+  update:            # stündliches Marktupdate
+    DAX: "^GDAXI"
+    Nasdaq: "^IXIC"
+    Gold: "GC=F"
+    Bitcoin: "BTC-USD"
   indizes:
     DE: "^GDAXI"     # DAX für deutsche Aktien
     US: "^GSPC"      # S&P 500 für US-Aktien
@@ -230,7 +236,7 @@ watchlist:
 # Leer lassen ("") = ntfy aus. Statt hier geht auch NTFY_THEMA (Umgebung/Secret).
 # ---------------------------------------------------------------------
 benachrichtigung:
-  ntfy_thema: "boersen-sjsnpqw54zd2"
+  ntfy_thema: ""   # steht als geheimes GitHub-Secret NTFY_THEMA (Repository ist öffentlich)
   ntfy_server: "https://ntfy.sh"   # eigener ntfy-Server möglich
 
 # ---------------------------------------------------------------------

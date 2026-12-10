@@ -1,22 +1,19 @@
 # Läuft automatisch auf GitHub – kein eigener PC nötig.
 # Einrichtung: README, Abschnitt "Dauerbetrieb", Variante B.
 #
-# Alle 12 Minuten ein Live-Durchlauf (python live.py --einmal). Er erstellt morgens den
-# Tagesbericht, prüft News, Termine, Einstiege und Ausstiege und schickt abends die Bilanz.
-# Die Meldungen kommen als Push-Nachricht über die App ntfy (Thema in config.yaml) und/oder
-# per Telegram (dann auch Befehle, mit bis zu 30 Minuten Verzögerung).
-# Nach jedem Hochladen (push) kommt sofort ein Tagesbericht – so siehst du gleich, ob alles klappt.
-# Zeiten in UTC: 6–20 Uhr UTC = ca. 7–22 Uhr deutscher Zeit (Sommerzeit eine Stunde später).
-# GitHub startet geplante Läufe teils verspätet; Minute 7/37 statt :00 verringert das.
+# Dauerlauf: Ein Lauf bleibt bis zu 2 Stunden an und prüft alle 3 Minuten Kurse, News, Termine,
+# Einstiege und Ausstiege (python live.py --dauer-minuten 115). Ist noch Handelszeit
+# (Mo–Fr 6:30–22:20 Uhr), stößt er am Ende den nächsten Lauf an. Der stündliche Zeitplan ist nur
+# die Sicherung, falls die Kette einmal reißt (GitHub startet geplante Läufe oft verspätet).
+# Morgens kommt der Tagesbericht mit Fahrplan, stündlich ein Marktupdate, abends die Bilanz.
+# Die Meldungen kommen als Push-Nachricht über die App ntfy (Thema im Secret NTFY_THEMA).
+# Öffentliches Repository = unbegrenzte Gratis-Minuten bei GitHub.
 name: Börsen-Signale
 
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["README.md"]
   schedule:
-    - cron: "2,14,26,38,50 6-20 * * 1-5"  # Mo–Fr alle 12 Minuten, ca. 7–22 Uhr (Sommer 8–23 Uhr)
-    - cron: "17 9 * * 0"          # Sonntag: Backtest auffrischen (Kennzahlen je Aktie)
+    - cron: "5 5-20 * * 1-5"   # Mo–Fr stündlich: startet den Dauerlauf, falls gerade keiner läuft
+    - cron: "17 9 * * 0"       # Sonntag: Backtest auffrischen (Kennzahlen je Aktie)
   workflow_dispatch:
     inputs:
       aufgabe:
@@ -31,6 +28,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write   # damit der Dauerlauf den nächsten Lauf anstoßen kann
 
 env:
   NTFY_THEMA: ${{ secrets.NTFY_THEMA }}   # optional, sonst gilt das Thema aus config.yaml
@@ -46,7 +44,7 @@ env:
 jobs:
   lauf:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -83,17 +81,25 @@ jobs:
         id: kanal
         run: python telegram_einrichten.py --github
 
-      - name: Live-Durchlauf
+      - name: Dauerlauf (alle 3 Minuten, bis zu 2 Stunden)
+        id: dauer
         if: steps.kanal.outputs.bereit == 'true' && ((github.event_name == 'schedule' && github.event.schedule != '17 9 * * 0') || inputs.aufgabe == 'live')
-        run: python live.py --einmal
+        run: python live.py --dauer-minuten 115
 
       - name: Tagesbericht jetzt
-        if: steps.kanal.outputs.bereit == 'true' && (inputs.aufgabe == 'bericht' || github.event_name == 'push')
+        if: steps.kanal.outputs.bereit == 'true' && inputs.aufgabe == 'bericht'
         run: python live.py --bericht
 
       - name: Backtest
         if: github.event.schedule == '17 9 * * 0' || inputs.aufgabe == 'backtest'
         run: python run_backtest.py --zeitraum 10y
+
+      # Kette: noch Handelszeit -> nächsten Dauerlauf starten (wartet, bis dieser Lauf fertig ist)
+      - name: Nächsten Dauerlauf anstoßen
+        if: always() && steps.dauer.outputs.weiter == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run signale.yml --ref "${{ github.ref_name }}" -f aufgabe=live
 
       - name: Bericht als Datei aufheben
         if: hashFiles('ausgabe/signale_*.html', 'ausgabe/backtest_*') != ''

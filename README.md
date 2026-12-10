@@ -458,8 +458,11 @@ Startet nach einem Absturz oder Neustart von selbst wieder.
    Ordner hochladen (ohne `.env`!).
 3. App **ntfy** installieren und das Thema aus `config.yaml` abonnieren (Abschnitt 6).
 4. Nach dem Hochladen startet GitHub sofort einen ersten Lauf: Nach 2 bis 4 Minuten kommen
-   „✅ Verbunden!“ und der Tagesbericht aufs Handy. Ab dann läuft alles von selbst: Mo–Fr alle
-   12 Minuten ein Live-Durchlauf (morgens mit Tagesbericht, abends mit Bilanz), sonntags der Backtest.
+   „✅ Verbunden!“ und der Tagesbericht aufs Handy. Ab dann läuft alles von selbst: Mo–Fr von 6:30 bis 22:20 Uhr ein Dauerlauf,
+   der alle 3 Minuten prüft (morgens Tagesbericht mit Fahrplan, stündlich Marktupdate, abends Bilanz).
+   Er läuft jeweils bis zu 2 Stunden und startet dann den nächsten. Sonntags der Backtest.
+   Dafür das Repository **öffentlich** machen (unbegrenzte Gratis-Minuten) und das ntfy-Thema nicht in
+   `config.yaml`, sondern als Secret `NTFY_THEMA` eintragen.
 
 Klappt etwas nicht, im Repository unter **Actions** den letzten Lauf öffnen: „Benachrichtigung
 prüfen“ zeigt, wohin die Meldungen gehen. Bericht sofort: **Actions → Börsen-Signale → Run
@@ -539,7 +542,7 @@ pip install pytest
 python -m pytest tests
 ```
 
-62 Tests, alle ohne Internet: Indikatoren, Signale, Positionsgröße, Kalender, Risikomodell,
+64 Tests, alle ohne Internet: Indikatoren, Signale, Positionsgröße, Kalender, Risikomodell,
 Finnhub/X (inkl. Budget), Kostenlos-Modus, KI über API und Abo (mit gefälschtem Claude Code,
 das echte wird nie gestartet), Papierdepot, ntfy (es geht nie eine echte Push-Nachricht raus),
 Telegram-Bot, Telegram-Einrichtung, Starter und ein

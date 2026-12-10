@@ -210,7 +210,7 @@ class LiveEngine:
         self._neuer_tag(jetzt)
         self._markt_ik = {}
         for schritt in (self._tagesbericht, self._makro_vorwarnung, self._markt_check, self._us_eroeffnung, self._news,
-                        self._positionen, self._einstiege, self._abendbilanz):
+                        self._positionen, self._einstiege, self._marktupdate, self._abendbilanz):
             try:
                 schritt(jetzt)
             except Exception as e:  # ein Fehler in einem Schritt soll die anderen nicht aufhalten
@@ -572,6 +572,43 @@ class LiveEngine:
                 z += ["", f"{titel}: " + ", ".join(liste[:10])]
         z += ["", "Ich melde mich mit „👀 GLEICH INTERESSANT“, wenn ein Einstieg kurz bevorsteht, und mit "
                   "„🟢 JETZT LONG“ / „🔴 JETZT SHORT“, sobald er da ist."]
+        return "\n".join(z)
+
+    # 6b. Stündliches Marktupdate --------------------------------------
+    def _marktupdate(self, jetzt: datetime):
+        stunden = self.cfg["live"].get("marktupdate_stunden", list(range(9, 23)))
+        schluessel = f"update|{jetzt:%H}"
+        if jetzt.weekday() >= 5 or jetzt.hour not in stunden or jetzt.minute >= 30 \
+                or schluessel in self.zustand["gewarnt"]:
+            return
+        self.zustand["gewarnt"].append(schluessel)
+        self.senden(self.marktupdate_text(jetzt))
+
+    def marktupdate_text(self, jetzt: datetime) -> str:
+        """„📈 Marktupdate“: Indizes, Gold, Bitcoin, offene Positionen und was kurz vor dem Einstieg steht."""
+        werte = []
+        for name, sym in (self.cfg["markt"].get("update") or {}).items():
+            ik = self._intraday(sym, jetzt)
+            if ik is not None:
+                werte.append(f"{name} {_pm_prozent(ik['veraenderung'])}")
+        z = [f"📈 Marktupdate {jetzt:%H:%M}", " · ".join(werte) if werte else "Kurse gerade nicht abrufbar."]
+        offen = self.depot.offene()
+        if offen:
+            z.append("💼 Offen (Papierdepot): " + ", ".join(f"{p.name} {p.richtung.title()}" for p in offen))
+        beob = self.zustand.get("beobachtet", {})
+        knapp = [(b["name"], b["richtung"], b["fehlt"][0]) for b in beob.values() if len(b.get("fehlt", [])) == 1]
+        if knapp:
+            z.append("👀 Fast so weit: " + "; ".join(f"{n} {r.title()} (fehlt: {f})" for n, r, f in knapp[:5]))
+        rest = [f"{b['name']} ({b['richtung'].title()})" for b in beob.values() if len(b.get("fehlt", [])) > 1]
+        if rest:
+            z.append("🔎 Im Blick: " + ", ".join(rest[:10]))
+        if not knapp and not rest and not offen:
+            z.append("Gerade nichts kurz vor einem Einstieg – ich melde mich, sobald sich etwas tut.")
+        kal = self.kalender(jetzt)
+        bald = [t for t in kal.makro(jetzt.date(), jetzt.date())
+                if t.zeitpunkt and jetzt < t.zeitpunkt <= jetzt + timedelta(hours=3)]
+        if bald:
+            z.append("⏰ Gleich: " + ", ".join(f"{t.zeitpunkt.astimezone(BERLIN):%H:%M} {t.titel}" for t in bald[:3]))
         return "\n".join(z)
 
     def _plan(self, sig: dict, richtung: str, kandidat: bool, kurs: float, kal: Kalender,

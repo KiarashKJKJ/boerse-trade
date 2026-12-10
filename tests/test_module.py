@@ -1051,3 +1051,51 @@ def test_us_eroeffnung_in_deutscher_zeit():
     assert f"{us_eroeffnung_berlin(datetime(2026, 12, 10, 9, 0, tzinfo=BERLIN)):%H:%M}" == "15:30"
     # Mitte März: USA schon Sommerzeit, Deutschland noch nicht -> 14:30
     assert f"{us_eroeffnung_berlin(datetime(2027, 3, 17, 9, 0, tzinfo=BERLIN)):%H:%M}" == "14:30"
+
+
+def test_dauerlauf_fuer_github(tmp_path, monkeypatch):
+    import live
+    ticks, gespeichert = [], []
+    engine = SimpleNamespace(zustand={"begruesst": "x"}, tick=lambda: ticks.append(1),
+                             speichern=lambda: gespeichert.append(1), senden=lambda t: None)
+    monkeypatch.setattr(live, "verarbeite", lambda e, warten_s=0: 0)
+    monkeypatch.setattr(live, "empfaenger", lambda cfg: "x")
+    zeit = [datetime(2026, 12, 10, 21, 50, tzinfo=BERLIN)]
+
+    def schlafen(s):
+        zeit[0] += timedelta(seconds=s)
+
+    ausgang = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(ausgang))
+    # Abends: läuft bis 22:20, dann Feierabend (kein Anschlusslauf)
+    assert live.dauerlauf({}, engine, 120, 180, uhr=lambda: zeit[0], schlafen=schlafen) == 0
+    assert len(ticks) == 10 and gespeichert and ausgang.read_text().strip() == "weiter=false"
+    # Tagsüber: Zeitlimit erreicht -> nächster Lauf soll anschließen
+    ticks.clear(); ausgang.write_text("")
+    zeit[0] = datetime(2026, 12, 10, 10, 0, tzinfo=BERLIN)
+    monkeypatch.setattr(live.time, "monotonic", lambda: (zeit[0] - datetime(2026, 12, 10, tzinfo=BERLIN)).total_seconds())
+    live.dauerlauf({}, engine, 30, 180, uhr=lambda: zeit[0], schlafen=schlafen)
+    assert 9 <= len(ticks) <= 11 and ausgang.read_text().strip() == "weiter=true"
+    # Wochenende: nichts tun
+    ticks.clear(); ausgang.write_text("")
+    zeit[0] = datetime(2026, 12, 12, 10, 0, tzinfo=BERLIN)
+    live.dauerlauf({}, engine, 30, 180, uhr=lambda: zeit[0], schlafen=schlafen)
+    assert ticks == [] and ausgang.read_text().strip() == "weiter=false"
+
+
+def test_marktupdate_text():
+    from signal_system.live_engine import LiveEngine
+    jetzt = datetime(2026, 12, 10, 14, 5, tzinfo=BERLIN)
+    kurse = {"^GDAXI": 0.004, "GC=F": -0.012}
+    e = SimpleNamespace(
+        cfg={"markt": {"update": {"DAX": "^GDAXI", "Gold": "GC=F", "Bitcoin": "BTC-USD"}}},
+        _intraday=lambda sym, j: {"veraenderung": kurse[sym]} if sym in kurse else None,
+        depot=SimpleNamespace(offene=lambda: []),
+        zustand={"beobachtet": {"PLTR": {"name": "Palantir", "richtung": "LONG", "fehlt": ["kein Ausbruch"]},
+                                "SAP.DE": {"name": "SAP", "richtung": "SHORT", "fehlt": ["a", "b"]}}},
+        kalender=lambda j: Kalender([Termin("2026-12-10", "makro", "USA: Inflationsdaten (CPI)",
+                                            zeit="2026-12-10T14:30:00+01:00")], ""))
+    text = LiveEngine.marktupdate_text(e, jetzt)
+    assert text.startswith("📈 Marktupdate 14:05\nDAX +0,4 % · Gold −1,2 %")
+    assert "👀 Fast so weit: Palantir Long (fehlt: kein Ausbruch)" in text and "🔎 Im Blick: SAP (Short)" in text
+    assert "⏰ Gleich: 14:30 USA: Inflationsdaten (CPI)" in text

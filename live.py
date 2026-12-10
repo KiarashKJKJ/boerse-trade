@@ -48,7 +48,7 @@ def begruessen(cfg: dict, engine: LiveEngine) -> None:
     befehle = telegram_aktiv(cfg)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         zeilen = ["✅ Verbunden!",
-                  "Ich laufe jetzt auf GitHub: Mo–Fr etwa alle 12 Minuten von 7 bis 22 Uhr.",
+                  "Ich laufe jetzt auf GitHub: Mo–Fr etwa alle 3 Minuten von 6:30 bis 22 Uhr.",
                   "• Werktags morgens: der Tagesbericht – welche Aktien LONG oder SHORT, mit Hebel, Einsatz, "
                   "Stop und Ziel.",
                   "• Tagsüber: „🟢 JETZT LONG“ bzw. „🔴 JETZT SHORT“, sobald ein Einstieg passt, dazu Ausstiege, "
@@ -65,11 +65,41 @@ def begruessen(cfg: dict, engine: LiveEngine) -> None:
     engine.zustand["begruesst"] = wer
 
 
+def handelszeit(jetzt: datetime) -> bool:
+    """Mo–Fr 6:30–22:20 Uhr deutscher Zeit: Bericht, Xetra, US-Börsen, Abendbilanz."""
+    return jetzt.weekday() < 5 and (6, 30) <= (jetzt.hour, jetzt.minute) < (22, 20)
+
+
+def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: float,
+              uhr=lambda: datetime.now(ZoneInfo("Europe/Berlin")), schlafen=time.sleep) -> int:
+    """Für GitHub: prüft alle `intervall` Sekunden, solange Handelszeit ist, höchstens `dauer_minuten`.
+    Danach weiter=true, wenn der nächste Lauf direkt anschließen soll (noch Handelszeit)."""
+    begruessen(cfg, engine)
+    ende = time.monotonic() + dauer_minuten * 60
+    while handelszeit(uhr()) and time.monotonic() + intervall < ende:
+        verarbeite(engine, warten_s=0)
+        engine.tick()
+        schlafen(intervall)
+    if handelszeit(uhr()):
+        verarbeite(engine, warten_s=0)
+        engine.tick()
+    engine.speichern()
+    weiter = handelszeit(uhr())
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write(f"weiter={'true' if weiter else 'false'}\n")
+    print(f"Dauerlauf beendet ({uhr():%H:%M}). " + ("Nächster Lauf schließt an." if weiter else "Feierabend."))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Live-Modus mit Push-Meldungen (ntfy/Telegram)")
     ap.add_argument("--config", default=None)
     ap.add_argument("--einmal", action="store_true", help="Nur ein Durchlauf (GitHub Actions / Cron)")
     ap.add_argument("--bericht", action="store_true", help="Tagesbericht sofort erstellen und beenden")
+    ap.add_argument("--dauer-minuten", type=float, default=0,
+                    help="Dauerlauf mit Zeitlimit (GitHub): während der Handelszeit laufen, nach so vielen "
+                         "Minuten speichern und beenden. Schreibt weiter=true/false nach $GITHUB_OUTPUT.")
     args = ap.parse_args(argv)
 
     konsole_utf8()
@@ -92,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     intervall = max(1, int(cfg["live"]["intervall_minuten"])) * 60
+    if args.dauer_minuten:
+        return dauerlauf(cfg, engine, args.dauer_minuten, intervall)
     engine.senden(f"🤖 Live-Modus gestartet ({datetime.now(ZoneInfo('Europe/Berlin')):%d.%m. %H:%M})\n"
                   "Ich melde mich bei Einstiegen, Ausstiegen, wichtigen News und Terminen."
                   + (" /hilfe zeigt die Befehle." if telegram_aktiv(cfg) else "")
