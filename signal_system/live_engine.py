@@ -460,11 +460,15 @@ class LiveEngine:
         kal = self.kalender(jetzt)
         punkte: list[tuple[str, str]] = [("09:00", "Xetra öffnet – erste 30 Min nur zuschauen (wildeste Phase)"),
                                          ("09:30", "ab jetzt Einstiege bei deutschen Aktien möglich")]
+        makro: dict[str, list[str]] = {}
         for t in kal.makro(heute, heute):
             if t.zeitpunkt:
-                zp = t.zeitpunkt.astimezone(BERLIN)
-                punkte.append((f"{zp:%H:%M}", f"⚠️ {t.titel} – 30 Min davor bis 30 Min danach keine neuen Einstiege, "
-                                              "danach oft starke Bewegungen"))
+                titel = makro.setdefault(f"{t.zeitpunkt.astimezone(BERLIN):%H:%M}", [])
+                if t.titel not in titel:  # gleiche Meldung mit mehreren Prognosen nur einmal
+                    titel.append(t.titel)
+        for zeit, titel in makro.items():
+            punkte.append((zeit, f"⚠️ {', '.join(titel)} – 30 Min davor bis 30 Min danach keine neuen Einstiege, "
+                                 "danach oft starke Bewegungen"))
         punkte += [("15:30", "US-Börsen öffnen – oft der aktivste Moment des Tages"),
                    ("16:00", "ab jetzt Einstiege bei US-Aktien möglich"),
                    ("17:30", "Xetra schließt"), ("22:00", "US-Börsen schließen")]
