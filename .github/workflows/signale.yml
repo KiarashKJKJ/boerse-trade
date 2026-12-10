@@ -1,7 +1,7 @@
 # Läuft automatisch auf GitHub – kein eigener PC nötig.
 # Einrichtung: README, Abschnitt "Dauerbetrieb", Variante B.
 #
-# Alle 15 Minuten ein Live-Durchlauf (python live.py --einmal). Er erstellt morgens den
+# Alle 12 Minuten ein Live-Durchlauf (python live.py --einmal). Er erstellt morgens den
 # Tagesbericht, prüft News, Termine, Einstiege und Ausstiege und schickt abends die Bilanz.
 # Die Meldungen kommen als Push-Nachricht über die App ntfy (Thema in config.yaml) und/oder
 # per Telegram (dann auch Befehle, mit bis zu 30 Minuten Verzögerung).
@@ -15,7 +15,7 @@ on:
     branches: [main]
     paths-ignore: ["README.md"]
   schedule:
-    - cron: "7,22,37,52 6-20 * * 1-5"  # Mo–Fr alle 15 Minuten, ca. 7–22 Uhr (Sommer 8–23 Uhr)
+    - cron: "2,14,26,38,50 6-20 * * 1-5"  # Mo–Fr alle 12 Minuten, ca. 7–22 Uhr (Sommer 8–23 Uhr)
     - cron: "17 9 * * 0"          # Sonntag: Backtest auffrischen (Kennzahlen je Aktie)
   workflow_dispatch:
     inputs:

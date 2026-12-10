@@ -62,7 +62,7 @@ Ausstiegs-Alarme für offene Positionen und Markt-Schocks kommen immer."""
 STANDARD_ZUSTAND = {
     "datum": "", "tagesbericht": "", "tagesbericht_fehler": 0, "abendbilanz": "", "pause": False,
     "telegram_offset": 0, "befehle_gesetzt": False, "gewarnt": [], "einstiege": {}, "news_sperre": {},
-    "news_voll": "", "beobachtet": {}, "begruesst": "",
+    "news_voll": "", "beobachtet": {}, "begruesst": "", "vorgewarnt": [],
 }
 
 
@@ -156,7 +156,8 @@ class LiveEngine:
     def _neuer_tag(self, jetzt: datetime):
         heute = jetzt.date().isoformat()
         if self.zustand["datum"] != heute:
-            self.zustand.update(datum=heute, gewarnt=[], einstiege={}, beobachtet={}, tagesbericht_fehler=0)
+            self.zustand.update(datum=heute, gewarnt=[], einstiege={}, beobachtet={}, tagesbericht_fehler=0,
+                                vorgewarnt=[])
         self.zustand["news_sperre"] = {k: v for k, v in self.zustand["news_sperre"].items()
                                        if datetime.fromisoformat(v["bis"]) > jetzt}
 
@@ -237,6 +238,10 @@ class LiveEngine:
         self.senden(erg.telegram)
         if self._senden is None:
             sende_datei(erg.pfade["html"], "Ausführlicher Bericht – im Browser öffnen", self.cfg)
+        try:
+            self.senden(self.fahrplan_text(jetzt))
+        except Exception as e:  # der Fahrplan ist Zugabe, der Bericht ist schon raus
+            self.log(f"Fahrplan nicht möglich: {e}")
 
     # 2. Wirtschaftstermine ------------------------------------------
     def _makro_vorwarnung(self, jetzt: datetime):
@@ -415,6 +420,7 @@ class LiveEngine:
             beobachtet[sym] = {"name": sig["name"], "richtung": richtung, "kurs": ik["kurs"], "fehlt": fehlt,
                                "zeit": jetzt.isoformat(timespec="minutes")}
             if not ok:
+                self._vorwarnung(sig, richtung, ik, fehlt)
                 continue
             plan = self._plan(sig, richtung, kandidat, ik["kurs"], kal, jetzt)
             if plan is None:
@@ -425,6 +431,59 @@ class LiveEngine:
             beobachtet.pop(sym, None)
             self.senden(self._einstieg_text(sig, t, pos, risiko, erfuellt, kandidat))
             frei -= 1
+
+    def _vorwarnung(self, sig: dict, richtung: str, ik: dict, fehlt: list[str]):
+        """„👀 GLEICH INTERESSANT“: Es fehlt nur noch der Ausbruch (oder eine Kleinigkeit) –
+        einmal pro Aktie und Tag, damit du rechtzeitig die App öffnest."""
+        sym = sig["symbol"]
+        if len(fehlt) != 1 or "Eröffnungsphase" in fehlt[0] or "Volumen" in fehlt[0] \
+                or sym in self.zustand["vorgewarnt"]:
+            return
+        w, lang = sig.get("waehrung", "€"), richtung == "LONG"
+        z = [f"👀 GLEICH INTERESSANT: {sig['name']} ({sym}) {richtung.title()}",
+             f"Kurs {eur(ik['kurs'], symbol=w)} · fehlt nur noch: {fehlt[0]}"]
+        if "Ausbruch" in fehlt[0]:
+            grenze = ik["or_hoch"] if lang else ik["or_tief"]
+            abstand = abs(grenze - ik["kurs"]) / ik["kurs"]
+            if abstand > 0.015:  # noch weit weg: keine Vorwarnung
+                return
+            z.append(f"Auslöser: Kurs {'über' if lang else 'unter'} {eur(grenze, symbol=w)} "
+                     f"(noch {abstand * 100:.1f} %)".replace(".", ",", 1))
+        z.append(f"Dann kommt „{'🟢 JETZT LONG' if lang else '🔴 JETZT SHORT'}“ mit Hebel und Einsatz. "
+                 "Schon mal das Produkt in der App raussuchen.")
+        self.zustand["vorgewarnt"].append(sym)
+        self.senden("\n".join(z))
+
+    def fahrplan_text(self, jetzt: datetime) -> str:
+        """„🗓 Fahrplan heute“: wann was interessant wird (Börsenstarts, Termine, Zahlen, Kandidaten)."""
+        heute = jetzt.date()
+        kal = self.kalender(jetzt)
+        punkte: list[tuple[str, str]] = [("09:00", "Xetra öffnet – erste 30 Min nur zuschauen (wildeste Phase)"),
+                                         ("09:30", "ab jetzt Einstiege bei deutschen Aktien möglich")]
+        for t in kal.makro(heute, heute):
+            if t.zeitpunkt:
+                zp = t.zeitpunkt.astimezone(BERLIN)
+                punkte.append((f"{zp:%H:%M}", f"⚠️ {t.titel} – 30 Min davor bis 30 Min danach keine neuen Einstiege, "
+                                              "danach oft starke Bewegungen"))
+        punkte += [("15:30", "US-Börsen öffnen – oft der aktivste Moment des Tages"),
+                   ("16:00", "ab jetzt Einstiege bei US-Aktien möglich"),
+                   ("17:30", "Xetra schließt"), ("22:00", "US-Börsen schließen")]
+        namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
+        zahlen = [t for t in kal.termine if t.art == "zahlen" and t.tag == heute and t.symbol in namen]
+        z = [f"🗓 Fahrplan heute ({WT[jetzt.weekday()]} {jetzt:%d.%m.})"]
+        z += [f"{zeit} {text}" for zeit, text in sorted(punkte)]
+        if zahlen:
+            z.append("")
+            z += [f"📅 Zahlen heute: {namen[t.symbol]} {t.zusatz}".rstrip() + " – vorher keine neuen Trades darauf"
+                  for t in zahlen]
+        kandidaten = self._live_kandidaten(self.signale(jetzt) or [])
+        for region, titel in (("DE", "🇩🇪 Im Blick ab 09:30"), ("US", "🇺🇸 Im Blick ab 16:00")):
+            liste = [f"{s['name']} ({s['_richtung'].title()})" for s in kandidaten if s.get("region", "DE") == region]
+            if liste:
+                z += ["", f"{titel}: " + ", ".join(liste[:10])]
+        z += ["", "Ich melde mich mit „👀 GLEICH INTERESSANT“, wenn ein Einstieg kurz bevorsteht, und mit "
+                  "„🟢 JETZT LONG“ / „🔴 JETZT SHORT“, sobald er da ist."]
+        return "\n".join(z)
 
     def _plan(self, sig: dict, richtung: str, kandidat: bool, kurs: float, kal: Kalender,
               jetzt: datetime) -> tuple[Position, Risiko | None] | None:

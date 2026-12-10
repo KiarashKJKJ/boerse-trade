@@ -1028,3 +1028,19 @@ def test_zock_variante_hebel_passt_zur_schwankung():
     text = zock_vorschlag(0.10, False, 100.0, "€", cfg)             # sehr wild: kleinster Hebel
     assert "50x" in text and "mindestens 102,00 €" in text and "96,00 €" in text
     assert zock_vorschlag(0.02, True, 100.0, "€", {"live": {"zock": {"aktiv": False}}}) == ""
+
+
+def test_vorwarnung_gleich_interessant():
+    from signal_system.live_engine import LiveEngine
+    gesendet = []
+    e = SimpleNamespace(zustand={"vorgewarnt": []}, senden=gesendet.append)
+    sig = {"symbol": "AVGO", "name": "Broadcom", "waehrung": "$"}
+    ik = {"kurs": 345.0, "or_hoch": 347.0, "or_tief": 340.0}
+    LiveEngine._vorwarnung(e, sig, "LONG", ik, ["kein Ausbruch aus der Eröffnungsspanne"])
+    LiveEngine._vorwarnung(e, sig, "LONG", ik, ["kein Ausbruch aus der Eröffnungsspanne"])  # nur einmal am Tag
+    assert len(gesendet) == 1 and gesendet[0].startswith("👀 GLEICH INTERESSANT: Broadcom (AVGO) Long")
+    assert "über 347,00 $ (noch 0,6 %)" in gesendet[0]
+    weit = {"kurs": 330.0, "or_hoch": 347.0, "or_tief": 320.0}
+    LiveEngine._vorwarnung(e, {**sig, "symbol": "X"}, "LONG", weit, ["kein Ausbruch aus der Eröffnungsspanne"])
+    LiveEngine._vorwarnung(e, {**sig, "symbol": "Y"}, "LONG", ik, ["a", "b"])  # fehlt noch zu viel
+    assert len(gesendet) == 1

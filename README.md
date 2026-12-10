@@ -457,7 +457,7 @@ Startet nach einem Absturz oder Neustart von selbst wieder.
 3. App **ntfy** installieren und das Thema aus `config.yaml` abonnieren (Abschnitt 6).
 4. Nach dem Hochladen startet GitHub sofort einen ersten Lauf: Nach 2 bis 4 Minuten kommen
    „✅ Verbunden!“ und der Tagesbericht aufs Handy. Ab dann läuft alles von selbst: Mo–Fr alle
-   15 Minuten ein Live-Durchlauf (morgens mit Tagesbericht, abends mit Bilanz), sonntags der Backtest.
+   12 Minuten ein Live-Durchlauf (morgens mit Tagesbericht, abends mit Bilanz), sonntags der Backtest.
 
 Klappt etwas nicht, im Repository unter **Actions** den letzten Lauf öffnen: „Benachrichtigung
 prüfen“ zeigt, wohin die Meldungen gehen. Bericht sofort: **Actions → Börsen-Signale → Run
@@ -476,13 +476,13 @@ Optionale Secrets: `FINNHUB_API_KEY` (kostenlos, Abschnitt 8) und `CLAUDE_CODE_O
 Computer, Abschnitt 7). `ANTHROPIC_API_KEY` und `X_BEARER_TOKEN` wirken nur mit `kostenlos: false`
 und kosten Geld.
 
-Einschränkungen: Einstiege, Ausstiege und Antworten auf Befehle kommen nur alle 15 Minuten, und
+Einschränkungen: Einstiege, Ausstiege und Antworten auf Befehle kommen nur alle 12 Minuten, und
 GitHub startet geplante Läufe teils mit Verspätung. Kommt plötzlich nichts mehr, unter
 **Actions** nachsehen. Nach 60 Tagen ohne Änderungen am Repository kann GitHub Zeitpläne abschalten.
 
 Kosten: Das kostenlose GitHub-Konto enthält für private Repositories 2.000 Minuten im Monat
 ([GitHub-Doku](https://docs.github.com/en/billing/concepts/product-billing/github-actions)). Ein
-Durchlauf dauert meist unter einer Minute, das ergibt grob 1.300 Minuten im Monat, also
+Durchlauf dauert meist unter einer Minute, das ergibt grob 1.700 Minuten im Monat, also
 innerhalb des Kontingents. Hinterleg bei GitHub keine Zahlungsmethode, dann kann auch nichts
 abgebucht werden. Den Verbrauch siehst du unter **Settings → Billing**.
 
@@ -537,7 +537,7 @@ pip install pytest
 python -m pytest tests
 ```
 
-60 Tests, alle ohne Internet: Indikatoren, Signale, Positionsgröße, Kalender, Risikomodell,
+61 Tests, alle ohne Internet: Indikatoren, Signale, Positionsgröße, Kalender, Risikomodell,
 Finnhub/X (inkl. Budget), Kostenlos-Modus, KI über API und Abo (mit gefälschtem Claude Code,
 das echte wird nie gestartet), Papierdepot, ntfy (es geht nie eine echte Push-Nachricht raus),
 Telegram-Bot, Telegram-Einrichtung, Starter und ein

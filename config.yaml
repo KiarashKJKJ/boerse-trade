@@ -198,6 +198,10 @@ watchlist:
   - {symbol: AMD,   name: AMD,       region: US, suche: ["AMD", "Advanced Micro Devices"]}
   - {symbol: NFLX,  name: Netflix,   region: US, suche: ["Netflix"]}
   - {symbol: JPM,   name: JPMorgan,  region: US, suche: ["JPMorgan", "JP Morgan"]}
+  - {symbol: AVGO,  name: Broadcom,  region: US, suche: ["Broadcom"]}
+  - {symbol: PLTR,  name: Palantir,  region: US, suche: ["Palantir"]}
+  - {symbol: ORCL,  name: Oracle,    region: US, suche: ["Oracle"]}
+  - {symbol: COIN,  name: Coinbase,  region: US, suche: ["Coinbase"]}
 
 # ---------------------------------------------------------------------
 # Benachrichtigung aufs Handy per ntfy (kostenlos, ohne Konto, ohne Token)

@@ -78,7 +78,11 @@ def test_handelstag_einstieg_stop_bilanz(umgebung):
 
     # 08:00 – Tagesbericht wird automatisch erstellt
     msgs = e.tick(_um(8, 0))
-    assert len(msgs) == 1 and msgs[0].startswith("📊 Börsen-Signale Mi 09.12.2026")
+    assert len(msgs) == 2 and msgs[0].startswith("📊 Börsen-Signale Mi 09.12.2026")
+    fahrplan = msgs[1]
+    assert fahrplan.startswith("🗓 Fahrplan heute (Mi 09.12.)") and "15:30 US-Börsen öffnen" in fahrplan
+    assert "14:30 ⚠️ USA: Inflationsdaten (CPI)" in fahrplan and "Nvidia (Long)" in fahrplan
+    assert fahrplan.index("09:30") < fahrplan.index("14:30") < fahrplan.index("15:30"), "nach Uhrzeit sortiert"
     assert "🟢 LONG Nvidia" in msgs[0] and "JETZT LONG" in msgs[0]  # Hinweis auf Live-Einstieg
     assert "14:30 USA: Inflationsdaten (CPI)" in msgs[0]
     daten = json.loads((u.pfad / "ausgabe" / "aktuell.json").read_text(encoding="utf-8"))
