@@ -1,0 +1,213 @@
+# =====================================================================
+#  Börsen-Signal-System – Konfiguration
+#  Alle Werte kannst du anpassen. Zahlen in Prozent als Dezimalzahl
+#  (0.01 = 1 %).
+# =====================================================================
+
+# ---------------------------------------------------------------------
+# KOSTENLOS-MODUS
+# true  = nichts kostet extra: Kurse (Yahoo), Nachrichten (RSS), Termine,
+#         Push per ntfy oder Telegram, optional Finnhub (kostenloser Schlüssel) und Claude über
+#         dein Claude-Abo (ki: zugang: abo, zählt zu deinem Nutzungslimit).
+#         Claude-API und X/Twitter bleiben AUS, auch wenn Schlüssel gesetzt sind.
+# false = auch Claude-API und X erlaubt. Das kostet Geld (README, Abschnitte 7 und 8).
+# ---------------------------------------------------------------------
+kostenlos: true
+
+# ---------------------------------------------------------------------
+# Konto & Risiko – DAS WICHTIGSTE. Lieber zu vorsichtig als zu mutig.
+# ---------------------------------------------------------------------
+konto:
+  kapital_eur: 10000            # Gesamtes Trading-Kapital
+  risiko_pro_trade: 0.01        # Max. Verlust bis zum Stop: 1 % des Kapitals
+  max_totalverlust_pro_position: 0.04  # Wenn der Knock-out trotzdem fällt (Gap):
+                                       # max. 4 % des Kapitals verloren
+  max_positionen: 5             # Höchstens so viele Trades gleichzeitig empfehlen
+  max_hebel: 5                  # Obergrenze, egal wie gut das Signal ist
+  min_hebel: 2                  # Darunter lohnt ein Knock-out kaum -> Hinweis
+  gebuehr_pro_order_eur: 1.0    # Trade Republic Fremdkostenpauschale
+
+risiko:
+  stop_atr_faktor: 2.0          # Stop-Loss = 2 x ATR(14) vom Kurs entfernt
+  ko_puffer_atr_faktor: 1.5     # KO-Schwelle mind. 1,5 ATR HINTER dem Stop
+  min_ko_abstand: 0.08          # KO-Schwelle mind. 8 % vom Kurs entfernt
+  ziel_rr: 2.0                  # Kursziel = 2 x Stop-Abstand (Chance/Risiko 2:1)
+  max_haltedauer_tage: 10       # Spätestens nach 10 Handelstagen neu bewerten
+  max_volatilitaet: 0.80        # Aktien mit > 80 % Jahresvola: nur ABWARTEN
+  # Risikomodell (Score 1 = gering bis 10 = extrem), siehe signal_system/risikomodell.py
+  hebel_reduzieren_ab: 6        # ab diesem Risiko-Score nur noch min_hebel
+  max_risiko_score_trade: 7     # darüber kein Trade
+  korrelation_grenze: 0.7       # Trades, die fast gleich laufen: Einsatz halbieren
+
+# ---------------------------------------------------------------------
+# Signal-Logik
+# ---------------------------------------------------------------------
+signal:
+  schwelle_long: 0.40           # Gesamtscore >= 0.40 -> LONG
+  schwelle_short: -0.40         # Gesamtscore <= -0.40 -> SHORT
+  # Gewichte der Teilsignale (Summe = 1)
+  gewichte:
+    trend: 0.30
+    momentum: 0.30
+    ueberhitzung: 0.10
+    news: 0.20
+    markt: 0.10
+  vix_angst: 30                 # VIX darüber = Panikmodus (Longs strenger)
+  vix_ruhig: 20
+
+# ---------------------------------------------------------------------
+# Nachrichten
+# ---------------------------------------------------------------------
+news:
+  max_alter_stunden: 72         # Ältere Meldungen ignorieren
+  halbwertszeit_stunden: 24     # Neue Meldungen zählen mehr als alte
+  watch_intervall_minuten: 15   # Wie oft news_watch.py nach News schaut
+  alarm_schwelle: 0.6           # |Stimmung| ab der ein Alarm kommt
+  allgemeine_feeds:
+    - name: tagesschau Wirtschaft
+      url: https://www.tagesschau.de/wirtschaft/index~rss2.xml
+    - name: Google News Börse
+      url: https://news.google.com/rss/search?q=B%C3%B6rse+DAX+when:1d&hl=de&gl=DE&ceid=DE:de
+    - name: Google News Stock Market
+      url: https://news.google.com/rss/search?q=stock+market+when:1d&hl=en-US&gl=US&ceid=US:en
+
+# ---------------------------------------------------------------------
+# KI (Claude): Schlagzeilen bewerten, live im Web recherchieren, Briefing
+# Anmeldung: `ant auth login` oder Umgebungsvariable ANTHROPIC_API_KEY
+# ---------------------------------------------------------------------
+ki:
+  modus: auto                   # auto = nutzen, wenn eingerichtet | an | aus
+  zugang: abo                   # abo = über Claude Code mit deinem Claude-Abo (Pro/Max): keine Extrakosten,
+                                #       zählt aber zu deinem Nutzungslimit, wie deine Chats mit Claude
+                                # api = Claude-API mit eigenem Console-Konto: kostet Geld, nur mit kostenlos: false
+  tiefenanalyse_max_aktien: 3   # Live-Websuche für die stärksten Trade-Kandidaten
+  websuchen_pro_analyse: 4
+  marktbriefing: true           # Morgendliches Briefing mit Websuche
+  veto: true                    # KI-Recherche darf Trades stoppen (Gegenrichtung/sehr hohes Risiko)
+                                # und bei "abwarten" den Einsatz halbieren
+  # --- nur für zugang: abo ---
+  abo_modell: sonnet            # sonnet schont dein Limit, opus ist gründlicher
+  abo_max_aufrufe_pro_tag: 12   # Schutz für dein Limit: danach ohne KI weiter bis morgen
+  abo_schlagzeilen: false       # true = zusätzlich jeden Morgen die Schlagzeilen jeder Aktie bewerten
+                                #        (ein Aufruf pro Aktie, verbraucht viel Limit)
+  # --- nur für zugang: api ---
+  modell: claude-opus-5-5
+  tagesbudget_usd: 3.00         # Harte Obergrenze pro Tag, danach ohne KI weiter
+  preise:                       # USD, für die Kostenschätzung (Claude Opus 5.5; bei anderem Modell anpassen)
+    eingabe_pro_mio: 4.0        # pro 1 Mio. Eingabe-Token
+    ausgabe_pro_mio: 20.0       # pro 1 Mio. Ausgabe-Token (inkl. Denk-Token)
+    cache_lesen_pro_mio: 0.20   # pro 1 Mio. Token aus dem Prompt-Cache
+    websuche: 0.01              # pro Websuche
+
+# ---------------------------------------------------------------------
+# Termine: Quartalszahlen und Wirtschaftsdaten
+# ---------------------------------------------------------------------
+termine:
+  vorschau_tage: 21
+  makro_sperre_minuten: 30      # Live: keine neuen Trades ±30 Min um Zinsentscheide & Co.
+  # Eigene Termine, falls eine Quelle etwas nicht kennt, z. B.:
+  # manuell:
+  #   - {datum: 2027-01-28, symbol: SAP.DE, titel: Quartalszahlen}
+  #   - {datum: 2027-01-29, zeit: "2027-01-29T20:00:00+01:00", titel: Fed-Zinsentscheid}
+  manuell: []
+
+# ---------------------------------------------------------------------
+# Live-Modus (live.py): "JETZT LONG/SHORT", Ausstiegs-Alarme, Papierdepot
+# ---------------------------------------------------------------------
+live:
+  intervall_minuten: 5          # Dauerbetrieb: alle 5 Minuten prüfen
+  news_voll_minuten: 30         # Alle Quellen (inkl. Suche je Aktie) höchstens alle 30 Min,
+                                # dazwischen nur die schnellen Quellen (Feeds, Finnhub, X)
+  news_sperre_stunden: 6        # Nach starker Nachricht: so lange kein Einstieg dagegen
+  makro_vorwarnung_minuten: 45  # Vorwarnung vor Zinsentscheiden, Inflationsdaten & Co.
+  tagesbericht_uhrzeit: "07:45" # Tagesbericht automatisch erstellen
+  abendbilanz_uhrzeit: "22:15"  # Tagesbilanz des Papierdepots
+  kandidat_schwelle: 0.30       # Auch schwächere Signale live beobachten …
+  kandidat_min_relvolumen: 1.5  # … aber nur bei deutlich erhöhtem Volumen kaufen
+  max_abstand_vwap_atr: 1.0     # Nicht hinterherlaufen: max. 1 ATR über/unter VWAP
+  markt_filter_prozent: 0.6     # Kein Long, wenn der Index heute > 0,6 % im Minus ist
+  schock_index_prozent: 1.5     # Alarm, wenn der Index so stark fällt/steigt
+  schock_vix_prozent: 15        # Alarm, wenn der VIX heute so stark steigt
+  news_ausstieg: true           # Papierdepot: bei kritischer Gegen-Nachricht aussteigen
+  papier_spread: 0.004          # Kosten je Trade im Papierdepot (Spread)
+  finanzierung_pa: 0.07         # Haltekosten der Knock-outs pro Jahr
+
+# ---------------------------------------------------------------------
+# Zusätzliche schnelle Nachrichtenquellen (optional)
+# ---------------------------------------------------------------------
+quellen:
+  finnhub: auto                 # aktiv, wenn FINNHUB_API_KEY gesetzt ist (kostenlos)
+
+x:
+  aktiv: auto                   # aktiv, wenn X_BEARER_TOKEN gesetzt ist (KOSTENPFLICHTIG, nur bei kostenlos: false)
+  tagesbudget_posts: 300        # Höchstens so viele Beiträge pro Tag lesen (Kosten: siehe README)
+  max_pro_abruf: 20             # pro Abruf höchstens so viele neue Beiträge (mind. 10)
+  intervall_minuten: 5          # frühestens alle 5 Min abrufen; das System verlangsamt automatisch,
+                                # damit das Tagesbudget bis 22 Uhr reicht
+  # Eilmeldungs-Konten ("Squawks"). Jedes weitere Konto verbraucht das Budget schneller.
+  # Weitere Möglichkeiten: LiveSquawk, financialjuice, unusual_whales
+  konten: [DeItaone, FirstSquawk]
+  cashtags: false               # zusätzlich $NVDA, $AAPL … suchen (viel Rauschen, teurer)
+
+# ---------------------------------------------------------------------
+# Marktumfeld (Leitindizes)
+# ---------------------------------------------------------------------
+markt:
+  vix: "^VIX"
+  indizes:
+    DE: "^GDAXI"     # DAX für deutsche Aktien
+    US: "^GSPC"      # S&P 500 für US-Aktien
+
+# ---------------------------------------------------------------------
+# Watchlist – Yahoo-Symbol, Name, Region, Suchbegriffe für News
+# Alle hier gelisteten Aktien sind bei Trade Republic handelbar und haben
+# üblicherweise Knock-outs. Prüfe die Verfügbarkeit trotzdem in der App.
+# ---------------------------------------------------------------------
+watchlist:
+  # Deutschland
+  - {symbol: SAP.DE,  name: SAP,               region: DE, suche: ["SAP"]}
+  - {symbol: SIE.DE,  name: Siemens,           region: DE, suche: ["Siemens AG", "Siemens"]}
+  - {symbol: ALV.DE,  name: Allianz,           region: DE, suche: ["Allianz"]}
+  - {symbol: DTE.DE,  name: Deutsche Telekom,  region: DE, suche: ["Deutsche Telekom", "Telekom"]}
+  - {symbol: MBG.DE,  name: Mercedes-Benz,     region: DE, suche: ["Mercedes-Benz", "Mercedes"]}
+  - {symbol: BMW.DE,  name: BMW,               region: DE, suche: ["BMW"]}
+  - {symbol: VOW3.DE, name: Volkswagen,        region: DE, suche: ["Volkswagen", "VW"]}
+  - {symbol: BAS.DE,  name: BASF,              region: DE, suche: ["BASF"]}
+  - {symbol: BAYN.DE, name: Bayer,             region: DE, suche: ["Bayer AG", "Bayer"]}
+  - {symbol: IFX.DE,  name: Infineon,          region: DE, suche: ["Infineon"]}
+  - {symbol: RHM.DE,  name: Rheinmetall,       region: DE, suche: ["Rheinmetall"]}
+  - {symbol: DBK.DE,  name: Deutsche Bank,     region: DE, suche: ["Deutsche Bank"]}
+  - {symbol: ADS.DE,  name: Adidas,            region: DE, suche: ["Adidas"]}
+  - {symbol: AIR.DE,  name: Airbus,            region: DE, suche: ["Airbus"]}
+  - {symbol: MUV2.DE, name: Munich Re,         region: DE, suche: ["Munich Re", "Münchener Rück"]}
+  # USA
+  - {symbol: AAPL,  name: Apple,     region: US, suche: ["Apple"]}
+  - {symbol: MSFT,  name: Microsoft, region: US, suche: ["Microsoft"]}
+  - {symbol: NVDA,  name: Nvidia,    region: US, suche: ["Nvidia"]}
+  - {symbol: AMZN,  name: Amazon,    region: US, suche: ["Amazon"]}
+  - {symbol: GOOGL, name: Alphabet,  region: US, suche: ["Alphabet", "Google"]}
+  - {symbol: META,  name: Meta,      region: US, suche: ["Meta Platforms", "Facebook"]}
+  - {symbol: TSLA,  name: Tesla,     region: US, suche: ["Tesla"]}
+  - {symbol: AMD,   name: AMD,       region: US, suche: ["AMD", "Advanced Micro Devices"]}
+  - {symbol: NFLX,  name: Netflix,   region: US, suche: ["Netflix"]}
+  - {symbol: JPM,   name: JPMorgan,  region: US, suche: ["JPMorgan", "JP Morgan"]}
+
+# ---------------------------------------------------------------------
+# Benachrichtigung aufs Handy per ntfy (kostenlos, ohne Konto, ohne Token)
+#   1. App „ntfy“ installieren (iPhone: App Store, Android: Google Play)
+#   2. In der App auf + tippen und das Thema unten abonnieren
+# Das Thema ist zufällig gewählt und wirkt wie ein Passwort: Wer es kennt,
+# kann mitlesen. Nicht öffentlich teilen, Repository privat lassen.
+# Leer lassen ("") = ntfy aus. Statt hier geht auch NTFY_THEMA (Umgebung/Secret).
+# ---------------------------------------------------------------------
+benachrichtigung:
+  ntfy_thema: "boersen-sjsnpqw54zd2"
+  ntfy_server: "https://ntfy.sh"   # eigener ntfy-Server möglich
+
+# ---------------------------------------------------------------------
+# Zusätzlich per Telegram (optional, mit Befehlen wie /status)
+# Token und Chat-ID NICHT hier eintragen, sondern als Umgebungsvariablen:
+#   TELEGRAM_BOT_TOKEN und TELEGRAM_CHAT_ID
+# ---------------------------------------------------------------------
+telegram:
+  aktiv: auto   # auto = senden, wenn die Umgebungsvariablen gesetzt sind

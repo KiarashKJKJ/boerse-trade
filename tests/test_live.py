@@ -1,0 +1,184 @@
+"""Simulierter Handelstag im Live-Modus (künstliche Kurse, kein Netzwerk, kein Telegram)."""
+from __future__ import annotations
+
+import json
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from hilfen import BERLIN, NEW_YORK, kunstkurs, schreibe_intraday, schreibe_tageskurse, tagesbalken  # noqa: E402
+from signal_system import live_engine, newsalarm, tageslauf  # noqa: E402
+from signal_system.config import lade_config  # noqa: E402
+from signal_system.kalender import Kalender, Termin  # noqa: E402
+from signal_system.news import Meldung  # noqa: E402
+
+TAG = datetime(2026, 12, 9)  # Mittwoch
+VORTAG = datetime(2026, 12, 8)
+
+
+@pytest.fixture
+def umgebung(tmp_path, monkeypatch):
+    monkeypatch.setenv("SIGNAL_ARBEITSORDNER", str(tmp_path))
+    for v in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "FINNHUB_API_KEY", "X_BEARER_TOKEN"):
+        monkeypatch.delenv(v, raising=False)
+    cfg = lade_config()
+    cfg["ki"]["modus"] = "aus"
+    cfg["watchlist"] = [a for a in cfg["watchlist"] if a["symbol"] in ("NVDA", "SAP.DE")]
+    ende = TAG - timedelta(days=1)
+    schreibe_tageskurse(tmp_path, {
+        "NVDA": kunstkurs(0.002, seed=13, ende=ende),
+        "SAP.DE": kunstkurs(0.0008, seed=12, ende=ende),
+        "^GDAXI": kunstkurs(-0.0005, seed=10, ende=ende),
+        "^GSPC": kunstkurs(0.0008, seed=11, ende=ende),
+        "^VIX": kunstkurs(0.0, vola=0.01, seed=99, start=16, ende=ende),
+    })
+    _index_intraday(tmp_path, "^GSPC", NEW_YORK, "09:30", 5000.0, aenderung=0.003)
+    _index_intraday(tmp_path, "^VIX", NEW_YORK, "09:30", 16.0, aenderung=0.01)
+    _index_intraday(tmp_path, "^GDAXI", BERLIN, "09:00", 20000.0, aenderung=0.001, anzahl=102)
+    _index_intraday(tmp_path, "SAP.DE", BERLIN, "09:00", 100.0, aenderung=0.0, anzahl=102)
+    kal = Kalender([Termin("2026-12-09", "makro", "USA: Inflationsdaten (CPI)",
+                           zeit="2026-12-09T14:30:00+01:00")], TAG.isoformat())
+    monkeypatch.setattr(tageslauf, "lade_kalender", lambda *a, **k: kal)
+    nachrichten = {"inhalt": {}}
+    monkeypatch.setattr(tageslauf, "sammle_nachrichten", lambda *a, **k: {})
+    monkeypatch.setattr(newsalarm, "sammle_nachrichten", lambda *a, **k: nachrichten["inhalt"])
+    nachrichten_liste: list[str] = []
+    engine = live_engine.LiveEngine(cfg, senden=nachrichten_liste.append, kalender=kal, log=lambda t: None)
+    return SimpleUmgebung(tmp_path, cfg, engine, nachrichten_liste, nachrichten)
+
+
+class SimpleUmgebung:
+    def __init__(self, pfad, cfg, engine, gesendet, nachrichten):
+        self.pfad, self.cfg, self.engine, self.gesendet, self.nachrichten = pfad, cfg, engine, gesendet, nachrichten
+
+
+def _um(h: int, m: int) -> datetime:
+    return datetime(TAG.year, TAG.month, TAG.day, h, m, tzinfo=BERLIN)
+
+
+def _index_intraday(pfad, symbol, tz, start, schlusskurs, aenderung=0.002, anzahl=78):
+    vortag = tagesbalken(VORTAG, start, anzahl, [schlusskurs] * anzahl, volumen=0, tz=tz)
+    ziel = schlusskurs * (1 + aenderung)
+    heute = tagesbalken(TAG, start, anzahl, [schlusskurs + (ziel - schlusskurs) * (i + 1) / anzahl for i in range(anzahl)],
+                        volumen=0, tz=tz)
+    schreibe_intraday(pfad, symbol, vortag + heute, vortag=schlusskurs)
+
+
+def test_handelstag_einstieg_stop_bilanz(umgebung):
+    u = umgebung
+    e = u.engine
+
+    # 07:30 – noch nichts zu tun
+    assert e.tick(_um(7, 30)) == []
+
+    # 08:00 – Tagesbericht wird automatisch erstellt
+    msgs = e.tick(_um(8, 0))
+    assert len(msgs) == 1 and msgs[0].startswith("📊 Börsen-Signale Mi 09.12.2026")
+    assert "🟢 LONG Nvidia" in msgs[0] and "JETZT LONG" in msgs[0]  # Hinweis auf Live-Einstieg
+    assert "14:30 USA: Inflationsdaten (CPI)" in msgs[0]
+    daten = json.loads((u.pfad / "ausgabe" / "aktuell.json").read_text(encoding="utf-8"))
+    nvda = next(s for s in daten["signale"] if s["symbol"] == "NVDA")
+    assert nvda["aktion"] == "LONG" and nvda["region"] == "US" and nvda["risiko_score"] >= 1
+    assert e.tick(_um(8, 5)) == [], "Bericht nur einmal pro Tag"
+
+    # 13:50 – Vorwarnung vor den US-Inflationsdaten (14:30), nur einmal
+    msgs = e.tick(_um(13, 50))
+    assert len(msgs) == 1 and msgs[0].startswith("⏰ In 40 Min (14:30 Uhr): USA: Inflationsdaten (CPI)")
+    assert e.tick(_um(13, 55)) == []
+
+    # Intraday-Kurse: Eröffnungsspanne, dann Ausbruch nach oben, später Absturz unter den Stop
+    p0, atr = nvda["kurs"], nvda["atr"]
+    stop_abstand = nvda["position"]["stop_abstand"] * p0
+    preise = [p0, p0 + 0.15 * atr, p0 - 0.1 * atr, p0 + 0.1 * atr, p0, p0 + 0.05 * atr]        # 9:30–9:55 NY
+    preise += [p0 + 0.15 * atr + 0.04 * atr * i for i in range(1, 7)]                           # 10:00–10:25 Ausbruch
+    hoch = preise[-1]
+    preise += [hoch - (stop_abstand + 0.5 * atr) * i / 6 for i in range(1, 7)]                   # 10:30–10:55 Absturz
+    preise += [preise[-1]] * 6
+    vortag = tagesbalken(VORTAG, "09:30", 78, [p0] * 78, volumen=1000)
+    heute = tagesbalken(TAG, "09:30", len(preise), preise, volumen=2000, spanne=0.01 * atr)
+    schreibe_intraday(u.pfad, "NVDA", vortag + heute, vortag=p0)
+
+    # 15:50 – US-Börse offen, aber Eröffnungsphase (Einstieg erst ab 16:00)
+    assert e.tick(_um(15, 50)) == []
+
+    # 16:21 (10:21 New York) – Ausbruch bestätigt -> JETZT LONG, Papierdepot kauft
+    msgs = e.tick(_um(16, 21))
+    assert len(msgs) == 1, msgs
+    assert msgs[0].startswith("🟢 JETZT LONG: Nvidia (NVDA)")
+    assert "Ausbruch über die Eröffnungsspanne" in msgs[0] and "Knock-out Long" in msgs[0]
+    assert "Risiko" in msgs[0] and "Knock-out-Wahrscheinlichkeit" in msgs[0]
+    offen = e.depot.offene()
+    assert len(offen) == 1 and offen[0].symbol == "NVDA" and offen[0].hebel >= 2
+    assert e.tick(_um(16, 26)) == [], "kein zweiter Einstieg"
+
+    # Status per Telegram-Befehl
+    status = e.befehl("status", jetzt=_um(16, 30))
+    assert "Nvidia Long" in status and "Offene Positionen (1)" in status
+    assert "Nvidia" in e.befehl("aktie", "nvda") and "LONG" in e.befehl("signale", jetzt=_um(16, 30))
+
+    # 17:05 – Absturz unter den Stop -> JETZT VERKAUFEN
+    msgs = e.tick(_um(17, 5))
+    assert len(msgs) == 1 and msgs[0].startswith("🔴 JETZT VERKAUFEN: Nvidia Long"), msgs
+    assert "−" in msgs[0]  # Verlust
+    t = e.depot.trades[0]
+    assert t.status == "geschlossen" and t.grund == "stop" and t.ergebnis_eur < 0
+    # Verlust = Einsatz x Hebel x Stop-Abstand + Spread + Gebühren – höchstens ~1 % des Kapitals
+    erwartet = -t.einsatz * (t.hebel * (1 - t.stop_start / t.einstieg) + u.cfg["live"]["papier_spread"]) - 2.0
+    assert t.ergebnis_eur == pytest.approx(erwartet, abs=3.0)
+    assert t.ergebnis_eur > -0.01 * u.cfg["konto"]["kapital_eur"] - t.einsatz * 0.01 - 3
+    assert e.tick(_um(17, 10)) == [], "nach dem Stop kein neuer Einstieg am selben Tag"
+
+    # 22:20 – Abendbilanz
+    msgs = e.tick(_um(22, 20))
+    assert len(msgs) == 1 and msgs[0].startswith("🌙 Bilanz Mi 09.12.")
+    assert "❌ Nvidia Long" in msgs[0] and "Stop" in msgs[0] and "Seit Start: 1 Trade," in msgs[0]
+    assert e.tick(_um(22, 40)) == []
+
+    # Zustand übersteht einen Neustart (wichtig für GitHub Actions)
+    e2 = live_engine.LiveEngine(u.cfg, senden=u.gesendet.append, kalender=e._kalender_fest, log=lambda t: None)
+    assert e2.zustand["abendbilanz"] == "2026-12-09" and len(e2.depot.trades) == 1
+    assert e2.tick(_um(22, 45)) == []
+
+
+def test_news_gegen_position_und_pause(umgebung):
+    u = umgebung
+    e = u.engine
+    e.tick(_um(8, 0))  # Tagesbericht
+    # Position direkt eröffnen (als hätte das System eingekauft)
+    daten = json.loads((u.pfad / "ausgabe" / "aktuell.json").read_text(encoding="utf-8"))
+    nvda = next(s for s in daten["signale"] if s["symbol"] == "NVDA")
+    from signal_system.risk import berechne_position
+    pos = berechne_position("LONG", nvda["kurs"], nvda["atr"], 0.5, u.cfg)
+    e.depot.eroeffnen(nvda, nvda["kurs"], pos, _um(16, 10))
+    p0 = nvda["kurs"]
+    vortag = tagesbalken(VORTAG, "09:30", 78, [p0] * 78, volumen=1000)
+    heute = tagesbalken(TAG, "09:30", 24, [p0] * 24, volumen=1000)
+    schreibe_intraday(u.pfad, "NVDA", vortag + heute, vortag=p0)
+
+    # Erster News-Durchlauf merkt sich nur den Bestand
+    alt = Meldung("Nvidia stellt neue Chips vor", "l", "Q", datetime.now(BERLIN))
+    alt.symbole.add("NVDA")
+    u.nachrichten["inhalt"] = {"NVDA": [alt]}
+    assert e.tick(_um(16, 20)) == []
+
+    # Pause: neue SAP-News ohne Position werden verschluckt, Nvidia-News (offene Position) nicht
+    e.befehl("pause")
+    neu = Meldung("Nvidia: Gewinnwarnung – Behörden ermitteln wegen Bilanzbetrug", "l", "Q", datetime.now(BERLIN))
+    neu.symbole.add("NVDA")
+    sap = Meldung("SAP Aktie bricht ein nach Gewinnwarnung", "l2", "Q", datetime.now(BERLIN))
+    sap.symbole.add("SAP.DE")
+    u.nachrichten["inhalt"] = {"NVDA": [neu, alt], "SAP.DE": [sap]}
+    msgs = e.tick(_um(16, 31))
+    texte = "\n".join(msgs)
+    assert "📰 News" in texte and "Nvidia" in texte and "Widerspricht deinem LONG" in texte
+    assert "SAP" not in texte.split("📰 JETZT RAUS")[0], "SAP-News während der Pause unterdrückt"
+    # Gegen-Nachricht nach dem Einstieg -> Papierdepot steigt aus (nächste fertige Kerze)
+    assert any(m.startswith("📰 JETZT RAUS: Nvidia Long") for m in msgs), msgs
+    assert e.depot.trades[0].grund == "news"
+    e.befehl("weiter")
+    assert e.zustand["pause"] is False

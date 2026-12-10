@@ -1,0 +1,106 @@
+# Läuft automatisch auf GitHub – kein eigener PC nötig.
+# Einrichtung: README, Abschnitt "Dauerbetrieb", Variante B.
+#
+# Alle 30 Minuten ein Live-Durchlauf (python live.py --einmal). Er erstellt morgens den
+# Tagesbericht, prüft News, Termine, Einstiege und Ausstiege und schickt abends die Bilanz.
+# Die Meldungen kommen als Push-Nachricht über die App ntfy (Thema in config.yaml) und/oder
+# per Telegram (dann auch Befehle, mit bis zu 30 Minuten Verzögerung).
+# Nach jedem Hochladen (push) kommt sofort ein Tagesbericht – so siehst du gleich, ob alles klappt.
+# Zeiten in UTC: 5–21 Uhr UTC = ca. 6–23 Uhr deutscher Zeit (Sommerzeit eine Stunde später).
+# GitHub startet geplante Läufe teils verspätet; Minute 7/37 statt :00 verringert das.
+name: Börsen-Signale
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["README.md"]
+  schedule:
+    - cron: "7,37 5-21 * * 1-5"   # Mo–Fr alle 30 Minuten
+    - cron: "17 9 * * 0"          # Sonntag: Backtest auffrischen (Kennzahlen je Aktie)
+  workflow_dispatch:
+    inputs:
+      aufgabe:
+        description: "Was soll laufen?"
+        type: choice
+        options: [live, bericht, backtest]
+        default: live
+
+concurrency:
+  group: boersen-signale
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  NTFY_THEMA: ${{ secrets.NTFY_THEMA }}   # optional, sonst gilt das Thema aus config.yaml
+  TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+  ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+  FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+  X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
+  # Optional: KI über dein Claude-Abo (Token aus `claude setup-token`, README Abschnitt 7)
+  CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  lauf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      # Claude Code nur morgens (Tagesbericht mit Recherche) und nur mit Abo-Token installieren,
+      # damit die GitHub-Minuten reichen. Tagsüber laufen die Durchläufe ohne KI.
+      - name: Claude Code installieren (optional, KI über dein Abo)
+        if: env.CLAUDE_CODE_OAUTH_TOKEN != ''
+        env:
+          AUFGABE: ${{ inputs.aufgabe }}
+        run: |
+          if [ "$(date -u +%H)" -lt 9 ] || [ "$AUFGABE" = "bericht" ]; then
+            npm install -g @anthropic-ai/claude-code
+          fi
+
+      # Gedächtnis zwischen den Läufen: Papierdepot, gemeldete News, Kalender, KI-Kosten, letzter Bericht
+      - name: Zustand laden
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/*.json
+            ausgabe/aktuell.json
+            ausgabe/aktuell.html
+          key: zustand-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: zustand-
+
+      # Prüft, wohin die Meldungen gehen: ntfy-Thema (config.yaml) und/oder Telegram-Secrets.
+      # Fehlt bei Telegram die Chat-ID, schickt der Bot sie dir (mit Link zur Secret-Seite).
+      - name: Benachrichtigung prüfen
+        id: kanal
+        run: python telegram_einrichten.py --github
+
+      - name: Live-Durchlauf
+        if: steps.kanal.outputs.bereit == 'true' && ((github.event_name == 'schedule' && github.event.schedule != '17 9 * * 0') || inputs.aufgabe == 'live')
+        run: python live.py --einmal
+
+      - name: Tagesbericht jetzt
+        if: steps.kanal.outputs.bereit == 'true' && (inputs.aufgabe == 'bericht' || github.event_name == 'push')
+        run: python live.py --bericht
+
+      - name: Backtest
+        if: github.event.schedule == '17 9 * * 0' || inputs.aufgabe == 'backtest'
+        run: python run_backtest.py --zeitraum 10y
+
+      - name: Bericht als Datei aufheben
+        if: hashFiles('ausgabe/signale_*.html', 'ausgabe/backtest_*') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: bericht-${{ github.run_number }}
+          path: |
+            ausgabe/signale_*
+            ausgabe/backtest_*
+          retention-days: 14

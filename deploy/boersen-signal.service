@@ -1,0 +1,20 @@
+# Dauerbetrieb unter Linux (z. B. Raspberry Pi) mit systemd.
+# Installation siehe README, Abschnitt "Dauerbetrieb", Variante A.
+# Pfade und Benutzer (hier: pi) an dein System anpassen.
+[Unit]
+Description=Börsen-Signal Live-Modus (Telegram)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/boersen-signal
+# Zugangsdaten stehen in der Datei .env im Projektordner (wird vom Programm selbst gelesen)
+ExecStart=/home/pi/boersen-signal/.venv/bin/python live.py
+Restart=always
+RestartSec=60
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

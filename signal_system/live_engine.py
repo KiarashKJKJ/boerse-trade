@@ -1,0 +1,683 @@
+"""Live-Modus: Ein Durchlauf (tick) prüft Kurse, Nachrichten und Termine und meldet sich
+per Telegram, sobald etwas zu tun ist.
+
+Je nach Uhrzeit:
+  1. Tagesbericht (ab 07:45, einmal pro Handelstag)
+  2. Vorwarnung vor wichtigen Wirtschaftsdaten (45 Min vorher)
+  3. Markt-Schock (Index fällt/steigt stark, VIX springt)
+  4. Neue Nachrichten (schnelle Quellen bei jedem Durchlauf, alle Quellen alle 30 Min)
+  5. Offene Papier-Positionen: Knock-out, Stop, Ziel, Einstand, Haltedauer, Zahlen, News
+  6. Einstiege: „🟢 JETZT LONG …“, sobald der Tagesverlauf das Signal bestätigt
+  7. Abendbilanz (22:15), freitags mit Wochenbilanz und den Terminen der nächsten Woche
+
+Was schon gemeldet wurde, steht in data/live_zustand.json (keine doppelten Meldungen).
+"""
+from __future__ import annotations
+
+import json
+import traceback
+from datetime import datetime, time, timedelta
+from typing import Callable
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+from .claude_news import ClaudeAnalyse
+from .config import ordner
+from .data import KeineDaten, lade_kurse
+from .indicators import berechne_alle
+from .intraday import kennzahlen, lade_intraday
+from .kalender import Kalender
+from .ki import KI
+from .live_logik import einstiegsfenster, markt_offen, pruefe_einstieg, pruefe_position
+from .newsalarm import pruefe_news
+from .notify import sende, sende_datei
+from .papierdepot import Papierdepot, PapierTrade
+from .report import eur, lade_aktuell, prozent, zahl
+from .risikomodell import Risiko, bewerte_risiko
+from .risk import Position, berechne_position, skaliere_position
+from .tageslauf import INDEX_NAMEN, fuehre_tageslauf, lade_kalender, naechster_handelstag, termine_text
+from .tiefenanalyse import tiefenanalyse
+
+BERLIN = ZoneInfo("Europe/Berlin")
+WT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+BALKEN_MIN = 5
+GRUND = {"stop": "Stop", "knockout": "Knock-out", "ziel": "Ziel", "zeit": "Haltedauer",
+         "zahlen": "vor Quartalszahlen", "news": "Nachricht", "manuell": "manuell"}
+
+HILFE = """🤖 Befehle
+/signale – heutige Signale
+/status – offene Positionen, Live-Beobachtung, Pause, KI-Kosten
+/bilanz – Bilanz des Papierdepots
+/termine – Quartalszahlen und Wirtschaftsdaten (7 Tage)
+/aktie SAP – alles zu einer Aktie
+/analyse SAP – KI recherchiert jetzt im Web (über dein Claude-Abo)
+/risiko – Risiko-Überblick
+/bericht – Tagesbericht jetzt neu erstellen
+/pause – keine Einstiegs- und News-Meldungen mehr
+/weiter – wieder alles melden
+
+Ausstiegs-Alarme für offene Positionen und Markt-Schocks kommen immer."""
+
+STANDARD_ZUSTAND = {
+    "datum": "", "tagesbericht": "", "tagesbericht_fehler": 0, "abendbilanz": "", "pause": False,
+    "telegram_offset": 0, "befehle_gesetzt": False, "gewarnt": [], "einstiege": {}, "news_sperre": {},
+    "news_voll": "", "beobachtet": {}, "begruesst": "",
+}
+
+
+def _uhrzeit(text: str) -> time:
+    h, m = str(text).split(":")
+    return time(int(h), int(m))
+
+
+def _pm_eur(x: float | None) -> str:
+    if x is None:
+        return "–"
+    return ("+" if x > 0 else "−" if x < 0 else "±") + eur(abs(x), 0)
+
+
+def _pm_prozent(x: float | None) -> str:
+    if x is None:
+        return "–"
+    return ("+" if x > 0 else "−" if x < 0 else "±") + f"{zahl(abs(x) * 100, 1)} %"
+
+
+class LiveEngine:
+    def __init__(self, cfg: dict, senden: Callable[[str], None] | None = None, kalender: Kalender | None = None,
+                 tageslauf: Callable | None = None, log: Callable[[str], None] = print):
+        self.cfg = cfg
+        self.ki = KI(cfg)
+        self.claude = ClaudeAnalyse(cfg, ki=self.ki)
+        self.depot = Papierdepot.lade()
+        self._zustand_pfad = ordner("data") / "live_zustand.json"
+        self.zustand = self._lade_zustand()
+        self._senden = senden
+        self._kalender_fest = kalender
+        self._kalender: Kalender | None = None
+        self._kalender_zeit: datetime | None = None
+        self._tageslauf = tageslauf or fuehre_tageslauf
+        self.log = log
+        self.protokoll: list[str] = []
+        self.hinweise: list[str] = []
+        self._markt_ik: dict[str, dict] = {}
+        self.namen = {a["symbol"]: a["name"] for a in cfg["watchlist"]}
+
+    # ------------------------------------------------------------ Zustand & Senden
+    def _lade_zustand(self) -> dict:
+        try:
+            gespeichert = json.loads(self._zustand_pfad.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            gespeichert = {}
+        return {**json.loads(json.dumps(STANDARD_ZUSTAND)), **gespeichert}
+
+    def speichern(self):
+        self._zustand_pfad.write_text(json.dumps(self.zustand, ensure_ascii=False, indent=1), encoding="utf-8")
+        self.depot.speichern()
+        self.claude.speichern()
+
+    def senden(self, text: str):
+        if not text:
+            return
+        self.protokoll.append(text)
+        self.log(f"--- Nachricht ---\n{text}\n")
+        if self._senden is not None:
+            self._senden(text)
+        else:
+            sende(text, self.cfg)
+
+    def _neuer_tag(self, jetzt: datetime):
+        heute = jetzt.date().isoformat()
+        if self.zustand["datum"] != heute:
+            self.zustand.update(datum=heute, gewarnt=[], einstiege={}, beobachtet={}, tagesbericht_fehler=0)
+        self.zustand["news_sperre"] = {k: v for k, v in self.zustand["news_sperre"].items()
+                                       if datetime.fromisoformat(v["bis"]) > jetzt}
+
+    def kalender(self, jetzt: datetime) -> Kalender:
+        if self._kalender_fest is not None:
+            return self._kalender_fest
+        if (self._kalender is None or self._kalender_zeit is None or self._kalender_zeit.date() != jetzt.date()
+                or jetzt - self._kalender_zeit > timedelta(hours=3)):
+            self._kalender = lade_kalender(self.cfg, jetzt, self.hinweise)
+            self._kalender_zeit = jetzt
+        return self._kalender
+
+    def bericht(self) -> dict | None:
+        return lade_aktuell()
+
+    def signale(self, jetzt: datetime) -> list[dict]:
+        """Signale aus dem heutigen Tagesbericht (ältere gelten nicht für Einstiege)."""
+        daten = self.bericht()
+        if not daten:
+            return []
+        if datetime.fromisoformat(daten["zeit"]).astimezone(BERLIN).date() != jetzt.date():
+            return []
+        return daten.get("signale", [])
+
+    def _intraday(self, symbol: str, jetzt: datetime) -> dict | None:
+        """Kennzahlen des heutigen Handelstags; None, wenn heute (noch) nicht gehandelt wird."""
+        try:
+            df, info = lade_intraday(symbol)
+        except KeineDaten as e:
+            self.log(f"Intraday {symbol}: {e}")
+            return None
+        df = df[df.index <= jetzt]
+        ik = kennzahlen(df, info)
+        if ik is None or ik["datum"] != jetzt.astimezone(df.index.tz).date():
+            return None  # Feiertag oder veraltete Daten
+        return ik
+
+    # ------------------------------------------------------------ Ein Durchlauf
+    def tick(self, jetzt: datetime | None = None) -> list[str]:
+        jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
+        start = len(self.protokoll)
+        self._neuer_tag(jetzt)
+        self._markt_ik = {}
+        for schritt in (self._tagesbericht, self._makro_vorwarnung, self._markt_check, self._news,
+                        self._positionen, self._einstiege, self._abendbilanz):
+            try:
+                schritt(jetzt)
+            except Exception as e:  # ein Fehler in einem Schritt soll die anderen nicht aufhalten
+                self.log(f"Fehler in {schritt.__name__}: {type(e).__name__}: {e}\n{traceback.format_exc(limit=4)}")
+        self.speichern()
+        return self.protokoll[start:]
+
+    # 1. Tagesbericht ------------------------------------------------
+    def _tagesbericht(self, jetzt: datetime):
+        z = self.zustand
+        if (jetzt.weekday() >= 5 or z["tagesbericht"] == jetzt.date().isoformat()
+                or jetzt.time() < _uhrzeit(self.cfg["live"]["tagesbericht_uhrzeit"])):
+            return
+        self.erstelle_tagesbericht(jetzt)
+
+    def erstelle_tagesbericht(self, jetzt: datetime | None = None):
+        jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
+        z = self.zustand
+        try:
+            erg = self._tageslauf(self.cfg, telegram=False, ki=self.ki, claude=self.claude, live=True,
+                                  ausgabe=self.log, zeit=jetzt)
+        except Exception as e:
+            z["tagesbericht_fehler"] += 1
+            if z["tagesbericht_fehler"] >= 3:
+                z["tagesbericht"] = jetzt.date().isoformat()
+                self.senden(f"⚠️ Tagesbericht heute nicht möglich ({type(e).__name__}: {str(e)[:150]}). "
+                            "Ohne Tagesbericht meldet der Live-Modus keine Einstiege.")
+            raise
+        z["tagesbericht"] = jetzt.date().isoformat()
+        if erg is None:
+            self.senden("⚠️ Tagesbericht: keine Aktie konnte bewertet werden (Kursdaten nicht abrufbar?).")
+            return
+        self.senden(erg.telegram)
+        if self._senden is None:
+            sende_datei(erg.pfade["html"], "Ausführlicher Bericht – im Browser öffnen", self.cfg)
+
+    # 2. Wirtschaftstermine ------------------------------------------
+    def _makro_vorwarnung(self, jetzt: datetime):
+        vorlauf = self.cfg["live"].get("makro_vorwarnung_minuten", 45)
+        sperre = self.cfg.get("termine", {}).get("makro_sperre_minuten", 30)
+        for t in self.kalender(jetzt).termine:
+            zp = t.zeitpunkt
+            if t.art != "makro" or zp is None:
+                continue
+            minuten = (zp - jetzt).total_seconds() / 60
+            schluessel = f"makro|{t.zeit}|{t.titel}"
+            if not 0 < minuten <= vorlauf or schluessel in self.zustand["gewarnt"]:
+                continue
+            self.zustand["gewarnt"].append(schluessel)
+            zeilen = [f"⏰ In {round(minuten)} Min ({zp.astimezone(BERLIN):%H:%M} Uhr): {t.titel}",
+                      f"{sperre} Min davor bis {sperre} Min danach meldet das System keine neuen Einstiege – "
+                      "Kurssprünge in beide Richtungen möglich."]
+            offen = self.depot.offene()
+            if offen:
+                zeilen.append("Offene Positionen: " + ", ".join(f"{p.name} {p.richtung.title()}" for p in offen)
+                              + " – Stops prüfen.")
+            self.senden("\n".join(zeilen))
+
+    # 3. Markt-Schock ------------------------------------------------
+    def _markt_check(self, jetzt: datetime):
+        lc = self.cfg["live"]
+        gewarnt = self.zustand["gewarnt"]
+        for region, symbol in self.cfg["markt"]["indizes"].items():
+            if not markt_offen(region, jetzt):
+                continue
+            ik = self._intraday(symbol, jetzt)
+            if ik is None:
+                continue
+            self._markt_ik[region] = ik
+            v = ik["veraenderung"] * 100
+            schluessel = f"schock|{region}|{'runter' if v < 0 else 'hoch'}"
+            if abs(v) < lc["schock_index_prozent"] or schluessel in gewarnt:
+                continue
+            gewarnt.append(schluessel)
+            name = INDEX_NAMEN.get(symbol, symbol)
+            if v < 0:
+                text = (f"🚨 Markt-Schock: {name} {_pm_prozent(v / 100)} heute ({zahl(ik['kurs'], 0)} Punkte).\n"
+                        "Keine neuen Long-Einstiege, solange der Markt so schwach ist.")
+            else:
+                text = (f"🚀 Starker Markt: {name} {_pm_prozent(v / 100)} heute.\n"
+                        "Shorts besonders vorsichtig – gegen einen so starken Markt verlieren sie oft.")
+            betroffen = [p for p in self.depot.offene() if p.region == region
+                         and (p.richtung == "LONG") == (v < 0)]
+            if betroffen:
+                text += "\nBetroffen: " + ", ".join(f"{p.name} {p.richtung.title()}" for p in betroffen) + " – Stop prüfen."
+            self.senden(text)
+        if markt_offen("US", jetzt) and "schock|VIX" not in gewarnt:
+            ik = self._intraday(self.cfg["markt"]["vix"], jetzt)
+            if ik and ik["veraenderung"] * 100 >= lc["schock_vix_prozent"]:
+                gewarnt.append("schock|VIX")
+                self.senden(f"😨 Angst steigt: VIX {_pm_prozent(ik['veraenderung'])} heute auf {zahl(ik['kurs'], 1)}.\n"
+                            "Märkte nervös – Hebel klein halten, keine überstürzten Einstiege.")
+
+    # 4. Nachrichten -------------------------------------------------
+    def _news(self, jetzt: datetime):
+        lc = self.cfg["live"]
+        letzte = self.zustand.get("news_voll")
+        voll = not letzte or jetzt - datetime.fromisoformat(letzte) >= timedelta(minutes=lc.get("news_voll_minuten", 30))
+        positionen = {t.symbol: t.richtung for t in self.depot.offene()}
+        aktionen = {s["symbol"]: s["aktion"] for s in self.signale(jetzt) if s["aktion"] != "ABWARTEN"}
+        aktionen.update(positionen)
+        hinweise: list[str] = []
+        alarme, bewertungen = pruefe_news(self.cfg, self.claude, aktionen, modus="voll" if voll else "schnell",
+                                          hinweise=hinweise, erster=True)
+        if voll:
+            self.zustand["news_voll"] = jetzt.isoformat()
+        for h in hinweise:
+            self.log(h)
+        stunden = lc.get("news_sperre_stunden", 6)
+        for sym, b in bewertungen.items():
+            self.zustand["news_sperre"][sym] = {
+                "bis": (jetzt + timedelta(hours=stunden)).isoformat(), "zeit": jetzt.isoformat(),
+                "stimmung": b["stimmung"], "kritisch": b["kritisch"], "titel": (b.get("schlagzeilen") or [""])[0],
+            }
+        if self.zustand["pause"]:
+            alarme = {s: a for s, a in alarme.items() if s in positionen}
+        if alarme:
+            self.senden(f"📰 News {jetzt:%H:%M}\n\n" + "\n\n".join(alarme.values()))
+
+    def _news_dagegen(self, symbol: str, richtung: str, seit: datetime | None = None) -> dict | None:
+        s = self.zustand["news_sperre"].get(symbol)
+        if not s or (seit is not None and datetime.fromisoformat(s["zeit"]) <= seit):
+            return None
+        dagegen = (s["stimmung"] < 0 or s["kritisch"]) if richtung == "LONG" else s["stimmung"] > 0
+        return s if dagegen else None
+
+    # 5. Offene Positionen --------------------------------------------
+    def _positionen(self, jetzt: datetime):
+        kal = self.kalender(jetzt)
+        for t in list(self.depot.offene()):
+            try:
+                df, _ = lade_intraday(t.symbol)
+            except KeineDaten as e:
+                self.log(f"Intraday {t.symbol}: {e}")
+                continue
+            seit = datetime.fromisoformat(t.letzter_check or t.zeit)
+            # nur abgeschlossene 5-Minuten-Kerzen, die noch nicht geprüft wurden
+            fertig = df[(df.index > seit) & (df.index + pd.Timedelta(minutes=BALKEN_MIN) <= jetzt)]
+            news = self._news_dagegen(t.symbol, t.richtung, seit=datetime.fromisoformat(t.zeit))
+            ereignisse = pruefe_position(t, fertig, jetzt, kal, news is not None, self.cfg)
+            if not fertig.empty:
+                t.letzter_check = fertig.index[-1].isoformat()
+                t.letzter_kurs = float(fertig["close"].iloc[-1])
+            for art, kurs, text in ereignisse:
+                if art == "einstand":
+                    t.notizen.append(f"{jetzt:%d.%m. %H:%M} Stop auf Einstand")
+                    self.senden(f"🔒 {t.name} {t.richtung.title()}: +1R erreicht – Stop auf Einstand "
+                                f"({eur(t.einstieg, symbol=t.waehrung)}) nachziehen.\n"
+                                "Ab jetzt kein Verlust mehr – außer durch Kurslücken und Kosten.")
+                    continue
+                if art == "news" and news:
+                    text = f"Nachricht gegen die Position: {news['titel']}"
+                self.depot.schliessen(t, kurs, art, jetzt, self.cfg)
+                self.senden(self._ausstieg_text(t, art, text))
+
+    def _ausstieg_text(self, t: PapierTrade, art: str, text: str) -> str:
+        kopf = {"stop": "🔴 JETZT VERKAUFEN", "knockout": "💥 KNOCK-OUT", "ziel": "✅ GEWINN MITNEHMEN",
+                "zeit": "⏱ JETZT SCHLIESSEN", "zahlen": "📅 VOR DEN ZAHLEN SCHLIESSEN",
+                "news": "📰 JETZT RAUS"}.get(art, "JETZT SCHLIESSEN")
+        if art == "stop" and t.einstand:
+            kopf = "🔒 STOP AUF EINSTAND"
+        z = [f"{kopf}: {t.name} {t.richtung.title()}", f"Grund: {text}",
+             f"Kurs {eur(t.ausstieg, symbol=t.waehrung)} · Einstieg {eur(t.einstieg, symbol=t.waehrung)} "
+             f"am {datetime.fromisoformat(t.zeit):%d.%m. %H:%M}",
+             f"Papierdepot: {_pm_prozent(t.rendite)} auf den Einsatz = {_pm_eur(t.ergebnis_eur)}"]
+        if art == "knockout":
+            z.append("Das Zertifikat ist ausgeknockt – Totalverlust des Einsatzes. Genau dafür ist der Einsatz begrenzt.")
+        elif art == "stop":
+            z.append("Falls deine Stop-Order nicht schon ausgeführt wurde: jetzt verkaufen.")
+        return "\n".join(z)
+
+    # 6. Einstiege ----------------------------------------------------
+    def _live_kandidaten(self, signale: list[dict]) -> list[dict]:
+        schwelle = self.cfg["live"]["kandidat_schwelle"]
+        res = []
+        for s in signale:
+            if s["aktion"] in ("LONG", "SHORT") and s.get("position"):
+                res.append({**s, "_richtung": s["aktion"], "_kandidat": False})
+            elif s["aktion"] == "ABWARTEN" and not s.get("warnungen") and abs(s["score"]) >= schwelle and s.get("atr"):
+                res.append({**s, "_richtung": "LONG" if s["score"] > 0 else "SHORT", "_kandidat": True})
+        return sorted(res, key=lambda s: (s["_kandidat"], -abs(s["score"])))
+
+    def _einstiege(self, jetzt: datetime):
+        if self.zustand["pause"]:
+            return
+        signale = self.signale(jetzt)
+        if not signale:
+            return
+        kal = self.kalender(jetzt)
+        if kal.makro_sperre(jetzt, self.cfg.get("termine", {}).get("makro_sperre_minuten", 30)):
+            return
+        frei = self.cfg["konto"]["max_positionen"] - len(self.depot.offene())
+        beobachtet = self.zustand["beobachtet"]
+        for sig in self._live_kandidaten(signale):
+            if frei <= 0:
+                break
+            sym, region = sig["symbol"], sig.get("region", "DE")
+            if not einstiegsfenster(region, jetzt) or self.depot.offen_fuer(sym) or sym in self.zustand["einstiege"]:
+                continue
+            richtung, kandidat = sig["_richtung"], sig["_kandidat"]
+            news = self._news_dagegen(sym, richtung)
+            if news:
+                beobachtet[sym] = {"name": sig["name"], "richtung": richtung, "fehlt": [f"Nachricht dagegen: {news['titel']}"],
+                                   "zeit": jetzt.isoformat(timespec="minutes")}
+                continue
+            ik = self._intraday(sym, jetzt)
+            if ik is None:
+                continue
+            ok, erfuellt, fehlt = pruefe_einstieg(richtung, ik, sig["atr"], self._markt_ik.get(region), self.cfg,
+                                                  kandidat, sig.get("waehrung", "€"))
+            beobachtet[sym] = {"name": sig["name"], "richtung": richtung, "kurs": ik["kurs"], "fehlt": fehlt,
+                               "zeit": jetzt.isoformat(timespec="minutes")}
+            if not ok:
+                continue
+            plan = self._plan(sig, richtung, kandidat, ik["kurs"], kal, jetzt)
+            if plan is None:
+                continue
+            pos, risiko = plan
+            t = self.depot.eroeffnen({**sig, "region": region}, ik["kurs"], pos, jetzt)
+            self.zustand["einstiege"][sym] = jetzt.isoformat(timespec="minutes")
+            beobachtet.pop(sym, None)
+            self.senden(self._einstieg_text(sig, t, pos, risiko, erfuellt, kandidat))
+            frei -= 1
+
+    def _plan(self, sig: dict, richtung: str, kandidat: bool, kurs: float, kal: Kalender,
+              jetzt: datetime) -> tuple[Position, Risiko | None] | None:
+        cfg = self.cfg
+        status, haltetage, termin = kal.zahlen_regel(sig["symbol"], cfg["risiko"]["max_haltedauer_tage"], jetzt.date())
+        if status == "sperre" or (status == "kuerzen" and haltetage < 2):
+            self.zustand["beobachtet"][sig["symbol"]] = {"name": sig["name"], "richtung": richtung,
+                                                         "fehlt": [f"Quartalszahlen {termin.kurz() if termin else ''}"],
+                                                         "zeit": jetzt.isoformat(timespec="minutes")}
+            return None
+        alt = sig.get("position") or {}
+        max_hebel = alt.get("hebel") or cfg["konto"]["min_hebel"]
+        konfidenz = 0.0 if kandidat else float(sig.get("konfidenz") or 0.0)
+        pos = berechne_position(richtung, kurs, float(sig["atr"]), konfidenz, cfg, max_hebel=max_hebel, haltetage=haltetage)
+        if pos is None or pos.einsatz_eur <= 0:
+            return None
+        if alt.get("einsatz_eur") and pos.einsatz_eur > alt["einsatz_eur"]:
+            # z. B. halbiert wegen Klumpenrisiko oder KI-Bedenken: nicht wieder vergrößern
+            skaliere_position(pos, alt["einsatz_eur"] / pos.einsatz_eur, cfg)
+        risiko = None
+        try:
+            ind = berechne_alle(lade_kurse(sig["symbol"]))
+            try:
+                vix = float(lade_kurse(cfg["markt"]["vix"])["close"].iloc[-1])
+            except KeineDaten:
+                vix = None
+            ko_abstand = abs(kurs - pos.ko_schwelle) / kurs if pos.ko_schwelle else None
+            makro = "; ".join(t.kurz() for t in kal.makro(jetzt.date(), naechster_handelstag(jetzt.date())))
+            risiko = bewerte_risiko(ind, richtung, ko_abstand, pos.stop_abstand, pos.haltetage, pos.hebel, status,
+                                    termin.kurz() if termin else "", makro, vix, None, sig.get("news"), cfg)
+        except KeineDaten:
+            pass
+        if risiko and risiko.score > cfg["risiko"].get("max_risiko_score_trade", 7):
+            self.zustand["beobachtet"][sig["symbol"]] = {"name": sig["name"], "richtung": richtung,
+                                                         "fehlt": [f"Risiko zu hoch ({risiko.score}/10)"],
+                                                         "zeit": jetzt.isoformat(timespec="minutes")}
+            return None
+        return pos, risiko
+
+    def _einstieg_text(self, sig: dict, t: PapierTrade, pos: Position, risiko: Risiko | None,
+                       erfuellt: list[str], kandidat: bool) -> str:
+        w = sig.get("waehrung", "€")
+        lang = pos.richtung == "LONG"
+        z = [f"{'🟢 JETZT LONG' if lang else '🔴 JETZT SHORT'}: {sig['name']} ({sig['symbol']})",
+             f"Kurs {eur(t.einstieg, symbol=w)} – der Tagesverlauf bestätigt das Signal:"]
+        z += [f"✓ {e}" for e in erfuellt]
+        if kandidat:
+            z.append("(Schwächeres Tagessignal – deshalb nur kleiner Hebel)")
+        z.append("")
+        if pos.produkt == "Knock-out":
+            z.append(f"Trade Republic: Knock-out {pos.richtung.title()} auf {sig['name']}, KO-Schwelle "
+                     f"{'höchstens' if lang else 'mindestens'} {eur(pos.ko_schwelle, symbol=w)} (Hebel ca. {zahl(pos.hebel, 1)}x)")
+            z.append(f"Einsatz {eur(pos.einsatz_eur, 0)} · Stop: {sig['name']} {'unter' if lang else 'über'} "
+                     f"{eur(pos.stop, symbol=w)} (Zertifikat ca. −{zahl(pos.hebel * pos.stop_abstand * 100, 0)} %)")
+        else:
+            z.append(f"Aktie direkt kaufen, Einsatz {eur(pos.einsatz_eur, 0)} · Stop-Loss {eur(pos.stop, symbol=w)}")
+        z.append(f"Ziel {eur(pos.ziel, symbol=w)} · spätestens nach {pos.haltetage} Handelstagen schließen")
+        if risiko:
+            ko = (f" · Knock-out-Wahrscheinlichkeit ca. {prozent(risiko.ko_wahrscheinlichkeit)}"
+                  if risiko.ko_wahrscheinlichkeit is not None else "")
+            z.append(f"Risiko {risiko.score}/10 ({risiko.stufe}){ko}")
+        if sig.get("naechste_zahlen"):
+            z.append(f"📅 Nächste Zahlen: {sig['naechste_zahlen']}")
+        z.append("⏱ Kurse können bis zu 15 Min verzögert sein – Preis in der App prüfen. Das Papierdepot handelt mit.")
+        return "\n".join(z)
+
+    # 7. Abendbilanz --------------------------------------------------
+    def _abendbilanz(self, jetzt: datetime):
+        z = self.zustand
+        if (jetzt.weekday() >= 5 or z["abendbilanz"] == jetzt.date().isoformat()
+                or jetzt.time() < _uhrzeit(self.cfg["live"]["abendbilanz_uhrzeit"])):
+            return
+        z["abendbilanz"] = jetzt.date().isoformat()
+        self.senden(self.bilanz_text(jetzt, woche=jetzt.weekday() == 4))
+
+    def bilanz_text(self, jetzt: datetime, woche: bool = False) -> str:
+        tagstart = jetzt.replace(hour=0, minute=0, second=0, microsecond=0)
+        z = [f"🌙 Bilanz {WT[jetzt.weekday()]} {jetzt:%d.%m.} (Papierdepot)"]
+        heute_zu = self.depot.geschlossene(tagstart.isoformat())
+        if heute_zu:
+            for t in heute_zu:
+                z.append(f"{'✅' if (t.ergebnis_eur or 0) > 0 else '❌'} {t.name} {t.richtung.title()}: "
+                         f"{_pm_eur(t.ergebnis_eur)} ({GRUND.get(t.grund, t.grund)})")
+            z.append(f"Summe heute: {_pm_eur(sum(t.ergebnis_eur or 0 for t in heute_zu))}")
+        else:
+            z.append("Heute keine Position geschlossen.")
+        offen = self.depot.offene()
+        if offen:
+            z += ["", "Offen:"]
+            for t in offen:
+                r = Papierdepot.rendite(t, t.letzter_kurs or t.einstieg, jetzt, self.cfg)
+                z.append(f"• {t.name} {t.richtung.title()} seit {datetime.fromisoformat(t.zeit):%d.%m.}: "
+                         f"{_pm_prozent(r)} ({_pm_eur(t.einsatz * r)}), Stop {eur(t.stop, symbol=t.waehrung)}"
+                         + (" (Einstand)" if t.einstand else ""))
+        if woche:
+            montag = tagstart - timedelta(days=jetzt.weekday())
+            bw = self.depot.bilanz(seit=montag.isoformat(), cfg=self.cfg, jetzt=jetzt)
+            z += ["", f"📅 Woche: {bw['trades']} {'Trade' if bw['trades'] == 1 else 'Trades'}, "
+                      f"{bw['gewinner']} Gewinner, Summe {_pm_eur(bw['summe_eur'])}"]
+            naechster_montag = (montag + timedelta(days=7)).date()
+            termine = self.kalender(jetzt).woche(naechster_montag, {a["symbol"] for a in self.cfg["watchlist"]})
+            if termine:
+                z.append("Termine nächste Woche:")
+                z += [f"• {t.kurz(self.namen)}" for t in termine[:10]]
+        gesamt = self.depot.bilanz(cfg=self.cfg, jetzt=jetzt)
+        if gesamt["trades"]:
+            pf = f", Profit-Faktor {zahl(gesamt['profit_faktor'])}" if gesamt["profit_faktor"] else ""
+            ko = f", Knock-outs {gesamt['knockouts']}" if gesamt["knockouts"] else ""
+            z += ["", f"Seit Start: {gesamt['trades']} {'Trade' if gesamt['trades'] == 1 else 'Trades'}, "
+                      f"Trefferquote {prozent(gesamt['trefferquote'])}, "
+                      f"Summe {_pm_eur(gesamt['summe_eur'])}{pf}{ko}"]
+        if self.ki.aktiv and self.ki.kosten_heute() > 0:
+            z.append(f"KI-Kosten heute: ca. {zahl(self.ki.kosten_heute())} $")
+        return "\n".join(z)
+
+    # ------------------------------------------------------------ Befehle (Telegram)
+    def befehl(self, name: str, arg: str = "", jetzt: datetime | None = None) -> str:
+        jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
+        name = name.lower()
+        if name in ("start", "hilfe", "help"):
+            return HILFE
+        if name == "pause":
+            self.zustand["pause"] = True
+            self.speichern()
+            return ("⏸ Pausiert: keine Einstiegs- und News-Meldungen. Ausstiege offener Positionen, "
+                    "Markt-Schocks und der Tagesbericht kommen weiter. /weiter zum Fortsetzen.")
+        if name == "weiter":
+            self.zustand["pause"] = False
+            self.speichern()
+            return "▶️ Weiter – alle Meldungen sind wieder aktiv."
+        if name == "signale":
+            return self.signale_text(jetzt)
+        if name == "status":
+            return self.status_text(jetzt)
+        if name == "bilanz":
+            return self.bilanz_text(jetzt, woche=True)
+        if name == "termine":
+            return self.termine_text(jetzt)
+        if name == "aktie":
+            return self.aktie_text(arg)
+        if name == "analyse":
+            return self.analyse_text(arg, jetzt)
+        if name == "risiko":
+            return self.risiko_text(jetzt)
+        if name == "bericht":
+            self.erstelle_tagesbericht(jetzt)
+            self.speichern()
+            return ""
+        return f"Unbekannter Befehl /{name}. /hilfe zeigt alle Befehle."
+
+    def _finde(self, suche: str) -> dict | None:
+        daten = self.bericht()
+        if not daten or not suche:
+            return None
+        s = suche.strip().lower()
+        signale = daten.get("signale", [])
+        for sig in signale:
+            if sig["symbol"].lower() in (s, f"{s}.de") or sig["name"].lower() == s:
+                return sig
+        return next((sig for sig in signale if sig["name"].lower().startswith(s)), None)
+
+    def signale_text(self, jetzt: datetime) -> str:
+        daten = self.bericht()
+        if not daten:
+            return "Noch kein Tagesbericht vorhanden. /bericht erstellt ihn jetzt."
+        stand = datetime.fromisoformat(daten["zeit"]).astimezone(BERLIN)
+        z = [f"📊 Signale vom {WT[stand.weekday()]} {stand:%d.%m. %H:%M}"]
+        trades = [s for s in daten["signale"] if s["aktion"] in ("LONG", "SHORT") and s.get("position")]
+        for s in trades:
+            p = s["position"]
+            w = s.get("waehrung", "€")
+            z.append(f"{'🟢' if s['aktion'] == 'LONG' else '🔴'} {s['aktion']} {s['name']}: Hebel {zahl(p['hebel'], 1)}x, "
+                     f"Stop {eur(p['stop'], symbol=w)}, Risiko {s.get('risiko_score', '?')}/10")
+        if not trades:
+            z.append("Kein Trade heute.")
+        kand = [s for s in self._live_kandidaten(daten["signale"]) if s["_kandidat"]]
+        if kand:
+            z.append("👀 Kandidaten: " + ", ".join(f"{s['name']} ({s['_richtung'].title()})" for s in kand[:8]))
+        if stand.date() != jetzt.date():
+            z.append("(Bericht ist nicht von heute – /bericht für einen neuen)")
+        return "\n".join(z)
+
+    def status_text(self, jetzt: datetime) -> str:
+        z = [f"📍 Status {jetzt:%d.%m. %H:%M}",
+             f"Pause: {'ja' if self.zustand['pause'] else 'nein'} · "
+             + (f"KI: über dein Claude-Abo ({self.ki.abo_aufrufe_heute()} von {self.ki.abo_max} Aufrufen heute)"
+                if self.ki.aktiv and self.ki.zugang == "abo"
+                else f"KI: API ({zahl(self.ki.kosten_heute())} $ von {zahl(self.ki.budget)} $ heute)" if self.ki.aktiv
+                else f"KI: aus{' – ' + self.ki.hinweis if self.ki.hinweis else ''}")]
+        offen = self.depot.offene()
+        z.append(f"Offene Positionen ({len(offen)}):" if offen else "Keine offenen Positionen.")
+        for t in offen:
+            kurs = t.letzter_kurs or t.einstieg
+            r = Papierdepot.rendite(t, kurs, jetzt, self.cfg)
+            z.append(f"• {t.name} {t.richtung.title()} seit {datetime.fromisoformat(t.zeit):%d.%m. %H:%M}: "
+                     f"{_pm_prozent(r)} ({_pm_eur(t.einsatz * r)}), Kurs {eur(kurs, symbol=t.waehrung)}, "
+                     f"Stop {eur(t.stop, symbol=t.waehrung)}{' (Einstand)' if t.einstand else ''}")
+        beob = {k: v for k, v in self.zustand.get("beobachtet", {}).items() if v.get("fehlt")}
+        if beob:
+            z.append("Live beobachtet:")
+            for v in list(beob.values())[:8]:
+                z.append(f"• {v['name']} {v['richtung'].title()} – fehlt: {'; '.join(v['fehlt'][:2])}")
+        termine = [t for t in self.kalender(jetzt).termine
+                   if (t.zeitpunkt > jetzt if t.zeitpunkt else t.tag >= jetzt.date())][:3]
+        if termine:
+            z.append("Als Nächstes: " + " | ".join(t.kurz(self.namen) for t in termine))
+        return "\n".join(z)
+
+    def termine_text(self, jetzt: datetime) -> str:
+        termine = self.kalender(jetzt).woche(jetzt.date(), {a["symbol"] for a in self.cfg["watchlist"]})
+        if not termine:
+            return "📅 In den nächsten 7 Tagen keine bekannten Termine (oder Quellen nicht erreichbar)."
+        return "📅 Termine (7 Tage)\n" + "\n".join(f"• {t.kurz(self.namen)}" for t in termine)
+
+    def aktie_text(self, suche: str) -> str:
+        sig = self._finde(suche)
+        if sig is None:
+            return f"„{suche}“ nicht in der Watchlist gefunden. Beispiel: /aktie SAP"
+        w = sig.get("waehrung", "€")
+        z = [f"{sig['name']} ({sig['symbol']}): {sig['aktion']} · Score {zahl(sig['score'])} · Kurs {eur(sig['kurs'], symbol=w)}"]
+        r = sig.get("risiko_details") or {}
+        if sig.get("risiko_score"):
+            z.append(f"Risiko {sig['risiko_score']}/10" + (f" – {'; '.join(r.get('faktoren', [])[:3])}" if r.get("faktoren") else ""))
+        z += [f"• {g}" for g in sig.get("gruende", [])[:5]]
+        z += [f"⚠️ {w_}" for w_ in sig.get("warnungen", [])[:3]]
+        p = sig.get("position")
+        if p:
+            z.append(f"Plan: Hebel {zahl(p['hebel'], 1)}x, KO {eur(p['ko_schwelle'], symbol=w)}, Stop {eur(p['stop'], symbol=w)}, "
+                     f"Ziel {eur(p['ziel'], symbol=w)}, Einsatz {eur(p['einsatz_eur'], 0)}")
+        if sig.get("naechste_zahlen"):
+            z.append(f"📅 Zahlen: {sig['naechste_zahlen']}")
+        a = sig.get("tiefenanalyse")
+        if a:
+            z.append(f"🔎 KI: {a.get('urteil')}, Risiko {str(a.get('risiko', '')).replace('_', ' ')} – {a.get('begruendung', '')}")
+        t = self.depot.offen_fuer(sig["symbol"])
+        if t:
+            z.append(f"Papierdepot: {t.richtung.title()} offen seit {datetime.fromisoformat(t.zeit):%d.%m. %H:%M}, "
+                     f"Einstieg {eur(t.einstieg, symbol=t.waehrung)}, Stop {eur(t.stop, symbol=t.waehrung)}")
+        b = self.zustand.get("beobachtet", {}).get(sig["symbol"])
+        if b and b.get("fehlt"):
+            z.append(f"Live: wartet auf {', '.join(b['fehlt'][:3])}")
+        return "\n".join(z)
+
+    def analyse_text(self, suche: str, jetzt: datetime) -> str:
+        if not self.ki.verfuegbar():
+            return (f"KI nicht verfügbar: {self.ki.hinweis or 'nicht eingerichtet (README, Abschnitt 7)'}\n"
+                    f"/aktie {suche or 'SAP'} zeigt dir alles, was ohne KI da ist.")
+        sig = self._finde(suche)
+        if sig is None:
+            return f"„{suche}“ nicht gefunden. Beispiel: /analyse NVDA"
+        a = tiefenanalyse(self.ki, self.cfg, sig, termine_text(self.kalender(jetzt), sig["symbol"], jetzt.date()), neu=True)
+        if not a:
+            return f"KI-Recherche für {sig['name']} fehlgeschlagen{': ' + self.ki.hinweis if self.ki.hinweis else ''}."
+        z = [f"🔎 KI-Recherche {sig['name']}: {a.get('urteil')}, Risiko {str(a.get('risiko', '')).replace('_', ' ')}",
+             a.get("begruendung", ""), f"Nächster Termin: {a.get('naechster_termin', '–')}"]
+        z += [f"• {r}" for r in a.get("hauptrisiken", [])]
+        z += [f"🔗 {q['titel'][:60]}: {q['url']}" for q in a.get("quellen", [])[:4]]
+        z.append(f"(über dein Claude-Abo, Aufruf {self.ki.abo_aufrufe_heute()} von {self.ki.abo_max} heute)"
+                 if self.ki.zugang == "abo" else f"(Kosten heute bisher ca. {zahl(self.ki.kosten_heute())} $)")
+        return "\n".join(z)
+
+    def risiko_text(self, jetzt: datetime) -> str:
+        daten = self.bericht() or {}
+        z = ["⚖️ Risiko-Überblick", "Markt: " + " · ".join(daten.get("markt", ["unbekannt"]))]
+        for region, ik in self._markt_ik.items():
+            z.append(f"{region} heute: {_pm_prozent(ik['veraenderung'])}")
+        offen = self.depot.offene()
+        for t in offen:
+            kurs = t.letzter_kurs or t.einstieg
+            if t.ko:
+                z.append(f"• {t.name} {t.richtung.title()}: KO {zahl(abs(kurs - t.ko) / kurs * 100, 1)} % entfernt, "
+                         f"Stop {zahl(abs(kurs - t.stop) / kurs * 100, 1)} % entfernt")
+        riskant = sorted([s for s in daten.get("signale", []) if s.get("risiko_score")],
+                         key=lambda s: -s["risiko_score"])[:5]
+        if riskant:
+            z.append("Höchstes Risiko in der Watchlist:")
+            for s in riskant:
+                f = (s.get("risiko_details") or {}).get("faktoren", [])
+                z.append(f"• {s['name']} {s['risiko_score']}/10" + (f" – {f[0]}" if f else ""))
+        sperre = self.kalender(jetzt).makro_sperre(jetzt, self.cfg.get("termine", {}).get("makro_sperre_minuten", 30))
+        if sperre:
+            z.append(f"⏰ Gerade Sperrzeit wegen: {sperre.kurz()}")
+        return "\n".join(z)
