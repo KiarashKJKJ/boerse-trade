@@ -102,11 +102,18 @@ def _prioritaet(text: str) -> int:
     return 4 if any(w in kopf for w in DRINGEND) or "🚨" in text else 3
 
 
+def _ntfy_kopf(umgebung=None) -> dict:
+    """Mit eigenem (kostenlosem) ntfy-Konto zählt das Push-Kontingent pro Konto
+    statt pro geteilter GitHub-IP-Adresse."""
+    token = ((umgebung if umgebung is not None else os.environ).get("NTFY_TOKEN") or "").strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 def _ntfy_post(server: str, daten: dict, versuche: int = 2) -> bool:
     fehler = ""
     for versuch in range(versuche):
         try:
-            r = requests.post(server, json=daten, timeout=20)
+            r = requests.post(server, json=daten, headers=_ntfy_kopf(), timeout=20)
         except requests.RequestException as e:
             fehler = type(e).__name__
         else:
