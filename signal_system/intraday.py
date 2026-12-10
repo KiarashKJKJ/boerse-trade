@@ -14,7 +14,7 @@ import pandas as pd
 import requests
 
 from .config import ordner
-from .data import USER_AGENT, KeineDaten, _dateiname
+from .data import USER_AGENT, KeineDaten, _dateiname, yahoo_direkt_moeglich, yahoo_gesperrt
 
 SPALTEN = ["open", "high", "low", "close", "volume"]
 
@@ -57,18 +57,41 @@ def lade_intraday(symbol: str, intervall: str = "5m", zeitraum: str = "5d") -> t
         return lokal
     fehler: Exception | None = None
     for host in ("query1", "query2"):
+        if not yahoo_direkt_moeglich():
+            break
         try:
             r = requests.get(f"https://{host}.finance.yahoo.com/v8/finance/chart/{symbol}",
                              params={"range": zeitraum, "interval": intervall, "includePrePost": "false"},
                              headers={"User-Agent": USER_AGENT}, timeout=15)
             if r.status_code == 429:
-                time.sleep(2)
-                continue
+                yahoo_gesperrt()  # ab jetzt gleich yfinance
+                break
             r.raise_for_status()
             return parse_yahoo_intraday(r.json())
         except (requests.RequestException, ValueError, KeineDaten) as e:
             fehler = e
-    raise KeineDaten(f"{symbol}: {fehler}")
+            time.sleep(0.5)
+    try:
+        return _intraday_yfinance(symbol, intervall, zeitraum)
+    except Exception as e:  # yfinance wirft sehr unterschiedliche Fehler
+        raise KeineDaten(f"{symbol}: {fehler or 'Yahoo bremst (429)'}; yfinance: {e}") from e
+
+
+def _intraday_yfinance(symbol: str, intervall: str, zeitraum: str) -> tuple[pd.DataFrame, dict]:
+    """Ersatz über das Paket yfinance (holt sich die nötigen Yahoo-Cookies selbst)."""
+    import yfinance as yf
+    df = yf.Ticker(symbol).history(period=zeitraum, interval=intervall, auto_adjust=False, prepost=False)
+    if df is None or df.empty:
+        raise KeineDaten("yfinance lieferte nichts")
+    df.columns = [c.lower() for c in df.columns]
+    df = df[SPALTEN].dropna(subset=["close"]).astype(float)
+    df["volume"] = df["volume"].fillna(0)
+    tz = str(df.index.tz) if df.index.tz is not None else "UTC"
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("UTC")
+    tage = sorted(set(df.index.date))
+    vortag = float(df[df.index.date == tage[-2]]["close"].iloc[-1]) if len(tage) > 1 else float(df["open"].iloc[0])
+    return df, {"vortag": vortag, "kurs": float(df["close"].iloc[-1]), "waehrung": None, "tz": tz}
 
 
 def kennzahlen(df: pd.DataFrame, info: dict, oeffnung_min: int = 30) -> dict | None:

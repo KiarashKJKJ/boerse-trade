@@ -537,7 +537,7 @@ pip install pytest
 python -m pytest tests
 ```
 
-58 Tests, alle ohne Internet: Indikatoren, Signale, Positionsgröße, Kalender, Risikomodell,
+59 Tests, alle ohne Internet: Indikatoren, Signale, Positionsgröße, Kalender, Risikomodell,
 Finnhub/X (inkl. Budget), Kostenlos-Modus, KI über API und Abo (mit gefälschtem Claude Code,
 das echte wird nie gestartet), Papierdepot, ntfy (es geht nie eine echte Push-Nachricht raus),
 Telegram-Bot, Telegram-Einrichtung, Starter und ein

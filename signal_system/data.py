@@ -68,22 +68,42 @@ def parse_yahoo_chart(daten: dict) -> pd.DataFrame:
     return df.astype(float)
 
 
+# Yahoo bremst manche Server (z. B. GitHub) mit „429 Too Many Requests“ aus. Dann für den Rest
+# des Laufs gleich yfinance nehmen, statt bei jeder Aktie erst zu warten.
+_YAHOO_GESPERRT = {"ja": False}
+
+
+def yahoo_direkt_moeglich() -> bool:
+    return not _YAHOO_GESPERRT["ja"]
+
+
+def yahoo_gesperrt() -> None:
+    _YAHOO_GESPERRT["ja"] = True
+
+
 def _von_yahoo(symbol: str, zeitraum: str) -> pd.DataFrame:
+    if not yahoo_direkt_moeglich():
+        raise KeineDaten(f"{symbol}: Yahoo bremst gerade (429)")
     letzter_fehler: Exception | None = None
     for host in ("query1", "query2"):
         url = f"https://{host}.finance.yahoo.com/v8/finance/chart/{symbol}"
         params = {"range": zeitraum, "interval": "1d", "includeAdjustedClose": "true"}
-        for versuch in range(3):
+        for _ in range(2):
             try:
                 r = requests.get(url, params=params, headers={"User-Agent": USER_AGENT}, timeout=20)
                 if r.status_code == 429:
-                    time.sleep(2 * (versuch + 1))
-                    continue
+                    yahoo_gesperrt()
+                    raise KeineDaten(f"{symbol}: Yahoo bremst gerade (429)")
                 r.raise_for_status()
                 return parse_yahoo_chart(r.json())
-            except (requests.RequestException, ValueError, KeineDaten) as e:
+            except (requests.RequestException, ValueError) as e:
                 letzter_fehler = e
                 time.sleep(1)
+            except KeineDaten as e:
+                if not yahoo_direkt_moeglich():
+                    raise
+                letzter_fehler = e
+                break
     raise KeineDaten(f"{symbol}: {letzter_fehler}")
 
 

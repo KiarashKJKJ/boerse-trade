@@ -997,3 +997,24 @@ def test_abo_limit_und_extra_nutzung_sperren(abo, ordner):
     ki = KI(c)
     assert ki.abo_anfrage("x", "y") is None and "unerwartete Antwort" in ki.hinweis and ki.aktiv
     assert ki.abo_anfrage("x", "y") is None and not ki.aktiv and "nicht mehr angemeldet" in ki.hinweis
+
+
+def test_yahoo_429_schnell_auf_yfinance(monkeypatch):
+    """Bremst Yahoo (429, z. B. auf GitHub), wird nicht bei jeder Aktie gewartet,
+    sondern für den Rest des Laufs gleich yfinance genommen – auch für Intraday-Kurse."""
+    from signal_system import data, intraday
+    aufrufe = []
+    monkeypatch.setattr(data.requests, "get", lambda *a, **k: aufrufe.append(a[0]) or FakeAntwort(429))
+    monkeypatch.setattr(data.time, "sleep", lambda s: pytest.fail("kein Warten bei 429"))
+    tage = kunstkurs(0.001, seed=3)
+    monkeypatch.setattr(data, "_von_yfinance", lambda sym, z: tage)
+    zeiten = pd.date_range("2026-12-09 09:00", periods=150, freq="5min", tz="Europe/Berlin")
+    balken = pd.DataFrame({"Open": 100.0, "High": 101.0, "Low": 99.0, "Close": 100.5, "Volume": 10.0}, index=zeiten)
+    import yfinance
+    monkeypatch.setattr(yfinance, "Ticker", lambda sym: SimpleNamespace(history=lambda **k: balken))
+    for sym in ("SAP.DE", "NVDA", "BAYN.DE"):
+        assert len(data.lade_kurse(sym, cache=False)) == len(tage)
+    assert len(aufrufe) == 1, "nach dem ersten 429 kein direkter Yahoo-Abruf mehr"
+    df, info = intraday.lade_intraday("SAP.DE")
+    assert len(df) == 150 and info["tz"] == "Europe/Berlin" and info["kurs"] == 100.5 and info["vortag"] == 100.0
+    assert len(aufrufe) == 1
