@@ -87,8 +87,8 @@ def berechne_position(richtung: str, kurs: float, atr: float, konfidenz: float, 
         einsatz = min(einsatz, kapital * 0.25)
     einsatz = math.floor(einsatz / 10) * 10
 
-    if einsatz < 100:
-        hinweise.append("Sehr kleiner Einsatz – Gebühren und Spread fallen stark ins Gewicht.")
+    if einsatz < 25:
+        hinweise.append("Sehr kleiner Einsatz – 2 € Gebühren (Kauf + Verkauf) fallen stark ins Gewicht.")
 
     return Position(
         richtung=richtung,

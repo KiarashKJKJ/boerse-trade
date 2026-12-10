@@ -48,7 +48,7 @@ def begruessen(cfg: dict, engine: LiveEngine) -> None:
     befehle = telegram_aktiv(cfg)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         zeilen = ["✅ Verbunden!",
-                  "Ich laufe jetzt auf GitHub: Mo–Fr etwa alle 30 Minuten von 6 bis 23 Uhr.",
+                  "Ich laufe jetzt auf GitHub: Mo–Fr etwa alle 15 Minuten von 7 bis 22 Uhr.",
                   "• Werktags morgens: der Tagesbericht – welche Aktien LONG oder SHORT, mit Hebel, Einsatz, "
                   "Stop und Ziel.",
                   "• Tagsüber: „🟢 JETZT LONG“ bzw. „🔴 JETZT SHORT“, sobald ein Einstieg passt, dazu Ausstiege, "

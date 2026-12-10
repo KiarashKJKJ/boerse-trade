@@ -15,7 +15,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from hilfen import BERLIN, NEW_YORK, FakeAntwort, kunstkurs, tagesbalken  # noqa: E402
+from hilfen import BERLIN, NEW_YORK, FakeAntwort, kunstkurs, tagesbalken, vorsichtig  # noqa: E402
 from signal_system import kalender as kalender_mod  # noqa: E402
 from signal_system import quellen  # noqa: E402
 from signal_system.config import lade_config  # noqa: E402
@@ -33,7 +33,7 @@ from signal_system.tiefenanalyse import tiefenanalyse  # noqa: E402
 
 @pytest.fixture
 def cfg():
-    c = lade_config()
+    c = vorsichtig(lade_config())
     c["ki"]["modus"], c["ki"]["zugang"] = "aus", "api"
     return c
 
@@ -222,7 +222,7 @@ def test_kostenlos_modus_sperrt_api_und_x(ordner, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     monkeypatch.setenv("X_BEARER_TOKEN", "test")
     monkeypatch.setattr(quellen.requests, "get", lambda *a, **k: pytest.fail("X darf nicht abgerufen werden"))
-    c = lade_config()
+    c = vorsichtig(lade_config())
     assert c["kostenlos"] is True and kostenlos(c), "Auslieferung: kostenlos"
     c["ki"]["zugang"], c["ki"]["modus"] = "api", "an"  # selbst erzwungen: keine Anfrage, kein Fehler
     ki = KI(c)
@@ -767,7 +767,7 @@ def test_github_einrichtung_nur_mit_handy(tmp_path, monkeypatch):
     # Das Programm selbst liest die Secrets genauso nachsichtig
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", f'"{token}" ')
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "Chat-ID: 4711")
-    lade_config()
+    vorsichtig(lade_config())
     import os
     assert os.environ["TELEGRAM_BOT_TOKEN"] == token and os.environ["TELEGRAM_CHAT_ID"] == "4711"
 
@@ -889,7 +889,7 @@ def abo(ordner, monkeypatch):
     fake = FakeClaude(ordner / "programm")
     monkeypatch.setenv("SIGNAL_CLAUDE_BEFEHL", str(fake.pfad))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-geheim")  # darf Claude Code NIE erreichen
-    c = lade_config()
+    c = vorsichtig(lade_config())
     assert c["ki"]["zugang"] == "abo" and c["kostenlos"] is True, "Auslieferung: Abo-Weg, kostenlos"
     return c, fake
 

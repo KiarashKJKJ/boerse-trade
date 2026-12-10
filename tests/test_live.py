@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from hilfen import BERLIN, NEW_YORK, kunstkurs, schreibe_intraday, schreibe_tageskurse, tagesbalken  # noqa: E402
+from hilfen import BERLIN, NEW_YORK, kunstkurs, schreibe_intraday, schreibe_tageskurse, tagesbalken, vorsichtig  # noqa: E402
 from signal_system import live_engine, newsalarm, tageslauf  # noqa: E402
 from signal_system.config import lade_config  # noqa: E402
 from signal_system.kalender import Kalender, Termin  # noqa: E402
@@ -26,7 +26,7 @@ def umgebung(tmp_path, monkeypatch):
     monkeypatch.setenv("SIGNAL_ARBEITSORDNER", str(tmp_path))
     for v in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "FINNHUB_API_KEY", "X_BEARER_TOKEN"):
         monkeypatch.delenv(v, raising=False)
-    cfg = lade_config()
+    cfg = vorsichtig(lade_config())
     cfg["ki"]["modus"] = "aus"
     cfg["watchlist"] = [a for a in cfg["watchlist"] if a["symbol"] in ("NVDA", "SAP.DE")]
     ende = TAG - timedelta(days=1)
@@ -110,6 +110,7 @@ def test_handelstag_einstieg_stop_bilanz(umgebung):
     msgs = e.tick(_um(16, 21))
     assert len(msgs) == 1, msgs
     assert msgs[0].startswith("🟢 JETZT LONG: Nvidia (NVDA)")
+    assert "🎲 Mehr Hebel? 50x: KO bei" in msgs[0] and "100x" in msgs[0], "ehrliche Rechnung für sehr hohe Hebel"
     assert "Ausbruch über die Eröffnungsspanne" in msgs[0] and "Knock-out Long" in msgs[0]
     assert "Risiko" in msgs[0] and "Knock-out-Wahrscheinlichkeit" in msgs[0]
     offen = e.depot.offene()

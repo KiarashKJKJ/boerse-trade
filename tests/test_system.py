@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from signal_system import claude_news  # noqa: E402
 from signal_system.backtest import kennzahlen, simuliere  # noqa: E402
+from hilfen import vorsichtig  # noqa: E402
 from signal_system.config import lade_config  # noqa: E402
 from signal_system.data import parse_yahoo_chart  # noqa: E402
 from signal_system.indicators import atr, berechne_alle, rsi  # noqa: E402
@@ -38,7 +39,7 @@ def kunstkurs(drift: float, vola: float = 0.012, tage: int = 600, seed: int = 1,
 
 @pytest.fixture
 def cfg():
-    c = lade_config()
+    c = vorsichtig(lade_config())
     c["ki"]["zugang"] = "api"  # die Claude-Tests hier prüfen den API-Weg mit gefälschten Antworten
     return c
 

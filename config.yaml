@@ -18,33 +18,33 @@ kostenlos: true
 # Konto & Risiko – DAS WICHTIGSTE. Lieber zu vorsichtig als zu mutig.
 # ---------------------------------------------------------------------
 konto:
-  kapital_eur: 10000            # Gesamtes Trading-Kapital
-  risiko_pro_trade: 0.01        # Max. Verlust bis zum Stop: 1 % des Kapitals
-  max_totalverlust_pro_position: 0.04  # Wenn der Knock-out trotzdem fällt (Gap):
-                                       # max. 4 % des Kapitals verloren
+  kapital_eur: 600              # Gesamtes Trading-Kapital
+  risiko_pro_trade: 0.03        # Max. Verlust bis zum Stop: 3 % des Kapitals (risikofreudig)
+  max_totalverlust_pro_position: 0.09  # Wenn der Knock-out trotzdem fällt (Gap):
+                                       # max. 9 % des Kapitals verloren (= ca. 50 € Einsatz)
   max_positionen: 5             # Höchstens so viele Trades gleichzeitig empfehlen
-  max_hebel: 5                  # Obergrenze, egal wie gut das Signal ist
+  max_hebel: 20                 # Obergrenze, egal wie gut das Signal ist (risikofreudig)
   min_hebel: 2                  # Darunter lohnt ein Knock-out kaum -> Hinweis
   gebuehr_pro_order_eur: 1.0    # Trade Republic Fremdkostenpauschale
 
 risiko:
-  stop_atr_faktor: 2.0          # Stop-Loss = 2 x ATR(14) vom Kurs entfernt
-  ko_puffer_atr_faktor: 1.5     # KO-Schwelle mind. 1,5 ATR HINTER dem Stop
-  min_ko_abstand: 0.08          # KO-Schwelle mind. 8 % vom Kurs entfernt
+  stop_atr_faktor: 1.5          # Stop-Loss = 1,5 x ATR(14) vom Kurs entfernt
+  ko_puffer_atr_faktor: 0.5     # KO-Schwelle mind. 0,5 ATR HINTER dem Stop
+  min_ko_abstand: 0.04          # KO-Schwelle mind. 4 % vom Kurs entfernt (= höchstens Hebel 25)
   ziel_rr: 2.0                  # Kursziel = 2 x Stop-Abstand (Chance/Risiko 2:1)
   max_haltedauer_tage: 10       # Spätestens nach 10 Handelstagen neu bewerten
   max_volatilitaet: 0.80        # Aktien mit > 80 % Jahresvola: nur ABWARTEN
   # Risikomodell (Score 1 = gering bis 10 = extrem), siehe signal_system/risikomodell.py
   hebel_reduzieren_ab: 6        # ab diesem Risiko-Score nur noch min_hebel
-  max_risiko_score_trade: 7     # darüber kein Trade
+  max_risiko_score_trade: 8     # darüber kein Trade
   korrelation_grenze: 0.7       # Trades, die fast gleich laufen: Einsatz halbieren
 
 # ---------------------------------------------------------------------
 # Signal-Logik
 # ---------------------------------------------------------------------
 signal:
-  schwelle_long: 0.40           # Gesamtscore >= 0.40 -> LONG
-  schwelle_short: -0.40         # Gesamtscore <= -0.40 -> SHORT
+  schwelle_long: 0.30           # Gesamtscore >= 0.30 -> LONG (mehr Signale)
+  schwelle_short: -0.30         # Gesamtscore <= -0.30 -> SHORT
   # Gewichte der Teilsignale (Summe = 1)
   gewichte:
     trend: 0.30
@@ -121,9 +121,9 @@ live:
   news_sperre_stunden: 6        # Nach starker Nachricht: so lange kein Einstieg dagegen
   makro_vorwarnung_minuten: 45  # Vorwarnung vor Zinsentscheiden, Inflationsdaten & Co.
   tagesbericht_uhrzeit: "07:45" # Tagesbericht automatisch erstellen
-  abendbilanz_uhrzeit: "22:15"  # Tagesbilanz des Papierdepots
-  kandidat_schwelle: 0.30       # Auch schwächere Signale live beobachten …
-  kandidat_min_relvolumen: 1.5  # … aber nur bei deutlich erhöhtem Volumen kaufen
+  abendbilanz_uhrzeit: "21:40"  # Tagesbilanz des Papierdepots (vor dem letzten GitHub-Lauf)
+  kandidat_schwelle: 0.20       # Auch schwächere Signale live beobachten …
+  kandidat_min_relvolumen: 1.2  # … aber nur bei erhöhtem Volumen kaufen
   max_abstand_vwap_atr: 1.0     # Nicht hinterherlaufen: max. 1 ATR über/unter VWAP
   markt_filter_prozent: 0.6     # Kein Long, wenn der Index heute > 0,6 % im Minus ist
   schock_index_prozent: 1.5     # Alarm, wenn der Index so stark fällt/steigt

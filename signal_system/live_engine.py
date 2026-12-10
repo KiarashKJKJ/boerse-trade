@@ -83,6 +83,18 @@ def _pm_prozent(x: float | None) -> str:
     return ("+" if x > 0 else "−" if x < 0 else "±") + f"{zahl(abs(x) * 100, 1)} %"
 
 
+def hebel_hinweis(atr_anteil: float, lang: bool, kurs: float, waehrung: str) -> str:
+    """Was ein sehr hoher Hebel (50x/100x) bei dieser Aktie bedeuten würde – ehrlich vorgerechnet."""
+    teile = []
+    for h in (50, 100):
+        abstand = 1 / h
+        ko = kurs * (1 - abstand) if lang else kurs * (1 + abstand)
+        teile.append(f"{h}x: KO bei {eur(ko, symbol=waehrung)} ({prozent(abstand)} entfernt)")
+    return (f"🎲 Mehr Hebel? {' · '.join(teile)}. Die Aktie schwankt im Schnitt {prozent(atr_anteil)} "
+            f"am Tag – {'ein normaler Tag' if atr_anteil >= 0.02 else 'ein etwas unruhiger Tag'} "
+            "reicht für den Knock-out. Dann nur mit Geld, das du ganz verlieren kannst.")
+
+
 class LiveEngine:
     def __init__(self, cfg: dict, senden: Callable[[str], None] | None = None, kalender: Kalender | None = None,
                  tageslauf: Callable | None = None, log: Callable[[str], None] = print):
@@ -461,6 +473,8 @@ class LiveEngine:
             z.append(f"Risiko {risiko.score}/10 ({risiko.stufe}){ko}")
         if sig.get("naechste_zahlen"):
             z.append(f"📅 Nächste Zahlen: {sig['naechste_zahlen']}")
+        if pos.produkt == "Knock-out" and sig.get("atr") and t.einstieg:
+            z.append(hebel_hinweis(float(sig["atr"]) / t.einstieg, lang, t.einstieg, w))
         z.append("⏱ Kurse können bis zu 15 Min verzögert sein – Preis in der App prüfen. Das Papierdepot handelt mit.")
         return "\n".join(z)
 

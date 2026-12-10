@@ -127,3 +127,13 @@ def ergebnis(struktur: dict | None = None, text: str = "", fehler: bool = False)
     if struktur is not None:
         a["structured_output"] = struktur
     return a
+
+
+def vorsichtig(cfg: dict) -> dict:
+    """Die Tests prüfen die vorsichtigen Standardwerte – unabhängig davon, wie risikofreudig
+    die eigene config.yaml gerade eingestellt ist."""
+    cfg["konto"].update(kapital_eur=10000, risiko_pro_trade=0.01, max_totalverlust_pro_position=0.04, max_hebel=5)
+    cfg["risiko"].update(stop_atr_faktor=2.0, ko_puffer_atr_faktor=1.5, min_ko_abstand=0.08, max_risiko_score_trade=7)
+    cfg["signal"].update(schwelle_long=0.40, schwelle_short=-0.40)
+    cfg["live"].update(kandidat_schwelle=0.30, kandidat_min_relvolumen=1.5, abendbilanz_uhrzeit="22:15")
+    return cfg
