@@ -124,7 +124,12 @@ def main(argv: list[str] | None = None) -> int:
         verarbeite(engine, warten_s=0)
         return 0
 
-    if args.fokus.strip():
+    if args.fokus.strip().lower() in ("aus", "off", "ende", "-"):
+        if engine.zustand.get("fokus"):
+            engine.zustand["fokus"] = {}
+            engine.senden("🎯 Fokus beendet – ab jetzt wieder alle Signale.")
+        engine.speichern()
+    elif args.fokus.strip():
         engine.setze_fokus(args.fokus.split(","), args.fokus_minuten, richtung=args.fokus_richtung)
         engine.speichern()
     intervall = max(1, int(cfg["live"]["intervall_minuten"])) * 60
