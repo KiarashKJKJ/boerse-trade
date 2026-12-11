@@ -135,6 +135,7 @@ live:
   trend:                        # An starken Markttagen auch gegen das Morgensignal mitgehen
     aktiv: true                 # (z. B. Nvidia SHORT, wenn der Nasdaq stark fällt)
     markt_prozent: 1.0          # ab dieser Tagesbewegung des Index (S&P 500 bzw. DAX)
+    max_pruefungen: 30          # höchstens so viele Aktien pro Durchlauf zusätzlich prüfen
   # Zock-Variante in jeder „JETZT LONG/SHORT“-Meldung: sehr hoher Hebel für Spielgeld.
   # KO-Schwelle = Stop, nur 1/Hebel vom Kurs entfernt. Wird NICHT im Papierdepot mitgerechnet.
   zock:
@@ -201,6 +202,48 @@ watchlist:
   - {symbol: ENR.DE,  name: Siemens Energy,    region: DE, suche: ["Siemens Energy"]}
   - {symbol: CBK.DE,  name: Commerzbank,       region: DE, suche: ["Commerzbank"]}
   - {symbol: HAG.DE,  name: Hensoldt,          region: DE, suche: ["Hensoldt"]}
+  - {symbol: AIXA.DE, name: "Aixtron", region: DE, suche: ["Aixtron"]}
+  - {symbol: DHL.DE, name: "DHL Group", region: DE, suche: ["DHL Group", "Deutsche Post"]}
+  - {symbol: DB1.DE, name: "Deutsche Börse", region: DE, suche: ["Deutsche Börse"]}
+  - {symbol: HEN3.DE, name: "Henkel", region: DE, suche: ["Henkel"]}
+  - {symbol: BEI.DE, name: "Beiersdorf", region: DE, suche: ["Beiersdorf"]}
+  - {symbol: CON.DE, name: "Continental", region: DE, suche: ["Continental AG"]}
+  - {symbol: DTG.DE, name: "Daimler Truck", region: DE, suche: ["Daimler Truck"]}
+  - {symbol: EOAN.DE, name: "E.ON", region: DE, suche: ["E.ON"]}
+  - {symbol: RWE.DE, name: "RWE", region: DE, suche: ["RWE"]}
+  - {symbol: FRE.DE, name: "Fresenius", region: DE, suche: ["Fresenius"]}
+  - {symbol: HEI.DE, name: "Heidelberg Materials", region: DE, suche: ["Heidelberg Materials"]}
+  - {symbol: MRK.DE, name: "Merck KGaA", region: DE, suche: ["Merck KGaA"]}
+  - {symbol: MTX.DE, name: "MTU Aero Engines", region: DE, suche: ["MTU Aero"]}
+  - {symbol: P911.DE, name: "Porsche AG", region: DE, suche: ["Porsche AG"]}
+  - {symbol: PAH3.DE, name: "Porsche SE", region: DE, suche: ["Porsche SE"]}
+  - {symbol: QIA.DE, name: "Qiagen", region: DE, suche: ["Qiagen"]}
+  - {symbol: SHL.DE, name: "Siemens Healthineers", region: DE, suche: ["Siemens Healthineers"]}
+  - {symbol: SY1.DE, name: "Symrise", region: DE, suche: ["Symrise"]}
+  - {symbol: VNA.DE, name: "Vonovia", region: DE, suche: ["Vonovia"]}
+  - {symbol: ZAL.DE, name: "Zalando", region: DE, suche: ["Zalando"]}
+  - {symbol: HNR1.DE, name: "Hannover Rück", region: DE, suche: ["Hannover Rück", "Hannover Re"]}
+  - {symbol: BNR.DE, name: "Brenntag", region: DE, suche: ["Brenntag"]}
+  - {symbol: SRT3.DE, name: "Sartorius", region: DE, suche: ["Sartorius"]}
+  - {symbol: PUM.DE, name: "Puma", region: DE, suche: ["Puma SE", "Puma Aktie"]}
+  - {symbol: LHA.DE, name: "Lufthansa", region: DE, suche: ["Lufthansa"]}
+  - {symbol: TKA.DE, name: "Thyssenkrupp", region: DE, suche: ["Thyssenkrupp"]}
+  - {symbol: R3NK.DE, name: "Renk", region: DE, suche: ["Renk Aktie", "Renk Group"]}
+  - {symbol: NDX1.DE, name: "Nordex", region: DE, suche: ["Nordex"]}
+  - {symbol: SMHN.DE, name: "Süss Microtec", region: DE, suche: ["Süss Microtec", "Suss Microtec"]}
+  - {symbol: EVT.DE, name: "Evotec", region: DE, suche: ["Evotec"]}
+  - {symbol: HFG.DE, name: "HelloFresh", region: DE, suche: ["HelloFresh"]}
+  - {symbol: TMV.DE, name: "TeamViewer", region: DE, suche: ["TeamViewer"]}
+  - {symbol: NEM.DE, name: "Nemetschek", region: DE, suche: ["Nemetschek"]}
+  - {symbol: DHER.DE, name: "Delivery Hero", region: DE, suche: ["Delivery Hero"]}
+  - {symbol: G1A.DE, name: "GEA", region: DE, suche: ["GEA Group"]}
+  - {symbol: KGX.DE, name: "Kion", region: DE, suche: ["Kion"]}
+  - {symbol: SDF.DE, name: "K+S", region: DE, suche: ["K+S Aktie"]}
+  - {symbol: BOSS.DE, name: "Hugo Boss", region: DE, suche: ["Hugo Boss"]}
+  - {symbol: AFX.DE, name: "Carl Zeiss Meditec", region: DE, suche: ["Carl Zeiss Meditec"]}
+  - {symbol: S92.DE, name: "SMA Solar", region: DE, suche: ["SMA Solar"]}
+  - {symbol: JEN.DE, name: "Jenoptik", region: DE, suche: ["Jenoptik"]}
+  - {symbol: ELG.DE, name: "Elmos", region: DE, suche: ["Elmos Semiconductor"]}
   # USA
   - {symbol: AAPL,  name: Apple,     region: US, suche: ["Apple"]}
   - {symbol: MSFT,  name: Microsoft, region: US, suche: ["Microsoft"]}
@@ -224,6 +267,46 @@ watchlist:
   - {symbol: MSTR,  name: Strategy (MicroStrategy), region: US, suche: ["MicroStrategy", "Strategy Inc"]}
   - {symbol: UBER,  name: Uber,      region: US, suche: ["Uber"]}
   - {symbol: LLY,   name: Eli Lilly, region: US, suche: ["Eli Lilly"]}
+  - {symbol: ASML, name: "ASML", region: US, suche: ["ASML"]}
+  - {symbol: QCOM, name: "Qualcomm", region: US, suche: ["Qualcomm"]}
+  - {symbol: MRVL, name: "Marvell", region: US, suche: ["Marvell"]}
+  - {symbol: AMAT, name: "Applied Materials", region: US, suche: ["Applied Materials"]}
+  - {symbol: LRCX, name: "Lam Research", region: US, suche: ["Lam Research"]}
+  - {symbol: ADBE, name: "Adobe", region: US, suche: ["Adobe"]}
+  - {symbol: CRM, name: "Salesforce", region: US, suche: ["Salesforce"]}
+  - {symbol: CRWD, name: "CrowdStrike", region: US, suche: ["CrowdStrike"]}
+  - {symbol: PANW, name: "Palo Alto Networks", region: US, suche: ["Palo Alto Networks"]}
+  - {symbol: SNOW, name: "Snowflake", region: US, suche: ["Snowflake"]}
+  - {symbol: SHOP, name: "Shopify", region: US, suche: ["Shopify"]}
+  - {symbol: PYPL, name: "PayPal", region: US, suche: ["PayPal"]}
+  - {symbol: HOOD, name: "Robinhood", region: US, suche: ["Robinhood"]}
+  - {symbol: SOFI, name: "SoFi", region: US, suche: ["SoFi"]}
+  - {symbol: RIVN, name: "Rivian", region: US, suche: ["Rivian"]}
+  - {symbol: NIO, name: "NIO", region: US, suche: ["NIO Aktie", "NIO Inc"]}
+  - {symbol: BABA, name: "Alibaba", region: US, suche: ["Alibaba"]}
+  - {symbol: PDD, name: "PDD (Temu)", region: US, suche: ["PDD Holdings", "Temu"]}
+  - {symbol: DIS, name: "Disney", region: US, suche: ["Disney"]}
+  - {symbol: NKE, name: "Nike", region: US, suche: ["Nike"]}
+  - {symbol: BA, name: "Boeing", region: US, suche: ["Boeing"]}
+  - {symbol: KO, name: "Coca-Cola", region: US, suche: ["Coca-Cola"]}
+  - {symbol: MCD, name: "McDonald's", region: US, suche: ["McDonald's"]}
+  - {symbol: SBUX, name: "Starbucks", region: US, suche: ["Starbucks"]}
+  - {symbol: V, name: "Visa", region: US, suche: ["Visa Inc"]}
+  - {symbol: MA, name: "Mastercard", region: US, suche: ["Mastercard"]}
+  - {symbol: GS, name: "Goldman Sachs", region: US, suche: ["Goldman Sachs"]}
+  - {symbol: BAC, name: "Bank of America", region: US, suche: ["Bank of America"]}
+  - {symbol: XOM, name: "ExxonMobil", region: US, suche: ["ExxonMobil", "Exxon"]}
+  - {symbol: PFE, name: "Pfizer", region: US, suche: ["Pfizer"]}
+  - {symbol: NVO, name: "Novo Nordisk", region: US, suche: ["Novo Nordisk"]}
+  - {symbol: UNH, name: "UnitedHealth", region: US, suche: ["UnitedHealth"]}
+  - {symbol: ABNB, name: "Airbnb", region: US, suche: ["Airbnb"]}
+  - {symbol: SPOT, name: "Spotify", region: US, suche: ["Spotify"]}
+  - {symbol: RBLX, name: "Roblox", region: US, suche: ["Roblox"]}
+  - {symbol: MARA, name: "MARA Holdings", region: US, suche: ["MARA Holdings", "Marathon Digital"]}
+  - {symbol: IONQ, name: "IonQ", region: US, suche: ["IonQ"]}
+  - {symbol: RGTI, name: "Rigetti", region: US, suche: ["Rigetti"]}
+  - {symbol: WMT, name: "Walmart", region: US, suche: ["Walmart"]}
+  - {symbol: COST, name: "Costco", region: US, suche: ["Costco"]}
   # Rohstoffe & Krypto (Kurse in Dollar; Knock-outs gibt es bei Trade Republic auf Gold, Silber, Öl, Bitcoin)
   - {symbol: GC=F,    name: Gold,    region: US, suche: ["Goldpreis", "gold price"]}
   - {symbol: SI=F,    name: Silber,  region: US, suche: ["Silberpreis", "silver price"]}

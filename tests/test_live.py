@@ -212,3 +212,12 @@ def test_trend_kandidaten_an_absturztag(umgebung):
     # Schon als SHORT markiert → nicht doppelt
     short = {**sig, "aktion": "SHORT"}
     assert e._trend_kandidaten([short], e._live_kandidaten([short]), {"US": {"veraenderung": -0.02}}) == []
+
+
+def test_trend_kandidaten_begrenzt_und_sortiert(umgebung):
+    e = umgebung.engine
+    e.cfg["live"]["trend"] = {"aktiv": True, "markt_prozent": 1.0, "max_pruefungen": 2}
+    sigs = [{"symbol": f"X{i}", "name": f"X{i}", "region": "US", "aktion": "ABWARTEN", "score": sc, "atr": 1.0}
+            for i, sc in enumerate([0.1, -0.4, -0.1, 0.3])]
+    trend = e._trend_kandidaten(sigs, [], {"US": {"veraenderung": -0.02}})
+    assert [s["symbol"] for s in trend] == ["X1", "X2"]  # die schwächsten zuerst für SHORT

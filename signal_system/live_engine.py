@@ -478,7 +478,9 @@ class LiveEngine:
             res.append({**s, "position": None, "konfidenz": 0.0, "_richtung": richtung, "_kandidat": True,
                         "_trend": f"{'Markt stark im Plus' if richtung == 'LONG' else 'Markt stark im Minus'} "
                                   f"({_pm_prozent(ik['veraenderung'])}) – Aktie folgt dem Trend"})
-        return res
+        # Bei über 100 Werten nicht jede Aktie alle 3 Minuten abfragen: die passendsten zuerst
+        res.sort(key=lambda s: -(1 if s["_richtung"] == "LONG" else -1) * float(s.get("score") or 0))
+        return res[:int(tc.get("max_pruefungen", 30))]
 
     def _einstiege(self, jetzt: datetime):
         if self.zustand["pause"]:
