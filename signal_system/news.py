@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import html
+import random
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import TimeoutError as FuturesTimeout
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -81,10 +83,10 @@ def parse_rss(xml_text: str, quelle: str) -> list[Meldung]:
     return meldungen
 
 
-def hole_feed(url: str, quelle: str) -> list[Meldung]:
-    for versuch in range(2):
+def hole_feed(url: str, quelle: str, timeout: float = 20, versuche: int = 2) -> list[Meldung]:
+    for versuch in range(versuche):
         try:
-            r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=20)
+            r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
             r.raise_for_status()
             return parse_rss(r.text, quelle)
         except requests.RequestException:
@@ -138,10 +140,22 @@ def sammle_nachrichten(cfg: dict, pause_s: float = 0.3, modus: str = "voll",
 
     if modus == "voll":
         # Bis zu 6 Feeds gleichzeitig: ~80 Feeds nacheinander dauerten auf GitHub rund 2 Minuten
+        # Bei über 100 Werten (~380 Feeds) dauerte das 14 Minuten: deshalb mehr parallel, kürzere
+        # Wartezeit je Feed und ein Zeitbudget. Zufällige Reihenfolge, damit nicht immer dieselben fehlen.
         auftraege = [(aktie, url, quelle) for aktie in cfg["watchlist"] for url, quelle in feeds_fuer_aktie(aktie)]
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            ergebnisse = list(pool.map(lambda a: hole_feed(a[1], a[2]), auftraege))
-        for (aktie, _, _), meldungen in zip(auftraege, ergebnisse):  # Reihenfolge wie bisher
+        random.shuffle(auftraege)
+        budget = float(cfg["news"].get("voll_budget_sekunden", 120))
+        pool = ThreadPoolExecutor(max_workers=int(cfg["news"].get("parallel", 12)))
+        zukunft = {pool.submit(hole_feed, url, quelle, 8, 1): aktie for aktie, url, quelle in auftraege}
+        ergebnisse: list[tuple[dict, list[Meldung]]] = []
+        try:
+            for f in as_completed(zukunft, timeout=budget):
+                ergebnisse.append((zukunft[f], f.result()))
+        except FuturesTimeout:
+            pass  # Rest diesmal auslassen – beim nächsten vollen Durchlauf kommen andere zuerst dran
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        for aktie, meldungen in ergebnisse:
             for m in meldungen:
                 # Nur zuordnen, wenn der Name wirklich in der Schlagzeile steht
                 aufnehmen(m, aktie["symbol"] if _passt(m.titel, aktie["suche"]) else None)

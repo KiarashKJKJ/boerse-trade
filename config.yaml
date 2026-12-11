@@ -63,6 +63,8 @@ news:
   halbwertszeit_stunden: 24     # Neue Meldungen zählen mehr als alte
   watch_intervall_minuten: 15   # Wie oft news_watch.py nach News schaut
   alarm_schwelle: 0.6           # |Stimmung| ab der ein Alarm kommt
+  voll_budget_sekunden: 120     # Suche je Aktie: höchstens so lange (sonst stockt der Live-Takt)
+  parallel: 12                  # so viele Feeds gleichzeitig
   allgemeine_feeds:
     - name: tagesschau Wirtschaft
       url: https://www.tagesschau.de/wirtschaft/index~rss2.xml
