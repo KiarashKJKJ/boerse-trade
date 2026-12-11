@@ -72,6 +72,28 @@ news:
       url: https://news.google.com/rss/search?q=B%C3%B6rse+DAX+when:1d&hl=de&gl=DE&ceid=DE:de
     - name: Google News Stock Market
       url: https://news.google.com/rss/search?q=stock+market+when:1d&hl=en-US&gl=US&ceid=US:en
+    - name: finanzen.net
+      url: https://www.finanzen.net/rss/news
+    - name: CNBC
+      url: https://www.cnbc.com/id/100003114/device/rss/rss.html
+    - name: MarketWatch
+      url: https://feeds.content.dowjones.io/public/rss/mw_topstories
+    - name: Yahoo Finance
+      url: https://finance.yahoo.com/news/rssindex
+    - name: Investing.com
+      url: https://www.investing.com/rss/news_25.rss
+    - name: Google News Ad-hoc
+      url: https://news.google.com/rss/search?q=Ad-hoc+Aktie+when:1d&hl=de&gl=DE&ceid=DE:de
+  # Reddit: nur Stimmungsbild im stündlichen Marktupdate („Reddit spricht über …“), nie Grundlage für Signale
+  community_feeds:
+    - name: Reddit wallstreetbets
+      url: https://www.reddit.com/r/wallstreetbets/hot/.rss?limit=50
+    - name: Reddit stocks
+      url: https://www.reddit.com/r/stocks/hot/.rss?limit=50
+    - name: Reddit mauerstrassenwetten
+      url: https://www.reddit.com/r/mauerstrassenwetten/hot/.rss?limit=50
+    - name: Reddit Finanzen
+      url: https://www.reddit.com/r/Finanzen/hot/.rss?limit=50
 
 # ---------------------------------------------------------------------
 # KI (Claude): Schlagzeilen bewerten, live im Web recherchieren, Briefing

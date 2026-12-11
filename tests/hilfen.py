@@ -137,5 +137,6 @@ def vorsichtig(cfg: dict) -> dict:
     cfg["signal"].update(schwelle_long=0.40, schwelle_short=-0.40)
     cfg["markt"].update(nasdaq="", us_future="", update={})  # ohne Netz: nur die Test-Indizes
     cfg["live"]["marktupdate_stunden"] = []
+    cfg["news"]["community_feeds"] = []  # kein Reddit im Test
     cfg["live"].update(kandidat_schwelle=0.30, kandidat_min_relvolumen=1.5, abendbilanz_uhrzeit="22:15")
     return cfg

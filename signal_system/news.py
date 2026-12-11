@@ -160,10 +160,12 @@ def sammle_nachrichten(cfg: dict, pause_s: float = 0.3, modus: str = "voll",
                 # Nur zuordnen, wenn der Name wirklich in der Schlagzeile steht
                 aufnehmen(m, aktie["symbol"] if _passt(m.titel, aktie["suche"]) else None)
 
-    for feed in cfg["news"]["allgemeine_feeds"]:
-        for m in hole_feed(feed["url"], feed["name"]):
-            aufnehmen(m, "_MARKT")
-        time.sleep(pause_s)
+    feeds = cfg["news"]["allgemeine_feeds"]
+    if feeds:  # parallel und mit kurzer Wartezeit: eine hängende Quelle bremst den Takt nicht
+        with ThreadPoolExecutor(max_workers=min(8, len(feeds))) as pool:
+            for meldungen in pool.map(lambda f: hole_feed(f["url"], f["name"], 8, 1), feeds):
+                for m in meldungen:
+                    aufnehmen(m, "_MARKT")
 
     for m, sym in finnhub_nachrichten(cfg):
         aufnehmen(m, sym or "_MARKT")
@@ -185,3 +187,29 @@ def sammle_nachrichten(cfg: dict, pause_s: float = 0.3, modus: str = "voll",
         for s in m.symbole:
             nach_symbol.setdefault(s, []).append(m)
     return nach_symbol
+
+
+def _ticker_regex(symbol: str) -> re.Pattern | None:
+    """US-Kürzel wie NVDA oder $TSLA (nur Großbuchstaben, mind. 3 Zeichen, sonst zu viele Zufallstreffer)."""
+    if "." in symbol or "=" in symbol or "-" in symbol or len(symbol) < 3:
+        return None
+    return re.compile(rf"(?<![A-Za-z0-9])\$?{re.escape(symbol)}(?![A-Za-z0-9])")
+
+
+def reddit_trends(cfg: dict, max_alter_stunden: float = 24) -> list[tuple[str, int]]:
+    """Welche Werte der Watchlist werden in Börsen-Subreddits gerade am meisten genannt?
+    Nur als Stimmungsbild – fließt NICHT in Signale ein (zu viel Lärm, Hype, Ironie)."""
+    feeds = (cfg.get("news") or {}).get("community_feeds") or []
+    if not feeds:
+        return []
+    with ThreadPoolExecutor(max_workers=min(6, len(feeds))) as pool:
+        alle = [m for ms in pool.map(lambda f: hole_feed(f["url"], f["name"], 8, 1), feeds) for m in ms]
+    grenze = datetime.now(timezone.utc) - timedelta(hours=max_alter_stunden)
+    titel = {m.titel for m in alle if m.zeit >= grenze}
+    zaehler: dict[str, int] = {}
+    for aktie in cfg["watchlist"]:
+        rx = _ticker_regex(aktie["symbol"])
+        n = sum(1 for t in titel if _passt(t, aktie["suche"]) or (rx is not None and rx.search(t)))
+        if n:
+            zaehler[aktie["name"]] = n
+    return sorted(zaehler.items(), key=lambda x: -x[1])

@@ -30,6 +30,7 @@ from .intraday import kennzahlen, lade_intraday
 from .kalender import Kalender
 from .ki import KI
 from .live_logik import einstiegsfenster, markt_offen, pruefe_einstieg, pruefe_position
+from . import news as _news
 from .newsalarm import pruefe_news
 from .notify import sende, sende_datei
 from .papierdepot import Papierdepot, PapierTrade
@@ -441,10 +442,14 @@ class LiveEngine:
              f"Kurs {eur(t.ausstieg, symbol=t.waehrung)} · Einstieg {eur(t.einstieg, symbol=t.waehrung)} "
              f"am {datetime.fromisoformat(t.zeit):%d.%m. %H:%M}",
              f"Papierdepot: {_pm_prozent(t.rendite)} auf den Einsatz = {_pm_eur(t.ergebnis_eur)}"]
+        seit = f"{datetime.fromisoformat(t.zeit):%d.%m. %H:%M}"
         if art == "knockout":
             z.append("Das Zertifikat ist ausgeknockt – Totalverlust des Einsatzes. Genau dafür ist der Einsatz begrenzt.")
-        elif art == "stop":
-            z.append("Falls deine Stop-Order nicht schon ausgeführt wurde: jetzt verkaufen.")
+            z.append(f"👉 Falls du beim Signal vom {seit} eingestiegen bist: Da ist nichts mehr zu tun.")
+        else:
+            z.append(f"👉 Falls du beim Signal vom {seit} eingestiegen bist: JETZT in Trade Republic verkaufen"
+                     + (" (falls deine Stop-Order nicht schon ausgelöst hat)." if art == "stop" else "."))
+            z.append("🎰 Zock-Variante dazu gekauft? Die ebenfalls jetzt schließen.")
         return "\n".join(z)
 
     # 6. Einstiege ----------------------------------------------------
@@ -630,6 +635,14 @@ class LiveEngine:
             z.append("🔎 Im Blick: " + ", ".join(rest[:10]))
         if not knapp and not rest and not offen:
             z.append("Gerade nichts kurz vor einem Einstieg – ich melde mich, sobald sich etwas tut.")
+        try:
+            heiss = _news.reddit_trends(self.cfg)
+        except Exception as e:  # Reddit ist nur ein Zusatz
+            self.log(f"Reddit: {e}")
+            heiss = []
+        if heiss:
+            z.append("🗣 Reddit spricht über: " + ", ".join(f"{n} ({k}x)" for n, k in heiss[:5])
+                     + " – nur Stimmung, kein Signal")
         kal = self.kalender(jetzt)
         bald = [t for t in kal.makro(jetzt.date(), jetzt.date())
                 if t.zeitpunkt and jetzt < t.zeitpunkt <= jetzt + timedelta(hours=3)]
@@ -720,6 +733,9 @@ class LiveEngine:
     def bilanz_text(self, jetzt: datetime, woche: bool = False) -> str:
         tagstart = jetzt.replace(hour=0, minute=0, second=0, microsecond=0)
         z = [f"🌙 Bilanz {WT[jetzt.weekday()]} {jetzt:%d.%m.} (Papierdepot)"]
+        if any(str(v).startswith(jetzt.date().isoformat()) for v in self.zustand.get("einstiege", {}).values()) \
+                and self.cfg["live"].get("zock", {}).get("aktiv"):
+            z.append("🎰 Zock-Varianten (50–150x) von heute noch offen? Jetzt schließen – über Nacht ist das zu gefährlich.")
         heute_zu = self.depot.geschlossene(tagstart.isoformat())
         if heute_zu:
             for t in heute_zu:

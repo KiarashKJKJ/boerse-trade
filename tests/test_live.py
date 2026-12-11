@@ -221,3 +221,13 @@ def test_trend_kandidaten_begrenzt_und_sortiert(umgebung):
             for i, sc in enumerate([0.1, -0.4, -0.1, 0.3])]
     trend = e._trend_kandidaten(sigs, [], {"US": {"veraenderung": -0.02}})
     assert [s["symbol"] for s in trend] == ["X1", "X2"]  # die schwächsten zuerst für SHORT
+
+
+def test_ausstieg_sagt_klar_verkaufen(umgebung):
+    from signal_system.papierdepot import PapierTrade
+    t = PapierTrade(id="1", symbol="NFLX", name="Netflix", richtung="SHORT", region="US", waehrung="$",
+                    einstieg=60.0, zeit=_um(16, 5).isoformat(), hebel=2.0, ko=None, stop=62.0, stop_start=62.0,
+                    ziel=54.0, einsatz=50.0, haltetage=10)
+    t.ausstieg, t.rendite, t.ergebnis_eur = 54.0, 0.2, 10.0
+    text = umgebung.engine._ausstieg_text(t, "ziel", "Ziel erreicht")
+    assert "JETZT in Trade Republic verkaufen" in text and "09.12. 16:05" in text
