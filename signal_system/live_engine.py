@@ -170,7 +170,7 @@ class LiveEngine:
     def setze_fokus(self, symbole: list[str], minuten: float, jetzt: datetime | None = None,
                     richtung: str = "LONG"):
         """Für eine Weile NUR Meldungen zu bestimmten Werten (z. B. eigene offene Positionen)
-        plus alle 10 Minuten ein Zwischenstand und sofortige Warnungen."""
+        plus regelmäßig ein Zwischenstand und sofortige Warnungen."""
         jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
         namen = {a["symbol"].upper(): a["name"] for a in self.cfg["watchlist"]}
         werte = [{"symbol": x.strip().upper(), "name": namen.get(x.strip().upper(), x.strip().upper())}
@@ -181,7 +181,7 @@ class LiveEngine:
         self.zustand["fokus"] = {"werte": werte, "bis": bis.isoformat(), "richtung": richtung.upper(),
                                  "letzte": "", "lage": {}}
         self.senden(f"🎯 Fokus an bis {bis:%H:%M}: nur noch {' und '.join(w['name'] for w in werte)} "
-                    f"({richtung.title()}).\nAlle 10 Minuten ein Zwischenstand, bei Schwäche sofort eine Warnung. "
+                    f"({richtung.title()}).\nAlle {int(self.cfg['live'].get('fokus_intervall_minuten', 5))} Minuten ein Zwischenstand, bei Schwäche sofort eine Warnung. "
                     "Alle anderen Signale pausieren so lange.")
 
     def fokus_aktiv(self, jetzt: datetime | None = None) -> bool:
@@ -237,7 +237,8 @@ class LiveEngine:
             else:
                 z.append("→ unentschieden – beobachten.")
             zeilen.append("\n".join(z))
-        faellig = not f.get("letzte") or jetzt >= datetime.fromisoformat(f["letzte"]) + timedelta(minutes=10)
+        faellig = not f.get("letzte") or jetzt >= datetime.fromisoformat(f["letzte"]) + timedelta(
+            minutes=float(self.cfg["live"].get("fokus_intervall_minuten", 5)) - 0.25)
         if zeilen and (faellig or warnung):
             f["letzte"] = jetzt.isoformat()
             kopf = f"🎯 {'⚠️ WARNUNG' if warnung else 'Zwischenstand'} {jetzt:%H:%M}"
@@ -291,8 +292,12 @@ class LiveEngine:
         start = len(self.protokoll)
         self._neuer_tag(jetzt)
         self._markt_ik = {}
-        for schritt in (self._fokus, self._tagesbericht, self._makro_vorwarnung, self._markt_check, self._us_eroeffnung, self._news,
-                        self._positionen, self._einstiege, self._marktupdate, self._abendbilanz):
+        schritte = (self._fokus, self._tagesbericht, self._makro_vorwarnung, self._markt_check, self._us_eroeffnung,
+                    self._news, self._positionen, self._einstiege, self._marktupdate, self._abendbilanz)
+        if self.fokus_aktiv(jetzt):
+            # Fokus: nur die eigenen Werte (jede Minute) und Markt-Schocks – der Rest holt danach auf
+            schritte = (self._fokus, self._markt_check)
+        for schritt in schritte:
             try:
                 schritt(jetzt)
             except Exception as e:  # ein Fehler in einem Schritt soll die anderen nicht aufhalten

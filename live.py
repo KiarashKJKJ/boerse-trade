@@ -79,7 +79,7 @@ def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: fl
     while handelszeit(uhr()) and time.monotonic() + intervall < ende:
         verarbeite(engine, warten_s=0)
         engine.tick()
-        schlafen(intervall)
+        schlafen(60 if getattr(engine, "fokus_aktiv", lambda: False)() else intervall)  # Fokus: jede Minute prüfen
     if handelszeit(uhr()):
         verarbeite(engine, warten_s=0)
         engine.tick()
