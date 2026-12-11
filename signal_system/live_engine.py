@@ -15,6 +15,7 @@ Was schon gemeldet wurde, steht in data/live_zustand.json (keine doppelten Meldu
 from __future__ import annotations
 
 import json
+import re
 import traceback
 from datetime import datetime, time, timedelta
 from typing import Callable
@@ -71,7 +72,7 @@ Ausstiegs-Alarme für offene Positionen und Markt-Schocks kommen immer."""
 STANDARD_ZUSTAND = {
     "datum": "", "tagesbericht": "", "tagesbericht_fehler": 0, "abendbilanz": "", "pause": False,
     "telegram_offset": 0, "befehle_gesetzt": False, "gewarnt": [], "einstiege": {}, "news_sperre": {},
-    "news_voll": "", "beobachtet": {}, "begruesst": "", "vorgewarnt": [],
+    "news_voll": "", "beobachtet": {}, "begruesst": "", "vorgewarnt": [], "fokus": {},
 }
 
 
@@ -155,12 +156,92 @@ class LiveEngine:
     def senden(self, text: str):
         if not text:
             return
+        if not self._fokus_erlaubt(text):
+            self.log(f"(Fokus: nicht gesendet) {text.splitlines()[0]}")
+            return
         self.protokoll.append(text)
         self.log(f"--- Nachricht ---\n{text}\n")
         if self._senden is not None:
             self._senden(text)
         else:
             sende(text, self.cfg)
+
+    # ------------------------------------------------------------ Fokus-Modus
+    def setze_fokus(self, symbole: list[str], minuten: float, jetzt: datetime | None = None,
+                    richtung: str = "LONG"):
+        """Für eine Weile NUR Meldungen zu bestimmten Werten (z. B. eigene offene Positionen)
+        plus alle 10 Minuten ein Zwischenstand und sofortige Warnungen."""
+        jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
+        namen = {a["symbol"].upper(): a["name"] for a in self.cfg["watchlist"]}
+        werte = [{"symbol": x.strip().upper(), "name": namen.get(x.strip().upper(), x.strip().upper())}
+                 for x in symbole if x.strip()]
+        if not werte:
+            return
+        bis = jetzt + timedelta(minutes=minuten)
+        self.zustand["fokus"] = {"werte": werte, "bis": bis.isoformat(), "richtung": richtung.upper(),
+                                 "letzte": "", "lage": {}}
+        self.senden(f"🎯 Fokus an bis {bis:%H:%M}: nur noch {' und '.join(w['name'] for w in werte)} "
+                    f"({richtung.title()}).\nAlle 10 Minuten ein Zwischenstand, bei Schwäche sofort eine Warnung. "
+                    "Alle anderen Signale pausieren so lange.")
+
+    def fokus_aktiv(self, jetzt: datetime | None = None) -> bool:
+        f = self.zustand.get("fokus") or {}
+        if not f.get("bis"):
+            return False
+        return (jetzt or datetime.now(BERLIN)) < datetime.fromisoformat(f["bis"])
+
+    def _fokus_erlaubt(self, text: str) -> bool:
+        if not self.fokus_aktiv() or text.startswith("🎯") or text.startswith("🚨 Markt-Schock"):
+            return True
+        for w in self.zustand["fokus"]["werte"]:
+            if f"({w['symbol']})" in text or re.search(rf"(?<![\w-]){re.escape(w['name'])}(?![\w-])", text):
+                return True
+        return False
+
+    def _fokus(self, jetzt: datetime):
+        f = self.zustand.get("fokus") or {}
+        if not f.get("bis"):
+            return
+        if jetzt >= datetime.fromisoformat(f["bis"]):
+            self.zustand["fokus"] = {}
+            self.senden("🎯 Fokus beendet – ab jetzt wieder alle Signale.")
+            return
+        lang = f.get("richtung", "LONG") == "LONG"
+        vz = 1 if lang else -1
+        zeilen, warnung = [], False
+        for w in f["werte"]:
+            ik = self._intraday(w["symbol"], jetzt)
+            if ik is None:
+                zeilen.append(f"{w['name']}: gerade keine aktuellen Kurse (Börse zu?)")
+                continue
+            waehrung = "€" if w["symbol"].endswith(".DE") else "$"
+            vwap_ok = vz * (ik["kurs"] - ik["vwap"]) > 0
+            trend_ok = vz * (ik["ema9"] - ik["ema21"]) > 0
+            gegen = vz * (ik["kurs"] - ik["vwap"]) < 0 and vz * (ik["ema9"] - ik["ema21"]) < 0
+            lage = "gut" if vwap_ok and trend_ok else "schwach" if gegen else "gemischt"
+            alt = f["lage"].get(w["symbol"])
+            f["lage"][w["symbol"]] = lage
+            if lage == "schwach" and alt != "schwach":
+                warnung = True
+            z = [f"{'✅' if lage == 'gut' else '⚠️' if lage == 'schwach' else '➖'} {w['name']} "
+                 f"{eur(ik['kurs'], symbol=waehrung)} ({_pm_prozent(ik['veraenderung'])} heute)",
+                 f"{'✓' if vwap_ok else '✗'} {'über' if vwap_ok else 'unter'} Tagesdurchschnitt "
+                 f"{eur(ik['vwap'], symbol=waehrung)} · {'✓' if trend_ok else '✗'} 5-Min-Trend "
+                 f"{'aufwärts' if ik['ema9'] > ik['ema21'] else 'abwärts'}",
+                 f"Tageshoch {eur(ik['hoch'], symbol=waehrung)} · Tagestief {eur(ik['tief'], symbol=waehrung)}"]
+            if lage == "gut":
+                z.append(f"→ {'Long' if lang else 'Short'} läuft – drinbleiben, Stop ggf. nachziehen.")
+            elif lage == "schwach":
+                z.append(f"→ {'Long' if lang else 'Short'} wackelt: Kurs und Trend drehen dagegen. Stop prüfen, "
+                         "Gewinne ggf. sichern.")
+            else:
+                z.append("→ unentschieden – beobachten.")
+            zeilen.append("\n".join(z))
+        faellig = not f.get("letzte") or jetzt >= datetime.fromisoformat(f["letzte"]) + timedelta(minutes=10)
+        if zeilen and (faellig or warnung):
+            f["letzte"] = jetzt.isoformat()
+            kopf = f"🎯 {'⚠️ WARNUNG' if warnung else 'Zwischenstand'} {jetzt:%H:%M}"
+            self.senden(kopf + "\n\n" + "\n\n".join(zeilen) + f"\n\nFokus bis {datetime.fromisoformat(f['bis']):%H:%M}.")
 
     def _neuer_tag(self, jetzt: datetime):
         heute = jetzt.date().isoformat()
@@ -210,7 +291,7 @@ class LiveEngine:
         start = len(self.protokoll)
         self._neuer_tag(jetzt)
         self._markt_ik = {}
-        for schritt in (self._tagesbericht, self._makro_vorwarnung, self._markt_check, self._us_eroeffnung, self._news,
+        for schritt in (self._fokus, self._tagesbericht, self._makro_vorwarnung, self._markt_check, self._us_eroeffnung, self._news,
                         self._positionen, self._einstiege, self._marktupdate, self._abendbilanz):
             try:
                 schritt(jetzt)

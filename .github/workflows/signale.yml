@@ -21,6 +21,14 @@ on:
         type: choice
         options: [live, bericht, backtest]
         default: live
+      fokus:
+        description: "Nur diese Werte melden (z. B. META,DIS) – leer = alle"
+        type: string
+        default: ""
+      fokus_minuten:
+        description: "Wie lange der Fokus gilt (Minuten)"
+        type: string
+        default: "120"
 
 concurrency:
   group: boersen-signale
@@ -84,7 +92,10 @@ jobs:
       - name: Dauerlauf (alle 3 Minuten, bis zu 2 Stunden)
         id: dauer
         if: steps.kanal.outputs.bereit == 'true' && ((github.event_name == 'schedule' && github.event.schedule != '17 9 * * 0') || inputs.aufgabe == 'live')
-        run: python live.py --dauer-minuten 115
+        env:
+          FOKUS: ${{ inputs.fokus }}
+          FOKUS_MINUTEN: ${{ inputs.fokus_minuten || '120' }}
+        run: python live.py --dauer-minuten 115 --fokus "$FOKUS" --fokus-minuten "$FOKUS_MINUTEN"
 
       - name: Tagesbericht jetzt
         if: steps.kanal.outputs.bereit == 'true' && inputs.aufgabe == 'bericht'

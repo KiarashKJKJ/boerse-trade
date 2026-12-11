@@ -100,6 +100,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dauer-minuten", type=float, default=0,
                     help="Dauerlauf mit Zeitlimit (GitHub): während der Handelszeit laufen, nach so vielen "
                          "Minuten speichern und beenden. Schreibt weiter=true/false nach $GITHUB_OUTPUT.")
+    ap.add_argument("--fokus", default="", help="Nur diese Werte melden, z. B. META,DIS (eigene Positionen)")
+    ap.add_argument("--fokus-minuten", type=float, default=120)
+    ap.add_argument("--fokus-richtung", default="LONG", choices=["LONG", "SHORT", "long", "short"])
     args = ap.parse_args(argv)
 
     konsole_utf8()
@@ -121,6 +124,9 @@ def main(argv: list[str] | None = None) -> int:
         verarbeite(engine, warten_s=0)
         return 0
 
+    if args.fokus.strip():
+        engine.setze_fokus(args.fokus.split(","), args.fokus_minuten, richtung=args.fokus_richtung)
+        engine.speichern()
     intervall = max(1, int(cfg["live"]["intervall_minuten"])) * 60
     if args.dauer_minuten:
         return dauerlauf(cfg, engine, args.dauer_minuten, intervall)

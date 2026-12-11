@@ -231,3 +231,24 @@ def test_ausstieg_sagt_klar_verkaufen(umgebung):
     t.ausstieg, t.rendite, t.ergebnis_eur = 54.0, 0.2, 10.0
     text = umgebung.engine._ausstieg_text(t, "ziel", "Ziel erreicht")
     assert "JETZT in Trade Republic verkaufen" in text and "09.12. 16:05" in text
+
+
+def test_fokus_nur_eigene_werte(umgebung, monkeypatch):
+    e, gesendet = umgebung.engine, umgebung.gesendet
+    jetzt = _um(10, 0)
+    monkeypatch.setattr(live_engine, "datetime", type("D", (datetime,), {"now": classmethod(lambda c, tz=None: jetzt)}))
+    e.setze_fokus(["sap.de"], 120, jetzt)
+    assert gesendet[-1].startswith("🎯 Fokus an bis 12:00: nur noch SAP")
+    n = len(gesendet)
+    e.senden("🟢 JETZT LONG: Nvidia (NVDA)\nKurs 100 $")
+    assert len(gesendet) == n  # unterdrückt
+    e.senden("📰 SAP: Nachrichtenlage positiv")
+    e.senden("🚨 Markt-Schock: DAX −2 %")
+    assert len(gesendet) == n + 2
+    e._fokus(jetzt)
+    assert gesendet[-1].startswith("🎯 Zwischenstand 10:00") and "SAP" in gesendet[-1]
+    e._fokus(jetzt + timedelta(minutes=3))
+    assert gesendet[-1].startswith("🎯 Zwischenstand 10:00")  # erst nach 10 Min wieder
+    e._fokus(jetzt + timedelta(minutes=121))
+    assert gesendet[-1] == "🎯 Fokus beendet – ab jetzt wieder alle Signale."
+    assert not e.fokus_aktiv(jetzt + timedelta(minutes=121))
