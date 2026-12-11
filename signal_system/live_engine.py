@@ -500,7 +500,9 @@ class LiveEngine:
         if auf - timedelta(minutes=5) <= jetzt < auf + timedelta(minutes=15):
             return  # US-Eröffnung: die wildesten Minuten abwarten
         us_markt = self._markt_ik.get("US") if jetzt >= auf + timedelta(minutes=15) else None
-        frei = self.cfg["konto"]["max_positionen"] - len(self.depot.offene())
+        # Eigenes, höheres Limit für Live-Signale: Sonst verstummt das System, sobald morgens ein paar
+        # Signale offen sind – auch wenn du selbst gar nicht alle nachgemacht hast.
+        frei = int(self.cfg["live"].get("max_offene_signale", self.cfg["konto"]["max_positionen"])) - len(self.depot.offene())
         beobachtet = self.zustand["beobachtet"]
         kandidaten = self._live_kandidaten(signale)
         kandidaten += self._trend_kandidaten(signale, kandidaten, self._markt_ik)
@@ -718,6 +720,9 @@ class LiveEngine:
         if pos.produkt == "Knock-out" and sig.get("atr") and t.einstieg:
             if zock := zock_vorschlag(float(sig["atr"]) / t.einstieg, lang, t.einstieg, w, self.cfg):
                 z.append(zock)
+        offen = len(self.depot.offene())
+        if offen > self.cfg["konto"]["max_positionen"]:
+            z.append(f"⚠️ Das ist schon das {offen}. offene Signal – bei deinem Kapital nicht alle gleichzeitig nachmachen.")
         z.append("⏱ Kurse können bis zu 15 Min verzögert sein – Preis in der App prüfen. Das Papierdepot handelt mit.")
         return "\n".join(z)
 
