@@ -207,7 +207,7 @@ def test_trend_kandidaten_an_absturztag(umgebung):
     assert len(trend) == 1 and trend[0]["_richtung"] == "SHORT" and trend[0]["_kandidat"]
     assert trend[0]["position"] is None and "Minus" in trend[0]["_trend"]
     # Kleine Bewegung oder anderer Markt → nichts
-    assert e._trend_kandidaten([sig], schon, {"US": {"veraenderung": -0.005}}) == []
+    assert e._trend_kandidaten([sig], schon, {"US": {"veraenderung": -0.003}}) == []
     assert e._trend_kandidaten([sig], schon, {"DE": {"veraenderung": -0.02}}) == []
     # Schon als SHORT markiert → nicht doppelt
     short = {**sig, "aktion": "SHORT"}
