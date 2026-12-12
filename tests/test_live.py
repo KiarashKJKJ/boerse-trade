@@ -252,3 +252,10 @@ def test_fokus_nur_eigene_werte(umgebung, monkeypatch):
     e._fokus(jetzt + timedelta(minutes=121))
     assert gesendet[-1] == "🎯 Fokus beendet – ab jetzt wieder alle Signale."
     assert not e.fokus_aktiv(jetzt + timedelta(minutes=121))
+
+
+def test_produkt_suche_bereich():
+    text = live_engine.produkt_suche("Meta", True, 100.0, 90.0, "$")
+    assert "zwischen 85,00 $ und 90,00 $" in text and "6,7–10,0x" in text and "Spread" in text
+    text = live_engine.produkt_suche("Netflix", False, 100.0, 110.0, "$")
+    assert "zwischen 110,00 $ und 115,00 $" in text and "Short" in text

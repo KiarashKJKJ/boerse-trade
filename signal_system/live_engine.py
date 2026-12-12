@@ -120,6 +120,20 @@ def zock_vorschlag(atr_anteil: float, lang: bool, kurs: float, waehrung: str, cf
             "der Knock-out (Einsatz weg) ist hier deutlich wahrscheinlicher als das Ziel.")
 
 
+def produkt_suche(name: str, lang: bool, kurs: float, ko: float, waehrung: str) -> str:
+    """Wie man in Trade Republic unter vielen Knock-outs das passende, günstigste Produkt findet.
+    Bereich: von der empfohlenen KO-Schwelle bis zu einer etwas sichereren (ca. 1/3 weniger Hebel)."""
+    abstand = abs(kurs - ko)
+    sicher = kurs - abstand * 1.5 if lang else kurs + abstand * 1.5
+    h_max, h_min = kurs / abstand, kurs / (abstand * 1.5)
+    von, bis = (sicher, ko) if lang else (ko, sicher)
+    return (f"🔎 Bestes Produkt finden: {name} suchen → Derivate → Knock-out → {'Long' if lang else 'Short'} → "
+            f"KO-Schwelle zwischen {eur(von, symbol=waehrung)} und {eur(bis, symbol=waehrung)} "
+            f"(Hebel ca. {zahl(h_min, 1)}–{zahl(h_max, 1)}x). Darunter das mit dem kleinsten Abstand zwischen "
+            "Kauf- und Verkaufspreis (Spread) nehmen, „Open End“ bevorzugen. Nie eine KO-Schwelle "
+            f"{'über' if lang else 'unter'} {eur(ko, symbol=waehrung)} – sonst fliegt man zu schnell raus.")
+
+
 class LiveEngine:
     def __init__(self, cfg: dict, senden: Callable[[str], None] | None = None, kalender: Kalender | None = None,
                  tageslauf: Callable | None = None, log: Callable[[str], None] = print):
@@ -795,6 +809,7 @@ class LiveEngine:
                      f"{'höchstens' if lang else 'mindestens'} {eur(pos.ko_schwelle, symbol=w)} (Hebel ca. {zahl(pos.hebel, 1)}x)")
             z.append(f"Einsatz {eur(pos.einsatz_eur, 0)} · Stop: {sig['name']} {'unter' if lang else 'über'} "
                      f"{eur(pos.stop, symbol=w)} (Zertifikat ca. −{zahl(pos.hebel * pos.stop_abstand * 100, 0)} %)")
+            z.append(produkt_suche(sig["name"], lang, t.einstieg, pos.ko_schwelle, w))
         else:
             z.append(f"Aktie direkt kaufen, Einsatz {eur(pos.einsatz_eur, 0)} · Stop-Loss {eur(pos.stop, symbol=w)}")
         z.append(f"Ziel {eur(pos.ziel, symbol=w)} · spätestens nach {pos.haltetage} Handelstagen schließen")
