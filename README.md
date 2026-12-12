@@ -8,10 +8,10 @@ Stop-Loss, Kursziel und Einsatz in Euro**, passend für Knock-outs bei Trade Rep
 ```
 📊 Börsen-Signale Mi 09.12.2026                 ← jeden Morgen der Tagesbericht
 ⏰ In 40 Min (14:30 Uhr): USA: Inflationsdaten  ← Vorwarnung vor wichtigen Terminen
-🟢 JETZT LONG: Nvidia (NVDA)                    ← wenn der Kursverlauf das Signal bestätigt
+🟢 JETZT LONG KAUFEN: Nvidia (NVDA)                  ← wenn der Kursverlauf das Signal bestätigt
 📰 Nvidia: Gewinnwarnung …                      ← wichtige Nachrichten
    ⚠️ Widerspricht deinem LONG
-🔴 JETZT VERKAUFEN: Nvidia Long – Stop erreicht ← Ausstiege: Stop, Ziel, Zahlen, News
+🔴 JETZT LONG VERKAUFEN (Stop erreicht): Nvidia ← Ausstiege: Stop, Ziel, Zahlen, News
 🌙 Bilanz Mi 09.12. (Papierdepot): −45 €        ← abends: was hat es gebracht?
 ```
 
@@ -180,8 +180,8 @@ Läuft dauerhaft und prüft alle 5 Minuten:
 |---|---|
 | 📊 Tagesbericht | Mo–Fr ab 7:45 Uhr |
 | ⏰ Vorwarnung | 45 Min vor Zinsentscheiden, Inflations- und Arbeitsmarktdaten. 30 Min davor bis 30 Min danach keine neuen Einstiege |
-| 🟢 JETZT LONG / 🔴 JETZT SHORT | Tagessignal **und** Kursverlauf passen (siehe unten) |
-| 🔴 JETZT VERKAUFEN, ✅ GEWINN MITNEHMEN, 💥 KNOCK-OUT | Stop, Ziel oder KO-Schwelle erreicht |
+| 🟢 JETZT LONG KAUFEN / 🔴 JETZT SHORT KAUFEN | Tagessignal **und** Kursverlauf passen (siehe unten) |
+| 🔴 JETZT LONG/SHORT VERKAUFEN, 💥 KNOCK-OUT | Stop, Ziel oder KO-Schwelle erreicht |
 | 🔒 Stop auf Einstand | Trade liegt 1 R im Plus (so weit, wie der Stop entfernt war): Stop auf den Kaufkurs ziehen |
 | 📅 Vor den Zahlen schließen | Quartalszahlen morgen früh oder heute Abend |
 | ⏱ Jetzt schließen | Maximale Haltedauer erreicht |

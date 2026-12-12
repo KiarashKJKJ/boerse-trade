@@ -83,7 +83,7 @@ def test_handelstag_einstieg_stop_bilanz(umgebung):
     assert fahrplan.startswith("🗓 Fahrplan heute (Mi 09.12.)") and "15:30 US-Börsen öffnen" in fahrplan
     assert "14:30 ⚠️ USA: Inflationsdaten (CPI)" in fahrplan and "Nvidia (Long)" in fahrplan
     assert fahrplan.index("09:30") < fahrplan.index("14:30") < fahrplan.index("15:30"), "nach Uhrzeit sortiert"
-    assert "🟢 LONG Nvidia" in msgs[0] and "JETZT LONG" in msgs[0]  # Hinweis auf Live-Einstieg
+    assert "🟢 LONG-Kandidat Nvidia" in msgs[0] and "JETZT LONG" in msgs[0]  # Hinweis auf Live-Einstieg
     assert "14:30 USA: Inflationsdaten (CPI)" in msgs[0]
     daten = json.loads((u.pfad / "ausgabe" / "aktuell.json").read_text(encoding="utf-8"))
     nvda = next(s for s in daten["signale"] if s["symbol"] == "NVDA")
@@ -120,7 +120,7 @@ def test_handelstag_einstieg_stop_bilanz(umgebung):
     # 16:21 (10:21 New York) – Ausbruch bestätigt -> JETZT LONG, Papierdepot kauft
     msgs = e.tick(_um(16, 21))
     assert len(msgs) == 1, msgs
-    assert msgs[0].startswith("🟢 JETZT LONG: Nvidia (NVDA)")
+    assert msgs[0].startswith("🟢 JETZT LONG KAUFEN: Nvidia (NVDA)")
     assert "🎰 Zock-Variante" in msgs[0] and "heute noch schließen" in msgs[0], "Spielgeld-Variante mit hohem Hebel"
     assert "Ausbruch über die Eröffnungsspanne" in msgs[0] and "Knock-out Long" in msgs[0]
     assert "Risiko" in msgs[0] and "Knock-out-Wahrscheinlichkeit" in msgs[0]
@@ -135,7 +135,7 @@ def test_handelstag_einstieg_stop_bilanz(umgebung):
 
     # 17:05 – Absturz unter den Stop -> JETZT VERKAUFEN
     msgs = e.tick(_um(17, 5))
-    assert len(msgs) == 1 and msgs[0].startswith("🔴 JETZT VERKAUFEN: Nvidia Long"), msgs
+    assert len(msgs) == 1 and msgs[0].startswith("🔴 JETZT LONG VERKAUFEN (Stop erreicht): Nvidia"), msgs
     assert "−" in msgs[0]  # Verlust
     t = e.depot.trades[0]
     assert t.status == "geschlossen" and t.grund == "stop" and t.ergebnis_eur < 0
@@ -188,9 +188,9 @@ def test_news_gegen_position_und_pause(umgebung):
     msgs = e.tick(_um(16, 31))
     texte = "\n".join(msgs)
     assert "📰 News" in texte and "Nvidia" in texte and "Widerspricht deinem LONG" in texte
-    assert "SAP" not in texte.split("📰 JETZT RAUS")[0], "SAP-News während der Pause unterdrückt"
+    assert "SAP" not in texte.split("📰 JETZT LONG VERKAUFEN")[0], "SAP-News während der Pause unterdrückt"
     # Gegen-Nachricht nach dem Einstieg -> Papierdepot steigt aus (nächste fertige Kerze)
-    assert any(m.startswith("📰 JETZT RAUS: Nvidia Long") for m in msgs), msgs
+    assert any(m.startswith("📰 JETZT LONG VERKAUFEN – Nachricht dagegen: Nvidia") for m in msgs), msgs
     assert e.depot.trades[0].grund == "news"
     e.befehl("weiter")
     assert e.zustand["pause"] is False

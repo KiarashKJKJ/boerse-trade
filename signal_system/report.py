@@ -316,7 +316,7 @@ def telegram_text(signale: list[Signal], markt_info: list[str], zeit: datetime, 
         z += ["Heute kein Trade, der alle Filter besteht – abwarten.", ""]
     for s in trades:
         p = s.position
-        kopf = "🟢 LONG" if s.aktion == "LONG" else "🔴 SHORT"
+        kopf = "🟢 LONG-Kandidat" if s.aktion == "LONG" else "🔴 SHORT-Kandidat"
         if p.ko_schwelle:
             produkt = f"Hebel {zahl(p.hebel, 1)}x · KO {'≤' if s.aktion == 'LONG' else '≥'} {eur(p.ko_schwelle, symbol=s.waehrung)}"
         else:
@@ -337,8 +337,8 @@ def telegram_text(signale: list[Signal], markt_info: list[str], zeit: datetime, 
         z.append("")
     if trades:
         if live:
-            z += ["⏱ Einstieg: Der Live-Modus meldet „🟢 JETZT LONG“ bzw. „🔴 JETZT SHORT“, sobald der "
-                  "Kursverlauf das Signal bestätigt.", ""]
+            z += ["⏱ Das sind Kandidaten – noch NICHT kaufen. Gekauft wird erst bei „🟢 JETZT LONG KAUFEN“ "
+                  "bzw. „🔴 JETZT SHORT KAUFEN“, sobald der Kursverlauf das Signal bestätigt.", ""]
         else:
             z += ["⏱ Einstieg frühestens 30 Minuten nach Börsenstart (vorher größte Schwankungen).", ""]
 

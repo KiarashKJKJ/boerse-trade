@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Live-Modus: beobachtet Kurse, Nachrichten und Termine und meldet sich per Push-Nachricht
-(App ntfy) und/oder Telegram – „🟢 JETZT LONG …“, „🔴 JETZT VERKAUFEN …“,
+(App ntfy) und/oder Telegram – „🟢 JETZT LONG KAUFEN …“, „🔴 JETZT LONG VERKAUFEN …“,
 „⏰ In 30 Min: US-Inflationsdaten“ usw. Erstellt morgens automatisch den Tagesbericht, abends
 die Bilanz, und beantwortet Befehle aus Telegram (/status, /signale, /analyse NVDA, /pause …).
 
@@ -51,7 +51,7 @@ def begruessen(cfg: dict, engine: LiveEngine) -> None:
                   "Ich laufe jetzt auf GitHub: Mo–Fr etwa alle 3 Minuten von 6:30 bis 22 Uhr.",
                   "• Werktags morgens: der Tagesbericht – welche Aktien LONG oder SHORT, mit Hebel, Einsatz, "
                   "Stop und Ziel.",
-                  "• Tagsüber: „🟢 JETZT LONG“ bzw. „🔴 JETZT SHORT“, sobald ein Einstieg passt, dazu Ausstiege, "
+                  "• Tagsüber: „🟢 JETZT LONG KAUFEN“ bzw. „🔴 JETZT SHORT KAUFEN“, sobald ein Einstieg passt, dazu Ausstiege, "
                   "wichtige News und Termine.",
                   "• Abends: die Bilanz des Papierdepots."]
         if befehle:

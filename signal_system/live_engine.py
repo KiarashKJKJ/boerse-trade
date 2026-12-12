@@ -7,7 +7,7 @@ Je nach Uhrzeit:
   3. Markt-Schock (Index fällt/steigt stark, VIX springt)
   4. Neue Nachrichten (schnelle Quellen bei jedem Durchlauf, alle Quellen alle 30 Min)
   5. Offene Papier-Positionen: Knock-out, Stop, Ziel, Einstand, Haltedauer, Zahlen, News
-  6. Einstiege: „🟢 JETZT LONG …“, sobald der Tagesverlauf das Signal bestätigt
+  6. Einstiege: „🟢 JETZT LONG KAUFEN …“, sobald der Tagesverlauf das Signal bestätigt
   7. Abendbilanz (22:15), freitags mit Wochenbilanz und den Terminen der nächsten Woche
 
 Was schon gemeldet wurde, steht in data/live_zustand.json (keine doppelten Meldungen).
@@ -232,8 +232,8 @@ class LiveEngine:
             if lage == "gut":
                 z.append(f"→ {'Long' if lang else 'Short'} läuft – drinbleiben, Stop ggf. nachziehen.")
             elif lage == "schwach":
-                z.append(f"→ {'Long' if lang else 'Short'} wackelt: Kurs und Trend drehen dagegen. Stop prüfen, "
-                         "Gewinne ggf. sichern.")
+                z.append(f"→ {'Long' if lang else 'Short'} wackelt: Kurs und Trend drehen dagegen. Stop prüfen – "
+                         f"oder JETZT {'LONG' if lang else 'SHORT'} VERKAUFEN, um Gewinne zu sichern.")
             else:
                 z.append("→ unentschieden – beobachten.")
             zeilen.append("\n".join(z))
@@ -519,12 +519,13 @@ class LiveEngine:
                 self.senden(self._ausstieg_text(t, art, text))
 
     def _ausstieg_text(self, t: PapierTrade, art: str, text: str) -> str:
-        kopf = {"stop": "🔴 JETZT VERKAUFEN", "knockout": "💥 KNOCK-OUT", "ziel": "✅ GEWINN MITNEHMEN",
-                "zeit": "⏱ JETZT SCHLIESSEN", "zahlen": "📅 VOR DEN ZAHLEN SCHLIESSEN",
-                "news": "📰 JETZT RAUS"}.get(art, "JETZT SCHLIESSEN")
+        r = f"JETZT {t.richtung.upper()} VERKAUFEN"
+        kopf = {"stop": f"🔴 {r} (Stop erreicht)", "knockout": f"💥 KNOCK-OUT ({t.richtung.title()})",
+                "ziel": f"✅ {r} – Gewinn mitnehmen", "zeit": f"⏱ {r} (Haltezeit vorbei)",
+                "zahlen": f"📅 {r} – vor den Quartalszahlen", "news": f"📰 {r} – Nachricht dagegen"}.get(art, f"🔴 {r}")
         if art == "stop" and t.einstand:
-            kopf = "🔒 STOP AUF EINSTAND"
-        z = [f"{kopf}: {t.name} {t.richtung.title()}", f"Grund: {text}",
+            kopf = f"🔒 {r} (Stop auf Einstand – ohne Verlust raus)"
+        z = [f"{kopf}: {t.name}", f"Grund: {text}",
              f"Kurs {eur(t.ausstieg, symbol=t.waehrung)} · Einstieg {eur(t.einstieg, symbol=t.waehrung)} "
              f"am {datetime.fromisoformat(t.zeit):%d.%m. %H:%M}",
              f"Papierdepot: {_pm_prozent(t.rendite)} auf den Einsatz = {_pm_eur(t.ergebnis_eur)}"]
@@ -649,8 +650,8 @@ class LiveEngine:
                 return
             z.append(f"Auslöser: Kurs {'über' if lang else 'unter'} {eur(grenze, symbol=w)} "
                      f"(noch {abstand * 100:.1f} %)".replace(".", ",", 1))
-        z.append(f"Dann kommt „{'🟢 JETZT LONG' if lang else '🔴 JETZT SHORT'}“ mit Hebel und Einsatz. "
-                 "Schon mal das Produkt in der App raussuchen.")
+        z.append(f"Noch NICHT kaufen. Dann kommt „{'🟢 JETZT LONG KAUFEN' if lang else '🔴 JETZT SHORT KAUFEN'}“ "
+                 "mit Hebel und Einsatz. Schon mal das Produkt in der App raussuchen.")
         self.zustand["vorgewarnt"].append(sym)
         self.senden("\n".join(z))
 
@@ -690,7 +691,7 @@ class LiveEngine:
             if liste:
                 z += ["", f"{titel}: " + ", ".join(liste[:10])]
         z += ["", "Ich melde mich mit „👀 GLEICH INTERESSANT“, wenn ein Einstieg kurz bevorsteht, und mit "
-                  "„🟢 JETZT LONG“ / „🔴 JETZT SHORT“, sobald er da ist."]
+                  "„🟢 JETZT LONG KAUFEN“ / „🔴 JETZT SHORT KAUFEN“, sobald er da ist – erst dann kaufen."]
         return "\n".join(z)
 
     # 6b. Stündliches Marktupdate --------------------------------------
@@ -780,7 +781,7 @@ class LiveEngine:
                        erfuellt: list[str], kandidat: bool) -> str:
         w = sig.get("waehrung", "€")
         lang = pos.richtung == "LONG"
-        z = [f"{'🟢 JETZT LONG' if lang else '🔴 JETZT SHORT'}: {sig['name']} ({sig['symbol']})",
+        z = [f"{'🟢 JETZT LONG KAUFEN' if lang else '🔴 JETZT SHORT KAUFEN'}: {sig['name']} ({sig['symbol']})",
              f"Kurs {eur(t.einstieg, symbol=w)} – der Tagesverlauf bestätigt das Signal:"]
         z += [f"✓ {e}" for e in erfuellt]
         if sig.get("_trend"):
@@ -920,7 +921,7 @@ class LiveEngine:
         for s in trades:
             p = s["position"]
             w = s.get("waehrung", "€")
-            z.append(f"{'🟢' if s['aktion'] == 'LONG' else '🔴'} {s['aktion']} {s['name']}: Hebel {zahl(p['hebel'], 1)}x, "
+            z.append(f"{'🟢' if s['aktion'] == 'LONG' else '🔴'} {s['aktion']}-Kandidat {s['name']}: Hebel {zahl(p['hebel'], 1)}x, "
                      f"Stop {eur(p['stop'], symbol=w)}, Risiko {s.get('risiko_score', '?')}/10")
         if not trades:
             z.append("Kein Trade heute.")
