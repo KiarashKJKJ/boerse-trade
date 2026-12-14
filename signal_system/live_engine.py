@@ -435,7 +435,7 @@ class LiveEngine:
         except (KeineDaten, KeyError, TypeError, ZeroDivisionError):
             z.append("Nasdaq-Future gerade nicht abrufbar.")
         z.append(f"• {auf:%H:%M}–{auf + timedelta(minutes=15):%H:%M}: keine neuen Einstiege – die ersten Minuten "
-                 "sind die wildesten, auch deutsche Aktien springen dann oft.")
+                 "sind die wildesten" + (", auch deutsche Aktien springen dann oft." if "DE" in regionen(self.cfg) else "."))
         offen = self.depot.offene()
         if offen:
             z.append("• Offene Positionen im Blick behalten: " + ", ".join(f"{p.name} {p.richtung.title()}" for p in offen))
@@ -452,7 +452,8 @@ class LiveEngine:
             teile.insert(0, f"Nasdaq {_pm_prozent(nasdaq['veraenderung'])}")
         grenze = self.cfg["live"]["markt_filter_prozent"] / 100
         if v > grenze:
-            fazit = "Rückenwind für Longs – auch bei deutschen Aktien. Shorts jetzt besonders vorsichtig."
+            fazit = ("Rückenwind für Longs" + (" – auch bei deutschen Aktien" if "DE" in regionen(self.cfg) else "")
+                     + ". Shorts jetzt besonders vorsichtig.")
         elif v < -grenze:
             fazit = "Gegenwind für Longs – keine neuen Long-Einstiege, solange die USA so schwach sind. Shorts haben Rückenwind."
         else:
@@ -717,8 +718,8 @@ class LiveEngine:
                                  "danach oft starke Bewegungen"))
         auf = us_eroeffnung_berlin(jetzt)
         punkte += [(f"{auf - timedelta(minutes=30):%H:%M}", "Ausblick auf den US-Start (Nasdaq-Future) kommt per Nachricht"),
-                   (f"{auf:%H:%M}", "US-Börsen öffnen (Nasdaq, NYSE) – bewegt auch deutsche Aktien; bis "
-                                    f"{auf + timedelta(minutes=15):%H:%M} keine neuen Einstiege"),
+                   (f"{auf:%H:%M}", "US-Börsen öffnen (Nasdaq, NYSE)" + (" – bewegt auch deutsche Aktien" if mit_de else "")
+                                    + f"; bis {auf + timedelta(minutes=15):%H:%M} keine neuen Einstiege"),
                    (f"{auf + timedelta(minutes=30):%H:%M}", "ab jetzt Einstiege bei US-Aktien möglich"),
                    (f"{auf + timedelta(hours=6, minutes=30):%H:%M}", "US-Börsen schließen")]
         if mit_de:
