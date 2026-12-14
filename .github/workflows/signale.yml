@@ -73,8 +73,10 @@ jobs:
           fi
 
       # Gedächtnis zwischen den Läufen: Papierdepot, gemeldete News, Kalender, KI-Kosten, letzter Bericht
+      # Laden und Speichern getrennt: actions/cache speichert sonst nur bei Erfolg – ein abgebrochener
+      # Lauf hätte Papierdepot und gemeldete Signale vergessen.
       - name: Zustand laden
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             data/*.json
@@ -104,6 +106,16 @@ jobs:
       - name: Backtest
         if: github.event.schedule == '17 9 * * 0' || inputs.aufgabe == 'backtest'
         run: python run_backtest.py --zeitraum 10y
+
+      - name: Zustand speichern (auch bei Abbruch)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/*.json
+            ausgabe/aktuell.json
+            ausgabe/aktuell.html
+          key: zustand-${{ github.run_id }}-${{ github.run_attempt }}
 
       # Kette: noch Handelszeit -> nächsten Dauerlauf starten (wartet, bis dieser Lauf fertig ist)
       - name: Nächsten Dauerlauf anstoßen
