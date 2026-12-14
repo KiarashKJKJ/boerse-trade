@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from .claude_news import ClaudeAnalyse
-from .config import ordner
+from .config import ordner, regionen
 from .data import KeineDaten, lade_kurse
 from .indicators import berechne_alle
 from .kalender import Kalender, Termin
@@ -64,7 +64,10 @@ def marktlage(cfg: dict, hinweise: list[str]) -> dict:
     except KeineDaten as e:
         hinweise.append(f"VIX nicht abrufbar ({e}).")
     scores, info = {}, []
+    aktiv = regionen(cfg)
     for region, symbol in cfg["markt"]["indizes"].items():
+        if region not in aktiv:
+            continue
         try:
             ind = berechne_alle(lade_kurse(symbol))
         except KeineDaten as e:

@@ -68,6 +68,7 @@ class Termin:
     zusatz: str = ""         # z. B. "nach Börsenschluss"
     wichtigkeit: str = "hoch"
     quelle: str = ""
+    land: str = ""           # bei Wirtschaftsterminen: USD, EUR
 
     @property
     def tag(self) -> date:
@@ -192,9 +193,17 @@ def _makro(heute: date) -> list[Termin]:
             if tag < heute:
                 continue
             termine.append(Termin(tag.isoformat(), "makro", _makro_name(e.get("title", ""), e["country"]),
-                                  zeit=zp.astimezone(BERLIN).isoformat(), quelle="Wirtschaftskalender",
+                                  zeit=zp.astimezone(BERLIN).isoformat(), quelle="Wirtschaftskalender", land=e["country"],
                                   zusatz=f"Prognose {e['forecast'].replace('.', ',')}" if e.get("forecast") else ""))
     return termine
+
+
+def _land_passt(t: Termin, laender: set[str]) -> bool:
+    if t.land:
+        return t.land in laender
+    # ältere gespeicherte Termine ohne Land: am Titel erkennen
+    europa = "EZB" in t.titel or t.titel.startswith(LAND["EUR"])
+    return ("EUR" if europa else "USD") in laender
 
 
 # ---------------------------------------------------------------- Kalender
@@ -246,6 +255,9 @@ class Kalender:
                 art = "zahlen" if m.get("symbol") else "makro"
                 termine.append(Termin(d.isoformat(), art, m.get("titel") or "Quartalszahlen", m.get("symbol"),
                                       zeit=m.get("zeit"), quelle="eigene"))
+        # Nur Wirtschaftstermine der gewünschten Länder (z. B. nur USA, wenn nur US-Aktien beobachtet werden)
+        laender = set(cfg.get("termine", {}).get("makro_laender") or ["USD", "EUR"])
+        termine = [t for t in termine if t.art != "makro" or t.quelle == "eigene" or _land_passt(t, laender)]
         # Doppelte Quartalszahlen-Termine (mehrere Quellen) zusammenführen: früheste gewinnt,
         # Uhrzeit-Zusatz aus der genaueren Quelle übernehmen
         zahlen: dict[str, Termin] = {}

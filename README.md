@@ -529,7 +529,11 @@ dem Chart, Panik (VIX ≥ 30) bei schwachem Long, Short gegen sehr starken Markt
 
 Alles steht in `config.yaml`: Kapital, Risiko, Hebelgrenzen, Schwellen, Gewichte, Live-Regeln,
 KI-Budget, X-Budget und die **Watchlist** (Yahoo-Symbole: deutsche Aktien mit `.DE`, US-Aktien
-ohne Zusatz). Nach Änderungen an der Signal-Logik erst `python run_backtest.py`.
+ohne Zusatz). Aktuell beobachtet das System bewusst nur 16 große US-Werte – jede weitere Aktie
+bringt mehr Meldungen. Stehen nur US-Werte auf der Liste, entfallen Xetra-Zeiten, DAX-Meldungen und
+(mit `termine.makro_laender: [USD]`) die EZB-Termine automatisch. `live.news_meldungen: wichtig`
+meldet News nur zu offenen Signalen und bei kritischen Nachrichten.
+Nach Änderungen an der Signal-Logik erst `python run_backtest.py`.
 
 Eigene Kursdaten (z. B. falls Yahoo nicht erreichbar ist): CSV mit den Spalten
 `date,open,high,low,close,volume` als `data/kurse/<SYMBOL>.csv` ablegen (Indizes: `^` durch

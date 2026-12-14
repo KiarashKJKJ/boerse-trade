@@ -259,3 +259,41 @@ def test_produkt_suche_bereich():
     assert "zwischen 85,00 $ und 90,00 $" in text and "6,7–10,0x" in text and "Spread" in text
     text = live_engine.produkt_suche("Netflix", False, 100.0, 110.0, "$")
     assert "zwischen 110,00 $ und 115,00 $" in text and "Short" in text
+
+
+def test_nur_us_werte_ohne_xetra_und_ohne_alte_signale(umgebung, monkeypatch):
+    from signal_system.papierdepot import PapierTrade
+    e, gesendet = umgebung.engine, umgebung.gesendet
+    e.cfg["watchlist"] = [a for a in e.cfg["watchlist"] if a["symbol"] == "NVDA"]
+    # Fahrplan ohne deutsche Börsenzeiten
+    fahrplan = e.fahrplan_text(_um(7, 45))
+    assert "Xetra" not in fahrplan and "15:30 US-Börsen öffnen" in fahrplan
+    # Altes Papier-Signal zu SAP (nicht mehr auf der Liste): still geschlossen, eine Sammelmeldung
+    alt = PapierTrade(id="9", symbol="SAP.DE", name="SAP", richtung="SHORT", region="DE", waehrung="€",
+                      einstieg=100.0, zeit=_um(9, 40).isoformat(), hebel=2.0, ko=None, stop=104.0,
+                      stop_start=104.0, ziel=92.0, einsatz=50.0, haltetage=10, letzter_kurs=99.0)
+    e.depot.trades.append(alt)
+    e.zustand["beobachtet"]["SAP.DE"] = {"name": "SAP", "richtung": "SHORT", "fehlt": ["x"]}
+    n = len(gesendet)
+    e._aufraeumen(_um(10, 30))
+    assert alt.status == "geschlossen" and alt.grund == "liste"
+    assert len(gesendet) == n + 1 and gesendet[-1].startswith("🧹 Liste verkleinert: ab jetzt nur noch 1 Werte")
+    assert "SAP.DE" not in e.zustand["beobachtet"]
+    e._aufraeumen(_um(10, 33))
+    assert len(gesendet) == n + 1, "nur einmal"
+
+
+def test_news_nur_wichtiges(umgebung, monkeypatch):
+    e, gesendet = umgebung.engine, umgebung.gesendet
+    e.cfg["live"]["news_meldungen"] = "wichtig"
+    alarme = {"NVDA": "📰 Nvidia: normal", "SAP.DE": "🚨 SAP: kritisch", "_MARKT": "📰 Gesamtmarkt: egal",
+              "AVGO": "📰 Broadcom: normal"}
+    bew = {"NVDA": {"kritisch": False, "stimmung": 0.7}, "SAP.DE": {"kritisch": True, "stimmung": -0.8},
+           "_MARKT": {"kritisch": False, "stimmung": 0.7}, "AVGO": {"kritisch": False, "stimmung": 0.7}}
+    monkeypatch.setattr(live_engine, "pruefe_news", lambda *a, **k: (dict(alarme), dict(bew)))
+    monkeypatch.setattr(e.depot, "offene", lambda: [type("T", (), {"symbol": "NVDA", "richtung": "LONG"})()])
+    n = len(gesendet)
+    e._news(_um(16, 30))
+    assert len(gesendet) == n + 1
+    text = gesendet[-1]
+    assert "Nvidia" in text and "SAP" in text and "Gesamtmarkt" not in text and "Broadcom" not in text

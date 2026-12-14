@@ -49,7 +49,7 @@ def lade_config(pfad: str | Path | None = None) -> dict:
     for name, wert in zip(("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"), telegram_zugang()):
         if wert:
             os.environ[name] = wert  # bereinigt (siehe telegram_zugang)
-    pfad = Path(pfad) if pfad else PROJEKT / "config.yaml"
+    pfad = Path(pfad) if pfad else Path(os.environ.get("SIGNAL_CONFIG") or PROJEKT / "config.yaml")
     with open(pfad, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
     gew = cfg["signal"]["gewichte"]
@@ -71,3 +71,9 @@ def ordner(name: str) -> Path:
     p = basis / name
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def regionen(cfg: dict) -> set[str]:
+    """Regionen, die in der Watchlist vorkommen (z. B. nur {"US"}): Indizes, Börsenzeiten und
+    Termine anderer Regionen werden dann nicht gemeldet."""
+    return {a.get("region", "DE") for a in cfg.get("watchlist", [])} or {"DE", "US"}

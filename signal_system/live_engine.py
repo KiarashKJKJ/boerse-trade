@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from .claude_news import ClaudeAnalyse
-from .config import ordner
+from .config import ordner, regionen
 from .data import KeineDaten, lade_kurse
 from .indicators import berechne_alle
 from .intraday import kennzahlen, lade_intraday
@@ -53,7 +53,7 @@ def us_eroeffnung_berlin(jetzt: datetime) -> datetime:
     return ny.replace(hour=9, minute=30, second=0, microsecond=0).astimezone(BERLIN)
 BALKEN_MIN = 5
 GRUND = {"stop": "Stop", "knockout": "Knock-out", "ziel": "Ziel", "zeit": "Haltedauer",
-         "zahlen": "vor Quartalszahlen", "news": "Nachricht", "manuell": "manuell"}
+         "zahlen": "vor Quartalszahlen", "news": "Nachricht", "manuell": "manuell", "liste": "von der Liste genommen"}
 
 HILFE = """🤖 Befehle
 /signale – heutige Signale
@@ -180,6 +180,30 @@ class LiveEngine:
         else:
             sende(text, self.cfg)
 
+    # ------------------------------------------------------------ Aufräumen
+    def _aufraeumen(self, jetzt: datetime):
+        """Werte, die nicht mehr auf der Liste stehen: offene Papier-Signale still schließen
+        (zum aktuellen Kurs) und aus der Beobachtung nehmen – sonst kämen weiter Meldungen dazu."""
+        liste = {a["symbol"] for a in self.cfg["watchlist"]}
+        for sym in [s for s in self.zustand.get("beobachtet", {}) if s not in liste]:
+            self.zustand["beobachtet"].pop(sym, None)
+        alt = [t for t in self.depot.offene() if t.symbol not in liste]
+        if not alt:
+            return
+        for t in alt:
+            kurs = t.letzter_kurs or t.einstieg
+            try:
+                df, _ = lade_intraday(t.symbol)
+                kurs = float(df["close"].iloc[-1])
+            except (KeineDaten, KeyError, IndexError) as e:
+                self.log(f"Aufräumen {t.symbol}: {e} – letzter bekannter Kurs")
+            self.depot.schliessen(t, kurs, "liste", jetzt, self.cfg)
+        namen = ", ".join(t.name for t in alt[:12]) + (" …" if len(alt) > 12 else "")
+        self.senden(f"🧹 Liste verkleinert: ab jetzt nur noch {len(liste)} Werte.\n"
+                    f"{len(alt)} ältere Signale zu Aktien, die nicht mehr auf der Liste stehen, sind geschlossen "
+                    f"({namen}). Dazu kommen keine Meldungen mehr – falls du davon selbst noch etwas hältst, "
+                    "behalte es bitte selbst im Blick.")
+
     # ------------------------------------------------------------ Fokus-Modus
     def setze_fokus(self, symbole: list[str], minuten: float, jetzt: datetime | None = None,
                     richtung: str = "LONG"):
@@ -285,7 +309,8 @@ class LiveEngine:
             return []
         if datetime.fromisoformat(daten["zeit"]).astimezone(BERLIN).date() != jetzt.date():
             return []
-        return daten.get("signale", [])
+        liste = {a["symbol"] for a in self.cfg["watchlist"]}
+        return [s for s in daten.get("signale", []) if s["symbol"] in liste]
 
     def _intraday(self, symbol: str, jetzt: datetime) -> dict | None:
         """Kennzahlen des heutigen Handelstags; None, wenn heute (noch) nicht gehandelt wird."""
@@ -306,7 +331,7 @@ class LiveEngine:
         start = len(self.protokoll)
         self._neuer_tag(jetzt)
         self._markt_ik = {}
-        schritte = (self._fokus, self._tagesbericht, self._makro_vorwarnung, self._markt_check, self._us_eroeffnung,
+        schritte = (self._aufraeumen, self._fokus, self._tagesbericht, self._makro_vorwarnung, self._markt_check, self._us_eroeffnung,
                     self._news, self._positionen, self._einstiege, self._marktupdate, self._abendbilanz)
         if self.fokus_aktiv(jetzt):
             # Fokus: nur die eigenen Werte (jede Minute) und Markt-Schocks – der Rest holt danach auf
@@ -439,8 +464,9 @@ class LiveEngine:
     def _markt_check(self, jetzt: datetime):
         lc = self.cfg["live"]
         gewarnt = self.zustand["gewarnt"]
+        aktiv = regionen(self.cfg)
         for region, symbol in self.cfg["markt"]["indizes"].items():
-            if not markt_offen(region, jetzt):
+            if region not in aktiv or not markt_offen(region, jetzt):
                 continue
             ik = self._intraday(symbol, jetzt)
             if ik is None:
@@ -493,6 +519,10 @@ class LiveEngine:
             }
         if self.zustand["pause"]:
             alarme = {s: a for s, a in alarme.items() if s in positionen}
+        if lc.get("news_meldungen", "wichtig") == "wichtig":
+            # Weniger Lärm: nur News zu offenen Signalen und wirklich kritische Meldungen
+            alarme = {s: a for s, a in alarme.items()
+                      if (s in positionen and s != "_MARKT") or bewertungen.get(s, {}).get("kritisch")}
         if alarme:
             self.senden(f"📰 News {jetzt:%H:%M}\n\n" + "\n\n".join(alarme.values()))
 
@@ -673,8 +703,9 @@ class LiveEngine:
         """„🗓 Fahrplan heute“: wann was interessant wird (Börsenstarts, Termine, Zahlen, Kandidaten)."""
         heute = jetzt.date()
         kal = self.kalender(jetzt)
+        mit_de = "DE" in regionen(self.cfg)
         punkte: list[tuple[str, str]] = [("09:00", "Xetra öffnet – erste 30 Min nur zuschauen (wildeste Phase)"),
-                                         ("09:30", "ab jetzt Einstiege bei deutschen Aktien möglich")]
+                                         ("09:30", "ab jetzt Einstiege bei deutschen Aktien möglich")] if mit_de else []
         makro: dict[str, list[str]] = {}
         for t in kal.makro(heute, heute):
             if t.zeitpunkt:
@@ -689,7 +720,9 @@ class LiveEngine:
                    (f"{auf:%H:%M}", "US-Börsen öffnen (Nasdaq, NYSE) – bewegt auch deutsche Aktien; bis "
                                     f"{auf + timedelta(minutes=15):%H:%M} keine neuen Einstiege"),
                    (f"{auf + timedelta(minutes=30):%H:%M}", "ab jetzt Einstiege bei US-Aktien möglich"),
-                   ("17:30", "Xetra schließt"), (f"{auf + timedelta(hours=6, minutes=30):%H:%M}", "US-Börsen schließen")]
+                   (f"{auf + timedelta(hours=6, minutes=30):%H:%M}", "US-Börsen schließen")]
+        if mit_de:
+            punkte.append(("17:30", "Xetra schließt"))
         namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
         zahlen = [t for t in kal.termine if t.art == "zahlen" and t.tag == heute and t.symbol in namen]
         z = [f"🗓 Fahrplan heute ({WT[jetzt.weekday()]} {jetzt:%d.%m.})"]

@@ -1099,3 +1099,17 @@ def test_marktupdate_text():
     assert text.startswith("📈 Marktupdate 14:05\nDAX +0,4 % · Gold −1,2 %")
     assert "👀 Fast so weit: Palantir Long (fehlt: kein Ausbruch)" in text and "🔎 Im Blick: SAP (Short)" in text
     assert "⏰ Gleich: 14:30 USA: Inflationsdaten (CPI)" in text
+
+
+def test_makro_nur_gewuenschte_laender():
+    from signal_system.config import lade_config
+    from signal_system.kalender import Kalender, Termin
+    cfg = lade_config()
+    cfg["termine"] = {**cfg.get("termine", {}), "makro_laender": ["USD"], "manuell": []}
+    termine = [Termin("2026-12-17", "makro", "EZB-Zinsentscheid", land="EUR"),
+               Termin("2026-12-17", "makro", "USA: Einzelhandelsumsatz", land="USD"),
+               Termin("2026-12-17", "makro", "EZB-Pressekonferenz"),  # alter Speicherstand ohne Land
+               Termin("2026-12-17", "zahlen", "Quartalszahlen", "MU")]
+    from datetime import date
+    kal = Kalender._mit_manuellen(termine, "2026-12-14T07:00:00+01:00", cfg, date(2026, 12, 14))
+    assert sorted(t.titel for t in kal.termine) == ["Quartalszahlen", "USA: Einzelhandelsumsatz"]

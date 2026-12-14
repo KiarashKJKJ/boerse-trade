@@ -30,3 +30,23 @@ def yahoo_frisch():
     data._YAHOO_GESPERRT["ja"] = False
     yield
     data._YAHOO_GESPERRT["ja"] = False
+
+
+@pytest.fixture(scope="session")
+def _test_config(tmp_path_factory):
+    """config.yaml mit fester Test-Watchlist (deutsche + US-Werte) und allen Terminländern:
+    Die Tests sollen nicht davon abhängen, welche Aktien gerade beobachtet werden."""
+    import yaml
+    projekt = Path(__file__).resolve().parent.parent
+    cfg = yaml.safe_load((projekt / "config.yaml").read_text(encoding="utf-8"))
+    cfg["watchlist"] = yaml.safe_load((Path(__file__).resolve().parent / "test_watchlist.yaml").read_text(encoding="utf-8"))
+    cfg.setdefault("termine", {})["makro_laender"] = ["USD", "EUR"]
+    cfg["live"]["news_meldungen"] = "alle"
+    pfad = tmp_path_factory.mktemp("cfg") / "config.yaml"
+    pfad.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return pfad
+
+
+@pytest.fixture(autouse=True)
+def feste_test_config(monkeypatch, _test_config):
+    monkeypatch.setenv("SIGNAL_CONFIG", str(_test_config))
