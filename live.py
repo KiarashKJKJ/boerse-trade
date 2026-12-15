@@ -79,7 +79,16 @@ def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: fl
     while handelszeit(uhr()) and time.monotonic() + intervall < ende:
         verarbeite(engine, warten_s=0)
         engine.tick()
-        schlafen(60 if getattr(engine, "fokus_aktiv", lambda: False)() else intervall)  # Fokus: jede Minute prüfen
+        if getattr(engine, "fokus_aktiv", lambda: False)():
+            schlafen(60)  # Fokus: jede Minute prüfen
+            continue
+        # Offene Tages-Trades mit hohem Hebel: zwischen den Durchläufen jede Minute die Ausstiege prüfen
+        geschlafen = 0
+        while geschlafen + 60 < intervall and getattr(engine, "tages_trades_offen", lambda: False)():
+            schlafen(60)
+            geschlafen += 60
+            engine.schnellcheck()
+        schlafen(intervall - geschlafen)
     if handelszeit(uhr()):
         verarbeite(engine, warten_s=0)
         engine.tick()

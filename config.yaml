@@ -162,13 +162,22 @@ live:
     aktiv: true                 # (z. B. Nvidia SHORT, wenn der Nasdaq stark fällt)
     markt_prozent: 0.5          # ab dieser Tagesbewegung des Index (S&P 500 bzw. DAX)
     max_pruefungen: 50          # höchstens so viele Aktien pro Durchlauf zusätzlich prüfen
-  # Zock-Variante in jeder „JETZT LONG/SHORT“-Meldung: sehr hoher Hebel für Spielgeld.
-  # KO-Schwelle = Stop, nur 1/Hebel vom Kurs entfernt. Wird NICHT im Papierdepot mitgerechnet.
+  # Dein Stil: immer 50 € Einsatz und der höchste Hebel (30x–150x), noch am selben Tag verkaufen.
+  # haupt: true  -> das ist DER Plan in jeder „JETZT LONG/SHORT KAUFEN“-Meldung, im Tagesbericht
+  #                 und im Papierdepot (die Bilanz zeigt also genau diesen Stil).
+  # haupt: false -> vorsichtiger Plan (kleiner Hebel, mehrere Tage) plus kleine Zock-Zeile dazu.
+  # Der Hebel richtet sich nach der Schwankung der Aktie: ruhige Werte (Apple, Microsoft) bis 150x,
+  # wilde (Tesla, Palantir) eher 50x – sonst wäre der Knock-out fast sicher.
   zock:
     aktiv: true
-    einsatz_eur: 10
-    hebel: [150, 100, 50]       # der höchste, der zur Schwankung der Aktie noch halbwegs passt
+    haupt: true
+    einsatz_eur: 50
+    hebel: [150, 125, 100, 75, 50, 40, 30]  # der höchste, der zur Schwankung der Aktie noch passt
     min_abstand_atr: 0.3        # KO-Abstand mind. 30 % der typischen Tagesschwankung
+    ziel_prozent: 50            # Gewinn mitnehmen bei Zertifikat ca. +50 % (= +25 € bei 50 €)
+    stop_prozent: 50            # Stop-Loss bei Zertifikat ca. −50 % (= −25 €), vor dem Knock-out
+    spread: 0.015               # Papierdepot: Kosten je Trade bei so hohem Hebel (Spread)
+    letzter_einstieg_vor_schluss_minuten: 90  # danach keine neuen Käufe mehr (US: ab 20:30 Uhr)
 
 # ---------------------------------------------------------------------
 # Zusätzliche schnelle Nachrichtenquellen (optional)

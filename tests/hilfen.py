@@ -140,4 +140,5 @@ def vorsichtig(cfg: dict) -> dict:
     cfg["news"]["community_feeds"] = []
     cfg["live"]["max_offene_signale"] = cfg["konto"]["max_positionen"]  # kein Reddit im Test
     cfg["live"].update(kandidat_schwelle=0.30, kandidat_min_relvolumen=1.5, abendbilanz_uhrzeit="22:15")
+    cfg["live"].setdefault("zock", {})["haupt"] = False  # vorsichtiger Plan statt 50 € mit 30x–150x
     return cfg

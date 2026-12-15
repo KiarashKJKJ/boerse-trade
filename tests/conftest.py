@@ -42,6 +42,8 @@ def _test_config(tmp_path_factory):
     cfg["watchlist"] = yaml.safe_load((Path(__file__).resolve().parent / "test_watchlist.yaml").read_text(encoding="utf-8"))
     cfg.setdefault("termine", {})["makro_laender"] = ["USD", "EUR"]
     cfg["live"]["news_meldungen"] = "alle"
+    # Die bestehenden Tests prüfen den vorsichtigen Plan; der 50-€-Hebel-Stil hat eigene Tests
+    cfg["live"].setdefault("zock", {})["haupt"] = False
     pfad = tmp_path_factory.mktemp("cfg") / "config.yaml"
     pfad.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return pfad

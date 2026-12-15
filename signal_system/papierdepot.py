@@ -85,9 +85,17 @@ class Papierdepot:
         if knockout:
             return -1.0
         lc = cfg.get("live", {})
-        tage = max(1, (zeit - datetime.fromisoformat(t.zeit)).days + 1)
+        start = datetime.fromisoformat(t.zeit)
+        spread = lc.get("papier_spread", 0.004)
+        if t.haltetage == 0:
+            # Tages-Trade mit hohem Hebel: größerer Spread (relativ zum kleinen Zertifikatspreis),
+            # Finanzierungskosten fallen nur über Nacht an
+            spread = (lc.get("zock") or {}).get("spread", spread)
+            tage = max(0, (zeit.date() - start.date()).days)
+        else:
+            tage = max(1, (zeit - start).days + 1)
         r = t.hebel * t.vz * (kurs / t.einstieg - 1)
-        r -= lc.get("papier_spread", 0.004) + max(0.0, t.hebel - 1) * lc.get("finanzierung_pa", 0.07) * tage / 365
+        r -= spread + max(0.0, t.hebel - 1) * lc.get("finanzierung_pa", 0.07) * tage / 365
         return max(-1.0, r)
 
     def eroeffnen(self, sig: dict, kurs: float, pos, zeit: datetime) -> PapierTrade:

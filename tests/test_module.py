@@ -1083,6 +1083,25 @@ def test_dauerlauf_fuer_github(tmp_path, monkeypatch):
     assert ticks == [] and ausgang.read_text().strip() == "weiter=false"
 
 
+def test_dauerlauf_prueft_hebel_trades_jede_minute(tmp_path, monkeypatch):
+    """Offene Tages-Trades mit hohem Hebel: zwischen den 3-Minuten-Durchläufen jede Minute die Ausstiege prüfen."""
+    import live
+    ticks, checks = [], []
+    engine = SimpleNamespace(zustand={"begruesst": "x"}, tick=lambda: ticks.append(1), speichern=lambda: None,
+                             senden=lambda t: None, fokus_aktiv=lambda: False, tages_trades_offen=lambda: True,
+                             schnellcheck=lambda: checks.append(1))
+    monkeypatch.setattr(live, "verarbeite", lambda e, warten_s=0: 0)
+    monkeypatch.setattr(live, "empfaenger", lambda cfg: "x")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+    zeit = [datetime(2026, 12, 10, 21, 50, tzinfo=BERLIN)]
+
+    def schlafen(s):
+        zeit[0] += timedelta(seconds=s)
+
+    live.dauerlauf({}, engine, 120, 180, uhr=lambda: zeit[0], schlafen=schlafen)
+    assert len(ticks) == 10 and len(checks) == 20, "gleicher 3-Minuten-Takt, dazwischen 2 Schnellprüfungen"
+
+
 def test_marktupdate_text():
     from signal_system.live_engine import LiveEngine
     jetzt = datetime(2026, 12, 10, 14, 5, tzinfo=BERLIN)

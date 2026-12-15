@@ -49,6 +49,12 @@ def schlussphase(region: str, jetzt: datetime, minuten: int = 45) -> bool:
     return j.weekday() < 5 and j.time() >= grenze
 
 
+def schlussphase_beginn(region: str, jetzt: datetime, minuten: int = 45) -> datetime:
+    """Beginn der Schlussphase in der Zeitzone von `jetzt` (US meist 21:15 Uhr deutscher Zeit)."""
+    j, _, zu = _lokal(region, jetzt)
+    return (datetime.combine(j.date(), zu, tzinfo=j.tzinfo) - timedelta(minutes=minuten)).astimezone(jetzt.tzinfo)
+
+
 def _z(x: float, nachkomma: int = 2) -> str:
     return f"{x:,.{nachkomma}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
@@ -119,6 +125,8 @@ def pruefe_position(t, balken: pd.DataFrame, jetzt: datetime, kalender=None,
     spaet = schlussphase(t.region, jetzt)
     gehalten = int(np.busday_count(datetime.fromisoformat(t.zeit).date(), jetzt.date()))
     if gehalten >= t.haltetage and spaet:
+        if t.haltetage == 0:
+            return ereignisse + [("zeit", kurs, "Börsenschluss naht – Hebel-Trades nicht über Nacht halten")]
         return ereignisse + [("zeit", kurs, f"Haltedauer von {t.haltetage} Handelstagen erreicht")]
     if kalender is not None:
         termin = kalender.naechste_zahlen(t.symbol)

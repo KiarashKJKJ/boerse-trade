@@ -237,6 +237,26 @@ Der Bot reagiert nur auf **deinen** Chat (`TELEGRAM_CHAT_ID`). Schreibt ihm jema
 
 ## 5. So setzt du ein Signal bei Trade Republic um
 
+### Standard: 50 € mit hohem Hebel (30x–150x), noch am selben Tag raus
+
+Eingestellt in `config.yaml` unter `live: zock:` (`haupt: true`, `einsatz_eur: 50`). Beispiel:
+*🟢 JETZT LONG KAUFEN: Nvidia · 🎰 50 € in Knock-out Long, Hebel ca. 100x, KO-Schwelle höchstens
+180,58 $ · 🛑 Stop-Loss bei der Hälfte des Kaufpreises (−25 €) · 🎯 Gewinn mitnehmen bei +50 % (+25 €)
+· ⏱ spätestens 21:15 verkaufen*
+
+1. In der App die Aktie suchen → **Derivate** → **Knock-out** → **Long/Short**, ein Produkt im
+   angegebenen KO-Bereich mit kleinem Spread wählen und für **50 €** kaufen.
+2. **Gleich danach eine Stop-Loss-Order** aufs Zertifikat setzen: bei der Hälfte deines Kaufpreises.
+3. Verkaufen, sobald „✅ Gewinn mitnehmen“ kommt, sonst spätestens bei „⏱ Tagesende“ (US: 21:15 Uhr).
+   Falls nötig vorher die Stop-Loss-Order löschen.
+
+Der Hebel richtet sich nach der Schwankung der Aktie: ruhige Werte bis 150x, wilde eher 50x.
+Je höher der Hebel, desto näher liegt die KO-Schwelle (100x = nur 1 % entfernt). Knock-outs
+kommen in diesem Stil oft vor. Ob er sich lohnt, zeigt die Abendbilanz des Papierdepots, das
+genau so mithandelt (Spread 1,5 %, 2 × 1 € Gebühren).
+
+### Vorsichtiger Plan (`haupt: false`)
+
 Beispiel: *🟢 JETZT LONG SAP, KO-Schwelle höchstens 165,00 €, Hebel ca. 4x, Einsatz 400 €,
 Stop: SAP unter 190,00 € (Zertifikat ca. −22 %), Ziel 215,00 €*
 

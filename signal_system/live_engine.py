@@ -30,14 +30,15 @@ from .indicators import berechne_alle
 from .intraday import kennzahlen, lade_intraday
 from .kalender import Kalender
 from .ki import KI
-from .live_logik import einstiegsfenster, markt_offen, pruefe_einstieg, pruefe_position
+from .live_logik import (einstiegsfenster, markt_offen, pruefe_einstieg, pruefe_position, schlussphase,
+                         schlussphase_beginn)
 from . import news as _news
 from .newsalarm import pruefe_news
 from .notify import sende, sende_datei
 from .papierdepot import Papierdepot, PapierTrade
 from .report import eur, lade_aktuell, prozent, zahl
 from .risikomodell import Risiko, bewerte_risiko
-from .risk import Position, berechne_position, skaliere_position
+from .risk import Position, berechne_position, skaliere_position, zock_haupt, zock_plan, zock_position
 from .tageslauf import INDEX_NAMEN, fuehre_tageslauf, lade_kalender, naechster_handelstag, termine_text
 from .tiefenanalyse import tiefenanalyse
 
@@ -74,6 +75,16 @@ STANDARD_ZUSTAND = {
     "telegram_offset": 0, "befehle_gesetzt": False, "gewarnt": [], "einstiege": {}, "news_sperre": {},
     "news_voll": "", "beobachtet": {}, "begruesst": "", "vorgewarnt": [], "fokus": {},
 }
+
+
+def grund_text(t: PapierTrade) -> str:
+    if t.grund == "zeit" and t.haltetage == 0:
+        return "Tagesende"
+    return GRUND.get(t.grund, t.grund)
+
+
+def _hebel(h: float) -> str:
+    return f"{h:g}" if h >= 10 else zahl(h, 1)
 
 
 def _uhrzeit(text: str) -> time:
@@ -120,16 +131,19 @@ def zock_vorschlag(atr_anteil: float, lang: bool, kurs: float, waehrung: str, cf
             "der Knock-out (Einsatz weg) ist hier deutlich wahrscheinlicher als das Ziel.")
 
 
-def produkt_suche(name: str, lang: bool, kurs: float, ko: float, waehrung: str) -> str:
+def produkt_suche(name: str, lang: bool, kurs: float, ko: float, waehrung: str, ko_sicher: float | None = None) -> str:
     """Wie man in Trade Republic unter vielen Knock-outs das passende, günstigste Produkt findet.
-    Bereich: von der empfohlenen KO-Schwelle bis zu einer etwas sichereren (ca. 1/3 weniger Hebel)."""
+    Bereich: von der empfohlenen KO-Schwelle bis zu einer etwas sichereren (Standard: ca. 1/3 weniger Hebel)."""
     abstand = abs(kurs - ko)
-    sicher = kurs - abstand * 1.5 if lang else kurs + abstand * 1.5
-    h_max, h_min = kurs / abstand, kurs / (abstand * 1.5)
-    von, bis = (sicher, ko) if lang else (ko, sicher)
+    if ko_sicher is None:
+        ko_sicher = kurs - abstand * 1.5 if lang else kurs + abstand * 1.5
+    h_max, h_min = kurs / abstand, kurs / abs(kurs - ko_sicher)
+    hebel = (f"{zahl(h_min, 1)}–{zahl(h_max, 1)}x" if h_max < 20
+             else f"{zahl(h_min, 0)}–{zahl(h_max, 0)}x")
+    von, bis = (ko_sicher, ko) if lang else (ko, ko_sicher)
     return (f"🔎 Bestes Produkt finden: {name} suchen → Derivate → Knock-out → {'Long' if lang else 'Short'} → "
             f"KO-Schwelle zwischen {eur(von, symbol=waehrung)} und {eur(bis, symbol=waehrung)} "
-            f"(Hebel ca. {zahl(h_min, 1)}–{zahl(h_max, 1)}x). Darunter das mit dem kleinsten Abstand zwischen "
+            f"(Hebel ca. {hebel}). Darunter das mit dem kleinsten Abstand zwischen "
             "Kauf- und Verkaufspreis (Spread) nehmen, „Open End“ bevorzugen. Nie eine KO-Schwelle "
             f"{'über' if lang else 'unter'} {eur(ko, symbol=waehrung)} – sonst fliegt man zu schnell raus.")
 
@@ -544,29 +558,60 @@ class LiveEngine:
                 self.log(f"Intraday {t.symbol}: {e}")
                 continue
             seit = datetime.fromisoformat(t.letzter_check or t.zeit)
-            # nur abgeschlossene 5-Minuten-Kerzen, die noch nicht geprüft wurden
+            # nur abgeschlossene 5-Minuten-Kerzen, die noch nicht geprüft wurden …
             fertig = df[(df.index > seit) & (df.index + pd.Timedelta(minutes=BALKEN_MIN) <= jetzt)]
+            pruef = fertig
+            if t.haltetage == 0:
+                # … bei Tages-Trades mit hohem Hebel auch die laufende Kerze: Hoch/Tief bis jetzt sind
+                # schon passiert, und bei 100x zählt jede Minute. Als geprüft gilt sie erst, wenn sie fertig ist.
+                pruef = df[(df.index > seit) & (df.index <= jetzt)]
             news = self._news_dagegen(t.symbol, t.richtung, seit=datetime.fromisoformat(t.zeit))
-            ereignisse = pruefe_position(t, fertig, jetzt, kal, news is not None, self.cfg)
+            ereignisse = pruefe_position(t, pruef, jetzt, kal, news is not None, self.cfg)
             if not fertig.empty:
                 t.letzter_check = fertig.index[-1].isoformat()
-                t.letzter_kurs = float(fertig["close"].iloc[-1])
+            if not pruef.empty:
+                t.letzter_kurs = float(pruef["close"].iloc[-1])
             for art, kurs, text in ereignisse:
                 if art == "einstand":
                     t.notizen.append(f"{jetzt:%d.%m. %H:%M} Stop auf Einstand")
-                    self.senden(f"🔒 {t.name} {t.richtung.title()}: +1R erreicht – Stop auf Einstand "
-                                f"({eur(t.einstieg, symbol=t.waehrung)}) nachziehen.\n"
-                                "Ab jetzt kein Verlust mehr – außer durch Kurslücken und Kosten.")
+                    if t.haltetage == 0:
+                        r = Papierdepot.rendite(t, kurs, jetzt, self.cfg)
+                        self.senden(f"🔒 {t.name} {t.richtung.title()}: Zertifikat ca. {_pm_prozent(r)} – "
+                                    "Stop-Loss jetzt auf deinen Kaufpreis hochziehen.\n"
+                                    "Ab jetzt kein Verlust mehr – außer durch Kurslücken und Kosten.")
+                    else:
+                        self.senden(f"🔒 {t.name} {t.richtung.title()}: +1R erreicht – Stop auf Einstand "
+                                    f"({eur(t.einstieg, symbol=t.waehrung)}) nachziehen.\n"
+                                    "Ab jetzt kein Verlust mehr – außer durch Kurslücken und Kosten.")
                     continue
                 if art == "news" and news:
                     text = f"Nachricht gegen die Position: {news['titel']}"
                 self.depot.schliessen(t, kurs, art, jetzt, self.cfg)
                 self.senden(self._ausstieg_text(t, art, text))
 
+    def tages_trades_offen(self) -> bool:
+        """Offene Tages-Trades mit hohem Hebel? Dann prüft der Dauerlauf jede Minute die Ausstiege."""
+        return any(t.haltetage == 0 for t in self.depot.offene())
+
+    def schnellcheck(self, jetzt: datetime | None = None) -> list[str]:
+        """Zwischen zwei Durchläufen nur die Ausstiege prüfen (Stop, Ziel, Knock-out, Tagesende) –
+        bei 100x Hebel sind 3 Minuten zu lang."""
+        jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
+        start = len(self.protokoll)
+        if self.fokus_aktiv(jetzt) or not self.tages_trades_offen():
+            return []
+        try:
+            self._positionen(jetzt)
+        except Exception as e:
+            self.log(f"Fehler in schnellcheck: {type(e).__name__}: {e}\n{traceback.format_exc(limit=4)}")
+        self.speichern()
+        return self.protokoll[start:]
+
     def _ausstieg_text(self, t: PapierTrade, art: str, text: str) -> str:
         r = f"JETZT {t.richtung.upper()} VERKAUFEN"
+        tages = t.haltetage == 0
         kopf = {"stop": f"🔴 {r} (Stop erreicht)", "knockout": f"💥 KNOCK-OUT ({t.richtung.title()})",
-                "ziel": f"✅ {r} – Gewinn mitnehmen", "zeit": f"⏱ {r} (Haltezeit vorbei)",
+                "ziel": f"✅ {r} – Gewinn mitnehmen", "zeit": f"⏱ {r} ({'Tagesende' if tages else 'Haltezeit vorbei'})",
                 "zahlen": f"📅 {r} – vor den Quartalszahlen", "news": f"📰 {r} – Nachricht dagegen"}.get(art, f"🔴 {r}")
         if art == "stop" and t.einstand:
             kopf = f"🔒 {r} (Stop auf Einstand – ohne Verlust raus)"
@@ -576,12 +621,18 @@ class LiveEngine:
              f"Papierdepot: {_pm_prozent(t.rendite)} auf den Einsatz = {_pm_eur(t.ergebnis_eur)}"]
         seit = f"{datetime.fromisoformat(t.zeit):%d.%m. %H:%M}"
         if art == "knockout":
-            z.append("Das Zertifikat ist ausgeknockt – Totalverlust des Einsatzes. Genau dafür ist der Einsatz begrenzt.")
+            z.append("Das Zertifikat ist ausgeknockt – Totalverlust des Einsatzes. "
+                     + ("Das ist das Risiko bei so hohem Hebel." if tages else "Genau dafür ist der Einsatz begrenzt."))
             z.append(f"👉 Falls du beim Signal vom {seit} eingestiegen bist: Da ist nichts mehr zu tun.")
+        elif tages:
+            z.append(f"👉 Falls du beim Signal vom {seit} eingestiegen bist: JETZT in Trade Republic verkaufen"
+                     + (" (falls deine Stop-Loss-Order nicht schon ausgelöst hat)." if art == "stop"
+                        else " (falls nötig vorher deine Stop-Loss-Order löschen)."))
         else:
             z.append(f"👉 Falls du beim Signal vom {seit} eingestiegen bist: JETZT in Trade Republic verkaufen"
                      + (" (falls deine Stop-Order nicht schon ausgelöst hat)." if art == "stop" else "."))
-            z.append("🎰 Zock-Variante dazu gekauft? Die ebenfalls jetzt schließen.")
+            if self.cfg["live"].get("zock", {}).get("aktiv"):
+                z.append("🎰 Zock-Variante dazu gekauft? Die ebenfalls jetzt schließen.")
         return "\n".join(z)
 
     # 6. Einstiege ----------------------------------------------------
@@ -636,13 +687,17 @@ class LiveEngine:
         # Signale offen sind – auch wenn du selbst gar nicht alle nachgemacht hast.
         frei = int(self.cfg["live"].get("max_offene_signale", self.cfg["konto"]["max_positionen"])) - len(self.depot.offene())
         beobachtet = self.zustand["beobachtet"]
+        # Tages-Trades mit hohem Hebel brauchen Zeit bis zum Verkauf vor Börsenschluss
+        spaet = int(self.cfg["live"].get("zock", {}).get("letzter_einstieg_vor_schluss_minuten", 90)) \
+            if zock_haupt(self.cfg) else 0
         kandidaten = self._live_kandidaten(signale)
         kandidaten += self._trend_kandidaten(signale, kandidaten, self._markt_ik)
         for sig in kandidaten:
             if frei <= 0:
                 break
             sym, region = sig["symbol"], sig.get("region", "DE")
-            if not einstiegsfenster(region, jetzt) or self.depot.offen_fuer(sym) or sym in self.zustand["einstiege"]:
+            if not einstiegsfenster(region, jetzt) or self.depot.offen_fuer(sym) or sym in self.zustand["einstiege"] \
+                    or (spaet and schlussphase(region, jetzt, spaet)):
                 continue
             richtung, kandidat = sig["_richtung"], sig["_kandidat"]
             if region != "US" and us_markt is not None:
@@ -790,12 +845,17 @@ class LiveEngine:
     def _plan(self, sig: dict, richtung: str, kandidat: bool, kurs: float, kal: Kalender,
               jetzt: datetime) -> tuple[Position, Risiko | None] | None:
         cfg = self.cfg
+        haupt = zock_haupt(cfg)
         status, haltetage, termin = kal.zahlen_regel(sig["symbol"], cfg["risiko"]["max_haltedauer_tage"], jetzt.date())
-        if status == "sperre" or (status == "kuerzen" and haltetage < 2):
+        if status == "sperre" or (not haupt and status == "kuerzen" and haltetage < 2):
             self.zustand["beobachtet"][sig["symbol"]] = {"name": sig["name"], "richtung": richtung,
                                                          "fehlt": [f"Quartalszahlen {termin.kurz() if termin else ''}"],
                                                          "zeit": jetzt.isoformat(timespec="minutes")}
             return None
+        if haupt:
+            # Dein Stil: fester Einsatz, höchster noch passender Hebel, noch heute verkaufen. Das vorsichtige
+            # Risikomodell (kleiner Hebel über mehrere Tage) würde solche Trades immer ablehnen.
+            return zock_position(richtung, kurs, float(sig["atr"]), cfg)[0], None
         alt = sig.get("position") or {}
         max_hebel = alt.get("hebel") or cfg["konto"]["min_hebel"]
         konfidenz = 0.0 if kandidat else float(sig.get("konfidenz") or 0.0)
@@ -832,12 +892,25 @@ class LiveEngine:
         z = [f"{'🟢 JETZT LONG KAUFEN' if lang else '🔴 JETZT SHORT KAUFEN'}: {sig['name']} ({sig['symbol']})",
              f"Kurs {eur(t.einstieg, symbol=w)} – der Tagesverlauf bestätigt das Signal:"]
         z += [f"✓ {e}" for e in erfuellt]
+        tages = t.haltetage == 0  # dein Stil: fester Einsatz, höchster passender Hebel – kein „kleiner Hebel“
         if sig.get("_trend"):
-            z.append(f"⚡ Trend-Trade: {sig['_trend']}. Nicht im Tagesbericht – kleiner Hebel, eng am Stop bleiben, "
-                     "Gegenbewegungen nach Abstürzen kommen oft plötzlich.")
+            z.append(f"⚡ Trend-Trade: {sig['_trend']}. Nicht im Tagesbericht – "
+                     + ("" if tages else "kleiner Hebel, ")
+                     + "eng am Stop bleiben, Gegenbewegungen nach Abstürzen kommen oft plötzlich.")
         elif kandidat:
-            z.append("(Schwächeres Tagessignal – deshalb nur kleiner Hebel)")
+            z.append("(Schwächeres Tagessignal – " + ("erst der Tagesverlauf hat es bestätigt)" if tages
+                                                      else "deshalb nur kleiner Hebel)"))
         z.append("")
+        if t.haltetage == 0 and pos.ko_schwelle:
+            z += self._hebel_trade_zeilen(sig, t, pos)
+            if sig.get("naechste_zahlen"):
+                z.append(f"📅 Nächste Zahlen: {sig['naechste_zahlen']}")
+            offen = len(self.depot.offene())
+            if offen > self.cfg["konto"]["max_positionen"]:
+                z.append(f"⚠️ Das ist schon das {offen}. offene Signal – nicht alle gleichzeitig nachmachen.")
+            z.append(f"⏱ Meine Kurse können ein paar Minuten hinterherhinken – bei {_hebel(pos.hebel)}x zählt jede "
+                     "Minute: Preis in der App prüfen. Das Papierdepot handelt mit.")
+            return "\n".join(z)
         if pos.produkt == "Knock-out":
             z.append(f"Trade Republic: Knock-out {pos.richtung.title()} auf {sig['name']}, KO-Schwelle "
                      f"{'höchstens' if lang else 'mindestens'} {eur(pos.ko_schwelle, symbol=w)} (Hebel ca. {zahl(pos.hebel, 1)}x)")
@@ -862,6 +935,35 @@ class LiveEngine:
         z.append("⏱ Kurse können bis zu 15 Min verzögert sein – Preis in der App prüfen. Das Papierdepot handelt mit.")
         return "\n".join(z)
 
+    def _hebel_trade_zeilen(self, sig: dict, t: PapierTrade, pos: Position) -> list[str]:
+        """Dein Stil: fester Einsatz, sehr hoher Hebel, Stop-Loss in der App, noch heute verkaufen."""
+        w, name, lang = sig.get("waehrung", "€"), sig["name"], pos.richtung == "LONG"
+        p = zock_plan(lang, t.einstieg, float(sig.get("atr") or 0) / t.einstieg, self.cfg)
+        pz = lambda x: f"{zahl(x * 100, 1)} %"  # noqa: E731
+        stop_p, ziel_p = p["stop_prozent"], p["ziel_prozent"]
+        haelfte = "der Hälfte deines Kaufpreises" if abs(stop_p - 0.5) < 1e-9 else \
+            f"{zahl((1 - stop_p) * 100, 0)} % deines Kaufpreises"
+        schluss = schlussphase_beginn(t.region, datetime.fromisoformat(t.zeit))
+        z = [f"🎰 Dein Trade: {eur(pos.einsatz_eur, 0)} in Knock-out {pos.richtung.title()} auf {name}, "
+             f"Hebel ca. {_hebel(pos.hebel)}x",
+             f"KO-Schwelle {'höchstens' if lang else 'mindestens'} {eur(pos.ko_schwelle, symbol=w)} "
+             f"({pz(p['abstand'])} {'unter' if lang else 'über'} dem Kurs)",
+             produkt_suche(name, lang, t.einstieg, pos.ko_schwelle, w, ko_sicher=p["ko_sicher"]),
+             f"🛑 Gleich nach dem Kauf eine Stop-Loss-Order setzen: bei {haelfte} "
+             f"(−{zahl(stop_p * 100, 0)} % = −{eur(pos.verlust_bei_stop_eur, 0)}). "
+             f"Das entspricht {name} bei {eur(pos.stop, symbol=w)}.",
+             f"🎯 Gewinn mitnehmen bei ca. +{zahl(ziel_p * 100, 0)} % (+{eur(pos.gewinn_bei_ziel_eur, 0)}) = "
+             f"{name} bei {eur(pos.ziel, symbol=w)} – ich melde mich.",
+             f"⏱ Spätestens um {schluss:%H:%M} verkaufen – nicht über Nacht halten (Kurslücke = Knock-out)."]
+        if p["wild"]:
+            z.append(f"⚠️ {name} schwankt extrem ({pz(p['atr_anteil'])} am Tag) – selbst {_hebel(pos.hebel)}x ist "
+                     "dafür eigentlich zu viel. Knock-out sehr wahrscheinlich – lieber auslassen.")
+        elif p["atr_anteil"] > p["abstand"]:
+            z.append(f"⚠️ {name} schwankt im Schnitt {pz(p['atr_anteil'])} am Tag, die KO-Schwelle liegt nur "
+                     f"{pz(p['abstand'])} entfernt – ein Knock-out (alle {eur(pos.einsatz_eur, 0)} weg) kann sehr "
+                     "schnell gehen.")
+        return z
+
     # 7. Abendbilanz --------------------------------------------------
     def _abendbilanz(self, jetzt: datetime):
         z = self.zustand
@@ -875,13 +977,13 @@ class LiveEngine:
         tagstart = jetzt.replace(hour=0, minute=0, second=0, microsecond=0)
         z = [f"🌙 Bilanz {WT[jetzt.weekday()]} {jetzt:%d.%m.} (Papierdepot)"]
         if any(str(v).startswith(jetzt.date().isoformat()) for v in self.zustand.get("einstiege", {}).values()) \
-                and self.cfg["live"].get("zock", {}).get("aktiv"):
+                and self.cfg["live"].get("zock", {}).get("aktiv") and not zock_haupt(self.cfg):
             z.append("🎰 Zock-Varianten (50–150x) von heute noch offen? Jetzt schließen – über Nacht ist das zu gefährlich.")
         heute_zu = self.depot.geschlossene(tagstart.isoformat())
         if heute_zu:
             for t in heute_zu:
                 z.append(f"{'✅' if (t.ergebnis_eur or 0) > 0 else '❌'} {t.name} {t.richtung.title()}: "
-                         f"{_pm_eur(t.ergebnis_eur)} ({GRUND.get(t.grund, t.grund)})")
+                         f"{_pm_eur(t.ergebnis_eur)} ({grund_text(t)})")
             z.append(f"Summe heute: {_pm_eur(sum(t.ergebnis_eur or 0 for t in heute_zu))}")
         else:
             z.append("Heute keine Position geschlossen.")

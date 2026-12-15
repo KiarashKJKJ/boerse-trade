@@ -119,3 +119,59 @@ def skaliere_position(pos: Position, faktor: float, cfg: dict, hinweis: str | No
     if hinweis:
         pos.hinweise.append(hinweis)
     return pos
+
+
+# ---------------------------------------------------------------- Hoher Hebel mit festem Einsatz
+def zock_einstellungen(cfg: dict) -> dict:
+    return ((cfg or {}).get("live") or {}).get("zock") or {}
+
+
+def zock_haupt(cfg: dict) -> bool:
+    """Dein Stil als Hauptplan: fester Einsatz (z. B. 50 €), immer der höchste noch passende Hebel
+    (30x–150x), noch am selben Tag wieder verkaufen – statt kleiner Hebel über mehrere Tage."""
+    z = zock_einstellungen(cfg)
+    return bool(z.get("aktiv", True) and z.get("haupt", False))
+
+
+def zock_plan(lang: bool, kurs: float, atr_anteil: float, cfg: dict) -> dict:
+    """Höchster Hebel aus der Liste, dessen KO-Abstand (1/Hebel) noch mindestens `min_abstand_atr`
+    der typischen Tagesschwankung (ATR) beträgt – sonst der kleinste (wild=True).
+
+    Ein Knock-out bewegt sich genau Hebel x Aktie (Wert ~ Kurs − KO-Schwelle): −50 % beim
+    Zertifikat = die Aktie hat den halben Weg zur KO-Schwelle zurückgelegt. Stop und Ziel werden
+    deshalb in Prozent des Zertifikats festgelegt (stop_prozent / ziel_prozent)."""
+    z = zock_einstellungen(cfg)
+    liste = sorted({h for h in z.get("hebel", [150, 100, 50])}, reverse=True)
+    grenze = float(z.get("min_abstand_atr", 0.3)) * max(0.0, atr_anteil)
+    passend = [h for h in liste if 1 / h >= grenze]
+    hebel = passend[0] if passend else liste[-1]
+    # Suchbereich für das Produkt: bis zu 1/3 weniger Hebel (aber nicht unter den kleinsten der Liste)
+    sicher = max(liste[-1], hebel / 1.5)
+    if sicher >= hebel:
+        sicher = hebel / 1.25
+    vz = 1 if lang else -1
+    abstand = 1 / hebel
+    stop_p = float(z.get("stop_prozent", 50)) / 100
+    ziel_p = float(z.get("ziel_prozent", 50)) / 100
+    return {
+        "hebel": hebel, "abstand": abstand, "wild": not passend, "atr_anteil": atr_anteil,
+        "ko": kurs * (1 - vz * abstand), "ko_sicher": kurs * (1 - vz / sicher), "hebel_sicher": sicher,
+        "stop": kurs * (1 - vz * abstand * stop_p), "ziel": kurs * (1 + vz * abstand * ziel_p),
+        "stop_prozent": stop_p, "ziel_prozent": ziel_p, "einsatz": float(z.get("einsatz_eur", 50)),
+    }
+
+
+def zock_position(richtung: str, kurs: float, atr: float, cfg: dict) -> tuple[Position, dict]:
+    """Position für den Hauptplan mit hohem Hebel: fester Einsatz, KO-Schwelle 1/Hebel vom Kurs,
+    Stop/Ziel in Prozent des Zertifikats, Haltedauer 0 = noch heute verkaufen."""
+    p = zock_plan(richtung == "LONG", kurs, atr / kurs if kurs else 0.0, cfg)
+    einsatz = p["einsatz"]
+    pos = Position(
+        richtung=richtung, produkt="Knock-out", hebel=float(p["hebel"]), kurs=round(kurs, 4),
+        ko_schwelle=round(p["ko"], 4), stop=round(p["stop"], 4), ziel=round(p["ziel"], 4),
+        stop_abstand=round(p["abstand"] * p["stop_prozent"], 6), einsatz_eur=einsatz,
+        verlust_bei_stop_eur=round(einsatz * p["stop_prozent"], 2),
+        gewinn_bei_ziel_eur=round(einsatz * p["ziel_prozent"], 2),
+        max_verlust_eur=einsatz, hinweise=[], haltetage=0,
+    )
+    return pos, p

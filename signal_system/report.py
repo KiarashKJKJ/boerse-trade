@@ -6,6 +6,7 @@ import json
 from datetime import datetime
 
 from .config import ordner
+from .risk import zock_haupt, zock_plan
 from .strategy import Signal
 
 WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
@@ -306,39 +307,65 @@ def _kuerzen(text: str, n: int) -> str:
     return text if len(text) <= n else text[: n - 1].rsplit(" ", 1)[0] + " …"
 
 
+# Hinweise, die nur zum vorsichtigen Plan (kleiner Hebel, mehrere Tage) gehören
+_PLAN_HINWEISE = ("Einsatz begrenzt", "Sehr kleiner Einsatz", "Hebel wegen", "Handelstag(en) schließen",
+                  "Aktie direkt", "sicheren Hebel")
+
+
+def _hebel_trade_zeilen(s: Signal, cfg: dict) -> list[str]:
+    """Dein Stil im Tagesbericht: fester Einsatz, höchster passender Hebel, gekauft erst beim JETZT-Signal."""
+    zp = zock_plan(s.aktion == "LONG", s.kurs, s.atr / s.kurs, cfg)
+    h = f"{zp['hebel']:g}"
+    z = [f"🎰 {eur(zp['einsatz'], 0)} · Knock-out ca. {h}x (KO ca. {zahl(zp['abstand'] * 100, 1)} % entfernt) · "
+         f"Aktie schwankt ca. {zahl(zp['atr_anteil'] * 100, 1)} % am Tag",
+         f"Signalstärke {prozent(s.konfidenz)} · nur heute halten"]
+    if zp["wild"]:
+        z.append(f"⚠️ Schwankt extrem – selbst {h}x ist eigentlich zu viel.")
+    return z
+
+
 def telegram_text(signale: list[Signal], markt_info: list[str], zeit: datetime, termine: list | None = None,
                   briefing: dict | None = None, cfg: dict | None = None, live: bool = False) -> str:
     z = [f"📊 Börsen-Signale {WT_KURZ[zeit.weekday()]} {zeit:%d.%m.%Y}", " · ".join(markt_info), ""]
     if briefing and briefing.get("text"):
         z += ["🧠 Briefing", _kuerzen(briefing["text"], 900), ""]
     trades = _trades(signale)
+    haupt = zock_haupt(cfg or {})
     if not trades:
         z += ["Heute kein Trade, der alle Filter besteht – abwarten.", ""]
     for s in trades:
         p = s.position
         kopf = "🟢 LONG-Kandidat" if s.aktion == "LONG" else "🔴 SHORT-Kandidat"
-        if p.ko_schwelle:
-            produkt = f"Hebel {zahl(p.hebel, 1)}x · KO {'≤' if s.aktion == 'LONG' else '≥'} {eur(p.ko_schwelle, symbol=s.waehrung)}"
+        if haupt and s.atr and s.kurs:
+            z += [f"{kopf} {s.name}"] + _hebel_trade_zeilen(s, cfg)
         else:
-            produkt = "Aktie direkt (ohne Hebel)"
-        z += [
-            f"{kopf} {s.name}",
-            f"{produkt} · Einsatz {eur(p.einsatz_eur, 0)}",
-            f"Stop {eur(p.stop, symbol=s.waehrung)} · Ziel {eur(p.ziel, symbol=s.waehrung)} · bis {p.haltetage} Handelstage",
-            f"Risiko {risiko_text(s)} · Signalstärke {prozent(s.konfidenz)}",
-        ]
+            if p.ko_schwelle:
+                produkt = f"Hebel {zahl(p.hebel, 1)}x · KO {'≤' if s.aktion == 'LONG' else '≥'} {eur(p.ko_schwelle, symbol=s.waehrung)}"
+            else:
+                produkt = "Aktie direkt (ohne Hebel)"
+            z += [
+                f"{kopf} {s.name}",
+                f"{produkt} · Einsatz {eur(p.einsatz_eur, 0)}",
+                f"Stop {eur(p.stop, symbol=s.waehrung)} · Ziel {eur(p.ziel, symbol=s.waehrung)} · bis {p.haltetage} Handelstage",
+                f"Risiko {risiko_text(s)} · Signalstärke {prozent(s.konfidenz)}",
+            ]
         if s.tiefenanalyse:
             a = s.tiefenanalyse
             zeichen = "✅" if a.get("urteil") == s.aktion else "⚠️"
             z.append(f"{zeichen} KI: {KI_URTEIL.get(a.get('urteil'), a.get('urteil'))} – {_kuerzen(a.get('begruendung', ''), 220)}")
         if s.naechste_zahlen:
             z.append(f"📅 Zahlen: {s.naechste_zahlen}")
-        z += [f"⚠️ {w}" for w in s.warnungen[:2]]
+        warnungen = s.warnungen
+        if haupt:
+            warnungen = [w.replace(" – Einsatz halbiert.", ".") for w in warnungen
+                         if not any(k in w for k in _PLAN_HINWEISE)]
+        z += [f"⚠️ {w}" for w in warnungen[:2]]
         z.append("")
     if trades:
         if live:
             z += ["⏱ Das sind Kandidaten – noch NICHT kaufen. Gekauft wird erst bei „🟢 JETZT LONG KAUFEN“ "
-                  "bzw. „🔴 JETZT SHORT KAUFEN“, sobald der Kursverlauf das Signal bestätigt.", ""]
+                  "bzw. „🔴 JETZT SHORT KAUFEN“, sobald der Kursverlauf das Signal bestätigt"
+                  + (" – dann mit genauer KO-Schwelle, Stop-Loss und Ziel." if haupt else "."), ""]
         else:
             z += ["⏱ Einstieg frühestens 30 Minuten nach Börsenstart (vorher größte Schwankungen).", ""]
 

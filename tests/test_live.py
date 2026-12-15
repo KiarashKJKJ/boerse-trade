@@ -297,3 +297,129 @@ def test_news_nur_wichtiges(umgebung, monkeypatch):
     assert len(gesendet) == n + 1
     text = gesendet[-1]
     assert "Nvidia" in text and "SAP" in text and "Gesamtmarkt" not in text and "Broadcom" not in text
+
+
+# ---------------------------------------------------------------- Dein Stil: 50 € mit 30x–150x
+def _hebel_stil(cfg: dict) -> dict:
+    cfg["live"].setdefault("zock", {}).update(
+        aktiv=True, haupt=True, einsatz_eur=50, hebel=[150, 125, 100, 75, 50, 40, 30], min_abstand_atr=0.3,
+        ziel_prozent=50, stop_prozent=50, spread=0.015, letzter_einstieg_vor_schluss_minuten=90)
+    return cfg
+
+
+def test_hebel_plan_passt_zur_schwankung():
+    from signal_system.risk import zock_plan, zock_position
+    cfg = _hebel_stil({"live": {}})
+    assert zock_plan(True, 100.0, 0.02, cfg)["hebel"] == 150   # ruhige Aktie: KO 0,67 % ≥ 0,6 %
+    assert zock_plan(True, 100.0, 0.03, cfg)["hebel"] == 100
+    assert zock_plan(True, 100.0, 0.05, cfg)["hebel"] == 50
+    wild = zock_plan(True, 100.0, 0.15, cfg)
+    assert wild["hebel"] == 30 and wild["wild"], "nie unter 30x – dafür deutliche Warnung"
+    pos, p = zock_position("LONG", 200.0, 6.0, cfg)            # 3 % am Tag -> 100x
+    assert pos.hebel == 100 and pos.einsatz_eur == 50 and pos.haltetage == 0
+    assert (pos.ko_schwelle, pos.stop, pos.ziel) == (pytest.approx(198.0), pytest.approx(199.0), pytest.approx(201.0))
+    assert (pos.verlust_bei_stop_eur, pos.gewinn_bei_ziel_eur, pos.max_verlust_eur) == (25, 25, 50)
+    kurz, _ = zock_position("SHORT", 200.0, 6.0, cfg)
+    assert (kurz.ko_schwelle, kurz.stop, kurz.ziel) == (pytest.approx(202.0), pytest.approx(201.0), pytest.approx(199.0))
+    text = live_engine.produkt_suche("Nvidia", True, 200.0, pos.ko_schwelle, "$", ko_sicher=p["ko_sicher"])
+    assert "zwischen 197,00 $ und 198,00 $" in text and "67–100x" in text
+
+
+def test_handelstag_hebel_stil_50_euro(umgebung):
+    u, e = umgebung, umgebung.engine
+    _hebel_stil(u.cfg)
+    msgs = e.tick(_um(8, 0))
+    assert "🟢 LONG-Kandidat Nvidia\n🎰 50 € · Knock-out ca. " in msgs[0] and "nur heute halten" in msgs[0]
+    assert "Einsatz begrenzt" not in msgs[0] and "Handelstage" not in msgs[0]
+    daten = json.loads((u.pfad / "ausgabe" / "aktuell.json").read_text(encoding="utf-8"))
+    nvda = next(s for s in daten["signale"] if s["symbol"] == "NVDA")
+    p0, atr = nvda["kurs"], nvda["atr"]
+    preise = [p0, p0 + 0.15 * atr, p0 - 0.1 * atr, p0 + 0.1 * atr, p0, p0 + 0.05 * atr]   # 9:30–9:55 NY
+    preise += [p0 + 0.15 * atr + 0.04 * atr * i for i in range(1, 7)]                      # 10:00–10:25 Ausbruch
+    hoch = preise[-1]
+    preise += [hoch * (1 + 0.004 * i) for i in range(1, 7)]                              # 10:30–10:55 weiter hoch
+    preise += [preise[-1]] * 12
+    vortag = tagesbalken(VORTAG, "09:30", 78, [p0] * 78, volumen=1000)
+    heute = tagesbalken(TAG, "09:30", len(preise), preise, volumen=2000, spanne=0.01 * atr)
+    schreibe_intraday(u.pfad, "NVDA", vortag + heute, vortag=p0)
+
+    # 16:21 – Ausbruch bestätigt: JETZT LONG KAUFEN mit 50 € und hohem Hebel
+    kauf = next(m for m in e.tick(_um(16, 21)) if m.startswith("🟢 JETZT LONG KAUFEN: Nvidia (NVDA)"))
+    assert "🎰 Dein Trade: 50 € in Knock-out Long auf Nvidia, Hebel ca. " in kauf
+    assert "Stop-Loss-Order setzen: bei der Hälfte deines Kaufpreises (−50 % = −25 €)" in kauf
+    assert "Gewinn mitnehmen bei ca. +50 % (+25 €)" in kauf and "Spätestens um 21:15 verkaufen" in kauf
+    assert "🔎 Bestes Produkt finden" in kauf and "Zock-Variante" not in kauf and "Risiko " not in kauf
+    t = e.depot.offene()[0]
+    assert t.einsatz == 50 and t.haltetage == 0 and t.hebel in (150, 125, 100, 75, 50, 40, 30)
+    assert t.ko == pytest.approx(t.einstieg * (1 - 1 / t.hebel), rel=1e-4)
+    assert f"Hebel ca. {t.hebel:g}x" in kauf
+
+    # Kurs steigt weiter: Zertifikat +50 % -> Gewinn mitnehmen
+    msgs = e.tick(_um(17, 5))
+    assert any(m.startswith("✅ JETZT LONG VERKAUFEN – Gewinn mitnehmen: Nvidia") for m in msgs), msgs
+    assert t.status == "geschlossen" and t.grund == "ziel"
+    assert t.ergebnis_eur == pytest.approx(50 * (0.5 - 0.015) - 2, abs=0.5)   # +25 € − Spread − 2 € Gebühren
+    bilanz = e.bilanz_text(_um(22, 20))
+    assert "✅ Nvidia Long: +" in bilanz and "(Ziel)" in bilanz and "Zock-Varianten" not in bilanz
+
+
+def test_hebel_trade_laufende_kerze_und_tagesende(umgebung):
+    from signal_system.risk import zock_position
+    u, e, gesendet = umgebung, umgebung.engine, umgebung.gesendet
+    _hebel_stil(u.cfg)
+    p0 = 100.0
+    sig = {"symbol": "NVDA", "name": "Nvidia", "region": "US", "waehrung": "$"}
+    pos, _ = zock_position("LONG", p0, 2.0, u.cfg)                 # 2 % am Tag -> 150x, Stop bei −0,33 %
+    assert pos.hebel == 150
+    t = e.depot.eroeffnen(sig, p0, pos, _um(16, 30))
+    assert e.tages_trades_offen()
+    vortag = tagesbalken(VORTAG, "09:30", 78, [p0] * 78, volumen=1000)
+    heute = tagesbalken(TAG, "09:30", 78, [p0] * 78, volumen=1000)
+    heute[14] = (heute[14][0], p0, p0, p0 * 0.995, p0 * 0.996, 1000)  # Kerze 16:40–16:45 fällt unter den Stop
+    schreibe_intraday(u.pfad, "NVDA", vortag + heute, vortag=p0)
+    assert e.schnellcheck(_um(16, 37)) == [] and t.status == "offen"
+    # 16:42: Kerze läuft noch – der Stop ist trotzdem schon gerissen, also sofort melden
+    msgs = e.schnellcheck(_um(16, 42))
+    assert len(msgs) == 1 and msgs[0].startswith("🔴 JETZT LONG VERKAUFEN (Stop erreicht): Nvidia"), msgs
+    assert "Stop-Loss-Order nicht schon ausgelöst" in msgs[0]
+    assert t.grund == "stop" and t.ergebnis_eur == pytest.approx(-50 * (0.5 + 0.015) - 2, abs=0.05)
+    assert not e.tages_trades_offen() and e.schnellcheck(_um(16, 45)) == []
+
+    # Zweiter Trade am Abend: spätestens 21:15 raus, nicht über Nacht
+    t2 = e.depot.eroeffnen(sig, p0, zock_position("LONG", p0, 2.0, u.cfg)[0], _um(20, 0))
+    assert e.schnellcheck(_um(21, 10)) == []
+    msgs = e.schnellcheck(_um(21, 16))
+    assert len(msgs) == 1 and msgs[0].startswith("⏱ JETZT LONG VERKAUFEN (Tagesende): Nvidia"), msgs
+    assert "nicht über Nacht" in msgs[0] and "Stop-Loss-Order löschen" in msgs[0]
+    assert t2.grund == "zeit" and t2.ergebnis_eur == pytest.approx(-50 * 0.015 - 2, abs=0.05)
+    bilanz = e.bilanz_text(_um(22, 20))
+    assert "(Stop)" in bilanz and "(Tagesende)" in bilanz and gesendet[-1] == msgs[0]
+
+
+def test_hebel_stil_keine_kaeufe_kurz_vor_schluss(umgebung, monkeypatch):
+    u, e = umgebung, umgebung.engine
+    _hebel_stil(u.cfg)
+    sig = {"symbol": "NVDA", "name": "Nvidia", "region": "US", "waehrung": "$", "aktion": "LONG", "score": 0.6,
+           "konfidenz": 0.6, "atr": 2.0, "kurs": 100.0, "position": {"hebel": 3}, "warnungen": []}
+    monkeypatch.setattr(e, "signale", lambda j: [sig])
+    monkeypatch.setattr(e, "_intraday", lambda s, j: {"kurs": 100.0})
+    monkeypatch.setattr(live_engine, "pruefe_einstieg", lambda *a, **k: (True, ["Ausbruch"], []))
+    e._markt_ik = {}
+    e._einstiege(_um(20, 35))   # 14:35 New York: zu spät für einen Tages-Trade
+    assert e.depot.offene() == []
+    e._einstiege(_um(20, 25))
+    offen = e.depot.offene()
+    assert len(offen) == 1 and offen[0].einsatz == 50 and offen[0].hebel == 150
+    assert umgebung.gesendet[-1].startswith("🟢 JETZT LONG KAUFEN: Nvidia (NVDA)")
+
+
+def test_papierdepot_hebel_trade_kosten():
+    from signal_system.papierdepot import Papierdepot, PapierTrade
+    cfg = {"live": {"papier_spread": 0.004, "finanzierung_pa": 0.07, "zock": {"spread": 0.015}}}
+    t = PapierTrade(id="1", symbol="NVDA", name="Nvidia", richtung="LONG", region="US", waehrung="$",
+                    einstieg=100.0, zeit=_um(16, 30).isoformat(), hebel=100.0, ko=99.0, stop=99.5,
+                    stop_start=99.5, ziel=100.5, einsatz=50.0, haltetage=0)
+    # am selben Tag keine Haltekosten, nur Spread
+    assert Papierdepot.rendite(t, 100.5, _um(21, 15), cfg) == pytest.approx(0.5 - 0.015)
+    # über Nacht kostet der Hebel (99 x 7 % / 365)
+    assert Papierdepot.rendite(t, 100.5, _um(21, 15) + timedelta(days=1), cfg) == pytest.approx(0.5 - 0.015 - 99 * 0.07 / 365)
