@@ -27,7 +27,7 @@ from .claude_news import ClaudeAnalyse
 from .config import ordner, regionen
 from .data import KeineDaten, lade_kurse
 from .indicators import berechne_alle
-from .intraday import kennzahlen, lade_intraday
+from .intraday import ausserboerslich, kennzahlen, lade_intraday
 from .kalender import Kalender
 from .ki import KI
 from .live_logik import (einstiegsfenster, markt_offen, pruefe_einstieg, pruefe_position, schlussphase,
@@ -808,7 +808,11 @@ class LiveEngine:
         self.senden(self.marktupdate_text(jetzt))
 
     def marktupdate_text(self, jetzt: datetime) -> str:
-        """„📈 Marktupdate“: Indizes, Gold, Bitcoin, offene Positionen und was kurz vor dem Einstieg steht."""
+        """„📈 Marktupdate“: Indizes, Gold, Bitcoin, offene Positionen und was kurz vor dem Einstieg steht.
+        Vor dem US-Start stattdessen: Futures, vorbörsliche Bewegungen, Kandidaten des Tages."""
+        auf = us_eroeffnung_berlin(jetzt)
+        if jetzt < auf and self.cfg["markt"].get("update_vorboerse"):
+            return self._vorboerse_text(jetzt, auf)
         werte = []
         for name, sym in (self.cfg["markt"].get("update") or {}).items():
             ik = self._intraday(sym, jetzt)
@@ -840,6 +844,68 @@ class LiveEngine:
                 if t.zeitpunkt and jetzt < t.zeitpunkt <= jetzt + timedelta(hours=3)]
         if bald:
             z.append("⏰ Gleich: " + ", ".join(f"{t.zeitpunkt.astimezone(BERLIN):%H:%M} {t.titel}" for t in bald[:3]))
+        return "\n".join(z)
+
+    def _ausserboerslich(self, symbol: str) -> dict | None:
+        try:
+            df, _ = lade_intraday(symbol, vorboerse=True)
+        except KeineDaten as e:
+            self.log(f"Vorbörse {symbol}: {e}")
+            return None
+        return ausserboerslich(df)
+
+    def _vorboerse_text(self, jetzt: datetime, auf: datetime) -> str:
+        """Marktupdate vor dem US-Start: Futures und vor-/nachbörsliche Kurse seit dem letzten US-Schluss,
+        dazu Schlagzeilen zu den größten Bewegungen und die Kandidaten des Tages."""
+        z = [f"📈 Marktupdate {jetzt:%H:%M} · US-Börsen öffnen um {auf:%H:%M}"]
+        werte = []
+        for name, sym in (self.cfg["markt"].get("update_vorboerse") or {}).items():
+            a = self._ausserboerslich(sym)
+            if a and a["frisch"]:
+                werte.append(f"{name} {_pm_prozent(a['veraenderung'])}")
+        if werte:
+            z.append(" · ".join(werte) + " seit US-Schluss")
+        bewegt = []
+        for a in self.cfg["watchlist"]:
+            if a.get("region", "DE") != "US":
+                continue
+            x = self._ausserboerslich(a["symbol"])
+            if x and x["frisch"]:
+                bewegt.append((a["symbol"], a["name"], x["veraenderung"]))
+        grenze = float(self.cfg["live"].get("vorboerse_grenze_prozent", 0.5)) / 100
+        gross = sorted([b for b in bewegt if abs(b[2]) >= grenze], key=lambda b: -abs(b[2]))
+        ny = jetzt.astimezone(NEW_YORK)
+        wort = "Vorbörslich" if ny.hour >= 4 else "Nachbörslich gestern"
+        if gross:
+            z.append(f"🌅 {wort}: " + " · ".join(f"{n} {_pm_prozent(v)}" for _, n, v in gross[:6]))
+            for sym, n, _ in gross[:3]:
+                s = self.zustand.get("news_sperre", {}).get(sym) or {}
+                zeit = s.get("zeit")
+                if s.get("titel") and zeit and jetzt - datetime.fromisoformat(zeit) <= timedelta(hours=18):
+                    z.append(f"📰 {n}: {s['titel']}")
+        elif bewegt:
+            z.append(f"🌅 {wort}: alles ruhig (alle {len(bewegt)} Werte unter ±{zahl(grenze * 100, 1)} %)")
+        if not werte and not bewegt:
+            z.append("Vorbörsliche Kurse gerade nicht abrufbar.")
+        kand = [s for s in self._live_kandidaten(self.signale(jetzt) or []) if s.get("region") == "US"]
+        if kand:
+            z.append(f"🎯 Kandidaten heute (kaufen frühestens ab {auf + timedelta(minutes=30):%H:%M}, nur beim "
+                     "JETZT-Signal): " + ", ".join(f"{s['name']} {s['_richtung'].title()}" for s in kand[:8]))
+        offen = self.depot.offene()
+        if offen:
+            z.append("💼 Offen (Papierdepot): " + ", ".join(f"{p.name} {p.richtung.title()}" for p in offen))
+        heute = [t for t in self.kalender(jetzt).makro(jetzt.date(), jetzt.date())
+                 if t.zeitpunkt and t.zeitpunkt > jetzt]
+        if heute:
+            z.append("⏰ Heute noch: " + ", ".join(f"{t.zeitpunkt.astimezone(BERLIN):%H:%M} {t.titel}" for t in heute[:4]))
+        try:
+            heiss = _news.reddit_trends(self.cfg)
+        except Exception as e:  # Reddit ist nur ein Zusatz
+            self.log(f"Reddit: {e}")
+            heiss = []
+        if heiss:
+            z.append("🗣 Reddit spricht über: " + ", ".join(f"{n} ({k}x)" for n, k in heiss[:5])
+                     + " – nur Stimmung, kein Signal")
         return "\n".join(z)
 
     def _plan(self, sig: dict, richtung: str, kandidat: bool, kurs: float, kal: Kalender,

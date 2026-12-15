@@ -135,7 +135,7 @@ def vorsichtig(cfg: dict) -> dict:
     cfg["konto"].update(kapital_eur=10000, risiko_pro_trade=0.01, max_totalverlust_pro_position=0.04, max_hebel=5)
     cfg["risiko"].update(stop_atr_faktor=2.0, ko_puffer_atr_faktor=1.5, min_ko_abstand=0.08, max_risiko_score_trade=7)
     cfg["signal"].update(schwelle_long=0.40, schwelle_short=-0.40)
-    cfg["markt"].update(nasdaq="", us_future="", update={})  # ohne Netz: nur die Test-Indizes
+    cfg["markt"].update(nasdaq="", us_future="", update={}, update_vorboerse={})  # ohne Netz: nur die Test-Indizes
     cfg["live"]["marktupdate_stunden"] = []
     cfg["news"]["community_feeds"] = []
     cfg["live"]["max_offene_signale"] = cfg["konto"]["max_positionen"]  # kein Reddit im Test

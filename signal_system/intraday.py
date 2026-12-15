@@ -8,7 +8,7 @@ time (ISO mit Zeitzone), open, high, low, close, volume und optional vortag.
 from __future__ import annotations
 
 import time
-from datetime import timedelta
+from datetime import time as uhrzeit, timedelta
 
 import pandas as pd
 import requests
@@ -51,7 +51,10 @@ def _aus_csv(symbol: str) -> tuple[pd.DataFrame, dict] | None:
     return df[SPALTEN].astype(float), {"vortag": vortag, "kurs": float(df["close"].iloc[-1]), "tz": tz}
 
 
-def lade_intraday(symbol: str, intervall: str = "5m", zeitraum: str = "5d") -> tuple[pd.DataFrame, dict]:
+def lade_intraday(symbol: str, intervall: str = "5m", zeitraum: str = "5d",
+                  vorboerse: bool = False) -> tuple[pd.DataFrame, dict]:
+    """5-Minuten-Kerzen der letzten Tage. vorboerse=True: inklusive vor- und nachbörslichem Handel
+    (US: 4:00–9:30 und 16:00–20:00 Uhr New York)."""
     lokal = _aus_csv(symbol)
     if lokal is not None:
         return lokal
@@ -61,7 +64,8 @@ def lade_intraday(symbol: str, intervall: str = "5m", zeitraum: str = "5d") -> t
             break
         try:
             r = requests.get(f"https://{host}.finance.yahoo.com/v8/finance/chart/{symbol}",
-                             params={"range": zeitraum, "interval": intervall, "includePrePost": "false"},
+                             params={"range": zeitraum, "interval": intervall,
+                                     "includePrePost": "true" if vorboerse else "false"},
                              headers={"User-Agent": USER_AGENT}, timeout=15)
             if r.status_code == 429:
                 yahoo_gesperrt()  # ab jetzt gleich yfinance
@@ -72,15 +76,15 @@ def lade_intraday(symbol: str, intervall: str = "5m", zeitraum: str = "5d") -> t
             fehler = e
             time.sleep(0.5)
     try:
-        return _intraday_yfinance(symbol, intervall, zeitraum)
+        return _intraday_yfinance(symbol, intervall, zeitraum, vorboerse)
     except Exception as e:  # yfinance wirft sehr unterschiedliche Fehler
         raise KeineDaten(f"{symbol}: {fehler or 'Yahoo bremst (429)'}; yfinance: {e}") from e
 
 
-def _intraday_yfinance(symbol: str, intervall: str, zeitraum: str) -> tuple[pd.DataFrame, dict]:
+def _intraday_yfinance(symbol: str, intervall: str, zeitraum: str, vorboerse: bool = False) -> tuple[pd.DataFrame, dict]:
     """Ersatz über das Paket yfinance (holt sich die nötigen Yahoo-Cookies selbst)."""
     import yfinance as yf
-    df = yf.Ticker(symbol).history(period=zeitraum, interval=intervall, auto_adjust=False, prepost=False)
+    df = yf.Ticker(symbol).history(period=zeitraum, interval=intervall, auto_adjust=False, prepost=vorboerse)
     if df is None or df.empty:
         raise KeineDaten("yfinance lieferte nichts")
     df.columns = [c.lower() for c in df.columns]
@@ -92,6 +96,26 @@ def _intraday_yfinance(symbol: str, intervall: str, zeitraum: str) -> tuple[pd.D
     tage = sorted(set(df.index.date))
     vortag = float(df[df.index.date == tage[-2]]["close"].iloc[-1]) if len(tage) > 1 else float(df["open"].iloc[0])
     return df, {"vortag": vortag, "kurs": float(df["close"].iloc[-1]), "waehrung": None, "tz": tz}
+
+
+def ausserboerslich(df: pd.DataFrame) -> dict | None:
+    """Letzter Kurs (auch vor- oder nachbörslich, bei Futures rund um die Uhr) im Vergleich zum
+    letzten regulären US-Schlusskurs (Kerzen 9:30–16:00 Uhr New York).
+    frisch=True: Es gibt Kurse nach diesem Schluss, die Bewegung ist also echt."""
+    if df is None or df.empty:
+        return None
+    ny = df.index.tz_convert("America/New_York")
+    t = ny.time
+    regulaer = (t >= uhrzeit(9, 30)) & (t < uhrzeit(16, 0)) & (ny.weekday < 5)
+    if not regulaer.any():
+        return None
+    letzte = df.index[regulaer][-1]
+    schluss = float(df["close"][regulaer].iloc[-1])
+    kurs = float(df["close"].iloc[-1])
+    if schluss <= 0:
+        return None
+    return {"kurs": kurs, "schluss": schluss, "veraenderung": kurs / schluss - 1, "zeit": df.index[-1],
+            "frisch": bool(df.index[-1] > letzte)}
 
 
 def kennzahlen(df: pd.DataFrame, info: dict, oeffnung_min: int = 30) -> dict | None:

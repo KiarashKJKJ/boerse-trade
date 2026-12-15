@@ -423,3 +423,26 @@ def test_papierdepot_hebel_trade_kosten():
     assert Papierdepot.rendite(t, 100.5, _um(21, 15), cfg) == pytest.approx(0.5 - 0.015)
     # über Nacht kostet der Hebel (99 x 7 % / 365)
     assert Papierdepot.rendite(t, 100.5, _um(21, 15) + timedelta(days=1), cfg) == pytest.approx(0.5 - 0.015 - 99 * 0.07 / 365)
+
+
+def test_marktupdate_vor_dem_us_start(umgebung):
+    """Vormittags: Futures und vorbörsliche Kurse seit dem US-Schluss, Schlagzeile, Kandidaten, Termine."""
+    u, e = umgebung, umgebung.engine
+    e.cfg["markt"]["update_vorboerse"] = {"Nasdaq-Future": "NQ=F"}
+    e.cfg["live"]["marktupdate_stunden"] = [11]
+    e.tick(_um(8, 0))  # Tagesbericht: Nvidia ist Long-Kandidat
+    # Nvidia: gestern Schluss 100 $, heute vorbörslich (4:00–5:00 New York) bis 102,50 $
+    vortag = tagesbalken(VORTAG, "09:30", 78, [100.0] * 78)
+    vor = tagesbalken(TAG, "04:00", 13, [101.0 + 1.5 * i / 12 for i in range(13)])
+    schreibe_intraday(u.pfad, "NVDA", vortag + vor, vortag=100.0)
+    future = tagesbalken(VORTAG, "09:30", 78, [20000.0] * 78) + tagesbalken(TAG, "00:00", 13, [20080.0] * 13)
+    schreibe_intraday(u.pfad, "NQ=F", future, vortag=20000.0)
+    e.zustand["news_sperre"]["NVDA"] = {"bis": _um(13, 0).isoformat(), "zeit": _um(7, 0).isoformat(),
+                                        "stimmung": 0.8, "kritisch": False, "titel": "Nvidia erhält Großauftrag"}
+    text = next(m for m in e.tick(_um(11, 5)) if m.startswith("📈 Marktupdate 11:05"))
+    assert "US-Börsen öffnen um 15:30" in text
+    assert "Nasdaq-Future +0,4 % seit US-Schluss" in text
+    assert "🌅 Vorbörslich: Nvidia +2,5 %" in text and "📰 Nvidia: Nvidia erhält Großauftrag" in text
+    assert "🎯 Kandidaten heute" in text and "Nvidia Long" in text
+    assert "⏰ Heute noch: 14:30 USA: Inflationsdaten (CPI)" in text
+    assert not [m for m in e.tick(_um(11, 20)) if m.startswith("📈")], "nur einmal pro Stunde"
