@@ -474,3 +474,44 @@ def test_umstellung_schliesst_alte_signale_einmal(umgebung):
     e._aufraeumen(_um(10, 8))
     assert len(gesendet) == n + 1, "nur einmal"
     assert "(Umstellung auf 50-€-Stil)" in e.bilanz_text(_um(22, 20))
+
+
+def test_stand_jetzt_auf_wunsch(umgebung, monkeypatch):
+    """„📍 Stand jetzt“: vor dem US-Start noch kein Kaufsignal, Kandidaten mit 50-€-Plan und Vorbörse."""
+    u, e = umgebung, umgebung.engine
+    _hebel_stil(u.cfg)
+    e.cfg["markt"]["update_vorboerse"] = {"Nasdaq-Future": "NQ=F"}
+    e.tick(_um(8, 0))  # Tagesbericht: Nvidia ist Long-Kandidat
+    vortag = tagesbalken(VORTAG, "09:30", 78, [100.0] * 78)
+    vor = tagesbalken(TAG, "04:00", 13, [100.0 - 1.2 * i / 12 for i in range(13)])  # vorbörslich −1,2 %
+    schreibe_intraday(u.pfad, "NVDA", vortag + vor, vortag=100.0)
+    future = tagesbalken(VORTAG, "09:30", 78, [20000.0] * 78) + tagesbalken(TAG, "00:00", 13, [20100.0] * 13)
+    schreibe_intraday(u.pfad, "NQ=F", future, vortag=20000.0)
+    text = e.jetzt_text(_um(11, 5))
+    assert text.startswith("📍 Stand jetzt 11:05\n🛒 Noch kein Kaufsignal – US-Aktien kaufe ich frühestens ab 16:00")
+    zeile = next(z for z in text.splitlines() if z.startswith("🟢 Nvidia Long"))
+    assert "50 € · ca. " in zeile and "vorbörslich −1,2 % ✗ läuft gerade dagegen" in zeile
+    assert "🌍 Nasdaq-Future +0,5 % seit US-Schluss" in text and "⏰ Heute noch: 14:30" in text
+
+    # Nachrichten: klare Meldungen zuerst, je Aktie höchstens zwei, doppelte nur einmal
+    from datetime import timezone
+    def m(titel, minuten, sym):
+        x = Meldung(titel, "l", "Q", (_um(11, 0) - timedelta(minutes=minuten)).astimezone(timezone.utc))
+        x.symbole.add(sym)
+        return x
+    alle = {"NVDA": [m("Nvidia stellt neue Chips vor", 5, "NVDA"), m("Nvidia Aktie bricht ein nach Gewinnwarnung", 60, "NVDA"),
+                     m("Nvidia Rekordumsatz übertrifft Erwartungen", 90, "NVDA"), m("Alt: Nvidia vor zwei Tagen", 60 * 30, "NVDA")],
+            "_MARKT": [m("Märkte ruhig vor US-Daten", 10, "_MARKT")], "XYZ": [m("Fremde Aktie", 1, "XYZ")]}
+    monkeypatch.setattr(live_engine._news, "sammle_nachrichten", lambda *a, **k: alle)
+    news = e.news_ueberblick_text(_um(11, 5))
+    zeilen = news.splitlines()
+    assert zeilen[0] == "📰 Neueste Nachrichten zu deinen Aktien (letzte 12 Std.)"
+    assert zeilen[1].startswith("📉 Nvidia: Nvidia Aktie bricht ein nach Gewinnwarnung (Q, 10:00)")
+    assert sum("Nvidia:" in z for z in zeilen) == 2 and "Markt: Märkte ruhig vor US-Daten" in news
+    assert "Fremde Aktie" not in news and "vor zwei Tagen" not in news
+
+    # Beides zusammen auf Wunsch
+    n = len(u.gesendet)
+    e.ueberblick_senden(_um(11, 6))
+    neu = u.gesendet[n:]
+    assert len(neu) == 2 and neu[0].startswith("📍 Stand jetzt 11:06") and neu[1].startswith("📰 Neueste Nachrichten")

@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import re
 import traceback
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone
 from typing import Callable
 from zoneinfo import ZoneInfo
 
@@ -39,6 +39,7 @@ from .papierdepot import Papierdepot, PapierTrade
 from .report import eur, lade_aktuell, prozent, zahl
 from .risikomodell import Risiko, bewerte_risiko
 from .risk import Position, berechne_position, skaliere_position, zock_haupt, zock_plan, zock_position
+from .sentiment import bewerte_titel
 from .tageslauf import INDEX_NAMEN, fuehre_tageslauf, lade_kalender, naechster_handelstag, termine_text
 from .tiefenanalyse import tiefenanalyse
 
@@ -870,15 +871,123 @@ class LiveEngine:
             return None
         return ausserboerslich(df)
 
-    def _vorboerse_text(self, jetzt: datetime, auf: datetime) -> str:
-        """Marktupdate vor dem US-Start: Futures und vor-/nachbörsliche Kurse seit dem letzten US-Schluss,
-        dazu Schlagzeilen zu den größten Bewegungen und die Kandidaten des Tages."""
-        z = [f"📈 Marktupdate {jetzt:%H:%M} · US-Börsen öffnen um {auf:%H:%M}"]
+    def _futures_werte(self) -> list[str]:
         werte = []
         for name, sym in (self.cfg["markt"].get("update_vorboerse") or {}).items():
             a = self._ausserboerslich(sym)
             if a and a["frisch"]:
                 werte.append(f"{name} {_pm_prozent(a['veraenderung'])}")
+        return werte
+
+    # ------------------------------------------------------------ Auf Wunsch: Stand jetzt
+    def ueberblick_senden(self, jetzt: datetime | None = None):
+        """Auf Wunsch sofort: „📍 Stand jetzt“ (Kaufsignale, Kandidaten, Markt) und die neuesten Nachrichten."""
+        jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
+        for teil in (self.jetzt_text, self.news_ueberblick_text):
+            try:
+                self.senden(teil(jetzt))
+            except Exception as e:  # ein Teil soll den anderen nicht aufhalten
+                self.log(f"Fehler in {teil.__name__}: {type(e).__name__}: {e}\n{traceback.format_exc(limit=4)}")
+        self.speichern()
+
+    def jetzt_text(self, jetzt: datetime) -> str:
+        auf = us_eroeffnung_berlin(jetzt)
+        ab = auf + timedelta(minutes=30)
+        z = [f"📍 Stand jetzt {jetzt:%H:%M}"]
+        offen = self.depot.offene()
+        if offen:
+            z.append("🛒 Offene Kaufsignale:")
+            for t in offen:
+                r = Papierdepot.rendite(t, t.letzter_kurs or t.einstieg, jetzt, self.cfg)
+                z.append(f"• {t.name} {t.richtung.title()} seit {datetime.fromisoformat(t.zeit):%H:%M}: "
+                         f"{_pm_prozent(r)} ({_pm_eur(t.einsatz * r)}), Stop {eur(t.stop, symbol=t.waehrung)}")
+        elif jetzt < ab:
+            z.append(f"🛒 Noch kein Kaufsignal – US-Aktien kaufe ich frühestens ab {ab:%H:%M}, wenn der Kursverlauf "
+                     "das Signal bestätigt. Dann kommt sofort „🟢 JETZT LONG KAUFEN“ bzw. „🔴 JETZT SHORT KAUFEN“.")
+        else:
+            z.append("🛒 Gerade kein Kaufsignal – bei keinem Kandidaten passt schon alles. Sobald es so weit ist, "
+                     "kommt sofort „🟢 JETZT …“.")
+        heute = jetzt.date().isoformat()
+        erledigt = [t for t in self.depot.geschlossene() if t.zeit.startswith(heute)]
+        if erledigt:
+            z.append("Heute schon erledigt: " + ", ".join(f"{t.name} {t.richtung.title()} {_pm_eur(t.ergebnis_eur)}"
+                                                          for t in erledigt[:6]))
+        kand = [s for s in self._live_kandidaten(self.signale(jetzt) or []) if not self.depot.offen_fuer(s["symbol"])]
+        if kand:
+            z += ["", "🎯 Kandidaten – kaufen erst beim JETZT-Signal:"]
+            wort = "vorbörslich" if jetzt.astimezone(NEW_YORK).hour >= 4 else "nachbörslich"
+            for s in kand[:8]:
+                lang = s["_richtung"] == "LONG"
+                teile = [f"{'🟢' if lang else '🔴'} {s['name']} {s['_richtung'].title()}"]
+                if zock_haupt(self.cfg) and s.get("atr") and s.get("kurs"):
+                    p = zock_plan(lang, float(s["kurs"]), float(s["atr"]) / float(s["kurs"]), self.cfg)
+                    teile.append(f"{eur(p['einsatz'], 0)} · ca. {p['hebel']:g}x")
+                if jetzt < auf:
+                    x = self._ausserboerslich(s["symbol"])
+                    if x and x["frisch"]:
+                        v = x["veraenderung"]
+                        lage = ("kaum bewegt" if abs(v) < 0.002 else
+                                "✓ läuft in deine Richtung" if (v > 0) == lang else "✗ läuft gerade dagegen")
+                        teile.append(f"{wort} {_pm_prozent(v)} {lage}")
+                elif s["symbol"] in self.zustand.get("einstiege", {}):
+                    teile.append("heute schon gemeldet")
+                else:
+                    b = self.zustand.get("beobachtet", {}).get(s["symbol"]) or {}
+                    if b.get("fehlt"):
+                        teile.append("fehlt noch: " + "; ".join(b["fehlt"][:2]))
+                z.append(" · ".join(teile))
+        if jetzt < auf and self.cfg["markt"].get("update_vorboerse"):
+            werte = self._futures_werte()
+            if werte:
+                z += ["", "🌍 " + " · ".join(werte) + " seit US-Schluss"]
+        else:
+            werte = []
+            for name, sym in (self.cfg["markt"].get("update") or {}).items():
+                ik = self._intraday(sym, jetzt)
+                if ik is not None:
+                    werte.append(f"{name} {_pm_prozent(ik['veraenderung'])}")
+            if werte:
+                z += ["", "🌍 " + " · ".join(werte)]
+        termine = [t for t in self.kalender(jetzt).makro(jetzt.date(), jetzt.date())
+                   if t.zeitpunkt and t.zeitpunkt > jetzt]
+        if termine:
+            z.append("⏰ Heute noch: " + ", ".join(f"{t.zeitpunkt.astimezone(BERLIN):%H:%M} {t.titel}" for t in termine[:4]))
+        return "\n".join(z)
+
+    def news_ueberblick_text(self, jetzt: datetime, stunden: float = 12, anzahl: int = 10) -> str:
+        """Die neuesten Schlagzeilen zu den beobachteten Aktien (auch schon gemeldete) – Meldungen mit klarer
+        Stimmung zuerst, je Aktie höchstens zwei, zum Gesamtmarkt höchstens zwei."""
+        nachrichten = _news.sammle_nachrichten(self.cfg, pause_s=0.2, modus="voll")
+        namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
+        bis = jetzt.astimezone(timezone.utc)
+        eintraege, gesehen = [], set()
+        for sym, meldungen in nachrichten.items():
+            if sym != "_MARKT" and sym not in namen:
+                continue
+            frisch = sorted((m for m in meldungen if m.alter_stunden(bis) <= stunden), key=lambda m: m.zeit, reverse=True)
+            n = 0
+            for m in frisch:
+                if m.id in gesehen or n >= 2:
+                    continue
+                gesehen.add(m.id)
+                n += 1
+                eintraege.append((abs(bewerte_titel(m.titel).stimmung) >= 0.2, m.zeit, sym, m))
+        eintraege.sort(key=lambda e: (e[0], e[1]), reverse=True)
+        z = [f"📰 Neueste Nachrichten zu deinen Aktien (letzte {stunden:g} Std.)"]
+        for _, zeit, sym, m in eintraege[:anzahl]:
+            st = bewerte_titel(m.titel).stimmung
+            zeichen = "📈" if st >= 0.2 else "📉" if st <= -0.2 else "•"
+            name = "Markt" if sym == "_MARKT" else namen[sym]
+            z.append(f"{zeichen} {name}: {m.titel} ({m.quelle}, {zeit.astimezone(BERLIN):%H:%M})")
+        if len(z) == 1:
+            z.append("Keine neuen Schlagzeilen in den letzten Stunden.")
+        return "\n".join(z)
+
+    def _vorboerse_text(self, jetzt: datetime, auf: datetime) -> str:
+        """Marktupdate vor dem US-Start: Futures und vor-/nachbörsliche Kurse seit dem letzten US-Schluss,
+        dazu Schlagzeilen zu den größten Bewegungen und die Kandidaten des Tages."""
+        z = [f"📈 Marktupdate {jetzt:%H:%M} · US-Börsen öffnen um {auf:%H:%M}"]
+        werte = self._futures_werte()
         if werte:
             z.append(" · ".join(werte) + " seit US-Schluss")
         bewegt = []

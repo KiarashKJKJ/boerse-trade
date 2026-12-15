@@ -29,6 +29,11 @@ on:
         description: "Wie lange der Fokus gilt (Minuten)"
         type: string
         default: "120"
+      jetzt:
+        description: "Sofort „📍 Stand jetzt“ und die neuesten Nachrichten schicken?"
+        type: choice
+        options: [nein, ja]
+        default: nein
 
 concurrency:
   group: boersen-signale
@@ -97,7 +102,11 @@ jobs:
         env:
           FOKUS: ${{ inputs.fokus }}
           FOKUS_MINUTEN: ${{ inputs.fokus_minuten || '120' }}
-        run: python live.py --dauer-minuten 115 --fokus "$FOKUS" --fokus-minuten "$FOKUS_MINUTEN"
+          JETZT: ${{ inputs.jetzt || 'nein' }}
+        run: |
+          EXTRA=""
+          if [ "$JETZT" = "ja" ]; then EXTRA="--jetzt"; fi
+          python live.py --dauer-minuten 115 --fokus "$FOKUS" --fokus-minuten "$FOKUS_MINUTEN" $EXTRA
 
       - name: Tagesbericht jetzt
         if: steps.kanal.outputs.bereit == 'true' && inputs.aufgabe == 'bericht'

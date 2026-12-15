@@ -71,14 +71,22 @@ def handelszeit(jetzt: datetime) -> bool:
 
 
 def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: float,
-              uhr=lambda: datetime.now(ZoneInfo("Europe/Berlin")), schlafen=time.sleep) -> int:
+              uhr=lambda: datetime.now(ZoneInfo("Europe/Berlin")), schlafen=time.sleep, sofort: bool = False) -> int:
     """Für GitHub: prüft alle `intervall` Sekunden, solange Handelszeit ist, höchstens `dauer_minuten`.
-    Danach weiter=true, wenn der nächste Lauf direkt anschließen soll (noch Handelszeit)."""
+    Danach weiter=true, wenn der nächste Lauf direkt anschließen soll (noch Handelszeit).
+    sofort=True: nach dem ersten Durchlauf „📍 Stand jetzt“ und die neuesten Nachrichten schicken."""
     begruessen(cfg, engine)
+    ueberblick = getattr(engine, "ueberblick_senden", lambda: None)
+    if sofort and not handelszeit(uhr()):
+        ueberblick()
+        sofort = False
     ende = time.monotonic() + dauer_minuten * 60
     while handelszeit(uhr()) and time.monotonic() + intervall < ende:
         verarbeite(engine, warten_s=0)
         engine.tick()
+        if sofort:
+            ueberblick()
+            sofort = False
         if getattr(engine, "fokus_aktiv", lambda: False)():
             schlafen(60)  # Fokus: jede Minute prüfen
             continue
@@ -112,6 +120,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fokus", default="", help="Nur diese Werte melden, z. B. META,DIS (eigene Positionen)")
     ap.add_argument("--fokus-minuten", type=float, default=120)
     ap.add_argument("--fokus-richtung", default="LONG", choices=["LONG", "SHORT", "long", "short"])
+    ap.add_argument("--jetzt", action="store_true",
+                    help="Sofort „📍 Stand jetzt“ (Kaufsignale, Kandidaten, Markt) und die neuesten Nachrichten schicken")
     args = ap.parse_args(argv)
 
     konsole_utf8()
@@ -143,7 +153,9 @@ def main(argv: list[str] | None = None) -> int:
         engine.speichern()
     intervall = max(1, int(cfg["live"]["intervall_minuten"])) * 60
     if args.dauer_minuten:
-        return dauerlauf(cfg, engine, args.dauer_minuten, intervall)
+        return dauerlauf(cfg, engine, args.dauer_minuten, intervall, sofort=args.jetzt)
+    if args.jetzt:
+        engine.ueberblick_senden()
     engine.senden(f"🤖 Live-Modus gestartet ({datetime.now(ZoneInfo('Europe/Berlin')):%d.%m. %H:%M})\n"
                   "Ich melde mich bei Einstiegen, Ausstiegen, wichtigen News und Terminen."
                   + (" /hilfe zeigt die Befehle." if telegram_aktiv(cfg) else "")

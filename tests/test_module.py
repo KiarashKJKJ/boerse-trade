@@ -1102,6 +1102,28 @@ def test_dauerlauf_prueft_hebel_trades_jede_minute(tmp_path, monkeypatch):
     assert len(ticks) == 10 and len(checks) == 20, "gleicher 3-Minuten-Takt, dazwischen 2 Schnellprüfungen"
 
 
+def test_dauerlauf_stand_jetzt_auf_wunsch(tmp_path, monkeypatch):
+    import live
+    ablauf = []
+    engine = SimpleNamespace(zustand={"begruesst": "x"}, tick=lambda: ablauf.append("tick"), speichern=lambda: None,
+                             senden=lambda t: None, ueberblick_senden=lambda: ablauf.append("jetzt"))
+    monkeypatch.setattr(live, "verarbeite", lambda e, warten_s=0: 0)
+    monkeypatch.setattr(live, "empfaenger", lambda cfg: "x")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+    zeit = [datetime(2026, 12, 10, 22, 10, tzinfo=BERLIN)]
+
+    def schlafen(s):
+        zeit[0] += timedelta(seconds=s)
+
+    live.dauerlauf({}, engine, 120, 180, uhr=lambda: zeit[0], schlafen=schlafen, sofort=True)
+    assert ablauf[:3] == ["tick", "jetzt", "tick"] and ablauf.count("jetzt") == 1
+    # Abends nach Handelsschluss: trotzdem sofort schicken
+    ablauf.clear()
+    zeit[0] = datetime(2026, 12, 10, 23, 0, tzinfo=BERLIN)
+    live.dauerlauf({}, engine, 120, 180, uhr=lambda: zeit[0], schlafen=schlafen, sofort=True)
+    assert ablauf == ["jetzt"]
+
+
 def test_marktupdate_text():
     from signal_system.live_engine import LiveEngine
     jetzt = datetime(2026, 12, 10, 14, 5, tzinfo=BERLIN)
