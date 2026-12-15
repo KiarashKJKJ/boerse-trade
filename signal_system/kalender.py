@@ -276,7 +276,14 @@ class Kalender:
         return next((t for t in self.termine if t.art == "zahlen" and t.symbol == symbol), None)
 
     def makro(self, von: date, bis: date) -> list[Termin]:
-        return [t for t in self.termine if t.art == "makro" and von <= t.tag <= bis]
+        """Wirtschaftstermine. Dieselbe Meldung (gleiche Zeit, gleicher Titel – z. B. Monats- und
+        Jahresrate der Erzeugerpreise) kommt nur einmal vor."""
+        res, schon = [], set()
+        for t in self.termine:
+            if t.art == "makro" and von <= t.tag <= bis and (t.tag, t.zeitpunkt, t.titel) not in schon:
+                schon.add((t.tag, t.zeitpunkt, t.titel))
+                res.append(t)
+        return res
 
     def woche(self, heute: date | None = None, symbole: set[str] | None = None) -> list[Termin]:
         heute = heute or datetime.now(BERLIN).date()

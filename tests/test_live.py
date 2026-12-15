@@ -437,6 +437,9 @@ def test_marktupdate_vor_dem_us_start(umgebung):
     schreibe_intraday(u.pfad, "NVDA", vortag + vor, vortag=100.0)
     future = tagesbalken(VORTAG, "09:30", 78, [20000.0] * 78) + tagesbalken(TAG, "00:00", 13, [20080.0] * 13)
     schreibe_intraday(u.pfad, "NQ=F", future, vortag=20000.0)
+    # gleiche Meldung zweimal im Kalender (Monats- und Jahresrate): nur einmal nennen
+    e._kalender_fest.termine.append(Termin("2026-12-09", "makro", "USA: Inflationsdaten (CPI)",
+                                           zeit="2026-12-09T14:30:00+01:00"))
     e.zustand["news_sperre"]["NVDA"] = {"bis": _um(13, 0).isoformat(), "zeit": _um(7, 0).isoformat(),
                                         "stimmung": 0.8, "kritisch": False, "titel": "Nvidia erhält Großauftrag"}
     text = next(m for m in e.tick(_um(11, 5)) if m.startswith("📈 Marktupdate 11:05"))
@@ -444,7 +447,7 @@ def test_marktupdate_vor_dem_us_start(umgebung):
     assert "Nasdaq-Future +0,4 % seit US-Schluss" in text
     assert "🌅 Vorbörslich: Nvidia +2,5 %" in text and "📰 Nvidia: Nvidia erhält Großauftrag" in text
     assert "🎯 Kandidaten heute" in text and "Nvidia Long" in text
-    assert "⏰ Heute noch: 14:30 USA: Inflationsdaten (CPI)" in text
+    assert "⏰ Heute noch: 14:30 USA: Inflationsdaten (CPI)\n" in text + "\n" and text.count("Inflationsdaten") == 1
     assert not [m for m in e.tick(_um(11, 20)) if m.startswith("📈")], "nur einmal pro Stunde"
 
 
