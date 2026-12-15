@@ -446,3 +446,28 @@ def test_marktupdate_vor_dem_us_start(umgebung):
     assert "🎯 Kandidaten heute" in text and "Nvidia Long" in text
     assert "⏰ Heute noch: 14:30 USA: Inflationsdaten (CPI)" in text
     assert not [m for m in e.tick(_um(11, 20)) if m.startswith("📈")], "nur einmal pro Stunde"
+
+
+def test_umstellung_schliesst_alte_signale_einmal(umgebung):
+    from signal_system.papierdepot import PapierTrade
+    from signal_system.risk import zock_position
+    u, e, gesendet = umgebung, umgebung.engine, umgebung.gesendet
+    alt = PapierTrade(id="7", symbol="NVDA", name="Nvidia", richtung="LONG", region="US", waehrung="$",
+                      einstieg=100.0, zeit=_um(16, 0).isoformat(), hebel=2.0, ko=50.0, stop=95.0,
+                      stop_start=95.0, ziel=110.0, einsatz=40.0, haltetage=10, letzter_kurs=98.0)
+    e.depot.trades.append(alt)
+    schreibe_intraday(u.pfad, "NVDA", tagesbalken(VORTAG, "09:30", 78, [98.0] * 78), vortag=100.0)
+    e._aufraeumen(_um(9, 0))
+    assert alt.status == "offen", "vorsichtiger Plan: alte Signale laufen weiter"
+    _hebel_stil(u.cfg)
+    neu = e.depot.eroeffnen({"symbol": "SAP.DE", "name": "SAP", "region": "DE"}, 100.0,
+                            zock_position("LONG", 100.0, 2.0, u.cfg)[0], _um(10, 0))
+    n = len(gesendet)
+    e._aufraeumen(_um(10, 5))
+    assert alt.status == "geschlossen" and alt.grund == "umstellung" and neu.status == "offen"
+    assert alt.ausstieg == 98.0
+    assert len(gesendet) == n + 1 and gesendet[-1].startswith("🔄 Umstellung auf deinen 50-€-Stil: 1 alte")
+    assert "Nvidia Long" in gesendet[-1]
+    e._aufraeumen(_um(10, 8))
+    assert len(gesendet) == n + 1, "nur einmal"
+    assert "(Umstellung auf 50-€-Stil)" in e.bilanz_text(_um(22, 20))

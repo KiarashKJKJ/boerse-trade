@@ -54,7 +54,8 @@ def us_eroeffnung_berlin(jetzt: datetime) -> datetime:
     return ny.replace(hour=9, minute=30, second=0, microsecond=0).astimezone(BERLIN)
 BALKEN_MIN = 5
 GRUND = {"stop": "Stop", "knockout": "Knock-out", "ziel": "Ziel", "zeit": "Haltedauer",
-         "zahlen": "vor Quartalszahlen", "news": "Nachricht", "manuell": "manuell", "liste": "von der Liste genommen"}
+         "zahlen": "vor Quartalszahlen", "news": "Nachricht", "manuell": "manuell", "liste": "von der Liste genommen",
+         "umstellung": "Umstellung auf 50-€-Stil"}
 
 HILFE = """🤖 Befehle
 /signale – heutige Signale
@@ -195,23 +196,38 @@ class LiveEngine:
             sende(text, self.cfg)
 
     # ------------------------------------------------------------ Aufräumen
-    def _aufraeumen(self, jetzt: datetime):
-        """Werte, die nicht mehr auf der Liste stehen: offene Papier-Signale still schließen
-        (zum aktuellen Kurs) und aus der Beobachtung nehmen – sonst kämen weiter Meldungen dazu."""
-        liste = {a["symbol"] for a in self.cfg["watchlist"]}
-        for sym in [s for s in self.zustand.get("beobachtet", {}) if s not in liste]:
-            self.zustand["beobachtet"].pop(sym, None)
-        alt = [t for t in self.depot.offene() if t.symbol not in liste]
-        if not alt:
-            return
-        for t in alt:
+    def _schliessen_still(self, trades: list[PapierTrade], grund: str, jetzt: datetime):
+        """Papier-Signale ohne Einzelmeldung zum aktuellen Kurs schließen."""
+        for t in trades:
             kurs = t.letzter_kurs or t.einstieg
             try:
                 df, _ = lade_intraday(t.symbol)
                 kurs = float(df["close"].iloc[-1])
             except (KeineDaten, KeyError, IndexError) as e:
                 self.log(f"Aufräumen {t.symbol}: {e} – letzter bekannter Kurs")
-            self.depot.schliessen(t, kurs, "liste", jetzt, self.cfg)
+            self.depot.schliessen(t, kurs, grund, jetzt, self.cfg)
+
+    def _aufraeumen(self, jetzt: datetime):
+        """Werte, die nicht mehr auf der Liste stehen: offene Papier-Signale still schließen
+        (zum aktuellen Kurs) und aus der Beobachtung nehmen – sonst kämen weiter Meldungen dazu.
+        Im 50-€-Stil außerdem einmalig die alten Signale mit kleinem Hebel über mehrere Tage."""
+        liste = {a["symbol"] for a in self.cfg["watchlist"]}
+        for sym in [s for s in self.zustand.get("beobachtet", {}) if s not in liste]:
+            self.zustand["beobachtet"].pop(sym, None)
+        if zock_haupt(self.cfg):
+            vorsichtig = [t for t in self.depot.offene() if t.haltetage > 0 and t.symbol in liste]
+            if vorsichtig:
+                self._schliessen_still(vorsichtig, "umstellung", jetzt)
+                teile = [f"{t.name} {t.richtung.title()} {_pm_eur(t.ergebnis_eur)}" for t in vorsichtig[:12]]
+                self.senden(f"🔄 Umstellung auf deinen 50-€-Stil: {len(vorsichtig)} alte Papier-Signale mit kleinem "
+                            f"Hebel sind geschlossen ({', '.join(teile)}).\n"
+                            "Ab jetzt rechnet das Papierdepot nur noch mit 50 € und hohem Hebel, und für diese Aktien "
+                            "können wieder neue Kaufsignale kommen. Falls du davon selbst noch etwas hältst: Dazu kommen "
+                            "keine Verkaufsmeldungen mehr – bitte selbst im Blick behalten.")
+        alt = [t for t in self.depot.offene() if t.symbol not in liste]
+        if not alt:
+            return
+        self._schliessen_still(alt, "liste", jetzt)
         namen = ", ".join(t.name for t in alt[:12]) + (" …" if len(alt) > 12 else "")
         self.senden(f"🧹 Liste verkleinert: ab jetzt nur noch {len(liste)} Werte.\n"
                     f"{len(alt)} ältere Signale zu Aktien, die nicht mehr auf der Liste stehen, sind geschlossen "
