@@ -691,18 +691,24 @@ class LiveEngine:
         """Tages-Schwerpunkt (z. B. KI-Chips): mehr Chancen, in beide Richtungen. Bei Werten ohne klares
         Tagessignal (schwacher Kandidat oder neutral) bestimmt der Kursverlauf die Richtung – über dem
         VWAP Long, darunter Short –, danach gelten dieselben strengen Regeln (Ausbruch, VWAP, Trend, Volumen).
-        Echte LONG/SHORT-Signale, Trend-Trades und Werte mit Warnung (z. B. Zahlen) bleiben, wie sie sind."""
+        Echte LONG/SHORT-Signale, Trend-Trades und Werte mit Warnung (z. B. Zahlen) bleiben, wie sie sind.
+        Ausnahme `wichtig` (z. B. Nvidia): kommt auch, wenn die Aktie gerade extrem schwankt – mit Warnung."""
         sp = schwerpunkt(self.cfg, jetzt.date())
         if not sp:
             return kandidaten
-        chips = set(sp["symbole"])
+        chips, wichtig = set(sp["symbole"]), set(sp.get("wichtig") or [])
+
+        def erlaubt(s: dict) -> bool:
+            w = s.get("warnungen") or []
+            return not w or (s["symbol"] in wichtig and all("schwankungsreich" in x for x in w))
+
         res = [{**k, "_richtung": "AUTO", "_schwerpunkt": sp["name"]}
                if k["symbol"] in chips and k["_kandidat"] and not k.get("_trend") else k for k in kandidaten]
         vorhanden = {k["symbol"] for k in res}
         res += [{**s, "position": None, "konfidenz": 0.0, "_richtung": "AUTO", "_kandidat": True,
                  "_schwerpunkt": sp["name"]}
                 for s in signale if s["symbol"] in chips and s["symbol"] not in vorhanden
-                and s.get("atr") and not s.get("warnungen")]
+                and s.get("atr") and erlaubt(s)]
         return res
 
     def _einstiege(self, jetzt: datetime):
@@ -927,6 +933,8 @@ class LiveEngine:
         werte = self._schwerpunkt_werte(jetzt, vor_start) if werte is None else werte
         if not sp or not werte:
             return []
+        wichtig = [s for s in sp.get("wichtig") or [] if s in sp["symbole"]]
+        werte = sorted(werte, key=lambda w: w[0] not in wichtig)  # ⭐ zuerst, sonst nach Bewegung
         index = []
         if not vor_start:
             for name, sym in (sp.get("index") or {}).items():
@@ -934,7 +942,32 @@ class LiveEngine:
                 if ik:
                     index.append(f"{name} {_pm_prozent(ik['veraenderung'])}")
         kopf = f"🤖 {sp['name']}{' vorbörslich' if vor_start else ''}: "
-        return [kopf + " · ".join(index + [f"{n} {_pm_prozent(v)}" for _, n, v in werte])]
+        z = [kopf + " · ".join(index + [f"{'⭐ ' if s in wichtig else ''}{n} {_pm_prozent(v)}" for s, n, v in werte])]
+        return z + ([] if vor_start else self._wichtig_zeilen(jetzt, wichtig))
+
+    def _wichtig_zeilen(self, jetzt: datetime, symbole: list[str]) -> list[str]:
+        """„⭐ Nvidia 182,40 $ · Long über 184,10 $, Short unter 179,90 $ · fehlt noch: …“ – wo die
+        Kaufsignale der wichtigen Werte auslösen (Spanne der ersten 30 Minuten) und was noch fehlt."""
+        aktien = {a["symbol"]: a for a in self.cfg["watchlist"]}
+        z = []
+        for sym in symbole:
+            a, ik = aktien.get(sym), self._intraday(sym, jetzt)
+            if not a or not ik:
+                continue
+            w = a.get("waehrung") or ("$" if a.get("region") == "US" else "€")
+            teile = [f"⭐ {a['name']} {eur(ik['kurs'], symbol=w)}"]
+            if sym in self.zustand.get("einstiege", {}):
+                teile.append("heute schon gemeldet")
+            elif not ik["or_fertig"]:
+                teile.append("Auslöse-Kurse nach den ersten 30 Minuten")
+            else:
+                teile.append(f"Long über {eur(ik['or_hoch'], symbol=w)}, Short unter {eur(ik['or_tief'], symbol=w)}")
+                fehlt = [f for f in (self.zustand.get("beobachtet", {}).get(sym) or {}).get("fehlt", [])
+                         if "Ausbruch" not in f]
+                if fehlt:
+                    teile.append("fehlt noch: " + "; ".join(fehlt[:2]))
+            z.append(" · ".join(teile))
+        return z
 
     def _schwerpunkt_zuerst(self, liste: list[dict], jetzt: datetime) -> list[dict]:
         """Werte des Tages-Schwerpunkts nach vorn (Reihenfolge sonst unverändert)."""
@@ -1172,8 +1205,19 @@ class LiveEngine:
                      + ("" if tages else "kleiner Hebel, ")
                      + "eng am Stop bleiben, Gegenbewegungen nach Abstürzen kommen oft plötzlich.")
         elif sig.get("_schwerpunkt"):
-            z.append(f"🤖 Schwerpunkt {sig['_schwerpunkt']}: Das Tagessignal war nicht eindeutig – "
-                     "hier hat der Kursverlauf die Richtung entschieden.")
+            kopf, score = f"🤖 Schwerpunkt {sig['_schwerpunkt']}: ", float(sig.get("score") or 0)
+            if abs(score) < float(self.cfg["live"].get("kandidat_schwelle", 0.30)):
+                z.append(kopf + "Das Tagessignal war nicht eindeutig – hier hat der Kursverlauf die Richtung entschieden.")
+            elif (score > 0) == lang:
+                z.append(kopf + f"Tagesanalyse und Kursverlauf zeigen beide {'nach oben' if lang else 'nach unten'}.")
+            else:
+                z.append(kopf + f"Der Kursverlauf hat entschieden – gegen die Tagesanalyse (die sah eher "
+                         f"{'Long' if score > 0 else 'Short'}). Besonders eng am Stop bleiben.")
+            wild = next((w for w in sig.get("warnungen") or [] if "schwankungsreich" in w), None)
+            if wild:
+                m = re.search(r"\(([^)]*)\)", wild)
+                z.append(f"⚠️ Sonst gesperrt: {sig['name']} schwankt gerade extrem" + (f" ({m.group(1)})" if m else "")
+                         + " – nur heute als wichtiger Wert dabei.")
         elif kandidat:
             z.append("(Schwächeres Tagessignal – " + ("erst der Tagesverlauf hat es bestätigt)" if tages
                                                       else "deshalb nur kleiner Hebel)"))

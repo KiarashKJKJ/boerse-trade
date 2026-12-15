@@ -172,6 +172,8 @@ live:
     bis: "2026-12-15"
     symbole: [NVDA, AMD, AVGO, MU, TSM, MRVL, ARM, QCOM, INTC, ASML, SMCI]
     index: {Halbleiter-Index: "^SOX"}
+    # Besonders wichtig (⭐): Signale auch bei extremer Schwankung (mit Warnung), Auslöse-Kurse im Update
+    wichtig: [NVDA]
   # Dein Stil: immer 50 € Einsatz und der höchste Hebel (30x–150x), noch am selben Tag verkaufen.
   # haupt: true  -> das ist DER Plan in jeder „JETZT LONG/SHORT KAUFEN“-Meldung, im Tagesbericht
   #                 und im Papierdepot (die Bilanz zeigt also genau diesen Stil).

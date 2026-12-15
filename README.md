@@ -219,6 +219,7 @@ live:
     bis: "2026-12-15"            # gilt bis einschließlich diesem Tag, danach automatisch aus
     symbole: [NVDA, AMD, AVGO, MU, TSM, MRVL, ARM, QCOM, INTC, ASML, SMCI]
     index: {Halbleiter-Index: "^SOX"}
+    wichtig: [NVDA]              # ⭐ besonders wichtig (siehe unten)
 ```
 
 - **Mehr Kaufsignale:** Bei diesen Aktien entscheidet ohne klares Tagessignal der Kursverlauf die
@@ -226,6 +227,10 @@ live:
   Volumen. Echte LONG/SHORT-Signale und Aktien mit Warnung (z. B. Quartalszahlen) bleiben, wie sie sind.
 - **Eigener Block** „🤖 KI-Chips“ im stündlichen Marktupdate (vor dem US-Start vorbörslich), im
   „📍 Stand jetzt“, im Tagesbericht und im Fahrplan. Diese Aktien werden zuerst geprüft und aufgeführt.
+- **⭐ `wichtig`:** Diese Werte stehen im Block vorn, nach dem Börsenstart mit den Auslöse-Kursen
+  („Long über …, Short unter …“ = Spanne der ersten 30 Minuten) und dem, was noch fehlt. Sie bekommen
+  auch dann Kaufsignale, wenn die Aktie gerade extrem schwankt. Dann steht eine deutliche Warnung dabei.
+  Quartalszahlen sperren weiterhin.
 - Aktien, die nur für den Schwerpunkt auf der Watchlist stehen, bekommen dort ebenfalls `bis: "…"`.
   Danach fallen sie automatisch wieder heraus.
 

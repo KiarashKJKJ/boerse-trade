@@ -621,3 +621,44 @@ def test_schwerpunkt_chip_block_in_bericht_update_und_stand_jetzt(umgebung):
     # Ab dem nächsten Tag kein Chip-Block mehr
     _chips(u.cfg, bis="2026-12-08")
     assert "🤖" not in e.marktupdate_text(_um(21, 55)) and "🤖" not in e.jetzt_text(_um(21, 55))
+
+
+def test_schwerpunkt_wichtiger_wert_trotz_starker_schwankung(umgebung, monkeypatch):
+    """Nvidia „wichtig“: kommt trotz extremer Schwankung (mit Warnung), steht vorn im Chip-Block mit Auslöse-Kursen."""
+    from signal_system.report import eur
+    u, e = umgebung, umgebung.engine
+    _hebel_stil(u.cfg)
+    p0, atr, jetzt = 100.0, 2.0, _um(16, 21)
+    wild = {"symbol": "NVDA", "name": "Nvidia", "region": "US", "waehrung": "$", "aktion": "ABWARTEN",
+            "score": -0.5, "konfidenz": 0.0, "atr": atr, "kurs": p0, "position": None,
+            "warnungen": ["Extrem schwankungsreich (126% pro Jahr) – kein Hebel-Trade."]}
+    _chips(u.cfg, symbole=("NVDA",))["live"]["schwerpunkt"]["index"] = {}   # ohne Netz: kein Halbleiter-Index
+    assert e._schwerpunkt_kandidaten([wild], [], jetzt) == [], "ohne „wichtig“ gesperrt"
+    u.cfg["live"]["schwerpunkt"]["wichtig"] = ["NVDA"]
+    assert [k["_richtung"] for k in e._schwerpunkt_kandidaten([wild], [], jetzt)] == ["AUTO"]
+    zahlen = {**wild, "warnungen": ["Quartalszahlen morgen – Kurssprung-Gefahr, erst danach neu bewerten."]}
+    assert e._schwerpunkt_kandidaten([zahlen], [], jetzt) == [], "Quartalszahlen sperren auch wichtige Werte"
+
+    monkeypatch.setattr(e, "signale", lambda j: [wild])
+    preise = [p0, p0 + 0.15 * atr, p0 - 0.1 * atr, p0 + 0.1 * atr, p0, p0 + 0.05 * atr]   # 9:30–9:55 NY
+    preise += [p0 + 0.15 * atr + 0.04 * atr * i for i in range(1, 7)]                      # 10:00–10:25 nach oben
+    vortag = tagesbalken(VORTAG, "09:30", 78, [p0] * 78, volumen=1000)
+    heute = tagesbalken(TAG, "09:30", len(preise), preise, volumen=2000, spanne=0.01 * atr)
+    schreibe_intraday(u.pfad, "NVDA", vortag + heute, vortag=p0)
+
+    # Vor dem Signal: Nvidia vorn im Chip-Block, mit Auslöse-Kursen (Spanne der ersten 30 Minuten)
+    zeilen = e._schwerpunkt_zeilen(_um(15, 50), vor_start=False)
+    assert zeilen[0].startswith("🤖 KI-Chips: ⭐ Nvidia ") and zeilen[1].endswith("Auslöse-Kurse nach den ersten 30 Minuten")
+    ik = e._intraday("NVDA", _um(16, 1))
+    zeilen = e._schwerpunkt_zeilen(_um(16, 1), vor_start=False)
+    assert zeilen[1] == (f"⭐ Nvidia {eur(ik['kurs'], symbol='$')} · Long über {eur(ik['or_hoch'], symbol='$')}, "
+                         f"Short unter {eur(ik['or_tief'], symbol='$')}")
+
+    # Ausbruch nach oben: JETZT LONG – gegen die Tagesanalyse (eher Short) und mit deutlicher Warnung
+    e._markt_ik = {}
+    e._einstiege(jetzt)
+    kauf = u.gesendet[-1]
+    assert kauf.startswith("🟢 JETZT LONG KAUFEN: Nvidia (NVDA)"), u.gesendet
+    assert "gegen die Tagesanalyse (die sah eher Short)" in kauf
+    assert "⚠️ Sonst gesperrt: Nvidia schwankt gerade extrem (126% pro Jahr) – nur heute als wichtiger Wert dabei." in kauf
+    assert e._schwerpunkt_zeilen(_um(16, 25), vor_start=False)[1].endswith("· heute schon gemeldet")
