@@ -5,7 +5,7 @@ import html
 import json
 from datetime import datetime
 
-from .config import ordner
+from .config import ordner, schwerpunkt
 from .risk import zock_haupt, zock_plan
 from .strategy import Signal
 
@@ -329,6 +329,22 @@ def telegram_text(signale: list[Signal], markt_info: list[str], zeit: datetime, 
     z = [f"📊 Börsen-Signale {WT_KURZ[zeit.weekday()]} {zeit:%d.%m.%Y}", " · ".join(markt_info), ""]
     if briefing and briefing.get("text"):
         z += ["🧠 Briefing", _kuerzen(briefing["text"], 900), ""]
+    sp = schwerpunkt(cfg or {}, zeit.date())
+    if sp:
+        schwelle = (cfg or {}).get("live", {}).get("kandidat_schwelle", 0.30)
+        teile = []
+        for s in sorted((s for s in signale if s.symbol in sp["symbole"]), key=lambda s: -abs(s.score)):
+            if s.aktion in ("LONG", "SHORT") and s.position:
+                wort = f"{s.aktion.title()}-Kandidat"
+            elif s.kandidat and abs(s.score) >= schwelle:
+                wort = f"eher {_richtung_wort(s.score)}"
+            else:
+                wort = "offen"
+            teile.append(f"{s.name} {wort}")
+        if teile:
+            z += [f"🤖 Schwerpunkt heute: {sp['name']}", " · ".join(teile),
+                  "Bei diesen Werten kommt ein Kaufsignal schon, wenn der Kursverlauf ausbricht – nach oben Long, "
+                  "nach unten Short.", ""]
     trades = _trades(signale)
     haupt = zock_haupt(cfg or {})
     if not trades:

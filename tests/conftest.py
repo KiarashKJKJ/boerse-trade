@@ -44,6 +44,8 @@ def _test_config(tmp_path_factory):
     cfg["live"]["news_meldungen"] = "alle"
     # Die bestehenden Tests prüfen den vorsichtigen Plan; der 50-€-Hebel-Stil hat eigene Tests
     cfg["live"].setdefault("zock", {})["haupt"] = False
+    # Ein Tages-Schwerpunkt (z. B. KI-Chips) gilt nur an einem Datum – eigene Tests setzen ihn selbst
+    cfg["live"].pop("schwerpunkt", None)
     pfad = tmp_path_factory.mktemp("cfg") / "config.yaml"
     pfad.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return pfad

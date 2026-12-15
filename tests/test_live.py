@@ -515,3 +515,109 @@ def test_stand_jetzt_auf_wunsch(umgebung, monkeypatch):
     e.ueberblick_senden(_um(11, 6))
     neu = u.gesendet[n:]
     assert len(neu) == 2 and neu[0].startswith("📍 Stand jetzt 11:06") and neu[1].startswith("📰 Neueste Nachrichten")
+
+
+# ---------------------------------------------------------------- Tages-Schwerpunkt (z. B. KI-Chips)
+def _chips(cfg: dict, symbole=("NVDA", "AMD"), bis="2026-12-09") -> dict:
+    cfg["live"]["schwerpunkt"] = {"name": "KI-Chips", "bis": bis, "symbole": list(symbole),
+                                  "index": {"Halbleiter-Index": "^SOX"}}
+    return cfg
+
+
+def test_schwerpunkt_gilt_nur_bis_zum_datum(tmp_path):
+    import os
+    from datetime import date
+
+    import yaml
+    from signal_system.config import schwerpunkt
+    cfg = {"watchlist": [{"symbol": "NVDA", "name": "Nvidia"}, {"symbol": "AAPL", "name": "Apple"}],
+           "live": {"schwerpunkt": {"name": "KI-Chips", "bis": "2026-12-15", "symbole": ["NVDA", "AMD"]}}}
+    sp = schwerpunkt(cfg, date(2026, 12, 15))
+    assert sp["name"] == "KI-Chips" and sp["symbole"] == ["NVDA"], "nur Werte, die auf der Watchlist stehen"
+    assert schwerpunkt(cfg, date(2026, 12, 16)) is None, "ab dem nächsten Tag wieder normal"
+    assert schwerpunkt({"watchlist": [], "live": cfg["live"]}, date(2026, 12, 15)) is None
+    assert schwerpunkt({"watchlist": cfg["watchlist"], "live": {}}, date(2026, 12, 15)) is None
+    # Aktien nur für den Schwerpunkt fallen nach ihrem Datum automatisch wieder von der Watchlist
+    voll = yaml.safe_load(Path(os.environ["SIGNAL_CONFIG"]).read_text(encoding="utf-8"))
+    voll["watchlist"] = [{"symbol": "NVDA", "name": "Nvidia", "region": "US"},
+                         {"symbol": "TSM", "name": "TSMC", "region": "US", "bis": "2000-01-01"},
+                         {"symbol": "INTC", "name": "Intel", "region": "US", "bis": date(2000, 1, 1)},
+                         {"symbol": "ARM", "name": "Arm", "region": "US", "bis": "2999-12-31"}]
+    pfad = tmp_path / "config.yaml"
+    pfad.write_text(yaml.safe_dump(voll, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    assert [a["symbol"] for a in lade_config(pfad)["watchlist"]] == ["NVDA", "ARM"]
+
+
+def test_schwerpunkt_chips_richtung_aus_dem_kursverlauf(umgebung, monkeypatch):
+    """KI-Chips: Ohne klares Tagessignal entscheidet der Kursverlauf die Richtung – hier Ausbruch nach unten."""
+    u, e = umgebung, umgebung.engine
+    _hebel_stil(u.cfg)
+    p0, atr, jetzt = 100.0, 2.0, _um(16, 21)
+    neutral = {"symbol": "NVDA", "name": "Nvidia", "region": "US", "waehrung": "$", "aktion": "ABWARTEN",
+               "score": 0.05, "konfidenz": 0.0, "atr": atr, "kurs": p0, "position": None, "warnungen": []}
+    schwach = {**neutral, "symbol": "AMD", "name": "AMD", "score": 0.35}            # schwacher Long-Kandidat
+    stark = {**neutral, "symbol": "AVGO", "name": "Broadcom", "aktion": "SHORT", "score": -0.6,
+             "position": {"hebel": 3}}                                              # echtes Short-Signal
+    zahlen = {**neutral, "symbol": "MU", "name": "Micron", "warnungen": ["Quartalszahlen morgen – Kurssprung-Gefahr"]}
+    signale = [neutral, schwach, stark, zahlen]
+    vorher = e._live_kandidaten(signale)
+    assert [(k["symbol"], k["_richtung"]) for k in vorher] == [("AVGO", "SHORT"), ("AMD", "LONG")]
+    assert e._schwerpunkt_kandidaten(signale, vorher, jetzt) == vorher, "ohne Schwerpunkt alles wie gehabt"
+    u.cfg["watchlist"] += [{"symbol": s, "name": s, "region": "US"} for s in ("AMD", "AVGO", "MU")]
+    _chips(u.cfg, symbole=("NVDA", "AMD", "AVGO", "MU"))
+    k = e._schwerpunkt_kandidaten(signale, vorher, jetzt)
+    assert [(x["symbol"], x["_richtung"]) for x in k] == [("AVGO", "SHORT"), ("AMD", "AUTO"), ("NVDA", "AUTO")], \
+        "echte Signale bleiben, schwache und neutrale Chips in beide Richtungen, Micron (Zahlen) nicht"
+    assert e._schwerpunkt_kandidaten(signale, vorher, jetzt + timedelta(days=1)) == vorher, "nur heute"
+    assert [x["symbol"] for x in e._schwerpunkt_zuerst([{"symbol": "AAPL"}, {"symbol": "NVDA"}], jetzt)] == \
+        ["NVDA", "AAPL"], "Chips zuerst"
+
+    monkeypatch.setattr(e, "signale", lambda j: [neutral])
+    preise = [p0, p0 + 0.15 * atr, p0 - 0.1 * atr, p0 + 0.1 * atr, p0, p0 - 0.05 * atr]   # 9:30–9:55 NY
+    preise += [p0 - 0.15 * atr - 0.04 * atr * i for i in range(1, 7)]                      # 10:00–10:25 nach unten
+    vortag = tagesbalken(VORTAG, "09:30", 78, [p0] * 78, volumen=1000)
+    heute = tagesbalken(TAG, "09:30", len(preise), preise, volumen=2000, spanne=0.01 * atr)
+    schreibe_intraday(u.pfad, "NVDA", vortag + heute, vortag=p0)
+    e._markt_ik = {}
+    e._einstiege(jetzt)
+    kauf = u.gesendet[-1]
+    assert kauf.startswith("🔴 JETZT SHORT KAUFEN: Nvidia (NVDA)"), u.gesendet
+    assert "Ausbruch unter die Eröffnungsspanne" in kauf and "🤖 Schwerpunkt KI-Chips" in kauf
+    assert "🎰 Dein Trade: 50 € in Knock-out Short auf Nvidia" in kauf
+    t = e.depot.offene()[0]
+    assert (t.symbol, t.richtung, t.einsatz, t.haltetage) == ("NVDA", "SHORT", 50, 0)
+
+
+def test_schwerpunkt_chip_block_in_bericht_update_und_stand_jetzt(umgebung):
+    u, e = umgebung, umgebung.engine
+    _chips(u.cfg)
+    e.cfg["markt"]["update_vorboerse"] = {"Nasdaq-Future": "NQ=F"}
+    bericht, fahrplan = e.tick(_um(8, 0))
+    assert "🤖 Schwerpunkt heute: KI-Chips\nNvidia Long-Kandidat\nBei diesen Werten kommt ein Kaufsignal" in bericht
+    assert "🤖 Schwerpunkt heute: KI-Chips – Nvidia. Hier kommt ein Kaufsignal schon beim bestätigten Ausbruch" \
+        in fahrplan
+
+    # Vor dem US-Start: Chips vorbörslich in eigener Zeile (nicht doppelt), Schlagzeile dazu
+    vortag = tagesbalken(VORTAG, "09:30", 78, [100.0] * 78)
+    vor = tagesbalken(TAG, "04:00", 13, [101.0 + 1.5 * i / 12 for i in range(13)])     # vorbörslich bis +2,5 %
+    schreibe_intraday(u.pfad, "NVDA", vortag + vor, vortag=100.0)
+    future = tagesbalken(VORTAG, "09:30", 78, [20000.0] * 78) + tagesbalken(TAG, "00:00", 13, [20080.0] * 13)
+    schreibe_intraday(u.pfad, "NQ=F", future, vortag=20000.0)
+    e.zustand["news_sperre"]["NVDA"] = {"bis": _um(13, 0).isoformat(), "zeit": _um(7, 0).isoformat(),
+                                        "stimmung": 0.8, "kritisch": False, "titel": "Nvidia erhält Großauftrag"}
+    text = e.marktupdate_text(_um(11, 5))
+    assert "Nasdaq-Future +0,4 % seit US-Schluss\n🤖 KI-Chips vorbörslich: Nvidia +2,5 %\n" in text
+    assert "🌅" not in text and "📰 Nvidia: Nvidia erhält Großauftrag" in text
+    stand = e.jetzt_text(_um(11, 5))
+    assert "\n🤖 KI-Chips vorbörslich: Nvidia +2,5 %\n   → Hier kommt ein Kaufsignal schon beim bestätigten " \
+           "Ausbruch (nach oben Long, nach unten Short)." in stand
+
+    # Während der US-Börse: Halbleiter-Index und jede Chip-Aktie seit gestern
+    _index_intraday(u.pfad, "NVDA", NEW_YORK, "09:30", 100.0, aenderung=0.02)
+    _index_intraday(u.pfad, "^SOX", NEW_YORK, "09:30", 5000.0, aenderung=0.012)
+    assert "\n🤖 KI-Chips: Halbleiter-Index +1,2 % · Nvidia +2,0 %\n" in e.marktupdate_text(_um(21, 55))
+    assert "\n🤖 KI-Chips: Halbleiter-Index +1,2 % · Nvidia +2,0 %\n" in e.jetzt_text(_um(21, 55))
+
+    # Ab dem nächsten Tag kein Chip-Block mehr
+    _chips(u.cfg, bis="2026-12-08")
+    assert "🤖" not in e.marktupdate_text(_um(21, 55)) and "🤖" not in e.jetzt_text(_um(21, 55))

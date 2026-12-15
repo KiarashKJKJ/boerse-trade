@@ -208,6 +208,27 @@ Zusätzlich beobachtet der Live-Modus **Kandidaten**: Aktien mit schwächerem Ta
 kommen nur mit deutlich erhöhtem Volumen (1,5-fach) und nur mit kleinem Hebel. Pro Aktie gibt es
 höchstens einen Einstieg pro Tag, insgesamt höchstens 5 offene Positionen.
 
+### Tages-Schwerpunkt (z. B. KI-Chips)
+
+Mit `live.schwerpunkt` in `config.yaml` stehen bestimmte Aktien für einen Tag im Mittelpunkt:
+
+```yaml
+live:
+  schwerpunkt:
+    name: "KI-Chips"
+    bis: "2026-12-15"            # gilt bis einschließlich diesem Tag, danach automatisch aus
+    symbole: [NVDA, AMD, AVGO, MU, TSM, MRVL, ARM, QCOM, INTC, ASML, SMCI]
+    index: {Halbleiter-Index: "^SOX"}
+```
+
+- **Mehr Kaufsignale:** Bei diesen Aktien entscheidet ohne klares Tagessignal der Kursverlauf die
+  Richtung (über dem VWAP Long, darunter Short). Danach gelten dieselben Regeln wie oben, mit erhöhtem
+  Volumen. Echte LONG/SHORT-Signale und Aktien mit Warnung (z. B. Quartalszahlen) bleiben, wie sie sind.
+- **Eigener Block** „🤖 KI-Chips“ im stündlichen Marktupdate (vor dem US-Start vorbörslich), im
+  „📍 Stand jetzt“, im Tagesbericht und im Fahrplan. Diese Aktien werden zuerst geprüft und aufgeführt.
+- Aktien, die nur für den Schwerpunkt auf der Watchlist stehen, bekommen dort ebenfalls `bis: "…"`.
+  Danach fallen sie automatisch wieder heraus.
+
 ### Papierdepot
 
 Jedes „JETZT LONG/SHORT“ wird automatisch auf dem Papier gekauft und bei Stop, Ziel, Knock-out,

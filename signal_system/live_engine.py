@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from .claude_news import ClaudeAnalyse
-from .config import ordner, regionen
+from .config import ordner, regionen, schwerpunkt
 from .data import KeineDaten, lade_kurse
 from .indicators import berechne_alle
 from .intraday import ausserboerslich, kennzahlen, lade_intraday
@@ -687,6 +687,24 @@ class LiveEngine:
         res.sort(key=lambda s: -(1 if s["_richtung"] == "LONG" else -1) * float(s.get("score") or 0))
         return res[:int(tc.get("max_pruefungen", 30))]
 
+    def _schwerpunkt_kandidaten(self, signale: list[dict], kandidaten: list[dict], jetzt: datetime) -> list[dict]:
+        """Tages-Schwerpunkt (z. B. KI-Chips): mehr Chancen, in beide Richtungen. Bei Werten ohne klares
+        Tagessignal (schwacher Kandidat oder neutral) bestimmt der Kursverlauf die Richtung – über dem
+        VWAP Long, darunter Short –, danach gelten dieselben strengen Regeln (Ausbruch, VWAP, Trend, Volumen).
+        Echte LONG/SHORT-Signale, Trend-Trades und Werte mit Warnung (z. B. Zahlen) bleiben, wie sie sind."""
+        sp = schwerpunkt(self.cfg, jetzt.date())
+        if not sp:
+            return kandidaten
+        chips = set(sp["symbole"])
+        res = [{**k, "_richtung": "AUTO", "_schwerpunkt": sp["name"]}
+               if k["symbol"] in chips and k["_kandidat"] and not k.get("_trend") else k for k in kandidaten]
+        vorhanden = {k["symbol"] for k in res}
+        res += [{**s, "position": None, "konfidenz": 0.0, "_richtung": "AUTO", "_kandidat": True,
+                 "_schwerpunkt": sp["name"]}
+                for s in signale if s["symbol"] in chips and s["symbol"] not in vorhanden
+                and s.get("atr") and not s.get("warnungen")]
+        return res
+
     def _einstiege(self, jetzt: datetime):
         if self.zustand["pause"]:
             return
@@ -709,7 +727,8 @@ class LiveEngine:
             if zock_haupt(self.cfg) else 0
         kandidaten = self._live_kandidaten(signale)
         kandidaten += self._trend_kandidaten(signale, kandidaten, self._markt_ik)
-        for sig in kandidaten:
+        kandidaten = self._schwerpunkt_kandidaten(signale, kandidaten, jetzt)
+        for sig in self._schwerpunkt_zuerst(kandidaten, jetzt):
             if frei <= 0:
                 break
             sym, region = sig["symbol"], sig.get("region", "DE")
@@ -717,6 +736,12 @@ class LiveEngine:
                     or (spaet and schlussphase(region, jetzt, spaet)):
                 continue
             richtung, kandidat = sig["_richtung"], sig["_kandidat"]
+            ik = None
+            if richtung == "AUTO":
+                ik = self._intraday(sym, jetzt)
+                if ik is None:
+                    continue
+                richtung = "LONG" if ik["kurs"] >= ik["vwap"] else "SHORT"
             if region != "US" and us_markt is not None:
                 # Nach der US-Eröffnung zieht Amerika auch deutsche Aktien mit: nicht gegen den US-Markt handeln
                 vz = 1 if richtung == "LONG" else -1
@@ -730,7 +755,7 @@ class LiveEngine:
                 beobachtet[sym] = {"name": sig["name"], "richtung": richtung, "fehlt": [f"Nachricht dagegen: {news['titel']}"],
                                    "zeit": jetzt.isoformat(timespec="minutes")}
                 continue
-            ik = self._intraday(sym, jetzt)
+            ik = ik or self._intraday(sym, jetzt)
             if ik is None:
                 continue
             ok, erfuellt, fehlt = pruefe_einstieg(richtung, ik, sig["atr"], self._markt_ik.get(region), self.cfg,
@@ -804,7 +829,11 @@ class LiveEngine:
             z.append("")
             z += [f"📅 Zahlen heute: {namen[t.symbol]} {t.zusatz}".rstrip() + " – vorher keine neuen Trades darauf"
                   for t in zahlen]
-        kandidaten = self._live_kandidaten(self.signale(jetzt) or [])
+        kandidaten = self._schwerpunkt_zuerst(self._live_kandidaten(self.signale(jetzt) or []), jetzt)
+        sp = schwerpunkt(self.cfg, heute)
+        if sp:
+            z += ["", f"🤖 Schwerpunkt heute: {sp['name']} – " + ", ".join(namen.get(s, s) for s in sp["symbole"])
+                  + ". Hier kommt ein Kaufsignal schon beim bestätigten Ausbruch (nach oben Long, nach unten Short)."]
         for region, titel in (("DE", "🇩🇪 Im Blick ab 09:30"),
                               ("US", f"🇺🇸 Im Blick ab {auf + timedelta(minutes=30):%H:%M}")):
             liste = [f"{s['name']} ({s['_richtung'].title()})" for s in kandidaten if s.get("region", "DE") == region]
@@ -836,6 +865,7 @@ class LiveEngine:
             if ik is not None:
                 werte.append(f"{name} {_pm_prozent(ik['veraenderung'])}")
         z = [f"📈 Marktupdate {jetzt:%H:%M}", " · ".join(werte) if werte else "Kurse gerade nicht abrufbar."]
+        z += self._schwerpunkt_zeilen(jetzt, vor_start=jetzt < auf)
         offen = self.depot.offene()
         if offen:
             z.append("💼 Offen (Papierdepot): " + ", ".join(f"{p.name} {p.richtung.title()}" for p in offen))
@@ -870,6 +900,48 @@ class LiveEngine:
             self.log(f"Vorbörse {symbol}: {e}")
             return None
         return ausserboerslich(df)
+
+    def _schwerpunkt_werte(self, jetzt: datetime, vor_start: bool) -> list[tuple[str, str, float]]:
+        """(Symbol, Name, Veränderung) aller Werte des Tages-Schwerpunkts, vom stärksten zum schwächsten –
+        vor dem US-Start vor-/nachbörslich seit dem letzten Schluss, danach seit gestern."""
+        sp = schwerpunkt(self.cfg, jetzt.date())
+        if not sp:
+            return []
+        namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
+        werte = []
+        for sym in sp["symbole"]:
+            if vor_start:
+                x = self._ausserboerslich(sym)
+                v = x["veraenderung"] if x and x["frisch"] else None
+            else:
+                ik = self._intraday(sym, jetzt)
+                v = ik["veraenderung"] if ik else None
+            if v is not None:
+                werte.append((sym, namen.get(sym, sym), v))
+        return sorted(werte, key=lambda w: -w[2])
+
+    def _schwerpunkt_zeilen(self, jetzt: datetime, vor_start: bool,
+                            werte: list[tuple[str, str, float]] | None = None) -> list[str]:
+        """„🤖 KI-Chips: Halbleiter-Index +1,2 % · Nvidia +2,0 % · …“ (leer ohne aktiven Schwerpunkt)."""
+        sp = schwerpunkt(self.cfg, jetzt.date())
+        werte = self._schwerpunkt_werte(jetzt, vor_start) if werte is None else werte
+        if not sp or not werte:
+            return []
+        index = []
+        if not vor_start:
+            for name, sym in (sp.get("index") or {}).items():
+                ik = self._intraday(sym, jetzt)
+                if ik:
+                    index.append(f"{name} {_pm_prozent(ik['veraenderung'])}")
+        kopf = f"🤖 {sp['name']}{' vorbörslich' if vor_start else ''}: "
+        return [kopf + " · ".join(index + [f"{n} {_pm_prozent(v)}" for _, n, v in werte])]
+
+    def _schwerpunkt_zuerst(self, liste: list[dict], jetzt: datetime) -> list[dict]:
+        """Werte des Tages-Schwerpunkts nach vorn (Reihenfolge sonst unverändert)."""
+        sp = schwerpunkt(self.cfg, jetzt.date())
+        if not sp:
+            return liste
+        return sorted(liste, key=lambda s: s["symbol"] not in sp["symbole"])
 
     def _futures_werte(self) -> list[str]:
         werte = []
@@ -912,7 +984,8 @@ class LiveEngine:
         if erledigt:
             z.append("Heute schon erledigt: " + ", ".join(f"{t.name} {t.richtung.title()} {_pm_eur(t.ergebnis_eur)}"
                                                           for t in erledigt[:6]))
-        kand = [s for s in self._live_kandidaten(self.signale(jetzt) or []) if not self.depot.offen_fuer(s["symbol"])]
+        kand = self._schwerpunkt_zuerst([s for s in self._live_kandidaten(self.signale(jetzt) or [])
+                                         if not self.depot.offen_fuer(s["symbol"])], jetzt)
         if kand:
             z += ["", "🎯 Kandidaten – kaufen erst beim JETZT-Signal:"]
             wort = "vorbörslich" if jetzt.astimezone(NEW_YORK).hour >= 4 else "nachbörslich"
@@ -936,6 +1009,10 @@ class LiveEngine:
                     if b.get("fehlt"):
                         teile.append("fehlt noch: " + "; ".join(b["fehlt"][:2]))
                 z.append(" · ".join(teile))
+        chips = self._schwerpunkt_zeilen(jetzt, vor_start=jetzt < auf)
+        if chips:
+            z += [""] + chips + ["   → Hier kommt ein Kaufsignal schon beim bestätigten Ausbruch (nach oben Long, "
+                                 "nach unten Short)."]
         if jetzt < auf and self.cfg["markt"].get("update_vorboerse"):
             werte = self._futures_werte()
             if werte:
@@ -990,9 +1067,12 @@ class LiveEngine:
         werte = self._futures_werte()
         if werte:
             z.append(" · ".join(werte) + " seit US-Schluss")
+        chip_werte = self._schwerpunkt_werte(jetzt, vor_start=True)
+        z += self._schwerpunkt_zeilen(jetzt, True, chip_werte)
+        sp_symbole = {w[0] for w in chip_werte}
         bewegt = []
         for a in self.cfg["watchlist"]:
-            if a.get("region", "DE") != "US":
+            if a.get("region", "DE") != "US" or a["symbol"] in sp_symbole:
                 continue
             x = self._ausserboerslich(a["symbol"])
             if x and x["frisch"]:
@@ -1003,16 +1083,19 @@ class LiveEngine:
         wort = "Vorbörslich" if ny.hour >= 4 else "Nachbörslich gestern"
         if gross:
             z.append(f"🌅 {wort}: " + " · ".join(f"{n} {_pm_prozent(v)}" for _, n, v in gross[:6]))
-            for sym, n, _ in gross[:3]:
-                s = self.zustand.get("news_sperre", {}).get(sym) or {}
-                zeit = s.get("zeit")
-                if s.get("titel") and zeit and jetzt - datetime.fromisoformat(zeit) <= timedelta(hours=18):
-                    z.append(f"📰 {n}: {s['titel']}")
         elif bewegt:
             z.append(f"🌅 {wort}: alles ruhig (alle {len(bewegt)} Werte unter ±{zahl(grenze * 100, 1)} %)")
-        if not werte and not bewegt:
+        # Schlagzeilen zu den größten Bewegungen – Werte des Schwerpunkts zählen mit
+        chips_gross = [w for w in chip_werte if abs(w[2]) >= grenze]
+        for sym, n, _ in sorted(chips_gross + gross, key=lambda b: -abs(b[2]))[:3]:
+            s = self.zustand.get("news_sperre", {}).get(sym) or {}
+            zeit = s.get("zeit")
+            if s.get("titel") and zeit and jetzt - datetime.fromisoformat(zeit) <= timedelta(hours=18):
+                z.append(f"📰 {n}: {s['titel']}")
+        if not werte and not bewegt and not chip_werte:
             z.append("Vorbörsliche Kurse gerade nicht abrufbar.")
-        kand = [s for s in self._live_kandidaten(self.signale(jetzt) or []) if s.get("region") == "US"]
+        kand = self._schwerpunkt_zuerst([s for s in self._live_kandidaten(self.signale(jetzt) or [])
+                                         if s.get("region") == "US"], jetzt)
         if kand:
             z.append(f"🎯 Kandidaten heute (kaufen frühestens ab {auf + timedelta(minutes=30):%H:%M}, nur beim "
                      "JETZT-Signal): " + ", ".join(f"{s['name']} {s['_richtung'].title()}" for s in kand[:8]))
@@ -1088,6 +1171,9 @@ class LiveEngine:
             z.append(f"⚡ Trend-Trade: {sig['_trend']}. Nicht im Tagesbericht – "
                      + ("" if tages else "kleiner Hebel, ")
                      + "eng am Stop bleiben, Gegenbewegungen nach Abstürzen kommen oft plötzlich.")
+        elif sig.get("_schwerpunkt"):
+            z.append(f"🤖 Schwerpunkt {sig['_schwerpunkt']}: Das Tagessignal war nicht eindeutig – "
+                     "hier hat der Kursverlauf die Richtung entschieden.")
         elif kandidat:
             z.append("(Schwächeres Tagessignal – " + ("erst der Tagesverlauf hat es bestätigt)" if tages
                                                       else "deshalb nur kleiner Hebel)"))

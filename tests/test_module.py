@@ -1132,6 +1132,7 @@ def test_marktupdate_text():
         cfg={"markt": {"update": {"DAX": "^GDAXI", "Gold": "GC=F", "Bitcoin": "BTC-USD"}}},
         _intraday=lambda sym, j: {"veraenderung": kurse[sym]} if sym in kurse else None,
         depot=SimpleNamespace(offene=lambda: []),
+        _schwerpunkt_zeilen=lambda j, vor_start: [],   # kein Tages-Schwerpunkt
         zustand={"beobachtet": {"PLTR": {"name": "Palantir", "richtung": "LONG", "fehlt": ["kein Ausbruch"]},
                                 "SAP.DE": {"name": "SAP", "richtung": "SHORT", "fehlt": ["a", "b"]}}},
         kalender=lambda j: Kalender([Termin("2026-12-10", "makro", "USA: Inflationsdaten (CPI)",

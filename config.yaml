@@ -164,6 +164,14 @@ live:
     aktiv: true                 # (z. B. Nvidia SHORT, wenn der Nasdaq stark fällt)
     markt_prozent: 0.5          # ab dieser Tagesbewegung des Index (S&P 500 bzw. DAX)
     max_pruefungen: 50          # höchstens so viele Aktien pro Durchlauf zusätzlich prüfen
+  # Tages-Schwerpunkt: eigener Block im Marktupdate, im „Stand jetzt“ und im Bericht, und mehr
+  # Kaufsignale: Bei diesen Werten reicht ein bestätigter Ausbruch im Tagesverlauf (Long nach oben,
+  # Short nach unten) – auch ohne klares Tagessignal. Endet automatisch nach dem Tag „bis“.
+  schwerpunkt:
+    name: "KI-Chips"
+    bis: "2026-12-15"
+    symbole: [NVDA, AMD, AVGO, MU, TSM, MRVL, ARM, QCOM, INTC, ASML, SMCI]
+    index: {Halbleiter-Index: "^SOX"}
   # Dein Stil: immer 50 € Einsatz und der höchste Hebel (30x–150x), noch am selben Tag verkaufen.
   # haupt: true  -> das ist DER Plan in jeder „JETZT LONG/SHORT KAUFEN“-Meldung, im Tagesbericht
   #                 und im Papierdepot (die Bilanz zeigt also genau diesen Stil).
@@ -239,6 +247,14 @@ watchlist:
   - {symbol: LLY,   name: Eli Lilly, region: US, suche: ["Eli Lilly"]}
   - {symbol: JPM,   name: JPMorgan,  region: US, suche: ["JPMorgan", "JP Morgan"]}
   - {symbol: DIS, name: "Disney", region: US, suche: ["Disney"]}
+  # KI-Chips nur für den Schwerpunkt heute (siehe live: schwerpunkt) – ab dem Tag nach `bis` automatisch wieder raus
+  - {symbol: TSM,   name: TSMC,        region: US, suche: ["TSMC", "Taiwan Semiconductor"], bis: "2026-12-15"}
+  - {symbol: MRVL,  name: Marvell,     region: US, suche: ["Marvell Technology"], bis: "2026-12-15"}
+  - {symbol: ARM,   name: Arm,         region: US, suche: ["Arm Holdings"], bis: "2026-12-15"}
+  - {symbol: QCOM,  name: Qualcomm,    region: US, suche: ["Qualcomm"], bis: "2026-12-15"}
+  - {symbol: INTC,  name: Intel,       region: US, suche: ["Intel"], bis: "2026-12-15"}
+  - {symbol: ASML,  name: ASML,        region: US, suche: ["ASML"], bis: "2026-12-15"}
+  - {symbol: SMCI,  name: Super Micro, region: US, suche: ["Super Micro Computer", "Supermicro"], bis: "2026-12-15"}
 
 # ---------------------------------------------------------------------
 # Benachrichtigung aufs Handy per ntfy (kostenlos, ohne Konto, ohne Token)

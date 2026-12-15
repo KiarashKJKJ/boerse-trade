@@ -52,11 +52,22 @@ def lade_config(pfad: str | Path | None = None) -> dict:
     pfad = Path(pfad) if pfad else Path(os.environ.get("SIGNAL_CONFIG") or PROJEKT / "config.yaml")
     with open(pfad, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
+    cfg["watchlist"] = [a for a in cfg.get("watchlist") or [] if _noch_gueltig(a.get("bis"))]
     gew = cfg["signal"]["gewichte"]
     summe = sum(gew.values())
     if abs(summe - 1.0) > 1e-6:
         raise ValueError(f"Die Signal-Gewichte müssen zusammen 1 ergeben (aktuell {summe:.2f}).")
     return cfg
+
+
+def _noch_gueltig(bis, heute=None) -> bool:
+    """Für Einträge mit Ablaufdatum (z. B. Aktien nur für einen Tages-Schwerpunkt): gilt bis einschließlich `bis`."""
+    if not bis:
+        return True
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+    heute = heute or datetime.now(ZoneInfo("Europe/Berlin")).date()
+    return heute <= (bis if isinstance(bis, date) else date.fromisoformat(str(bis)))
 
 
 def kostenlos(cfg: dict) -> bool:
@@ -71,6 +82,19 @@ def ordner(name: str) -> Path:
     p = basis / name
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def schwerpunkt(cfg: dict, heute=None) -> dict | None:
+    """Aktiver Tages-Schwerpunkt (z. B. KI-Chips) oder None. Gilt bis einschließlich `bis`;
+    nur Werte, die auch auf der Watchlist stehen."""
+    sp = ((cfg or {}).get("live") or {}).get("schwerpunkt") or {}
+    if not sp.get("symbole"):
+        return None
+    if not _noch_gueltig(sp.get("bis"), heute):
+        return None
+    liste = {a["symbol"] for a in cfg.get("watchlist", [])}
+    symbole = [s for s in sp["symbole"] if s in liste]
+    return {**sp, "symbole": symbole, "name": sp.get("name", "Schwerpunkt")} if symbole else None
 
 
 def regionen(cfg: dict) -> set[str]:
