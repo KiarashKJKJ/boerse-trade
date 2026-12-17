@@ -231,6 +231,12 @@ live:
   („Long über …, Short unter …“ = Spanne der ersten 30 Minuten) und dem, was noch fehlt. Sie bekommen
   auch dann Kaufsignale, wenn die Aktie gerade extrem schwankt. Dann steht eine deutliche Warnung dabei.
   Quartalszahlen sperren weiterhin.
+- **`boersenstart: {vorher_minuten: 10, takt_minuten: 5, bis_minuten: 60}`:** Rund um den US-Start
+  kommen eigene Meldungen zu den Schwerpunkt-Werten: 10 Minuten vorher „⏰ Gleich US-Start“ mit den
+  vorbörslichen Kursen, zum Start „🔔 US-Start“ mit den Eröffnungskursen, danach bis 60 Minuten nach
+  dem Start alle 5 Minuten „📊 Zwischenstand“ (ab 16:00 mit Long-/Short-Marken). In dieser Zeit prüft
+  der Dauerlauf jede Minute.
+- `zeichen: "⭐"` ändert das Symbol vor dem Block (Standard 🤖).
 - Aktien, die nur für den Schwerpunkt auf der Watchlist stehen, bekommen dort ebenfalls `bis: "…"`.
   Danach fallen sie automatisch wieder heraus.
 
