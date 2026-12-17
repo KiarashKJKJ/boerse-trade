@@ -488,6 +488,8 @@ class LiveEngine:
             return
         if minuten < 0 or minuten > float(bs.get("bis_minuten", 60)):
             return
+        if minuten < float(bs.get("start_ab_minuten", 2)):
+            return  # die allerersten Kurse sind oft noch vorbörslich – den offiziellen Eröffnungskurs abwarten
         stufe = int(minuten // takt)
         if stufe <= z["takt"]:
             return
@@ -536,7 +538,8 @@ class LiveEngine:
             lage = ("über dem Tagesdurchschnitt, Trend aufwärts" if zeichen == "🟢" else
                     "unter dem Tagesdurchschnitt, Trend abwärts" if zeichen == "🔴" else "gemischt")
             zeilen.append(f"{zeichen} {n} {eur(ik['kurs'], symbol=w)} · {_pm_prozent(ik['veraenderung'])} heute · "
-                          f"seit Start {_pm_prozent(ik['kurs'] / ik['eroeffnung'] - 1)} · {lage}")
+                          f"seit Eröffnung ({eur(ik['eroeffnung'], symbol=w)}) {_pm_prozent(ik['kurs'] / ik['eroeffnung'] - 1)}"
+                          f" · {lage}")
             if sym in self.zustand.get("einstiege", {}):
                 zeilen.append("   → heute schon gemeldet")
             elif ik["or_fertig"]:

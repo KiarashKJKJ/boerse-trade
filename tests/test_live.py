@@ -690,16 +690,19 @@ def test_schwerpunkt_boersenstart_vorher_zum_start_und_danach(umgebung):
     heute = tagesbalken(TAG, "09:30", len(preise), preise, volumen=2000, spanne=0.05)
     heute[0] = (heute[0][0], 101.0, 101.1, 100.9, 101.0, 2000)
     schreibe_intraday(u.pfad, "NVDA", vortag + heute, vortag=100.0)
+    n = len(u.gesendet)
     e._boersenstart(_um(15, 31))
+    assert len(u.gesendet) == n, "erste Minute: offiziellen Eröffnungskurs abwarten"
+    e._boersenstart(_um(15, 32))
     start = u.gesendet[-1]
-    assert start.startswith("🔔 US-Start 15:31 – so starten Dein Fokus:\n• Nvidia eröffnet bei 101,00 $ (+1,0 % zu gestern)")
+    assert start.startswith("🔔 US-Start 15:32 – so starten Dein Fokus:\n• Nvidia eröffnet bei 101,00 $ (+1,0 % zu gestern)")
     assert "Nächster Zwischenstand um 15:35" in start and "Bis 16:00 keine Käufe" in start
-    for m in (32, 33, 34):
+    for m in (33, 34):
         e._boersenstart(_um(15, m))
     assert u.gesendet[-1] == start, "bis 15:35 nichts Neues"
     e._boersenstart(_um(15, 35))
     zwischen = u.gesendet[-1]
-    assert zwischen.startswith("📊 Zwischenstand 15:35 – Dein Fokus\n🟢 Nvidia 101,10 $ · +1,1 % heute · seit Start +0,1 %")
+    assert zwischen.startswith("📊 Zwischenstand 15:35 – Dein Fokus\n🟢 Nvidia 101,10 $ · +1,1 % heute · seit Eröffnung (101,00 $) +0,1 %")
     assert "Long über" not in zwischen and "Kaufsignale frühestens ab 16:00" in zwischen
     e._boersenstart(_um(16, 2))   # erste 30 Minuten vorbei: Auslöse-Kurse
     ik = e._intraday("NVDA", _um(16, 2))

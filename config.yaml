@@ -178,7 +178,7 @@ live:
     wichtig: [NVDA, ORCL, META]
     # Rund um den US-Start: 10 Min vorher ein Überblick, zum Start wie sie eröffnen,
     # danach bis 60 Min nach dem Start alle 5 Minuten ein Zwischenstand (jede Minute geprüft)
-    boersenstart: {vorher_minuten: 10, takt_minuten: 5, bis_minuten: 60}
+    boersenstart: {vorher_minuten: 10, start_ab_minuten: 2, takt_minuten: 5, bis_minuten: 60}
   # Dein Stil: immer 50 € Einsatz und der höchste Hebel (30x–150x), noch am selben Tag verkaufen.
   # haupt: true  -> das ist DER Plan in jeder „JETZT LONG/SHORT KAUFEN“-Meldung, im Tagesbericht
   #                 und im Papierdepot (die Bilanz zeigt also genau diesen Stil).
