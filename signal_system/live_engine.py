@@ -362,7 +362,7 @@ class LiveEngine:
         start = len(self.protokoll)
         self._neuer_tag(jetzt)
         self._markt_ik = {}
-        schritte = (self._aufraeumen, self._fokus, self._tagesbericht, self._makro_vorwarnung, self._markt_check, self._us_eroeffnung,
+        schritte = (self._aufraeumen, self._fokus, self._tagesbericht, self._makro_vorwarnung, self._markt_check, self._us_eroeffnung, self._boersenstart,
                     self._news, self._positionen, self._einstiege, self._marktupdate, self._abendbilanz)
         if self.fokus_aktiv(jetzt):
             # Fokus: nur die eigenen Werte (jede Minute) und Markt-Schocks – der Rest holt danach auf
@@ -451,6 +451,118 @@ class LiveEngine:
             sym = self.cfg["markt"].get("nasdaq", "^IXIC")
             nasdaq = self._intraday(sym, jetzt) if sym else None
             self.senden(self._us_start_text(auf, ik, nasdaq))
+
+    # ------------------------------------------------------------ Börsenstart der Schwerpunkt-Werte
+    def _start_einstellung(self, jetzt: datetime) -> tuple[dict, dict, float] | None:
+        """(Schwerpunkt, Einstellungen, Minuten seit US-Start) – nur an Tagen mit `schwerpunkt.boersenstart`."""
+        sp = schwerpunkt(self.cfg, jetzt.date())
+        bs = (sp or {}).get("boersenstart")
+        if not sp or not bs or jetzt.weekday() >= 5:
+            return None
+        return sp, bs, (jetzt - us_eroeffnung_berlin(jetzt)).total_seconds() / 60
+
+    def startphase(self, jetzt: datetime | None = None) -> bool:
+        """Läuft gerade die Zeit rund um den US-Start, in der jede Minute geprüft wird?"""
+        jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
+        e = self._start_einstellung(jetzt)
+        return bool(e) and -float(e[1].get("vorher_minuten", 10)) <= e[2] <= float(e[1].get("bis_minuten", 60))
+
+    def _boersenstart(self, jetzt: datetime):
+        """Für die Werte des Schwerpunkts rund um den US-Start: kurz vorher ein Überblick (vorbörslich),
+        direkt zum Start wie sie eröffnen und danach im festen Takt (z. B. 15:35, 15:40 …) ein Zwischenstand –
+        ab dem Ende der ersten 30 Minuten mit den Kursen, ab denen ein Kaufsignal kommen kann."""
+        e = self._start_einstellung(jetzt)
+        if not e:
+            return
+        sp, bs, minuten = e
+        takt = max(1.0, float(bs.get("takt_minuten", 5)))
+        z = self.zustand.get("boersenstart") or {}
+        if z.get("datum") != jetzt.date().isoformat():
+            z = {"datum": jetzt.date().isoformat(), "vorab": False, "takt": -1}
+        self.zustand["boersenstart"] = z
+        auf = us_eroeffnung_berlin(jetzt)
+        if -float(bs.get("vorher_minuten", 10)) <= minuten < 0:
+            if not z["vorab"]:
+                z["vorab"] = True
+                self.senden(self._start_vorab_text(jetzt, auf, sp, takt))
+            return
+        if minuten < 0 or minuten > float(bs.get("bis_minuten", 60)):
+            return
+        stufe = int(minuten // takt)
+        if stufe <= z["takt"]:
+            return
+        text = self._start_text(jetzt, auf, sp, takt, erste=z["takt"] < 0 and stufe == 0)
+        if text:  # ohne Kurse (Daten kommen ein paar Minuten verzögert) beim nächsten Durchlauf erneut
+            z["takt"] = stufe
+            self.senden(text)
+
+    def _start_vorab_text(self, jetzt: datetime, auf: datetime, sp: dict, takt: float) -> str:
+        namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
+        z = [f"⏰ Gleich US-Start ({auf:%H:%M}) – {sp['name']} vorbörslich:"]
+        for sym in sp["symbole"]:
+            x = self._ausserboerslich(sym)
+            if x and x["frisch"]:
+                z.append(f"• {namen.get(sym, sym)} {eur(x['kurs'], symbol='$')} ({_pm_prozent(x['veraenderung'])} seit gestern)")
+            else:
+                z.append(f"• {namen.get(sym, sym)}: noch kein vorbörslicher Kurs")
+        werte = self._futures_werte()
+        if werte:
+            z.append("🌍 " + " · ".join(werte) + " seit US-Schluss")
+        for sym in sp["symbole"]:
+            s = self.zustand.get("news_sperre", {}).get(sym) or {}
+            if s.get("titel") and s.get("zeit") and jetzt - datetime.fromisoformat(s["zeit"]) <= timedelta(hours=18):
+                z.append(f"📰 {namen.get(sym, sym)}: {s['titel']}")
+        z.append(f"Um {auf:%H:%M} und danach alle {takt:g} Minuten kommt ein Zwischenstand. Kaufsignale frühestens ab "
+                 f"{auf + timedelta(minutes=30):%H:%M}, wenn der Kurs die Richtung bestätigt.")
+        return "\n".join(z)
+
+    def _start_text(self, jetzt: datetime, auf: datetime, sp: dict, takt: float, erste: bool) -> str | None:
+        namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
+        zeilen, da = [], 0
+        for sym in sp["symbole"]:
+            n, ik = namen.get(sym, sym), self._intraday(sym, jetzt)
+            if ik is None:
+                zeilen.append(f"• {n}: noch keine Kurse")
+                continue
+            da += 1
+            w = "€" if sym.endswith(".DE") else "$"
+            if erste:
+                zeilen.append(f"• {n} eröffnet bei {eur(ik['eroeffnung'], symbol=w)} "
+                              f"({_pm_prozent(ik['eroeffnung'] / ik['vortag'] - 1)} zu gestern), "
+                              f"jetzt {eur(ik['kurs'], symbol=w)}")
+                continue
+            hoch, trend = ik["kurs"] > ik["vwap"], ik["ema9"] > ik["ema21"]
+            zeichen = "🟢" if hoch and trend else "🔴" if not hoch and not trend else "➖"
+            lage = ("über dem Tagesdurchschnitt, Trend aufwärts" if zeichen == "🟢" else
+                    "unter dem Tagesdurchschnitt, Trend abwärts" if zeichen == "🔴" else "gemischt")
+            zeilen.append(f"{zeichen} {n} {eur(ik['kurs'], symbol=w)} · {_pm_prozent(ik['veraenderung'])} heute · "
+                          f"seit Start {_pm_prozent(ik['kurs'] / ik['eroeffnung'] - 1)} · {lage}")
+            if sym in self.zustand.get("einstiege", {}):
+                zeilen.append("   → heute schon gemeldet")
+            elif ik["or_fertig"]:
+                zeilen.append(f"   → Long über {eur(ik['or_hoch'], symbol=w)} · Short unter {eur(ik['or_tief'], symbol=w)}")
+        if not da:
+            return None
+        ab = auf + timedelta(minutes=30)
+        if erste:
+            z = [f"🔔 US-Start {jetzt:%H:%M} – so starten {sp['name']}:"] + zeilen
+            werte = []
+            for name, sym in (self.cfg["markt"].get("update") or {}).items():
+                ik = self._intraday(sym, jetzt)
+                if ik is not None:
+                    werte.append(f"{name} {_pm_prozent(ik['veraenderung'])}")
+            if werte:
+                z.append("🌍 " + " · ".join(werte))
+            z.append(f"Nächster Zwischenstand um {auf + timedelta(minutes=takt):%H:%M}. Bis {ab:%H:%M} keine Käufe – "
+                     "die ersten 30 Minuten sind die wildesten.")
+            return "\n".join(z)
+        z = [f"📊 Zwischenstand {jetzt:%H:%M} – {sp['name']}"] + zeilen
+        if jetzt < ab:
+            z.append(f"Kaufsignale frühestens ab {ab:%H:%M}.")
+        else:
+            z.append("Steigt der Kurs über die Long-Marke (bzw. fällt unter die Short-Marke) und passt der Rest, "
+                     "kommt sofort „🟢 JETZT LONG KAUFEN“ bzw. „🔴 JETZT SHORT KAUFEN“.")
+        return "\n".join(z)
 
     def _us_vorab_text(self, jetzt: datetime, auf: datetime) -> str:
         z = [f"🇺🇸 Gleich {auf:%H:%M} Uhr: US-Börsen öffnen (Nasdaq, NYSE)"]
@@ -615,10 +727,14 @@ class LiveEngine:
         bei 100x Hebel sind 3 Minuten zu lang."""
         jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
         start = len(self.protokoll)
-        if self.fokus_aktiv(jetzt) or not self.tages_trades_offen():
+        start_phase = self.startphase(jetzt)
+        if self.fokus_aktiv(jetzt) or not (self.tages_trades_offen() or start_phase):
             return []
         try:
-            self._positionen(jetzt)
+            if self.tages_trades_offen():
+                self._positionen(jetzt)
+            if start_phase:
+                self._boersenstart(jetzt)
         except Exception as e:
             self.log(f"Fehler in schnellcheck: {type(e).__name__}: {e}\n{traceback.format_exc(limit=4)}")
         self.speichern()
@@ -702,11 +818,12 @@ class LiveEngine:
             w = s.get("warnungen") or []
             return not w or (s["symbol"] in wichtig and all("schwankungsreich" in x for x in w))
 
-        res = [{**k, "_richtung": "AUTO", "_schwerpunkt": sp["name"]}
+        zeichen = sp.get("zeichen", "🤖")
+        res = [{**k, "_richtung": "AUTO", "_schwerpunkt": sp["name"], "_zeichen": zeichen}
                if k["symbol"] in chips and k["_kandidat"] and not k.get("_trend") else k for k in kandidaten]
         vorhanden = {k["symbol"] for k in res}
         res += [{**s, "position": None, "konfidenz": 0.0, "_richtung": "AUTO", "_kandidat": True,
-                 "_schwerpunkt": sp["name"]}
+                 "_schwerpunkt": sp["name"], "_zeichen": zeichen}
                 for s in signale if s["symbol"] in chips and s["symbol"] not in vorhanden
                 and s.get("atr") and erlaubt(s)]
         return res
@@ -941,8 +1058,9 @@ class LiveEngine:
                 ik = self._intraday(sym, jetzt)
                 if ik:
                     index.append(f"{name} {_pm_prozent(ik['veraenderung'])}")
-        kopf = f"🤖 {sp['name']}{' vorbörslich' if vor_start else ''}: "
-        z = [kopf + " · ".join(index + [f"{'⭐ ' if s in wichtig else ''}{n} {_pm_prozent(v)}" for s, n, v in werte])]
+        kopf = f"{sp.get('zeichen', '🤖')} {sp['name']}{' vorbörslich' if vor_start else ''}: "
+        stern = set(wichtig) if set(wichtig) != set(sp["symbole"]) else set()
+        z = [kopf + " · ".join(index + [f"{'⭐ ' if s in stern else ''}{n} {_pm_prozent(v)}" for s, n, v in werte])]
         return z + ([] if vor_start else self._wichtig_zeilen(jetzt, wichtig))
 
     def _wichtig_zeilen(self, jetzt: datetime, symbole: list[str]) -> list[str]:
@@ -1205,7 +1323,7 @@ class LiveEngine:
                      + ("" if tages else "kleiner Hebel, ")
                      + "eng am Stop bleiben, Gegenbewegungen nach Abstürzen kommen oft plötzlich.")
         elif sig.get("_schwerpunkt"):
-            kopf, score = f"🤖 Schwerpunkt {sig['_schwerpunkt']}: ", float(sig.get("score") or 0)
+            kopf, score = f"{sig.get('_zeichen', '🤖')} {sig['_schwerpunkt']}: ", float(sig.get("score") or 0)
             if abs(score) < float(self.cfg["live"].get("kandidat_schwelle", 0.30)):
                 z.append(kopf + "Das Tagessignal war nicht eindeutig – hier hat der Kursverlauf die Richtung entschieden.")
             elif (score > 0) == lang:

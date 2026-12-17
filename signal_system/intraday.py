@@ -157,6 +157,7 @@ def kennzahlen(df: pd.DataFrame, info: dict, oeffnung_min: int = 30) -> dict | N
         "ema21": float(d["close"].ewm(span=21, adjust=False).mean().iloc[-1]),
         "hoch": float(d["high"].max()),
         "tief": float(d["low"].min()),
+        "eroeffnung": float(d["open"].iloc[0]),
         "rel_vol": rel_vol,
         "balken": len(d),
     }

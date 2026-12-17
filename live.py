@@ -92,7 +92,8 @@ def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: fl
             continue
         # Offene Tages-Trades mit hohem Hebel: zwischen den Durchläufen jede Minute die Ausstiege prüfen
         geschlafen = 0
-        while geschlafen + 60 < intervall and getattr(engine, "tages_trades_offen", lambda: False)():
+        while geschlafen + 60 < intervall and (getattr(engine, "tages_trades_offen", lambda: False)()
+                                               or getattr(engine, "startphase", lambda: False)()):
             schlafen(60)
             geschlafen += 60
             engine.schnellcheck()

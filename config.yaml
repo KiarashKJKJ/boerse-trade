@@ -167,13 +167,18 @@ live:
   # Tages-Schwerpunkt: eigener Block im Marktupdate, im „Stand jetzt“ und im Bericht, und mehr
   # Kaufsignale: Bei diesen Werten reicht ein bestätigter Ausbruch im Tagesverlauf (Long nach oben,
   # Short nach unten) – auch ohne klares Tagessignal. Endet automatisch nach dem Tag „bis“.
+  # Tages-Schwerpunkt (gilt bis einschließlich `bis`, danach automatisch aus) – README Abschnitt 4
   schwerpunkt:
-    name: "KI-Chips"
-    bis: "2026-12-15"
-    symbole: [NVDA, AMD, AVGO, MU, TSM, MRVL, ARM, QCOM, INTC, ASML, SMCI]
-    index: {Halbleiter-Index: "^SOX"}
-    # Besonders wichtig (⭐): Signale auch bei extremer Schwankung (mit Warnung), Auslöse-Kurse im Update
-    wichtig: [NVDA]
+    name: "Dein Fokus"
+    zeichen: "⭐"
+    bis: "2026-12-17"
+    symbole: [NVDA, ORCL, META]
+    index: {}
+    # Besonders wichtig: Signale auch bei extremer Schwankung (mit Warnung), Auslöse-Kurse im Update
+    wichtig: [NVDA, ORCL, META]
+    # Rund um den US-Start: 10 Min vorher ein Überblick, zum Start wie sie eröffnen,
+    # danach bis 60 Min nach dem Start alle 5 Minuten ein Zwischenstand (jede Minute geprüft)
+    boersenstart: {vorher_minuten: 10, takt_minuten: 5, bis_minuten: 60}
   # Dein Stil: immer 50 € Einsatz und der höchste Hebel (30x–150x), noch am selben Tag verkaufen.
   # haupt: true  -> das ist DER Plan in jeder „JETZT LONG/SHORT KAUFEN“-Meldung, im Tagesbericht
   #                 und im Papierdepot (die Bilanz zeigt also genau diesen Stil).
@@ -249,14 +254,6 @@ watchlist:
   - {symbol: LLY,   name: Eli Lilly, region: US, suche: ["Eli Lilly"]}
   - {symbol: JPM,   name: JPMorgan,  region: US, suche: ["JPMorgan", "JP Morgan"]}
   - {symbol: DIS, name: "Disney", region: US, suche: ["Disney"]}
-  # KI-Chips nur für den Schwerpunkt heute (siehe live: schwerpunkt) – ab dem Tag nach `bis` automatisch wieder raus
-  - {symbol: TSM,   name: TSMC,        region: US, suche: ["TSMC", "Taiwan Semiconductor"], bis: "2026-12-15"}
-  - {symbol: MRVL,  name: Marvell,     region: US, suche: ["Marvell Technology"], bis: "2026-12-15"}
-  - {symbol: ARM,   name: Arm,         region: US, suche: ["Arm Holdings"], bis: "2026-12-15"}
-  - {symbol: QCOM,  name: Qualcomm,    region: US, suche: ["Qualcomm"], bis: "2026-12-15"}
-  - {symbol: INTC,  name: Intel,       region: US, suche: ["Intel"], bis: "2026-12-15"}
-  - {symbol: ASML,  name: ASML,        region: US, suche: ["ASML"], bis: "2026-12-15"}
-  - {symbol: SMCI,  name: Super Micro, region: US, suche: ["Super Micro Computer", "Supermicro"], bis: "2026-12-15"}
 
 # ---------------------------------------------------------------------
 # Benachrichtigung aufs Handy per ntfy (kostenlos, ohne Konto, ohne Token)

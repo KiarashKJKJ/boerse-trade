@@ -582,7 +582,7 @@ def test_schwerpunkt_chips_richtung_aus_dem_kursverlauf(umgebung, monkeypatch):
     e._einstiege(jetzt)
     kauf = u.gesendet[-1]
     assert kauf.startswith("🔴 JETZT SHORT KAUFEN: Nvidia (NVDA)"), u.gesendet
-    assert "Ausbruch unter die Eröffnungsspanne" in kauf and "🤖 Schwerpunkt KI-Chips" in kauf
+    assert "Ausbruch unter die Eröffnungsspanne" in kauf and "🤖 KI-Chips: Das Tagessignal war nicht eindeutig" in kauf
     assert "🎰 Dein Trade: 50 € in Knock-out Short auf Nvidia" in kauf
     t = e.depot.offene()[0]
     assert (t.symbol, t.richtung, t.einsatz, t.haltetage) == ("NVDA", "SHORT", 50, 0)
@@ -648,7 +648,7 @@ def test_schwerpunkt_wichtiger_wert_trotz_starker_schwankung(umgebung, monkeypat
 
     # Vor dem Signal: Nvidia vorn im Chip-Block, mit Auslöse-Kursen (Spanne der ersten 30 Minuten)
     zeilen = e._schwerpunkt_zeilen(_um(15, 50), vor_start=False)
-    assert zeilen[0].startswith("🤖 KI-Chips: ⭐ Nvidia ") and zeilen[1].endswith("Auslöse-Kurse nach den ersten 30 Minuten")
+    assert zeilen[0].startswith("🤖 KI-Chips: Nvidia ") and zeilen[1].endswith("Auslöse-Kurse nach den ersten 30 Minuten")
     ik = e._intraday("NVDA", _um(16, 1))
     zeilen = e._schwerpunkt_zeilen(_um(16, 1), vor_start=False)
     assert zeilen[1] == (f"⭐ Nvidia {eur(ik['kurs'], symbol='$')} · Long über {eur(ik['or_hoch'], symbol='$')}, "
@@ -662,3 +662,51 @@ def test_schwerpunkt_wichtiger_wert_trotz_starker_schwankung(umgebung, monkeypat
     assert "gegen die Tagesanalyse (die sah eher Short)" in kauf
     assert "⚠️ Sonst gesperrt: Nvidia schwankt gerade extrem (126% pro Jahr) – nur heute als wichtiger Wert dabei." in kauf
     assert e._schwerpunkt_zeilen(_um(16, 25), vor_start=False)[1].endswith("· heute schon gemeldet")
+
+
+def test_schwerpunkt_boersenstart_vorher_zum_start_und_danach(umgebung):
+    """Fokus-Werte rund um den US-Start: 15:20 Überblick, 15:30 Eröffnung, danach alle 5 Minuten."""
+    u, e = umgebung, umgebung.engine
+    u.cfg["live"]["schwerpunkt"] = {"name": "Dein Fokus", "zeichen": "⭐", "bis": "2026-12-09", "symbole": ["NVDA"],
+                                    "wichtig": ["NVDA"], "index": {},
+                                    "boersenstart": {"vorher_minuten": 10, "takt_minuten": 5, "bis_minuten": 60}}
+    assert not e.startphase(_um(15, 19)) and e.startphase(_um(15, 20)) and e.startphase(_um(16, 30))
+    assert not e.startphase(_um(16, 31))
+    vortag = tagesbalken(VORTAG, "09:30", 78, [100.0] * 78)
+    vor = tagesbalken(TAG, "04:00", 13, [101.0 + 1.5 * i / 12 for i in range(13)])     # vorbörslich bis 102,50 $
+    schreibe_intraday(u.pfad, "NVDA", vortag + vor, vortag=100.0)
+    n = len(u.gesendet)
+    e._boersenstart(_um(15, 10))
+    assert len(u.gesendet) == n, "noch zu früh"
+    e._boersenstart(_um(15, 20))
+    vorab = u.gesendet[-1]
+    assert vorab.startswith("⏰ Gleich US-Start (15:30) – Dein Fokus vorbörslich:\n• Nvidia 102,50 $ (+2,5 % seit gestern)")
+    assert "alle 5 Minuten kommt ein Zwischenstand" in vorab
+    e._boersenstart(_um(15, 24))
+    assert len(u.gesendet) == n + 1, "Überblick nur einmal"
+
+    # Ab 15:30: Kerzen des Tages (Eröffnung 101 $, dann aufwärts)
+    preise = [101.0 + 0.1 * i for i in range(14)]
+    heute = tagesbalken(TAG, "09:30", len(preise), preise, volumen=2000, spanne=0.05)
+    heute[0] = (heute[0][0], 101.0, 101.1, 100.9, 101.0, 2000)
+    schreibe_intraday(u.pfad, "NVDA", vortag + heute, vortag=100.0)
+    e._boersenstart(_um(15, 31))
+    start = u.gesendet[-1]
+    assert start.startswith("🔔 US-Start 15:31 – so starten Dein Fokus:\n• Nvidia eröffnet bei 101,00 $ (+1,0 % zu gestern)")
+    assert "Nächster Zwischenstand um 15:35" in start and "Bis 16:00 keine Käufe" in start
+    for m in (32, 33, 34):
+        e._boersenstart(_um(15, m))
+    assert u.gesendet[-1] == start, "bis 15:35 nichts Neues"
+    e._boersenstart(_um(15, 35))
+    zwischen = u.gesendet[-1]
+    assert zwischen.startswith("📊 Zwischenstand 15:35 – Dein Fokus\n🟢 Nvidia 101,10 $ · +1,1 % heute · seit Start +0,1 %")
+    assert "Long über" not in zwischen and "Kaufsignale frühestens ab 16:00" in zwischen
+    e._boersenstart(_um(16, 2))   # erste 30 Minuten vorbei: Auslöse-Kurse
+    ik = e._intraday("NVDA", _um(16, 2))
+    assert "   → Long über " in u.gesendet[-1] and ik["or_fertig"]
+    n = len(u.gesendet)
+    e._boersenstart(_um(16, 31))
+    assert len(u.gesendet) == n, "nach 60 Minuten Schluss"
+    # minütliche Prüfung zwischen den Durchläufen übernimmt das auch ohne offene Trades
+    e.zustand["boersenstart"]["takt"] = 5
+    assert e.schnellcheck(_um(16, 30)) and u.gesendet[-1].startswith("📊 Zwischenstand 16:30")
