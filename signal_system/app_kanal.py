@@ -12,6 +12,7 @@ import json
 import queue
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Callable
@@ -24,7 +25,9 @@ from .nachricht import ARTEN, Nachricht
 
 MAX_ABOS = 20
 ABO_GUELTIG_S = 12 * 3600      # so lange hebt ntfy eine Anmeldung auf
-FRAGE_GUELTIG_S = 15 * 60      # ältere Fragen nicht mehr beantworten
+FRAGE_GUELTIG_S = 5 * 60       # ältere Fragen nicht mehr beantworten
+FRAGEN_JE_MINUTE = 15          # Schutz vor Dauerfeuer (alle Handys zusammen)
+STAND_GRENZE = 4000            # die Startseite muss in eine einzige ntfy-Nachricht passen
 
 
 def _kuerzen(text: str, grenze: int) -> str:
@@ -79,6 +82,10 @@ class AppKanal:
         self._pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="push")
         self._sitzung = requests.Session()
         self.weckruf = threading.Event()  # gesetzt, sobald etwas aus der App ankommt
+        self._fragezeiten: deque[float] = deque(maxlen=FRAGEN_JE_MINUTE)
+        self.zuletzt_offen = 0.0          # wann zuletzt jemand die App geöffnet hat
+        self.gerade_geoeffnet = False     # dann gleich eine frische Startseite schicken
+        self.gesendet = 0                 # Nachrichten im Datenkanal (ntfy erlaubt 250 am Tag)
 
     # ------------------------------------------------------------ angemeldete Handys (verschlüsselt gespeichert)
     def _laden(self) -> dict[str, dict]:
@@ -155,7 +162,8 @@ class AppKanal:
         return kennung
 
     def fragen(self) -> list[dict]:
-        """Neue Fragen aus der App als [{"von": Handy-Kennung, "name": …, "arg": …}]. Anmeldungen erledigt es selbst."""
+        """Neue Fragen aus der App als [{"von": Handy-Kennung, "name": …, "arg": …, "offen": …}]. offen: Die App ist
+        gerade zu sehen und liest im Datenkanal mit. Anmeldungen erledigt es selbst."""
         self.weckruf.clear()
         ergebnis = []
         while True:
@@ -165,8 +173,10 @@ class AppKanal:
                 return ergebnis
             try:
                 alter = time.time() - float(d.get("t", 0))
+                if d.get("typ") in ("abo", "hallo", "frage") and -600 < alter < 90:
+                    self.zuletzt_offen, self.gerade_geoeffnet = time.time(), True
                 if d.get("typ") == "abo" and -600 < alter < ABO_GUELTIG_S:
-                    self._anmelden(d)
+                    self._anmelden(d, frisch=alter < 600)
                 elif d.get("typ") == "ab":
                     with self._sperre:
                         weg = self.abos.pop(str(d.get("id")), None)
@@ -174,12 +184,17 @@ class AppKanal:
                         self.log("App: ein Handy abgemeldet")
                         self.speichern()
                 elif d.get("typ") == "frage" and -600 < alter < FRAGE_GUELTIG_S:
+                    jetzt = time.monotonic()
+                    if len(self._fragezeiten) == FRAGEN_JE_MINUTE and jetzt - self._fragezeiten[0] < 60:
+                        continue
+                    self._fragezeiten.append(jetzt)
                     ergebnis.append({"von": str(d.get("id", ""))[:16], "name": str(d.get("name", ""))[:20],
-                                     "arg": str(d.get("arg", ""))[:40]})
+                                     "arg": str(d.get("arg", ""))[:40], "offen": bool(d.get("offen"))})
             except (TypeError, ValueError):
                 continue
 
-    def _anmelden(self, d: dict) -> None:
+    def _anmelden(self, d: dict, frisch: bool = True) -> None:
+        """frisch=False: beim Start nachgelesen, das Handy wurde also schon begrüßt."""
         abo = d.get("abo") or {}
         if not push.gueltiges_abo(abo):
             self.log("App: ungültige Anmeldung ignoriert")
@@ -193,7 +208,7 @@ class AppKanal:
             self.abos[kennung] = {"endpoint": abo["endpoint"], "p256dh": abo["p256dh"], "auth": abo["auth"],
                                   "aus": aus, "seit": (alt or {}).get("seit") or time.time()}
         self.speichern()
-        if alt is None or d.get("neu"):
+        if alt is None or (d.get("neu") and frisch):
             self.log(f"App: Handy angemeldet ({len(self.abos)} insgesamt)")
             self.an_eines(kennung, Nachricht(
                 "✅ Verbunden!\nAb jetzt kommen die Meldungen direkt in deine App – mit Kerzen-Chart zum Antippen.", "info"))
@@ -209,8 +224,13 @@ class AppKanal:
         verlauf.result()
         return sum(ergebnisse)
 
+    def antworten(self, frage: dict, n: Nachricht) -> bool:
+        """Antwort nur für das Handy, das gefragt hat: Ist die App offen, erscheint sie direkt darin, sonst als Push."""
+        ok = self.verlauf([{**n.fuer_app(), "an": frage["von"], "fr": frage.get("name", "")}], n.id)
+        return ok if frage.get("offen") else self.an_eines(frage["von"], n) or ok
+
     def an_eines(self, kennung: str, n: Nachricht) -> bool:
-        """Antwort nur an das Handy, das gefragt hat (steht trotzdem in dessen Verlauf)."""
+        """Push nur an ein einzelnes Handy."""
         with self._sperre:
             if kennung not in self.abos:
                 return False
@@ -244,19 +264,39 @@ class AppKanal:
 
     def verlauf(self, inhalte: list[dict], kennung: str) -> bool:
         """Verschlüsselt in den Datenkanal legen. Die App holt sich dort alles, was sie verpasst hat."""
-        ok = True
-        for teil in push.in_teile(push.einpacken(inhalte, self.s.kanal, "daten"), kennung):
+        teile = push.in_teile(push.einpacken(inhalte, self.s.kanal, "daten"), kennung)
+        return all([self._in_den_kanal(self.s.thema_daten, teil) for teil in teile])
+
+    def _in_den_kanal(self, thema: str, text: str) -> bool:
+        for versuch in range(2):
             try:
-                r = requests.post(self.server, json={"topic": self.s.thema_daten, "message": teil, "priority": 1},
+                r = requests.post(self.server, json={"topic": thema, "message": text, "priority": 1},
                                   headers={**self._kopf, "Firebase": "no"}, timeout=15)
-                if not r.ok:
-                    ok = False
-                    self.log(f"App-Verlauf: HTTP {r.status_code}")
+                self.gesendet += 1
+                if r.ok:
+                    return True
+                grund = f"HTTP {r.status_code}"
+                if r.status_code not in (429, 500, 502, 503, 504):
+                    break
             except requests.RequestException as e:
-                ok = False
-                self.log(f"App-Verlauf: {type(e).__name__}")
-        return ok
+                grund = type(e).__name__
+            if not versuch:
+                time.sleep(3)
+        self.log(f"App-Datenkanal: {grund}")
+        return False
+
+    def gebraucht(self) -> bool:
+        """Ist überhaupt ein Handy mit der App verbunden?"""
+        return bool(self.abos) or time.time() - self.zuletzt_offen < ABO_GUELTIG_S
 
     def stand(self, daten: dict) -> bool:
-        """Momentaufnahme für die Startseite der App (offene Signale, Aktien, Marktlage)."""
-        return self.verlauf([{"a": "stand", "t": int(datetime.now(timezone.utc).timestamp()), **daten}], "stand")
+        """Momentaufnahme für die Startseite der App (offene Signale, Aktien, Marktlage). Muss in eine Nachricht
+        passen: notfalls werden die kleinen Kursverläufe gröber oder fallen weg."""
+        self.gerade_geoeffnet = False
+        daten = {"a": "stand", "t": int(datetime.now(timezone.utc).timestamp()), "d": [k[:6] for k in self.abos], **daten}
+        for schritt in (1, 2, 4, 0):
+            werte = [{**w, "m": w["m"][::-schritt][::-1] if schritt else []} for w in daten.get("w") or []]
+            text = push.b64(push.einpacken({**daten, "w": werte}, self.s.kanal, "stand"))
+            if len(text) <= STAND_GRENZE:
+                break
+        return self._in_den_kanal(self.s.thema_stand, text)

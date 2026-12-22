@@ -50,6 +50,9 @@ _MUELL = re.compile("|".join((
     r"\bwas anleger (jetzt |nun )?wissen\b", r"\banleger sollten\b", r"\b(kommentar|meinung|ratgeber|gastbeitrag)\b", r"\bdas steckt dahinter\b",
     r"\bausblick:", r"\brückblick\b", r"\bso (bewegt|entwickelt|reagiert) sich\b", r"\b(im|am) (vormittags|nachmittags|montags|dienstags|mittwochs|donnerstags|freitags)?handel\b",
     r"\bwährend .{0,40}-aktie\b", r"\b(nasdaq|dow jones|s&p|dax)[\w &.-]*(-titel|-wert|-papier)\b", r"\baktie (aktuell|im fokus)\b",
+    # Filme, Serien, Freizeitparks (Netflix, Disney)
+    r"\b(thriller|sitcom|rom-?com|biopic|docuseries|k-drama|anime|episodes?|season (\d+|finale|premiere)|staffel|binge\w*|trailer|box office)\b",
+    r"\b(netflix|disney|disney\+)[- ](serien?|film|show|series|movie|original)\b", r"\b(disneyland|disney world|new (on|to) (netflix|disney\+))\b",
     # Anwalts-Werbung
     r"\b(class action|law (firm|group|offices)|shareholder (alert|rights)|investor (alert|deadline|notice)|lead plaintiff)\b",
     r"\b(securities (fraud|law) (violations?|lawsuit|investigation))\b", r"\b(pomerantz|rosen|levi & korsinsky|bragar|glancy|faruqi|hagens berman|kirby mcinerney)\b",
@@ -58,11 +61,12 @@ _MUELL = re.compile("|".join((
 _ANBIETER_WEG = re.compile(r"motley fool|zacks|simply wall|24/7 wall|insider monkey|gurufocus|trefis|tikr|stocktwits|tipranks|investorplace|"
                            r"marketbeat|defense world|yahoo finance video|benzinga private|stockstory|barchart|kiplinger|gobankingrates|"
                            r"moneywise|fool\.com|the ?street|aktiencheck|wallstreet-?online|der aktionär|finanzen\.net|finanznachrichten|"
-                           r"boerse-express|sharedeals|börse online|ad hoc news|stock-world|investing cube|tradingview", re.IGNORECASE)
+                           r"boerse-express|sharedeals|börse online|ad hoc news|stock-world|investing cube|tradingview|"
+                           r"collider|screen ?rant|\bcbr\b|movieweb|cinemablend|what'?s on netflix|gamesradar", re.IGNORECASE)
 _ANBIETER_GUT = re.compile(r"reuters|bloomberg|cnbc|wall street journal|wsj|barron|marketwatch|mt newswires|associated press|\bap\b|"
-                           r"financial times|seekingalpha|seeking alpha|business wire|globenewswire|pr newswire|benzinga|investing|"
+                           r"financial times|seekingalpha|seeking alpha|business wire|globenewswire|pr newswire|benzinga|investing\.com|"
                            r"financialjuice|marketfeed|yahoo finance|handelsblatt|dpa|tagesschau|the information|axios|new york times|"
-                           r"notenbank|federal reserve|nikkei|fortune|politico", re.IGNORECASE)
+                           r"notenbank|federal reserve|nikkei|^fortune|politico", re.IGNORECASE)
 # „JPMorgan hebt Kursziel für Tesla“ ist keine Nachricht über JPMorgan
 _BANK_ALS_ANALYST = re.compile(
     r"\b(?:jp ?morgan|j\.p\. morgan)\b.{0,25}\b(?:upgrad\w+|downgrad\w+|raises?|cuts?|lowers?|lifts?|hikes?|trims?|initiat\w+|starts?|reiterat\w+|"

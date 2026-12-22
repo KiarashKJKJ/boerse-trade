@@ -29,7 +29,7 @@ from .bilder import HOCH, RUNTER, Linie, Marke
 from .claude_news import ClaudeAnalyse
 from .config import ordner, regionen, schwerpunkt
 from .data import KeineDaten, lade_kurse
-from .eilnews import NewsGedaechtnis, aehnlich, aktuelle_lage, einordnen, nennt
+from .eilnews import NewsGedaechtnis, aehnlich, aktuelle_lage, einordnen, nennt, serioes
 from .indicators import berechne_alle
 from .intraday import ausserboerslich, kennzahlen, lade_intraday
 from .kalender import Kalender
@@ -884,9 +884,9 @@ class LiveEngine(Sofort):
     def _ausstieg_text(self, t: PapierTrade, art: str, text: str) -> str:
         r = f"JETZT {t.richtung.upper()} VERKAUFEN"
         tages = t.haltetage == 0
-        kopf = {"stop": f"🔴 {r} (Stop erreicht)", "knockout": f"💥 KNOCK-OUT ({t.richtung.title()})",
+        kopf = {"stop": f"🛑 {r} (Stop erreicht)", "knockout": f"💥 KNOCK-OUT ({t.richtung.title()})",
                 "ziel": f"✅ {r} – Gewinn mitnehmen", "zeit": f"⏱ {r} ({'Tagesende' if tages else 'Haltezeit vorbei'})",
-                "zahlen": f"📅 {r} – vor den Quartalszahlen", "news": f"📰 {r} – Nachricht dagegen"}.get(art, f"🔴 {r}")
+                "zahlen": f"📅 {r} – vor den Quartalszahlen", "news": f"📰 {r} – Nachricht dagegen"}.get(art, f"🛑 {r}")
         if art == "stop" and t.einstand:
             kopf = f"🔒 {r} (Stop auf Einstand – ohne Verlust raus)"
         kauf = datetime.fromisoformat(t.zeit)
@@ -1186,16 +1186,24 @@ class LiveEngine(Sofort):
         if offen:
             z.append("💼 Offen (Papierdepot): " + ", ".join(f"{p.name} {p.richtung.title()}" for p in offen))
         beob = self.zustand.get("beobachtet", {})
-        knapp = [b for b in beob.values() if len(b.get("fehlt", [])) == 1 and not gesperrt(b["fehlt"])]
+        einer = [b for b in beob.values() if len(b.get("fehlt", [])) == 1 and not gesperrt(b["fehlt"])]
+        zu_weit = [b for b in einer if "Rücksetzer" in b["fehlt"][0]]
+        knapp = [b for b in einer if b not in zu_weit]
         zu = [b for b in beob.values() if gesperrt(b.get("fehlt", []))]
         if knapp:
-            z.append("👀 Fast so weit: " + "; ".join(f"{b['name']} {b['richtung'].title()} ({fehlt_kurz(b['fehlt'])})" for b in knapp[:5]))
+            nach_grund: dict[str, list[str]] = {}
+            for b in knapp[:6]:
+                nach_grund.setdefault(fehlt_kurz(b["fehlt"]), []).append(f"{b['name']} {b['richtung'].title()}")
+            z.append("👀 Fast so weit: " + "; ".join(f"{', '.join(namen)} ({grund})" for grund, namen in nach_grund.items()))
+        if zu_weit:
+            z.append("🏃 Schon zu weit gelaufen (erst nach einem Rücksetzer wieder): "
+                     + ", ".join(f"{b['name']} {b['richtung'].title()}" for b in zu_weit[:6]))
         rest = [f"{b['name']} ({b['richtung'].title()})" for b in beob.values() if len(b.get("fehlt", [])) > 1]
         if rest:
             z.append("🔎 Im Blick: " + ", ".join(rest[:10]))
         if zu:
             z.append("🔒 Gesperrt: " + ", ".join(f"{b['name']} {b['richtung'].title()} ({b['fehlt'][0].split(':')[0]})" for b in zu[:5]))
-        if not knapp and not rest and not offen:
+        if not einer and not rest and not offen:
             z.append("Gerade nichts kurz vor einem Einstieg – ich melde mich, sobald sich etwas tut.")
         try:
             heiss = _news.reddit_trends(self.cfg)
@@ -1231,7 +1239,7 @@ class LiveEngine(Sofort):
         for m in self.ticker.letzte(minuten):
             aktie = next((a for a in self.cfg["watchlist"] if nennt(m.titel, a)), None)
             e = einordnen(m, aktie)
-            if e is not None and e.wirkung:
+            if e is not None and e.wirkung and (serioes(m.quelle) or e.wirkung >= 3):
                 treffer.append((e.wirkung, m, e, aktie))
         for _, m, e, aktie in sorted(treffer, key=lambda x: (x[0], x[1].zeit), reverse=True):
             symbol = aktie["symbol"] if aktie else "_MARKT"

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://ntfy.sh wss://streamer.finance.yahoo.com; img-src 'self' https: data:; frame-src https://s.tradingview.com https://www.tradingview.com https://www.tradingview-widget.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Börsen-Signale</title>
+  <meta name="description" content="Signale, Alarme und Nachrichten zu deinen Aktien – mit Kerzen-Charts direkt aufs Handy.">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0b1020">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Signale">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="stil.css">
+  <script src="speicher.js" defer></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body data-ort="einrichten">
+  <header id="kopf"></header>
+  <button id="neues" type="button" hidden></button>
+  <main id="inhalt"></main>
+  <nav id="leiste" aria-label="Bereiche"></nav>
+  <div id="hinweis" role="status" aria-live="polite" hidden></div>
+  <noscript><p>Diese App braucht JavaScript.</p></noscript>
+</body>
+</html>

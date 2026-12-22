@@ -6,3 +6,6 @@ ausgabe/
 .venv/
 .env
 *.env
+_seite/
+node_modules/
+bilder/

@@ -440,7 +440,7 @@ class Sofort:
                     symbol, chart = erste, self._chart(erste, jetzt)
                 else:
                     continue
-                self.app.an_eines(f["von"], Nachricht(text, "info", symbol, chart, liste))
+                self._app_pool.submit(self.app.antworten, f, Nachricht(text, "antwort", symbol, chart, liste))
             except Exception as e:  # eine Frage darf den Lauf nicht stören
                 self.log(f"App-Frage {name}: {type(e).__name__}: {e}")
 
@@ -482,10 +482,13 @@ class Sofort:
 
     def _app_stand(self, jetzt: datetime):
         """Momentaufnahme für die Startseite der App, alle paar Minuten und nach jedem Kauf oder Verkauf."""
-        if self.app is None or not self.app.abos:
+        if self.app is None or not self.app.gebraucht():
             return
-        takt = float((self.cfg["live"].get("app") or {}).get("stand_minuten", 4))
-        if time.monotonic() - self._stand_zeit < takt * 60 and not self._stand_sofort:
+        takt = 60 * float((self.cfg["live"].get("app") or {}).get("stand_minuten", 4))
+        if self.app.gesendet > 150:  # ntfy erlaubt 250 Nachrichten am Tag: Meldungen gehen vor
+            takt *= 4
+        alt = time.monotonic() - self._stand_zeit
+        if alt < 15 or (alt < takt and not self._stand_sofort and not self.app.gerade_geoeffnet):
             return
         self._stand_zeit, self._stand_sofort = time.monotonic(), False
         self._app_pool.submit(self.app.stand, self.stand_daten(jetzt))
@@ -526,7 +529,7 @@ class Sofort:
             r = Papierdepot.rendite(t, kurs, jetzt, self.cfg)
             offen.append({"s": t.symbol, "n": t.name, "r": t.richtung, "e": t.einstieg, "st": t.stop, "z": t.ziel, "ko": t.ko,
                           "h": t.hebel, "k": kurs, "p": round(r, 3), "u": round(t.einsatz * r, 2),
-                          "t": int(datetime.fromisoformat(t.zeit).timestamp()), "w": t.waehrung})
+                          "t": int(datetime.fromisoformat(t.zeit).timestamp()), "w": t.waehrung, "b": t.einsatz})
         heute = jetzt.date().isoformat()
         zu_heute = [[t.name, t.richtung, round(t.ergebnis_eur or 0, 1), t.grund] for t in self.depot.geschlossene()
                     if (t.ausstieg_zeit or "").startswith(heute)]
@@ -534,7 +537,7 @@ class Sofort:
         indizes = []
         for name, sym in (self.cfg["markt"].get("update" if phase in ("offen", "nach") else "update_vorboerse") or {}).items():
             if x := self._tagesbewegung(sym, jetzt):
-                indizes.append([name, round(x[1], 4), sym])
+                indizes.append([name, round(x[1], 4), sym, round(x[0], 2)])
         termine = [[f"{t.zeitpunkt.astimezone(BERLIN):%H:%M}", t.titel[:70]] for t in self.kalender(jetzt).makro(jetzt.date(), jetzt.date())
                    if t.zeitpunkt and t.zeitpunkt > jetzt][:4]
         sp = schwerpunkt(self.cfg, jetzt.date())

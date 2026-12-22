@@ -61,6 +61,7 @@ class Schluessel:
     vapid: ec.EllipticCurvePrivateKey
     vapid_oeffentlich: str
     thema_daten: str        # ntfy-Thema: System -> App (Verlauf)
+    thema_stand: str        # ntfy-Thema: System -> App (Startseite, nur der neueste Stand zählt)
     thema_eingang: str      # ntfy-Thema: App -> System (Anmeldung, Fragen)
     pruefwert: str          # damit die App einen Tippfehler im Code sofort erkennt
 
@@ -73,6 +74,7 @@ def schluessel_aus_code(code: str) -> Schluessel:
     return Schluessel(kanal=_hkdf(haupt, "kanal"), speicher=_hkdf(haupt, "speicher"), vapid=vapid,
                       vapid_oeffentlich=b64(_punkt(vapid.public_key())),
                       thema_daten="bs-" + b64(_hkdf(haupt, "thema-daten", 18)),
+                      thema_stand="bs-" + b64(_hkdf(haupt, "thema-stand", 18)),
                       thema_eingang="bs-" + b64(_hkdf(haupt, "thema-eingang", 18)),
                       pruefwert=b64(_hkdf(haupt, "pruefwert", 9)))
 

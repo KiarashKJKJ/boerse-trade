@@ -1,0 +1,744 @@
+// Börsen-Signale: die App. Zeigt Meldungen, Kerzen-Charts, Live-Kurse und offene Trades,
+// nimmt Push-Mitteilungen an und stellt dem System Fragen.
+import { el, mitEmoji, sicherer, symbol, textbild } from "./ansicht.js";
+import { anteil, entpacke, kerzenChart, kerzenTabelle, kurslinie, prozent, zahl } from "./chart.js";
+import { Kanal } from "./kanal.js";
+import { b64, kennungAus, schluesselAusCode, unb64 } from "./krypto.js";
+import { LiveKurse } from "./kurse.js";
+
+const $ = (id) => document.getElementById(id);
+const S = globalThis.Speicher;
+const APPLE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const INSTALLIERT = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const HANDY = APPLE || /Android/.test(navigator.userAgent);
+const NYSE = new Set(["ORCL", "LLY", "JPM", "DIS"]);
+const FUTURES = [["Nasdaq-Future", null, "NQ=F"], ["S&P-Future", null, "ES=F"]];
+const ZEITEN = "Mo–Fr von 6:30 bis 22:20 Uhr";
+
+const FILTER = {
+  alle: ["Alle"], signale: ["Signale", "kauf", "verkauf", "bald"], alarme: ["Alarme", "alarm"], news: ["News", "news"],
+  markt: ["Markt", "start", "markt", "bericht"],
+};
+const ARTEN = {
+  kauf: "Kaufsignale", verkauf: "Verkaufen", alarm: "Sofort-Alarme", news: "Nachrichten", bald: "Gleich interessant", start: "US-Start",
+  markt: "Marktupdates", bericht: "Tagesbericht und Bilanz", info: "Hinweise", antwort: "Antwort",
+};
+
+// ---------------------------------------------------------------- Zustand
+const z = {
+  konfig: null, reg: null, abo: null, schluessel: null, kanal: null, kennung: "", aus: [],
+  meldungen: [], stand: null, kurse: new Map(), live: new Set(), geaendert: new Set(), fragen: new Map(),
+  filter: "alle", anzahl: 25, verbunden: false, gescrollt: {}, neue: 0, schritte: 0, installieren: null, frischSeit: 0,
+};
+
+// ---------------------------------------------------------------- Zeit und Kurse
+const berlin = (o) => new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", ...o });
+const uhr = berlin({ hour: "2-digit", minute: "2-digit" }), tagName = berlin({ weekday: "long", day: "2-digit", month: "2-digit" });
+const tagSchluessel = berlin({ year: "numeric", month: "2-digit", day: "2-digit" });
+const tag = (t) => tagSchluessel.format(t * 1000);
+const jetzt = () => Date.now() / 1000;
+
+function tagWort(t) {
+  return tag(t) === tag(jetzt()) ? "Heute" : tag(t) === tag(jetzt() - 86400) ? "Gestern" : tagName.format(t * 1000);
+}
+const wann = (t) => (tag(t) === tag(jetzt()) ? "" : tagWort(t) + ", ") + uhr.format(t * 1000);
+const standFrisch = () => z.stand && jetzt() - z.stand.t < 20 * 60;
+const systemLaeuft = () => z.stand && jetzt() - z.stand.t < 7 * 60;
+const pfeil = (v) => (Math.abs(v) < 0.0005 ? "" : v > 0 ? "▲ " : "▼ ");
+const richtung = (v) => (Math.abs(v) < 0.0005 ? "null" : v > 0 ? "hoch" : "runter");
+const waehrung = (s) => (/\.DE$/.test(s) ? "€" : "$");
+
+/** Aktueller Kurs: live, wenn da, sonst der letzte Stand des Systems. v = Veränderung (0,01 = 1 %). */
+function kursVon(s) {
+  const aktie = z.stand?.w.find((w) => w.s === s), index = z.stand?.i.find((i) => i[2] === s), live = z.kurse.get(s);
+  const alt = aktie ? { kurs: aktie.k, v: aktie.v } : index ? { kurs: index[3], v: index[1] } : null;
+  if (!live || (alt && live.zeit / 1000 < z.stand.t)) return alt;
+  const v = alt?.kurs && standFrisch() ? ((1 + alt.v) * live.kurs) / alt.kurs - 1 : (live.prozent || 0) / 100;
+  return { kurs: live.kurs, v, live: true };
+}
+
+/** Element, das sich bei jedem neuen Kurs selbst auffrischt. */
+function live(e, s, tun) {
+  tun(e, kursVon(s));
+  z.live.add({ e, s, tun });
+  return e;
+}
+
+function kurseZeigen() {
+  z.wecker = null;
+  for (const l of z.live) {
+    if (!l.e.isConnected) z.live.delete(l);
+    else if (z.geaendert.has(l.s)) l.tun(l.e, kursVon(l.s));
+  }
+  z.geaendert.clear();
+}
+
+const strom = new LiveKurse((k) => {
+  z.kurse.set(k.symbol, k);
+  z.geaendert.add(k.symbol);
+  z.wecker ??= setTimeout(kurseZeigen, 350);
+});
+
+const pille = (s, klasse = "") => live(el("span"), s, (e, k) => {
+  e.className = `pille ${k ? richtung(k.v) : "null"} ${klasse}`;
+  e.textContent = k ? pfeil(k.v) + prozent(k.v) : "–";
+});
+
+const preis = (s, klasse = "preis") => live(el("span", { class: klasse }), s, (e, k) => {
+  const alt = Number(e.dataset.kurs);
+  e.textContent = k ? `${zahl(k.kurs)} ${waehrung(s)}` : "–";
+  if (k && alt && alt !== k.kurs) {
+    e.classList.remove("blitz-hoch", "blitz-runter");
+    void e.offsetWidth; // Animation neu starten
+    e.classList.add(k.kurs > alt ? "blitz-hoch" : "blitz-runter");
+  }
+  if (k) e.dataset.kurs = k.kurs;
+});
+
+// ---------------------------------------------------------------- Meldungen
+/** Kurs, ab dem „seitdem“ zählt: der Kaufkurs im Signal, sonst die letzte Kerze im Chart. */
+function ausgangskurs(m) {
+  return (m.c.l || []).find(([art]) => art === "kauf")?.[2] ?? entpacke(m.c).at(-1).zu;
+}
+
+function seitdem(m) {
+  if (!m.c || !m.s || ["antwort", "verkauf"].includes(m.a) || jetzt() - m.t > 26 * 3600) return null;
+  const basis = ausgangskurs(m);
+  return live(el("p", { class: "seitdem" }), m.s, (e, k) => {
+    if (!k || (!k.live && z.stand.t < m.t)) { e.replaceChildren(); return; }
+    const v = k.kurs / basis - 1;
+    e.replaceChildren("Jetzt ", el("b", null, `${zahl(k.kurs)} ${m.c.w}`), " · ", el("span", { class: "vor " + richtung(v) }, pfeil(v)),
+      `${prozent(v)} seit ${m.a === "kauf" ? "dem Signal" : "der Meldung"}`);
+  });
+}
+
+/** Alle Aktien als Kacheln, eingefärbt nach Veränderung (das Vorzeichen steht immer dabei). */
+function kacheln(b) {
+  const stufe = (v) => (Math.abs(v) < 0.001 ? 0 : Math.min(4, 1 + Math.floor(Math.abs(v) / 0.0075)));
+  const kachel = ([name, v], art) => el("div", { class: `kachel ${art} ${richtung(v)} s${stufe(v)}` }, el("span", null, name), el("b", null, prozent(v)));
+  return el("div", { class: "kacheln" }, (b.o || []).map((x) => kachel(x, "index")), (b.w || []).map((x) => kachel(x, "")));
+}
+
+function foto(m) {
+  const adresse = sicherer(m.f);
+  if (!adresse) return null;
+  const bild = el("img", { class: "foto", src: adresse, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+  bild.addEventListener("error", () => bild.remove());
+  return bild;
+}
+
+const farbeVon = (m) => (m.a === "kauf" ? (m.h.startsWith("🔴") ? "runter" : "hoch") : ["alarm", "verkauf"].includes(m.a) ? m.a : "");
+
+/** Eckdaten eines Kaufsignals („50 € · Short · ca. 75x …“) als kleine Schilder. */
+function eckdaten(m) {
+  if (m.a !== "kauf") return [null, m.x];
+  const [oben, ...rest] = m.x.split("\n\n");
+  const teile = oben.split("\n").flatMap((zeile) => zeile.split(" · "));
+  return [el("div", { class: "schilder" }, teile.map((t) => el("span", null, t))), rest.join("\n\n")];
+}
+
+/** Eine unlesbare Meldung zeigt nur ihren Text, statt die ganze Seite mitzureißen. */
+function karte(m) {
+  try {
+    return karteBauen(m);
+  } catch (fehler) {
+    console.warn("Meldung nicht darstellbar", m.i, fehler);
+    return el("div", { class: "karte meldung" }, el("h2", null, String(m.h)), el("p", null, String(m.x || "")));
+  }
+}
+
+function karteBauen(m) {
+  const [zeichen, titel] = mitEmoji(m.h);
+  let [schilder, text] = eckdaten(m);
+  if (m.b?.w?.length) text = text.split("\n").filter((t) => !/^(Stark: |Schwach: |S&P 500 |Nasdaq )/.test(t)).join("\n"); // steht in den Kacheln
+  const grafik = m.c ? kerzenChart(m.c, { hoehe: 170 }) : m.b?.w?.length ? kacheln(m.b) : foto(m);
+  return el("a", { class: `karte meldung ${farbeVon(m)} ${m.gelesen ? "" : "neu"}`, href: "#m=" + m.i },
+    el("header", null, el("span", { class: "zeichen", "aria-hidden": "true" }, zeichen || "🔔"),
+      el("div", null, el("h2", null, titel), el("time", null, uhr.format(m.t * 1000), m.gelesen ? null : el("span", { class: "punkt-neu" }, "neu")))),
+    schilder, text && textbild(text, { zeilen: m.a === "kauf" ? 0 : grafik ? 4 : 7 }), grafik, seitdem(m));
+}
+
+function ansichtMeldung(kennung) {
+  const m = z.meldungen.find((x) => x.i === kennung);
+  if (!m) return el("div", { class: "leer" }, el("p", null, "Diese Meldung ist noch unterwegs …"), el("p", { class: "leise" }, "Sie erscheint hier, sobald sie da ist."));
+  if (!m.gelesen) { S.gelesen([m.i]); m.gelesen = 1; }
+  const [zeichen, titel] = mitEmoji(m.h), [schilder, text] = eckdaten(m), link = sicherer(m.l);
+  const englisch = m.a === "news" && /„([^“]{12,})“/.exec(m.x)?.[1];
+  return el("article", { class: "ganz " + farbeVon(m) },
+    el("header", null, el("span", { class: "zeichen gross", "aria-hidden": "true" }, zeichen || "🔔"),
+      el("div", null, el("h1", null, titel), el("p", { class: "leise" }, `${ARTEN[m.a] || "Meldung"} · ${wann(m.t)} Uhr`))),
+    schilder, seitdem(m),
+    m.c && el("div", { class: "karte" }, kerzenChart(m.c, { hoehe: 300, fassbar: true })),
+    m.b?.w?.length && el("div", { class: "karte" }, el("p", { class: "leise" }, m.b.u), kacheln(m.b)),
+    text && el("div", { class: "karte" }, textbild(text)),
+    foto(m),
+    m.k && el("p", { class: "leise" }, "Der ganze Text kommt nach, sobald du online bist."),
+    el("div", { class: "knoepfe" },
+      link && el("a", { class: "knopf", href: link, target: "_blank", rel: "noopener noreferrer" }, symbol("link"), "Artikel lesen"),
+      englisch && el("a", { class: "knopf", target: "_blank", rel: "noopener noreferrer",
+        href: `https://translate.google.com/?sl=auto&tl=de&op=translate&text=${encodeURIComponent(englisch)}` }, symbol("sprache"), "Auf Deutsch"),
+      m.s && el("a", { class: "knopf", href: "#aktie=" + m.s }, symbol("chart"), "Live-Chart")),
+    m.c && el("details", { class: "karte" }, el("summary", null, "Kerzen als Tabelle"), kerzenTabelle(m.c)));
+}
+
+// ---------------------------------------------------------------- Offene Trades
+/** Rendite des Zertifikats: letzter Stand des Systems plus Kursänderung seitdem mal Hebel. */
+function rendite(p, kurs) {
+  return Math.max(-1, p.p + (p.h * (p.r === "SHORT" ? -1 : 1) * (kurs - p.k)) / p.e);
+}
+
+function trade(p) {
+  const kopf = el("header", null, el("div", null, el("h2", null, p.n), el("p", { class: "leise" }, `seit ${wann(p.t)} · ${Math.round(p.h)}x`)),
+    el("span", { class: `marke ${p.r === "SHORT" ? "runter" : "hoch"}` }, p.r === "SHORT" ? "SHORT" : "LONG"));
+  const ergebnis = live(el("p", { class: "ergebnis" }), p.s, (e, k) => {
+    const r = rendite(p, k?.kurs ?? p.k), euro = r * (p.b || 50);
+    e.replaceChildren(el("b", { class: richtung(r) }, `${r < 0 ? "−" : "+"}${zahl(Math.abs(euro))} €`), el("span", { class: "leise" }, ` ${prozent(r, 0)} · Kurs ${zahl(k?.kurs ?? p.k)} ${p.w}`));
+  });
+  const zeiger = live(el("i"), p.s, (e, k) => { e.style.left = `${100 * anteil(k?.kurs ?? p.k, p.st, p.z)}%`; });
+  const kauf = el("em");
+  kauf.style.left = `${100 * anteil(p.e, p.st, p.z)}%`;
+  return el("a", { class: "karte trade", href: "#aktie=" + p.s }, kopf, ergebnis,
+    el("div", { class: "skala" }, kauf, zeiger),
+    el("div", { class: "skala-text" }, el("span", null, "Stop ", el("b", null, zahl(p.st))), el("span", null, "Kauf ", el("b", null, zahl(p.e))), el("span", null, "Ziel ", el("b", null, zahl(p.z)))),
+    p.ko ? live(el("p", { class: "leise" }), p.s, (e, k) => {
+      e.textContent = `Knock-out bei ${zahl(p.ko)} ${p.w} – noch ${zahl(Math.abs((k?.kurs ?? p.k) / p.ko - 1) * 100, 1)} % entfernt`;
+    }) : null);
+}
+
+// ---------------------------------------------------------------- Fragen an das System
+async function frage(name, arg = "") {
+  const f = { name, arg, t: Date.now(), zustand: "laeuft" };
+  z.fragen.set(name + arg, f);
+  neuZeichnen("fragen");
+  try {
+    await z.kanal.senden({ typ: "frage", id: z.kennung, name, arg, offen: name !== "test" });
+  } catch {
+    f.zustand = "fehler";
+    return neuZeichnen("fragen");
+  }
+  setTimeout(() => { if (f.zustand === "laeuft") { f.zustand = "stumm"; neuZeichnen("fragen"); } }, 25000);
+}
+
+function antwort(f, { gross = false } = {}) {
+  if (!f) return null;
+  if (f.zustand === "laeuft") return el("div", { class: "karte warten", role: "status" }, el("span", { class: "dreher" }), "Einen Moment, das System schaut nach …");
+  if (f.zustand === "fehler") return el("div", { class: "karte warten" }, "Keine Verbindung. Bist du online?");
+  if (f.zustand === "stumm") {
+    return el("div", { class: "karte warten" }, el("span", null, systemLaeuft() ? "Das dauert gerade länger. Die Antwort erscheint hier, sobald sie da ist."
+      : `Das System antwortet gerade nicht. Es läuft ${ZEITEN}.`));
+  }
+  const m = z.meldungen.find((x) => x.i === f.id);
+  if (!m) return null;
+  if (!gross) return karte(m);
+  const [, titel] = mitEmoji(m.h);
+  return el("div", { class: "karte" }, el("header", null, el("h2", null, titel), el("time", null, uhr.format(m.t * 1000))),
+    m.c && kerzenChart(m.c, { hoehe: 260, fassbar: true }), textbild(m.x));
+}
+
+// ---------------------------------------------------------------- Ansichten
+function hinweisMitteilungen() {
+  if (z.abo || !z.schluessel) return null;
+  if (!("PushManager" in window)) {
+    return HANDY && !INSTALLIERT ? el("a", { class: "karte tipp", href: "#installieren" }, symbol("dazu"), el("div", null, el("b", null, "Als App aufs Handy holen"), el("p", null, "Erst dann kommen die Mitteilungen direkt aufs Handy."))) : null;
+  }
+  return el("button", { class: "karte tipp", onclick: pushEinschalten }, symbol("glocke"),
+    el("div", null, el("b", null, "Mitteilungen einschalten"), el("p", null, Notification.permission === "denied" ? "Sie sind in den Einstellungen deines Handys ausgeschaltet." : "Damit Signale und Alarme sofort auf deinem Handy erscheinen.")));
+}
+
+function ansichtStart() {
+  const [, ...arten] = FILTER[z.filter];
+  const liste = z.meldungen.filter((m) => (arten.length ? arten.includes(m.a) : true));
+  const frage1 = [...z.fragen.values()].filter((f) => f.name !== "aktie" && f.name !== "test" && Date.now() - f.t < 600000).at(-1);
+  const strecke = el("div", { class: "strecke" });
+  let letzter = "";
+  for (const m of liste.filter((x) => !(frage1?.id === x.i)).slice(0, z.anzahl)) {
+    if (tagWort(m.t) !== letzter) strecke.append(el("h3", { class: "tag" }, (letzter = tagWort(m.t))));
+    strecke.append(karte(m));
+  }
+  const knopf = (name, zeichen, text) => el("button", { class: "schnell", onclick: () => frage(name) }, symbol(zeichen), text);
+  return el("div", null, hinweisMitteilungen(),
+    z.stand?.pa && el("p", { class: "karte warnung" }, "⏸ Signale sind gerade pausiert."),
+    standFrisch() && z.stand.p.length ? el("section", null, el("h3", { class: "tag" }, "Gerade offen"), z.stand.p.map(trade)) : null,
+    el("div", { class: "schnellreihe" }, knopf("jetzt", "lupe", "Stand jetzt"), knopf("news", "zeitung", "News"), knopf("bilanz", "bilanz", "Bilanz")),
+    antwort(frage1),
+    el("div", { class: "filter", role: "group", "aria-label": "Meldungen filtern" }, Object.entries(FILTER).map(([k, [name]]) =>
+      el("button", { "aria-pressed": String(k === z.filter), onclick: () => { z.filter = k; z.anzahl = 25; zeichne(); } }, name))),
+    strecke,
+    !liste.length && el("div", { class: "leer" }, el("p", null, z.meldungen.length ? "In dieser Auswahl ist noch nichts gekommen." : "Noch keine Meldungen."), el("p", { class: "leise" }, `Das System läuft ${ZEITEN}.`)),
+    liste.length > z.anzahl && el("button", { class: "knopf breit", onclick: () => { z.anzahl += 40; zeichne(); } }, "Ältere anzeigen"));
+}
+
+/** Eine Zeile zum Stand einer Aktie: offen, fast so weit, oder ab welchem Kurs es losgeht. */
+function lage(w) {
+  const p = z.stand.p.find((x) => x.s === w.s);
+  if (p) return el("span", null, `💼 ${p.r === "SHORT" ? "Short" : "Long"} offen`);
+  if (z.stand.ph !== "offen" || !w.l) return null;
+  if (w.f) return el("span", null, `${w.r === "SHORT" ? "🔴" : "🟢"} ${w.r === "SHORT" ? "Short" : "Long"} – ${w.f}`);
+  return el("span", { class: "paar" }, el("span", null, `Long ab ${zahl(w.l)}`), " ", el("span", null, `Short ab ${zahl(w.h)}`));
+}
+
+function ansichtAktien() {
+  if (!z.stand) return leererStand();
+  const werte = [...z.stand.w];
+  if (z.sortierung === "bewegung") werte.sort((a, b) => (kursVon(b.s)?.v ?? 0) - (kursVon(a.s)?.v ?? 0));
+  const wahl = (k, name) => el("button", { "aria-pressed": String((z.sortierung || "liste") === k), onclick: () => { z.sortierung = k; zeichne(); } }, name);
+  return el("div", null, el("div", { class: "filter", role: "group", "aria-label": "Sortieren" }, wahl("liste", "Meine Liste"), wahl("bewegung", "Nach Bewegung")),
+    el("div", { class: "karte liste" }, werte.map((w) => el("a", { class: "zeile", href: "#aktie=" + w.s },
+      el("div", { class: "wer" }, el("b", null, w.n), el("small", null, lage(w) || w.s)),
+      kurslinie(w.m, w.v >= 0), el("div", { class: "was" }, preis(w.s), pille(w.s))))),
+    el("p", { class: "leise mitte" }, `Kurse ${z.kurse.size ? "live von Yahoo" : "vom System, " + wann(z.stand.t)}. Zum Chart antippen.`));
+}
+
+function tradingview(s) {
+  const dunkel = matchMedia("(prefers-color-scheme: dark)").matches;
+  const wahl = new URLSearchParams({
+    symbol: /\.DE$/.test(s) ? "XETR:" + s.slice(0, -3) : (NYSE.has(s) ? "NYSE:" : "NASDAQ:") + s, interval: "5", theme: dunkel ? "dark" : "light",
+    style: "1", locale: "de_DE", timezone: "Europe/Berlin", hidesidetoolbar: "1", symboledit: "0", saveimage: "0", withdateranges: "1", extended_hours: "1",
+  });
+  return el("iframe", { class: "tv", src: "https://s.tradingview.com/widgetembed/?" + wahl, title: `Live-Chart ${s} von TradingView`, loading: "eager",
+    referrerpolicy: "origin", allow: "fullscreen" });
+}
+
+function pruefung(s) {
+  const w = z.stand?.w.find((x) => x.s === s), p = z.stand?.p.find((x) => x.s === s);
+  if (p && standFrisch()) return trade(p);
+  if (!w?.l || z.stand.ph !== "offen") return null;
+  const feld = (art, grenze, wort) => live(el("div", { class: "grenze " + art }), s, (e, k) => {
+    const weg = k ? (grenze / k.kurs - 1) * (art === "hoch" ? 1 : -1) : 0;
+    e.replaceChildren(el("span", null, wort), el("b", null, `${zahl(grenze)} $`), el("small", null, weg > 0 ? `noch ${zahl(weg * 100, 1)} %` : "schon durch"));
+  });
+  return el("div", { class: "karte" }, el("h2", null, "Ab wann es ein Signal gibt"),
+    el("div", { class: "grenzen" }, feld("hoch", w.l, "Long über"), feld("runter", w.h, "Short unter")),
+    w.f && el("p", null, `${w.r === "SHORT" ? "🔴 Short" : "🟢 Long"}: ${w.f}`),
+    w.x && el("p", { class: "leise" }, `Passender Hebel heute: ca. ${w.x}x`));
+}
+
+function ansichtAktie(s) {
+  const w = z.stand?.w.find((x) => x.s === s), name = w?.n || z.meldungen.find((m) => m.s === s)?.c?.n || s;
+  const check = el("div"), antworten = el("div");
+  z.aktieAuffrischen = () => {
+    check.replaceChildren(...[pruefung(s)].filter(Boolean));
+    const f = z.fragen.get("aktie" + s);
+    antworten.replaceChildren(...[antwort(f, { gross: true }), (!f || f.zustand !== "laeuft") && el("button", { class: "knopf breit", onclick: () => frage("aktie", s) }, symbol("lupe"), f ? "Noch einmal prüfen" : `Was sagt das System zu ${name}?`)].filter(Boolean));
+  };
+  z.aktieAuffrischen();
+  const dazu = z.meldungen.filter((m) => m.s === s && m.a !== "antwort").slice(0, 8);
+  return el("article", { class: "ganz" },
+    el("header", { class: "aktie" }, el("div", null, el("h1", null, name), el("p", { class: "leise" }, s)), el("div", { class: "was" }, preis(s, "preis gross"), pille(s))),
+    check, antworten,
+    el("div", { class: "karte tv-rahmen" }, tradingview(s)),
+    dazu.length ? el("section", null, el("h3", { class: "tag" }, "Meldungen dazu"), dazu.map(karte)) : null);
+}
+
+const leererStand = () => el("div", { class: "leer" }, el("p", null, z.verbunden ? "Warte auf das System …" : "Verbinde …"), el("p", { class: "leise" }, `Es läuft ${ZEITEN}. Danach siehst du hier den letzten Stand.`));
+
+const GRUND = { ziel: "Ziel erreicht", stop: "Stop", knockout: "Knock-out", zeit: "Zeit um", schluss: "Börsenschluss", signal: "Signal gedreht" };
+function ansichtTrades() {
+  if (!z.stand) return leererStand();
+  const [anzahl, quote, summe, ko] = z.stand.g, vz = (x) => `${x < 0 ? "−" : x > 0 ? "+" : "±"}${zahl(Math.abs(x), 0)} €`;
+  const feld = (name, wert) => el("div", null, el("b", null, wert), el("span", null, name));
+  return el("div", null,
+    el("h3", { class: "tag" }, "Gerade offen"),
+    z.stand.p.length ? z.stand.p.map(trade) : el("p", { class: "karte leise" }, "Kein offenes Signal."),
+    el("h3", { class: "tag" }, `Abgeschlossen am ${berlin({ day: "2-digit", month: "2-digit" }).format(z.stand.t * 1000)}`),
+    z.stand.e.length ? el("div", { class: "karte liste" }, z.stand.e.map(([name, r, euro, grund]) => el("div", { class: "zeile" },
+      el("div", { class: "wer" }, el("b", null, name), el("small", null, `${r === "SHORT" ? "Short" : "Long"} · ${GRUND[grund] || grund}`)),
+      el("span", { class: "pille " + richtung(euro) }, (euro ? pfeil(euro) : "") + vz(euro))))) : el("p", { class: "karte leise" }, "Noch nichts."),
+    el("h3", { class: "tag" }, "Alle Signale bisher"),
+    el("div", { class: "karte" }, el("div", { class: "felder" }, feld("Trades", String(anzahl)), feld("Treffer", `${Math.round(quote * 100)} %`), feld("Ergebnis", vz(summe)), feld("Knock-outs", String(ko))),
+      el("p", { class: "leise" }, "Das ist das Papierdepot: So wäre es mit je 50 € pro Signal gelaufen. Kein echtes Geld, und kein Versprechen für die Zukunft.")));
+}
+
+function ansichtMehr() {
+  const mitteilungen = el("div", { class: "karte" }, el("h2", null, "Mitteilungen"));
+  if (z.abo) {
+    const bestaetigt = z.stand?.d?.includes(z.kennung.slice(0, 6));
+    mitteilungen.append(el("p", null, bestaetigt ? "✅ Eingeschaltet auf diesem Gerät. Das bekommst du:"
+      : `⏳ Erlaubt. Das System bestätigt es, sobald es läuft (${ZEITEN}) und du die App dann einmal öffnest.`),
+      el("div", { class: "schalter" }, Object.entries(ARTEN).filter(([k]) => !["info", "antwort"].includes(k)).map(([k, name]) => el("label", null, el("span", null, name),
+        el("input", { type: "checkbox", role: "switch", checked: !z.aus.includes(k), onchange: (e) => artSchalten(k, e.target.checked) })))),
+      el("button", { class: "knopf breit", onclick: (e) => { frage("test"); melde("Test angefordert – schließ die App, dann siehst du die Mitteilung."); e.target.disabled = true; } }, symbol("glocke"), "Testmitteilung schicken"));
+  } else {
+    mitteilungen.append(...[hinweisMitteilungen() || el("p", { class: "leise" }, "Dieser Browser kann keine Mitteilungen empfangen.")]);
+  }
+  return el("div", null, mitteilungen,
+    el("div", { class: "karte" }, el("h2", null, "System"),
+      el("dl", null, el("dt", null, "Zustand"), el("dd", null, systemLaeuft() ? "🟢 läuft" : "💤 schläft gerade"),
+        el("dt", null, "Letzter Stand"), el("dd", null, z.stand ? wann(z.stand.t) + " Uhr" : "–"),
+        el("dt", null, "Live-Kurse"), el("dd", null, z.kurse.size ? "🟢 verbunden" : "gerade keine"),
+        el("dt", null, "Läuft"), el("dd", null, ZEITEN))),
+    el("div", { class: "karte" }, el("h2", null, "Freunde einladen"), el("p", null, "Schick ihnen den Link zur App. Beim ersten Start brauchen sie denselben Code wie du."),
+      el("button", { class: "knopf breit", onclick: teilen }, symbol("teilen"), "Link zur App teilen")),
+    el("div", { class: "karte" }, el("h2", null, "Hilfe"),
+      el("details", null, el("summary", null, "Es kommen keine Mitteilungen"), el("p", null, "iPhone: Einstellungen → Mitteilungen → „Signale“ → „Mitteilungen erlauben“ einschalten. Prüfe auch, ob ein Fokus wie „Nicht stören“ an ist. Danach hier eine Testmitteilung schicken.")),
+      el("details", null, el("summary", null, "Ich bekomme alles doppelt"), el("p", null, "Dann meldet sich auch noch die ntfy-App. Wenn hier alles klappt, kannst du das Thema dort stummschalten.")),
+      el("details", null, el("summary", null, "Woher kommen die Kurse?"), el("p", null, "Direkt live von Yahoo, der große Chart von TradingView. Vor einem Kauf immer den Kurs in Trade Republic prüfen.")),
+      el("details", null, el("summary", null, "Wie riskant ist das?"), el("p", null, "Sehr. Bei 30- bis 150-fachem Hebel sind die 50 € oft in Minuten weg. Setz nur Geld ein, das du ganz verlieren kannst."))),
+    el("button", { class: "knopf breit leise", onclick: abmelden }, "Von diesem Gerät abmelden"),
+    el("p", { class: "leise mitte" }, `Version ${z.konfig?.version || "–"}`));
+}
+
+function ansichtInstallieren() {
+  const schritt = (nr, zeichen, text) => el("li", null, el("span", { class: "zeichen" }, symbol(zeichen)), el("p", null, text));
+  const weiter = z.schluessel ? null : el("button", { class: "knopf breit leise", onclick: () => geheZu("code") }, "Erst mal nur hier ansehen");
+  if (z.installieren) {
+    return el("div", { class: "einrichten" }, logo(), el("h1", null, "Hol dir die App"), el("p", null, "Kostenlos, ohne App Store. Dauert nur einen Moment."),
+      el("button", { class: "knopf haupt", onclick: () => z.installieren.prompt() }, "App installieren"), weiter);
+  }
+  const schritte = APPLE ? [
+    ["teilen", "Tippe auf „Teilen“. Je nach iPhone ist das Zeichen direkt zu sehen oder steckt hinter den drei Punkten •••."],
+    ["dazu", "Wähle „Zum Home-Bildschirm“. Nicht zu sehen? Dann nach unten scrollen oder auf „Mehr“ tippen."],
+    ["haken", "Tippe oben auf „Hinzufügen“. „Als Web-App öffnen“ muss an sein."],
+    ["glocke", "Öffne ab jetzt immer das neue Symbol „Signale“ auf deinem Home-Bildschirm."],
+  ] : [["mehr", "Öffne das Menü deines Browsers (die drei Punkte)."], ["dazu", "Tippe auf „App installieren“ oder „Zum Startbildschirm hinzufügen“."], ["glocke", "Öffne danach das neue Symbol „Signale“."]];
+  return el("div", { class: "einrichten" }, logo(), el("h1", null, "Hol dir die App"), el("p", null, "Kostenlos, ohne App Store. Vier kleine Schritte:".replace("Vier", APPLE ? "Vier" : "Drei")),
+    el("ol", { class: "schritte" }, schritte.map(([zeichen, text], i) => schritt(i + 1, zeichen, text))),
+    APPLE && !/Safari/.test(navigator.userAgent) && el("p", { class: "karte warnung" }, "Du bist gerade in einer anderen App. Öffne den Link am besten in Safari."),
+    el("button", { class: "knopf breit", onclick: teilen }, symbol("link"), "Link kopieren oder teilen"), weiter);
+}
+
+const logo = () => el("img", { class: "logo", src: "icons/icon-192.png", alt: "", width: 84, height: 84 });
+
+function ansichtCode() {
+  const feld = el("input", { type: "text", id: "code", name: "code", placeholder: "dein geheimer Code", autocapitalize: "none", autocorrect: "off", autocomplete: "off", spellcheck: "false", enterkeyhint: "go", "aria-describedby": "code-hilfe" });
+  const fehler = el("p", { class: "fehler", role: "alert" }), knopf = el("button", { class: "knopf haupt", type: "submit" }, "Weiter");
+  const absenden = async (e) => {
+    e.preventDefault();
+    if (!feld.value.trim()) return feld.focus();
+    knopf.disabled = true;
+    knopf.textContent = "Prüfe …";
+    fehler.textContent = "";
+    const s = await schluesselPruefen(feld.value).catch(() => null);
+    knopf.disabled = false;
+    knopf.textContent = "Weiter";
+    if (s) return starten(s, true);
+    fehler.textContent = z.konfig ? "Der Code stimmt nicht. Achte auf jeden Buchstaben und jede Zahl." : "Keine Verbindung. Bist du online?";
+    feld.select();
+  };
+  return el("form", { class: "einrichten", onsubmit: absenden }, logo(), el("h1", null, "Willkommen!"),
+    el("p", { id: "code-hilfe" }, "Gib einmal deinen Code ein. Das ist der geheime Name deines Themas in der ntfy-App. Du findest ihn dort in der Liste und oben über den Meldungen."),
+    el("label", { for: "code" }, "Dein Code"), feld, fehler, knopf,
+    el("p", { class: "leise" }, "Der Code bleibt auf deinem Handy. Zeig ihn nur Freunden, die mitlesen dürfen."));
+}
+
+function ansichtFertig() {
+  const kann = "PushManager" in window;
+  return el("div", { class: "einrichten" }, logo(), el("h1", null, "Passt!"),
+    el("p", null, kann ? "Noch ein Schritt: Erlaube Mitteilungen, damit Signale sofort auf deinem Handy erscheinen – auch wenn die App zu ist." : "Du kannst jetzt alles lesen. Mitteilungen gehen nur, wenn du die App auf dem Handy installierst."),
+    kann && el("button", { class: "knopf haupt", onclick: async (e) => { e.currentTarget.disabled = true; await pushEinschalten(); geheZu("start"); } }, symbol("glocke"), "Mitteilungen erlauben"),
+    el("button", { class: "knopf breit leise", onclick: () => geheZu("start") }, kann ? "Später" : "Los geht’s"));
+}
+
+// ---------------------------------------------------------------- Zeichnen und Navigation
+const TABS = { start: ["Signale", "start", ansichtStart], aktien: ["Aktien", "aktien", ansichtAktien], trades: ["Trades", "trades", ansichtTrades], mehr: ["Mehr", "mehr", ansichtMehr] };
+const EXTRA = { m: ansichtMeldung, aktie: ansichtAktie, installieren: ansichtInstallieren, code: ansichtCode, fertig: ansichtFertig };
+
+function ort() {
+  let hash = location.hash.slice(1);
+  try { hash = decodeURIComponent(hash); } catch { /* unlesbare Adresse: so nehmen, wie sie ist */ }
+  const [name, wert = ""] = hash.split("=", 2);
+  if (!z.schluessel) return [name === "installieren" || (!name && HANDY && !INSTALLIERT) ? "installieren" : "code", ""];
+  return TABS[name] || EXTRA[name] ? [name, wert] : ["start", ""];
+}
+
+function geheZu(name) {
+  if (location.hash === "#" + name) zeichne();
+  else location.hash = name;
+}
+
+function kopfZeichnen() {
+  const [name] = ort(), innen = z.schluessel && !["installieren", "code", "fertig"].includes(name);
+  document.body.dataset.ort = innen ? "innen" : "einrichten";
+  if (!innen) return;
+  const offenerStand = z.stand && jetzt() - z.stand.t < 40 * 60, werte = offenerStand && z.stand.i.length ? z.stand.i : FUTURES;
+  $("kopf").replaceChildren(el("div", { class: "kopfzeile" },
+    TABS[name] ? el("h1", null, TABS[name][0]) : el("button", { class: "zurueck", onclick: zurueck }, symbol("zurueck"), "Zurück"),
+    el("span", { class: "zustand " + (z.verbunden ? "an" : "") }, z.verbunden ? (systemLaeuft() ? "Live" : "Verbunden") : "Offline")),
+    TABS[name] ? el("div", { class: "marktzeile" }, el("p", null, offenerStand ? z.stand.l : z.stand ? `Letzter Stand: ${wann(z.stand.t)} Uhr` : "Einen Moment …"),
+      el("div", { class: "werte" }, werte.map(([wort, , s]) => el("span", null, wort.replace("-Future", " Fut."), " ", pille(s, "klein"))))) : "");
+}
+
+function leisteZeichnen() {
+  const [name] = ort(), aktiv = name === "aktie" ? "aktien" : name === "m" ? "start" : name;
+  $("leiste").replaceChildren(...Object.entries(TABS).map(([k, [wort, zeichen]]) =>
+    el("a", { href: "#" + k, "aria-current": k === aktiv ? "page" : null, onclick: () => { if (k === name) scrollTo({ top: 0, behavior: "smooth" }); } }, symbol(zeichen), el("span", null, wort),
+      k === "trades" && standFrisch() && z.stand.p.length ? el("i", { class: "zahl" }, String(z.stand.p.length)) : null)));
+}
+
+function zeichne() {
+  const [name, wert] = ort();
+  z.neue = 0;
+  $("neues").hidden = true;
+  kopfZeichnen();
+  leisteZeichnen();
+  $("inhalt").replaceChildren((TABS[name]?.[2] || EXTRA[name])(wert));
+  $("inhalt").dataset.ort = name;
+}
+
+/** Nach neuen Daten auffrischen, ohne den Leser zu stören. */
+function neuZeichnen(anlass) {
+  const [name] = ort();
+  if (!z.schluessel || ["installieren", "code", "fertig"].includes(name)) return;
+  if (name === "aktie") {
+    kopfZeichnen();
+    return z.aktieAuffrischen?.();
+  }
+  if (name === "m") {
+    if (anlass === "meldungen" && $("inhalt").querySelector(".leer")) zeichne();
+    return;
+  }
+  if (name === "start" && anlass === "meldungen" && scrollY > 250) {
+    kopfZeichnen();
+    $("neues").textContent = "↑ " + (z.neue === 1 ? "1 neue Meldung" : `${z.neue} neue Meldungen`);
+    $("neues").hidden = !z.neue;
+    return;
+  }
+  if (name === "start" && anlass === "stand" && scrollY > 250) return kopfZeichnen();
+  if (name === "mehr" && document.activeElement?.closest("#inhalt details, #inhalt .schalter")) return kopfZeichnen();
+  const offen = [...$("inhalt").querySelectorAll("details")].map((d) => d.open), hoehe = scrollY;
+  zeichne();
+  $("inhalt").querySelectorAll("details").forEach((d, i) => { d.open = offen[i] || false; });
+  if (Math.abs(scrollY - hoehe) > 2) scrollTo(0, hoehe);
+}
+
+let hier = "";
+function wechsel() {
+  z.gescrollt[hier] = scrollY;
+  const [name] = ort();
+  z.schritte += 1;
+  hier = location.hash;
+  if (name !== "aktie") z.aktieAuffrischen = null;
+  zeichne();
+  scrollTo(0, TABS[name] ? z.gescrollt[hier] || 0 : 0);
+  $("inhalt").classList.remove("auftritt");
+  void $("inhalt").offsetWidth;
+  $("inhalt").classList.add("auftritt");
+  if (name === "aktie" && systemLaeuft()) {
+    const s = ort()[1], f = z.fragen.get("aktie" + s);
+    if (!f || Date.now() - f.t > 90000) frage("aktie", s);
+  }
+}
+
+function zurueck() {
+  if (z.schritte > 1) history.back();
+  else location.replace("#start");
+}
+
+let wegMit = 0;
+function melde(text, ziel = "") {
+  const h = $("hinweis");
+  h.replaceChildren(ziel ? el("a", { href: ziel, onclick: () => { h.hidden = true; } }, text) : el("span", null, text));
+  h.hidden = false;
+  clearTimeout(wegMit);
+  wegMit = setTimeout(() => { h.hidden = true; }, ziel ? 6000 : 3500);
+}
+
+// ---------------------------------------------------------------- Daten annehmen
+async function aufnehmen(liste, kennung) {
+  let neu = 0, anlass = "meldungen";
+  for (const m of liste) {
+    if (!m || typeof m.i !== "string" || typeof m.h !== "string" || (m.an && m.an !== z.kennung)) continue;
+    const unbekannt = await S.merken({ ...m, x: String(m.x || ""), ...(z.erstesMal && jetzt() - m.t > 900 ? { gelesen: 1 } : {}) });
+    if (m.an) {
+      const f = z.fragen.get(m.fr + (m.fr === "aktie" ? m.s : ""));
+      if (f && f.zustand !== "da") { Object.assign(f, { zustand: "da", id: m.i }); anlass = "fragen"; }
+      continue;
+    }
+    if (unbekannt) neu += 1;
+    if (z.frischSeit && m.t > z.frischSeit && !z.abo) melde(m.h, "#m=" + m.i);
+  }
+  if (kennung) await S.setze("letzte", kennung);
+  meldungenLaden(neu, anlass);
+}
+
+let ladeWecker = null, ladeAnlass = "";
+function meldungenLaden(neu = 0, anlass = "meldungen") {
+  z.neue += neu;
+  if (ladeAnlass !== "fragen") ladeAnlass = anlass;
+  ladeWecker ??= setTimeout(async () => { // viele auf einmal: nur einmal zeichnen
+    ladeWecker = null;
+    anlass = ladeAnlass;
+    ladeAnlass = "";
+    const alt = new Set(z.meldungen.filter((m) => !m.gelesen).map((m) => m.i));
+    z.meldungen = (await S.alle()).filter((m) => m.h);
+    for (const m of z.meldungen) if (alt.has(m.i)) m.gelesen = 0; // „neu“ bleibt stehen, solange die App offen ist
+    neuZeichnen(anlass);
+  }, 60);
+}
+
+function standAnnehmen(stand) {
+  if (!Array.isArray(stand.w) || (z.stand && stand.t < z.stand.t)) return;
+  z.stand = { i: [], p: [], e: [], g: [0, 0, 0, 0], ...stand };
+  S.setze("stand", z.stand);
+  stromStarten();
+  neuZeichnen("stand");
+}
+
+const stromStarten = () => strom.starten([...new Set([...(z.stand?.w || []).map((w) => w.s), ...(z.stand?.i || []).map((i) => i[2]), "NQ=F", "ES=F"])]);
+
+async function sichtbar() {
+  if (!z.schluessel || document.hidden) return;
+  navigator.clearAppBadge?.().catch(() => {});
+  z.frischSeit = jetzt() - 5;
+  stromStarten();
+  meldungenLaden();
+  try {
+    await z.kanal.verbinden();
+    await hallo();
+  } catch {
+    z.verbunden = false;
+    kopfZeichnen();
+  }
+}
+
+function versteckt() {
+  z.kanal?.trennen();
+  strom.beenden();
+  S.gelesen(z.meldungen.filter((m) => !m.gelesen).map((m) => m.i));
+  for (const m of z.meldungen) m.gelesen = 1;
+}
+
+/** Dem System sagen, dass die App offen ist: Es schickt dann sofort einen frischen Stand. */
+async function hallo(neu = false) {
+  if (!z.abo) return z.kanal.senden({ typ: "hallo", id: z.kennung });
+  const j = z.abo.toJSON();
+  return z.kanal.senden({ typ: "abo", neu, aus: z.aus, abo: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } });
+}
+
+// ---------------------------------------------------------------- Mitteilungen
+// Wichtig: subscribe() muss ohne Umweg direkt aus dem Antippen heraus aufgerufen werden, sonst lehnt das iPhone ab.
+function pushEinschalten() {
+  if (Notification.permission === "denied") {
+    melde(APPLE ? "iPhone-Einstellungen → Mitteilungen → „Signale“ → erlauben" : "Erlaube Mitteilungen in den Einstellungen deines Browsers.");
+    return Promise.resolve();
+  }
+  if (!z.reg || !z.konfig) {
+    melde("Einen Moment noch – gleich noch einmal tippen.");
+    return Promise.resolve();
+  }
+  return z.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64(z.konfig.vapid) }).then(async (abo) => {
+    await aboMerken(abo);
+    melde("✅ Mitteilungen sind an.");
+    z.reg.showNotification("✅ Mitteilungen sind an", { body: "Ab jetzt kommen Signale, Alarme und News direkt hier an.", icon: "icons/icon-192.png", tag: "einrichtung", data: { url: "./#start" } }).catch(() => {});
+    neuZeichnen("abo");
+    await hallo(true);
+  }).catch(async (e) => {
+    if (e.name === "InvalidStateError") { // alte Anmeldung mit anderem Schlüssel
+      await (await z.reg.pushManager.getSubscription())?.unsubscribe();
+      melde("Bitte noch einmal tippen.");
+    } else melde(e.name === "NotAllowedError" ? "Mitteilungen wurden nicht erlaubt." : "Das hat nicht geklappt. Bist du online?");
+  });
+}
+
+async function aboMerken(abo) {
+  z.abo = abo;
+  if (abo) z.kennung = await kennungAus(abo.endpoint);
+  else z.kennung ||= "b" + b64(crypto.getRandomValues(new Uint8Array(8))).replace(/[-_]/g, "x");
+  await S.setze("kennung", z.kennung);
+}
+
+async function artSchalten(art, an) {
+  z.aus = an ? z.aus.filter((a) => a !== art) : [...z.aus, art];
+  await S.setze("aus", z.aus);
+  await hallo().catch(() => melde("Keine Verbindung – ich merke es mir und sage es dem System später."));
+}
+
+// ---------------------------------------------------------------- Einrichten
+async function schluesselPruefen(eingabe) {
+  z.konfig ||= await konfigLaden();
+  const code = eingabe.trim().replace(/^(\w+:\/\/)?(www\.)?ntfy\.sh\//i, "").split(/[/?#\s]/)[0];
+  for (const c of new Set([code, code.toLowerCase()])) {
+    const s = await schluesselAusCode(c);
+    if (s.pruefwert === z.konfig.pruefwert) return s;
+  }
+  return null;
+}
+
+async function konfigLaden() {
+  const r = await fetch("konfig.json", { cache: "no-cache" });
+  if (!r.ok) throw new Error("konfig");
+  return r.json();
+}
+
+async function starten(schluessel, neu = false) {
+  z.schluessel = schluessel;
+  if (neu) {
+    await S.setze("schluessel", schluessel);
+    navigator.storage?.persist?.().catch(() => {});
+  }
+  const letzte = await S.wert("letzte");
+  z.erstesMal = !letzte; // beim allerersten Start ist der ganze Verlauf unbekannt, aber nicht „neu“
+  z.kanal = new Kanal(z.konfig?.server || "https://ntfy.sh", schluessel, {
+    letzte, beiDaten: aufnehmen, beiStand: standAnnehmen, beiVerbindung: (an) => { if (z.verbunden !== an) { z.verbunden = an; kopfZeichnen(); } },
+  });
+  await S.aufraeumen();
+  z.meldungen = (await S.alle()).filter((m) => m.h);
+  if (neu) geheZu("fertig");
+  else zeichne();
+  sichtbar();
+}
+
+async function abmelden() {
+  if (!confirm("App auf diesem Gerät abmelden? Du brauchst dann wieder den Code.")) return;
+  if (z.abo) {
+    await z.kanal.senden({ typ: "ab", id: z.kennung }).catch(() => {});
+    await z.abo.unsubscribe().catch(() => {});
+  }
+  versteckt();
+  await S.allesLoeschen();
+  location.hash = "";
+  location.reload();
+}
+
+async function teilen() {
+  const url = location.origin + location.pathname;
+  try {
+    if (navigator.share) return await navigator.share({ title: "Börsen-Signale", url });
+    await navigator.clipboard.writeText(url);
+    melde("Link kopiert.");
+  } catch { /* abgebrochen */ }
+}
+
+async function los() {
+  addEventListener("hashchange", wechsel);
+  addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); z.installieren = e; if (!z.schluessel) zeichne(); });
+  document.addEventListener("visibilitychange", () => (document.hidden ? versteckt() : sichtbar()));
+  addEventListener("online", sichtbar);
+  $("neues").addEventListener("click", () => { scrollTo({ top: 0 }); zeichne(); });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => zeichne());
+  setInterval(() => {
+    if (!z.schluessel || document.hidden) return;
+    kopfZeichnen();
+    z.kanal?.pruefen();
+  }, 30000);
+  new BroadcastChannel("signale").onmessage = (e) => {
+    if (e.data?.typ === "neu") meldungenLaden(1);
+    if (e.data?.typ === "oeffnen") location.hash = new URL(e.data.url, location.href).hash || "#start";
+  };
+  hier = location.hash;
+
+  const [schluessel, stand, aus, kennung] = await Promise.all(["schluessel", "stand", "aus", "kennung"].map((n) => S.wert(n).catch(() => null)));
+  Object.assign(z, { stand: stand || null, aus: aus || [], kennung: kennung || "" });
+  if (schluessel) z.schluessel = schluessel; // sofort den letzten Stand zeigen
+  z.meldungen = schluessel ? (await S.alle()).filter((m) => m.h) : [];
+  zeichne();
+
+  if ("serviceWorker" in navigator) {
+    const schonDa = Boolean(navigator.serviceWorker.controller), beginn = Date.now();
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if (schonDa && Date.now() - beginn < 20000) location.reload(); });
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(() => {});
+    z.reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 5000))]);
+    navigator.serviceWorker.ready.then((r) => { z.reg = r; });
+  }
+  try { z.konfig = await konfigLaden(); } catch { /* offline: mit dem gespeicherten Schlüssel weiter */ }
+  await aboMerken((await z.reg?.pushManager?.getSubscription().catch(() => null)) || null);
+  if (!schluessel) return;
+  if (z.konfig && z.konfig.pruefwert !== schluessel.pruefwert) { // der Code wurde geändert
+    z.schluessel = null;
+    zeichne();
+    return melde("Der Code wurde geändert. Bitte gib den neuen ein.");
+  }
+  await starten(schluessel);
+}
+
+los();

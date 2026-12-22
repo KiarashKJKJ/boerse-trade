@@ -27,6 +27,7 @@ ARTEN = {
     "markt": ("Marktupdates", False),
     "bericht": ("Tagesbericht und Bilanz", False),
     "info": ("Hinweise", False),
+    "antwort": ("Antworten", False),
 }
 
 

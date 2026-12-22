@@ -177,7 +177,26 @@ def test_fragen_aus_der_app(aufbau):
     k._aufnehmen(zeile(k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "aktie", "arg": "NVDA"}, "a"))   # doppelt geliefert
     k._aufnehmen(zeile(k, {"typ": "frage", "t": time.time() - 3600, "id": "h1", "name": "news"}, "b"))              # zu alt
     assert k.weckruf.is_set()
-    assert k.fragen() == [{"von": "h1", "name": "aktie", "arg": "NVDA"}] and not k.weckruf.is_set() and k.fragen() == []
+    assert k.fragen() == [{"von": "h1", "name": "aktie", "arg": "NVDA", "offen": False}] and not k.weckruf.is_set() and k.fragen() == []
+    assert k.gebraucht() and k.gerade_geoeffnet, "jemand hat die App offen: gleich eine frische Startseite schicken"
+
+
+def test_dauerfeuer_an_fragen_wird_gebremst(aufbau):
+    for i in range(40):
+        aufbau.k._aufnehmen(zeile(aufbau.k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "jetzt"}, f"f{i}"))
+    assert len(aufbau.k.fragen()) == 15
+
+
+def test_antwort_bei_offener_app_ohne_push(aufbau):
+    kennung = anmelden(aufbau, Handy())
+    aufbau.netz.pushes.clear()
+    n = Nachricht("🔎 Nvidia +1,0 %\nKurs 100 $", "antwort", "NVDA")
+    assert aufbau.k.antworten({"von": kennung, "offen": True}, n) and aufbau.netz.pushes == []
+    v = aufbau.netz.kanal[-1]
+    assert v["topic"] == aufbau.k.s.thema_daten
+    inhalt = push.auspacken(push.unb64(v["message"].split(".", 3)[3]), aufbau.k.s.kanal, "daten")[0]
+    assert inhalt["an"] == kennung and inhalt["h"] == "🔎 Nvidia +1,0 %", "die anderen Handys zeigen die Antwort nicht an"
+    assert aufbau.k.antworten({"von": kennung, "offen": False}, n) and len(aufbau.netz.pushes) == 1
 
 
 def test_abmelden(aufbau):
@@ -242,12 +261,43 @@ def test_kategorien_abschalten_und_kurze_stoerung(aufbau):
     assert aufbau.k.senden(Nachricht("🟢 JETZT LONG KAUFEN: Nvidia (NVDA)\nx", "kauf")) == 1 and len(aufbau.netz.pushes) == 3
 
 
+def test_neuer_lauf_begruesst_nicht_noch_einmal(aufbau):
+    """Jeder neue Lauf liest die Anmeldungen der letzten 12 Stunden noch einmal."""
+    h = Handy()
+    kennung = anmelden(aufbau, h, neu=True)
+    anmelden(aufbau, h, "n2", neu=True, t=time.time() - 3 * 3600, aus=["markt"])
+    assert len(aufbau.netz.pushes) == 1 and aufbau.k.abos[kennung]["aus"] == ["markt"]
+    anmelden(aufbau, h, "n3", neu=True)
+    assert len(aufbau.netz.pushes) == 2, "in der App gerade neu eingeschaltet: noch einmal bestätigen"
+
+
 def test_startseite_nur_im_datenkanal(aufbau):
+    aufbau.k.gerade_geoeffnet = True
     aufbau.k.stand({"l": "US-Börse offen bis 22:00"})
     v = aufbau.netz.kanal[-1]
-    assert v["message"].startswith("stand") and aufbau.netz.pushes == []
-    d = push.auspacken(push.unb64(v["message"].split(".", 3)[3]), aufbau.k.s.kanal, "daten")[0]
+    assert v["topic"] == aufbau.k.s.thema_stand and aufbau.netz.pushes == [] and not aufbau.k.gerade_geoeffnet
+    d = push.auspacken(push.unb64(v["message"]), aufbau.k.s.kanal, "stand")
     assert d["a"] == "stand" and d["l"].startswith("US-Börse") and abs(d["t"] - time.time()) < 5
+    assert d["d"] == []
+    kennung = anmelden(aufbau, Handy())
+    aufbau.k.stand({})
+    d = push.auspacken(push.unb64(aufbau.netz.kanal[-1]["message"]), aufbau.k.s.kanal, "stand")
+    assert d["d"] == [kennung[:6]], "daran sieht die App, dass ihr Handy angemeldet ist"
+
+
+def test_startseite_passt_immer_in_eine_nachricht(aufbau):
+    """Auch mit vielen Aktien, offenen Trades und langen Texten (ntfy erlaubt 4096 Zeichen)."""
+    import random
+    r = random.Random(1)
+    werte = [{"s": f"AKTIE{i}", "n": f"Lange Firma Nummer {i}", "k": round(r.uniform(50, 900), 2), "v": round(r.uniform(-.05, .05), 4),
+              "m": [round(r.uniform(50, 900), 2) for _ in range(20)], "l": round(r.uniform(50, 900), 2), "h": round(r.uniform(50, 900), 2),
+              "x": 75, "r": "LONG", "f": f"fehlt noch: Ausbruch über {r.uniform(50, 900):.2f} $, Rückenwind vom Gesamtmarkt", "z": 2}
+             for i in range(24)]
+    aufbau.k.stand({"l": "US-Börse offen bis 22:00", "w": werte})
+    v = aufbau.netz.kanal[-1]
+    assert len(v["message"]) <= 4000 and len(aufbau.netz.kanal) == 1
+    d = push.auspacken(push.unb64(v["message"]), aufbau.k.s.kanal, "stand")
+    assert [w["s"] for w in d["w"]] == [w["s"] for w in werte] and d["w"][0]["m"] in ([], werte[0]["m"][1::2], werte[0]["m"][3::4], werte[0]["m"])
 
 
 # ---------------------------------------------------------------- ntfy mit Bild

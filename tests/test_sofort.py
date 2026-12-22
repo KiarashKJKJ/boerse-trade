@@ -229,7 +229,7 @@ def test_stop_zaehlt_auch_in_der_kerze_des_kaufs(buehne):
     b.weiter(8, NVDA=100.0)
     t = _long(b)
     texte = b.weiter(20, NVDA=99.4)   # noch in derselben 5-Minuten-Kerze
-    assert t.status == "geschlossen" and t.grund == "stop" and texte[0].startswith("🔴 JETZT LONG VERKAUFEN (Stop erreicht): Nvidia")
+    assert t.status == "geschlossen" and t.grund == "stop" and texte[0].startswith("🛑 JETZT LONG VERKAUFEN (Stop erreicht): Nvidia")
     n = b.engine.nachrichten[-1]
     assert n.art == "verkauf" and n.eilig and [m.name for m in n.chart.marken] == ["Kauf", "Verkauf"]
 
@@ -283,6 +283,7 @@ def test_app_fragen_und_startseite(buehne):
 
     class App:
         abos = {"handy1": {}}
+        gerade_geoeffnet, gesendet = False, 0
         liste = [{"von": "handy1", "name": "aktie", "arg": "nvda"}, {"von": "handy1", "name": "jetzt", "arg": ""},
                  {"von": "handy1", "name": "bilanz", "arg": ""}, {"von": "handy1", "name": "test", "arg": ""},
                  {"von": "handy1", "name": "unsinn", "arg": "rm -rf"}]
@@ -291,18 +292,22 @@ def test_app_fragen_und_startseite(buehne):
             offen, self.liste = self.liste, []
             return offen
 
-        def an_eines(self, kennung, n):
-            antworten.append((kennung, n))
+        def gebraucht(self):
+            return bool(self.abos)
+
+        def antworten(self, frage, n):
+            antworten.append((frage["von"], n))
 
         def stand(self, daten):
             staende.append(daten)
 
     b.engine.app = App()
     b.weiter(8, NVDA=100.5)
+    b.engine._app_pool.shutdown(wait=True)
     assert [k for k, _ in antworten] == ["handy1"] * 4
+    antworten.sort(key=lambda x: "🔎📍🌙🔔".index(x[1].text[0]))
     assert antworten[0][1].text.startswith("🔎 Nvidia +0,")
     assert antworten[0][1].chart is not None and antworten[1][1].text.startswith("📍 Stand jetzt")
-    b.engine._app_pool.shutdown(wait=True)
     assert len(staende) == 1, "nur alle paar Minuten"
     s = staende[0]
     assert s["ph"] == "offen" and s["l"] == "US-Börse offen bis 22:00" and [w["s"] for w in s["w"]] == list(AKTIEN)

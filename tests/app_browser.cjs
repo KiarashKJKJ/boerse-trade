@@ -1,0 +1,252 @@
+// Probiert die App im Browser durch wie ein Mensch: Code eingeben, Mitteilungen erlauben, Meldung öffnen,
+// Frage stellen, neue Meldung live, Push bei geschlossener App. Ohne Internet (tests/app_umgebung.py).
+//
+//   node tests/app_browser.cjs [chromium|webkit] [Ordner für Bilder] [Daten.json]
+const { spawn } = require("node:child_process");
+const path = require("node:path");
+const readline = require("node:readline");
+const playwright = require("playwright");
+
+const [art = "chromium", bilder = "", daten = ""] = process.argv.slice(2);
+const GERAET = { viewport: { width: 440, height: 956 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "de-DE", timezoneId: "Europe/Berlin",
+  userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1" };
+
+const pruefungen = [];
+function pruefe(was, ok, info = "") {
+  pruefungen.push(ok);
+  console.log(`${ok ? "✅" : "❌"} ${was}${ok ? "" : "  " + info}`);
+}
+
+async function umgebung() {
+  const kind = spawn("python3", [path.join(__dirname, "app_umgebung.py"), "0", ...(daten ? [daten] : [])], { stdio: ["pipe", "pipe", "inherit"] });
+  const pushes = [], warten = [];
+  let bereit;
+  const start = new Promise((r) => { bereit = r; });
+  readline.createInterface({ input: kind.stdout }).on("line", (z) => {
+    if (z.startsWith("BEREIT ")) bereit(z.split(" ").slice(1));
+    else if (z.startsWith("PUSH ")) { pushes.push(z.slice(5)); warten.splice(0).forEach((f) => f()); }
+    else if (process.env.LAUT) console.log(z);
+  });
+  const [adresse, code] = await start;
+  return { adresse, code, pushes, befehl: (b) => kind.stdin.write(b + "\n"),
+    naechsterPush: async (ab) => { while (pushes.length <= ab) await Promise.race([new Promise((r) => warten.push(r)), new Promise((_, n) => setTimeout(() => n(new Error("kein Push")), 8000))]); return pushes[ab]; } };
+}
+
+/** Im Test gibt es weder Apple noch Yahoo: Push-Anmeldung und Kurs-Strom werden nachgestellt. */
+function attrappen({ standalone, push }) {
+  if (standalone) {
+    Object.defineProperty(navigator, "standalone", { value: true });
+    const echt = window.matchMedia.bind(window);
+    window.matchMedia = (f) => (f.includes("display-mode") ? { matches: true, addEventListener() {} } : echt(f));
+  }
+  if (push && window.PushManager) {
+    let abo = null;
+    const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    PushManager.prototype.getSubscription = async () => abo;
+    PushManager.prototype.subscribe = async function subscribe(wahl) {
+      if (!navigator.userActivation?.isActive) throw new DOMException("ohne Antippen", "NotAllowedError");
+      const k = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+      window.pushWahl = { sichtbar: wahl.userVisibleOnly, laenge: wahl.applicationServerKey.length };
+      const daten = { endpoint: "https://web.push.apple.com/Test" + Date.now(), keys: { p256dh: b64(await crypto.subtle.exportKey("raw", k.publicKey)), auth: b64(crypto.getRandomValues(new Uint8Array(16))) } };
+      abo = { endpoint: daten.endpoint, toJSON: () => daten, unsubscribe: async () => { abo = null; return true; } };
+      return abo;
+    };
+  }
+  class Strom extends EventTarget {
+    constructor() { super(); window.kursStrom = this; setTimeout(() => this.onopen?.(), 20); }
+    send(t) { window.kursAbos = [...(window.kursAbos || []), ...JSON.parse(t).subscribe]; }
+    close() {}
+  }
+  const Echt = window.WebSocket;
+  window.WebSocket = new Proxy(Echt, { construct: (_, [url]) => (url.includes("yahoo") ? new Strom() : new Echt(url)) });
+}
+
+(async () => {
+  const u = await umgebung();
+  // „channel“: der vollständige Browser – die abgespeckte Variante kennt keine Mitteilungen
+  const browser = await playwright[art].launch(art === "chromium" ? { channel: "chromium", args: ["--no-proxy-server"] } : {});
+  const fehler = [];
+  const seite = async (farbe, wahl) => {
+    const k = await browser.newContext({ ...GERAET, colorScheme: farbe, ...(art === "chromium" ? { permissions: ["notifications"] } : {}) });
+    await k.addInitScript(attrappen, wahl);
+    await k.route(/tradingview\.com/, (r) => r.fulfill({ contentType: "text/html", body: "<body style='margin:0;background:#888'>TradingView (im Test nicht geladen)" }));
+    const s = await k.newPage();
+    s.setDefaultTimeout(9000);
+    s.on("pageerror", (e) => fehler.push(String(e)));
+    s.on("console", (m) => { if (m.type() === "error") fehler.push(m.text()); });
+    return s;
+  };
+  let nr = 0;
+  const bild = async (s, name) => { if (bilder) await s.waitForTimeout(260), await s.screenshot({ path: path.join(bilder, `${String(++nr).padStart(2, "0")}_${name}.png`) }); };
+  const kurs = (s, symbol, preis) => s.evaluate(([sym, p]) => { // protobuf wie bei Yahoo
+    const zeit = BigInt(Date.now()) * 2n, b = [10, sym.length, ...new TextEncoder().encode(sym), 21, ...new Uint8Array(new Float32Array([p]).buffer), 24];
+    for (let z = zeit; ; z >>= 7n) { if (z < 128n) { b.push(Number(z)); break; } b.push(Number(z & 127n) | 128); }
+    window.kursStrom.onmessage({ data: JSON.stringify({ type: "pricing", message: btoa(String.fromCharCode(...b)) }) });
+  }, [symbol, preis]);
+
+  // 1. Im Browser geöffnet: Anleitung zum Installieren
+  const s0 = await seite("light", { standalone: false, push: false });
+  await s0.goto(u.adresse);
+  await s0.getByRole("heading", { name: "Hol dir die App" }).waitFor();
+  pruefe("Anleitung für den Home-Bildschirm", (await s0.locator(".schritte li").count()) === 4);
+  await bild(s0, "installieren_hell");
+  await s0.context().close();
+
+  // 2. Installiert: Code, Mitteilungen
+  const s = await seite("dark", { standalone: true, push: true });
+  if (process.env.LAUT) s.on("console", (m) => console.log("  [Seite]", m.text()));
+  await s.goto(u.adresse);
+  await s.getByRole("heading", { name: "Willkommen!" }).waitFor();
+  await s.getByLabel("Dein Code").fill("falsch");
+  await s.getByRole("button", { name: "Weiter" }).click();
+  await s.getByText("Der Code stimmt nicht").waitFor();
+  await bild(s, "code");
+  await s.getByLabel("Dein Code").fill("  https://ntfy.sh/" + u.code.toUpperCase() + " ");
+  await s.getByRole("button", { name: "Weiter" }).click();
+  await s.getByRole("heading", { name: "Passt!" }).waitFor();
+  pruefe("Code angenommen (auch als Link und groß geschrieben)", true);
+  await bild(s, "passt");
+  const vorher = u.pushes.length;
+  if (art === "chromium") {
+    await s.getByRole("button", { name: "Mitteilungen erlauben" }).click();
+    const willkommen = JSON.parse(await u.naechsterPush(vorher));
+    pruefe("Handy angemeldet, das System antwortet mit „Verbunden!“", willkommen.notification.title === "✅ Verbunden!", JSON.stringify(willkommen));
+    pruefe("Push-Schlüssel richtig übergeben", await s.evaluate(() => window.pushWahl.sichtbar && window.pushWahl.laenge === 65));
+  } else await s.getByRole("button", { name: /Später|Los geht/ }).click();
+
+  // 3. Startseite mit Verlauf, offenem Trade und Live-Kurs
+  await s.locator(".trade").first().waitFor();
+  await s.locator(daten ? ".meldung" : ".meldung.runter, .meldung.hoch").first().waitFor();
+  await s.waitForTimeout(400);
+  pruefe("Meldungen im Verlauf", (await s.locator(".meldung").count()) >= 4);
+  pruefe("Kerzen-Chart gezeichnet", (await s.locator(".meldung svg .kerze-hoch").count()) >= 2);
+  pruefe("Live-Kurse abonniert", await s.evaluate(() => window.kursAbos.includes("NVDA") && window.kursAbos.includes("^IXIC") && window.kursAbos.includes("NQ=F")));
+  await bild(s, "start");
+  const trade = s.locator(".trade").first(), alt = await trade.locator(".ergebnis").innerText();
+  const symbol = (await trade.getAttribute("href")).split("=")[1];
+  const { e, k } = await s.evaluate(async (sym) => (await Speicher.wert("stand")).p.find((p) => p.s === sym), symbol);
+  await kurs(s, symbol, k + e * 0.002);
+  await s.waitForTimeout(600);
+  pruefe("Gewinn/Verlust läuft live mit", (await trade.locator(".ergebnis").innerText()) !== alt);
+  if (bilder) { await s.evaluate(() => scrollTo(0, 700)); await s.waitForTimeout(200); await bild(s, "start_unten"); await s.evaluate(() => scrollTo(0, 1700)); await s.waitForTimeout(200); await bild(s, "start_tief"); await s.evaluate(() => scrollTo(0, 0)); }
+
+  // 4. Meldung öffnen: großer Chart mit Fadenkreuz
+  await (daten ? s.locator(".meldung:has(.chart)") : s.locator(".meldung").filter({ hasText: "KAUFEN" })).first().click();
+  await s.locator(".ganz .chart svg").waitFor();
+  await s.waitForTimeout(350);
+  await bild(s, "signal");
+  const flaeche = await s.locator(".chart-flaeche.fassbar").boundingBox(), werte = await s.locator(".chart-zeile").innerText();
+  if (art === "chromium") {
+    const cdp = await s.context().newCDPSession(s), ort = { x: flaeche.x + 120, y: flaeche.y + 120 };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [ort] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: ort.x + 25, y: ort.y }] });
+    await s.waitForTimeout(100);
+    pruefe("Fadenkreuz zeigt die Kerze unter dem Finger", (await s.locator(".chart-zeile").innerText()) !== werte && await s.locator(".kreuz").getAttribute("visibility") === "visible");
+    await bild(s, "fadenkreuz");
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  await s.getByRole("button", { name: "Zurück" }).click();
+
+  // 5. Frage stellen
+  await s.getByRole("button", { name: "Stand jetzt" }).click();
+  const t0 = Date.now();
+  await s.getByText("Stand jetzt 17:05").first().waitFor();
+  pruefe(`Antwort auf eine Frage nach ${((Date.now() - t0) / 1000).toFixed(1)} s`, Date.now() - t0 < 5000);
+  await s.waitForTimeout(300);
+  await bild(s, "antwort");
+
+  // 6. Aktien und Detailseite
+  await s.locator("#leiste a", { hasText: "Aktien" }).click();
+  await s.locator(".zeile").first().waitFor();
+  await bild(s, "aktien");
+  await kurs(s, "NVDA", 150);
+  await s.waitForTimeout(600);
+  const nvda = s.locator(".zeile").filter({ hasText: "Nvidia" });
+  pruefe("Live-Kurs in der Liste", (await nvda.innerText()).includes("150,00 $"), await nvda.innerText());
+  await nvda.click();
+  await s.locator(".ganz .preis.gross").waitFor();
+  await s.getByText("🔎").or(s.getByText("NVDA +0,4 %")).first().waitFor();
+  await s.waitForTimeout(500);
+  pruefe("Aktien-Seite fragt das System von selbst", (await s.locator(".ganz .chart svg").count()) >= 1);
+  await bild(s, "aktie");
+  if (bilder) { await s.evaluate(() => scrollTo(0, 720)); await s.waitForTimeout(300); await bild(s, "aktie_unten"); }
+
+  // 7. Trades und Einstellungen
+  await s.locator("#leiste a", { hasText: "Trades" }).click();
+  await s.getByText("Papierdepot").first().waitFor();
+  await bild(s, "trades");
+  await s.locator("#leiste a", { hasText: "Mehr" }).click();
+  await s.getByRole("heading", { name: "Mitteilungen" }).waitFor();
+  await bild(s, "mehr");
+  if (art === "chromium") {
+    pruefe("Anmeldung vom System bestätigt", await s.getByText("✅ Eingeschaltet auf diesem Gerät").count() === 1);
+    await s.getByRole("switch", { name: "Marktupdates" }).click();
+    await s.waitForTimeout(400);
+    pruefe("Kategorie abgeschaltet und gemerkt", (await s.evaluate(() => Speicher.wert("aus"))).includes("markt"));
+  }
+
+  // 8. Neue Meldung, während die App offen ist
+  await s.locator("#leiste a", { hasText: "Signale" }).click();
+  await s.locator(".schnellreihe").waitFor();
+  await s.waitForTimeout(100);
+  await s.evaluate(() => scrollTo(0, 900));
+  await s.waitForTimeout(200);
+  u.befehl("neu");
+  await s.getByRole("button", { name: /1 neue Meldung/ }).waitFor();
+  pruefe("Neue Meldung meldet sich, ohne beim Lesen zu stören", (await s.evaluate(() => scrollY)) > 500);
+  await bild(s, "neue_meldung");
+  await s.getByRole("button", { name: /1 neue Meldung/ }).click();
+  await s.getByText("Nvidia −1,2 % in 4 Minuten").first().waitFor();
+
+  // 9. Push bei geschlossener App (wie Android/Chrome; das iPhone zeigt dieselbe Nachricht selbst an)
+  if (art === "chromium") {
+    const inhalt = JSON.parse(u.pushes.at(-1));
+    pruefe("Push enthält Titel, Text, Chart und Adresse", inhalt.notification.title.startsWith("⚡ Nvidia") && inhalt.notification.data.c && inhalt.notification.navigate.includes("#m="));
+    inhalt.notification.data.i = "push-test"; inhalt.notification.title = "⚡ Test-Push"; inhalt.notification.navigate = u.adresse + "#m=push-test";
+    const ctx = s.context(), steuerung = await ctx.newCDPSession(s);
+    let kennung = "";
+    steuerung.on("ServiceWorker.workerRegistrationUpdated", (r) => { kennung = r.registrations.at(-1)?.registrationId || kennung; });
+    await steuerung.send("ServiceWorker.enable");
+    await s.waitForTimeout(300);
+    await steuerung.send("ServiceWorker.deliverPushMessage", { origin: new URL(u.adresse).origin, registrationId: kennung, data: JSON.stringify(inhalt) });
+    await s.waitForTimeout(900);
+    const gezeigt = await s.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => n.title));
+    pruefe("Mitteilung wird angezeigt", gezeigt.includes("⚡ Test-Push"), JSON.stringify(gezeigt));
+    await s.goto(u.adresse + "#m=push-test");
+    await s.getByRole("heading", { name: "Test-Push" }).waitFor();
+    pruefe("Antippen öffnet genau diese Meldung mit Chart", (await s.locator(".ganz .chart svg").count()) === 1);
+  }
+
+  // 10. Neustart: alles noch da, auch ohne Netz
+  await s.waitForTimeout(300);
+  await s.context().setOffline(true);
+  await s.goto(u.adresse + "#start").catch(() => {});
+  await s.reload().catch((x) => fehler.push("offline: " + x.message));
+  await s.locator(".meldung").first().waitFor({ timeout: 8000 }).catch(() => {});
+  pruefe("Startet ohne Netz und zeigt den Verlauf", (await s.locator(".meldung").count()) >= 4);
+  await s.context().setOffline(false);
+  await s.context().close();
+
+  // 11. Helles Design
+  const h = await seite("light", { standalone: true, push: true });
+  await h.goto(u.adresse);
+  await h.getByLabel("Dein Code").fill(u.code);
+  await h.getByRole("button", { name: "Weiter" }).click();
+  await h.getByRole("button", { name: /Später|Los geht/ }).click();
+  await h.locator(".trade").first().waitFor();
+  await h.waitForTimeout(500);
+  await bild(h, "start_hell");
+  if (bilder) {
+    await h.evaluate(() => scrollTo(0, 800)); await h.waitForTimeout(200); await bild(h, "start_hell_unten");
+    await h.goto(u.adresse + "#aktien"); await h.waitForTimeout(400); await bild(h, "aktien_hell");
+    await h.goto(u.adresse + "#mehr"); await h.waitForTimeout(400); await bild(h, "mehr_hell");
+  }
+  const breite = await h.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  pruefe("Nichts ragt seitlich heraus", breite <= 0, `${breite} px`);
+  await browser.close();
+  u.befehl("ende");
+  const echte = fehler.filter((f) => !/ERR_INTERNET_DISCONNECTED|Failed to load resource|offline|network connection was lost|TypeError: (Load failed|Failed to fetch)/i.test(f));
+  pruefe("Keine Fehler im Browser", !echte.length, echte.join("\n   "));
+  console.log(`${pruefungen.filter(Boolean).length} von ${pruefungen.length} Prüfungen bestanden`);
+  process.exit(pruefungen.every(Boolean) ? 0 : 1);
+})().catch((e) => { console.error("ABBRUCH", e); process.exit(2); });

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from signal_system.eilnews import (NewsGedaechtnis, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, ist_muell,
-                                   konjunktur_deutsch, lies_telegram, marktrelevant, nennt, quellen_aus_config, saeubern)
+                                   konjunktur_deutsch, lies_telegram, marktrelevant, nennt, quellen_aus_config, saeubern, serioes)
 from signal_system.news import Meldung
 
 JETZT = datetime(2026, 12, 21, 15, 0, tzinfo=timezone.utc)
@@ -136,6 +136,10 @@ def test_firmennamen_und_saeubern():
     assert saeubern("Oracle slides on capex By Investing.com") == "Oracle slides on capex"
     assert _schreibweise("NVIDIA CEO SAYS US EXPORT CURBS HURT Q4 SALES") == "Nvidia CEO says US export curbs hurt Q4 sales"
     assert ist_muell("Kurz") and ist_muell("엔비디아 주가 상승 소식 전해드립니다", "한국경제")
+    assert ist_muell("Netflix’s 8-Episode Crime Thriller Beats ‘Ozark’ at Its Own Game", "Collider")
+    assert ist_muell("Netflix’s 8-episode crime thriller beats ‘Ozark’ at its own game", "Reuters") and ist_muell("Neue Netflix-Serie begeistert Fans weltweit")
+    assert not ist_muell("Netflix raises prices for all plans in the US", "Reuters") and not ist_muell("Disney shares jump after streaming profit beats estimates")
+    assert serioes("Fortune") and not serioes("Startup Fortune") and serioes("Investing.com Deutsch") and not serioes("Investing Cube")
 
 
 def test_dieselbe_geschichte_nur_einmal():

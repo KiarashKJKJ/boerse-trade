@@ -1,0 +1,177 @@
+# Prüft und veröffentlicht die eigene App (Ordner app/) kostenlos über GitHub Pages.
+#
+# Einmal einschalten: Settings → Pages → Source „GitHub Actions“. Danach geht jede Änderung von selbst online,
+# aber nur, wenn alle Tests und der Durchlauf im Browser bestanden sind. Ist Pages noch aus, wird nur geprüft.
+# In die Seite kommt nichts Geheimes: Der Code (Secret NTFY_THEMA) bleibt hier, siehe werkzeuge/app_bauen.py.
+name: App
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "werkzeuge/**"
+      - "tests/**"
+      - "signal_system/**"
+      - ".github/workflows/app.yml"
+  workflow_dispatch:
+    inputs:
+      bilder:
+        description: "Bildschirmfotos zusätzlich ins Protokoll schreiben?"
+        type: boolean
+        default: false
+
+concurrency:
+  group: app
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PLAYWRIGHT: "1.63.0"
+
+jobs:
+  tests:
+    name: Alle Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -q
+
+  browser:
+    name: App im Browser (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]   # webkit = der Kern von Safari
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: npm install --no-save --no-package-lock "playwright@$PLAYWRIGHT" && npx playwright install --with-deps ${{ matrix.browser }}
+      - run: mkdir bilder && node tests/app_browser.cjs ${{ matrix.browser }} bilder
+      - name: Bilder ins Protokoll
+        if: always() && inputs.bilder
+        run: python tests/bilder_protokoll.py bilder
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bilder-${{ matrix.browser }}
+          path: bilder
+          retention-days: 5
+
+  # Fremde Dienste (ntfy, Google, Yahoo, TradingView) können mal ausfallen: Das hält die Veröffentlichung nicht auf.
+  echt:
+    name: Mit echtem Push und echten Kursen
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: npm install --no-save --no-package-lock "playwright@$PLAYWRIGHT" && npx playwright install --with-deps chrome
+      - run: mkdir bilder && xvfb-run -a node tests/app_echt.cjs bilder
+      - name: Bilder ins Protokoll
+        if: always() && inputs.bilder
+        run: python tests/bilder_protokoll.py bilder
+
+  iphone:
+    name: Echtes Safari im iPhone-Simulator
+    runs-on: macos-latest
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: mkdir bilder && python -u tests/app_iphone.py bilder
+      - name: Bilder ins Protokoll
+        if: always() && inputs.bilder
+        run: python tests/bilder_protokoll.py bilder
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bilder-iphone
+          path: bilder
+          retention-days: 5
+
+  bauen:
+    name: App bauen
+    needs: [tests, browser]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      an: ${{ steps.pages.outputs.an }}
+    steps:
+      - name: Ist GitHub Pages eingeschaltet?
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null)" = workflow ]; then
+            echo "an=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "an=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Die App ist noch nicht online::Settings → Pages → Source „GitHub Actions“ wählen. Danach geht sie beim nächsten Live-Lauf von selbst online."
+          fi
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python werkzeuge/app_bauen.py _seite
+        env:
+          NTFY_THEMA: ${{ secrets.NTFY_THEMA }}
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.pages.outputs.an == 'true'
+        with:
+          path: _seite
+
+  veroeffentlichen:
+    name: Veröffentlichen
+    needs: bauen
+    if: needs.bauen.outputs.an == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.online.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: online
+      - name: Ist die App erreichbar?
+        env:
+          SEITE: ${{ steps.online.outputs.page_url }}
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -sf "${SEITE}konfig.json"; then echo; echo "Online: $SEITE"; exit 0; fi
+            sleep 10
+          done
+          exit 1

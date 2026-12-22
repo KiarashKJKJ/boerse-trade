@@ -32,8 +32,8 @@ class Nachbau:
             self.neu.notify_all()
         return d
 
-    def ab(self, thema: str, since: str) -> list[dict]:
-        liste = [n for n in self.nachrichten if n["topic"] == thema]
+    def ab(self, themen: str, since: str) -> list[dict]:
+        liste = [n for n in self.nachrichten if n["topic"] in themen.split(",")]
         ids = [n["id"] for n in liste]
         if since in ids:
             return liste[ids.index(since) + 1:]
@@ -100,7 +100,9 @@ def server(nachbau: Nachbau, port: int = 0) -> ThreadingHTTPServer:
             nachbau.anfragen.append(f"GET /{pfad}?{teile.query}")
             if pfad in nachbau.dateien:
                 return self._antwort(nachbau.dateien[pfad], "image/png")
-            if m := re.fullmatch(r"([\w-]+)/json", pfad):
+            if m := re.fullmatch(r"([\w,-]+)/sse", pfad):
+                return self._strom(m[1], frage.get("since", ["none"])[0], sse=True)
+            if m := re.fullmatch(r"([\w,-]+)/json", pfad):
                 since = frage.get("since", ["none" if "poll" not in frage else "all"])[0]
                 if "poll" in frage:
                     return self._antwort("".join(json.dumps(n) + "\n" for n in nachbau.ab(m[1], since)).encode(), "application/x-ndjson")
@@ -117,23 +119,27 @@ def server(nachbau: Nachbau, port: int = 0) -> ThreadingHTTPServer:
                     return self._antwort(datei.read_bytes(), typ + ("; charset=utf-8" if typ.startswith("text/") else ""))
             self._antwort(b'{"code":40401}', code=404)
 
-        def _strom(self, thema: str, since: str):
-            self._kopf(200, "application/x-ndjson")
+        def _strom(self, themen: str, since: str, sse: bool = False):
+            self._kopf(200, "text/event-stream; charset=utf-8" if sse else "application/x-ndjson")
+
+            def schreiben(n: dict):
+                art = n["event"]  # wie bei ntfy: normale Nachrichten ohne „event:“-Zeile
+                zeile = json.dumps(n).encode()
+                self.wfile.write((b"" if art == "message" else b"event: " + art.encode() + b"\n") + b"data: " + zeile + b"\n\n" if sse else zeile + b"\n")
+
             try:
-                self.wfile.write(b'{"event":"open"}\n')
+                schreiben({"event": "open"})
                 gesendet = {n["id"] for n in nachbau.nachrichten}
-                for n in nachbau.ab(thema, since):
-                    self.wfile.write(json.dumps(n).encode() + b"\n")
+                for n in nachbau.ab(themen, since):
+                    schreiben(n)
                 self.wfile.flush()
                 while True:
                     with nachbau.neu:
                         nachbau.neu.wait(5)
-                        neue = [n for n in nachbau.nachrichten if n["topic"] == thema and n["id"] not in gesendet]
+                        neue = [n for n in nachbau.nachrichten if n["topic"] in themen.split(",") and n["id"] not in gesendet]
                         gesendet |= {n["id"] for n in neue}
-                    for n in neue:
-                        self.wfile.write(json.dumps(n).encode() + b"\n")
-                    if not neue:
-                        self.wfile.write(b'{"event":"keepalive"}\n')
+                    for n in neue or [{"event": "keepalive"}]:
+                        schreiben(n)
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
                 pass

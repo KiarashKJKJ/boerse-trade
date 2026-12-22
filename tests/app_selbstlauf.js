@@ -1,0 +1,89 @@
+// Läuft in der Testseite im iPhone-Simulator (tests/app_iphone.py): bedient die App selbst und meldet jeden Schritt.
+// Echtes Safari lässt sich dort nicht von außen fernsteuern wie Chrome, deshalb steckt die Steuerung in der Seite.
+(() => {
+  const warte = (ms) => new Promise((r) => setTimeout(r, ms));
+  const melde = (was, ok = true, info = "") => fetch("/", { method: "POST", body: JSON.stringify({ topic: "bericht", message: JSON.stringify({ was, ok, info: String(info).slice(0, 900) }) }) });
+  const fehler = [];
+  addEventListener("error", (e) => fehler.push(e.message || "Datei nicht geladen: " + (e.target?.src || e.target?.href)), true);
+  addEventListener("unhandledrejection", (e) => fehler.push("Promise: " + (e.reason?.stack || e.reason)));
+  const alt = console.error;
+  console.error = (...x) => { fehler.push(x.join(" ")); alt(...x); };
+  if (location.hash !== "#nur-ansehen") Object.defineProperty(navigator, "standalone", { value: true });
+
+  const finde = (wahl, text = "") => [...document.querySelectorAll(wahl)].find((e) => e.textContent.includes(text) && e.getBoundingClientRect().height > 0);
+  async function bis(tun, was, sekunden = 15) {
+    for (const ende = Date.now() + sekunden * 1000; Date.now() < ende; await warte(100)) {
+      const x = tun();
+      if (x) return x;
+    }
+    throw new Error("nicht gekommen: " + was);
+  }
+  const tippe = async (wahl, text = "") => (await bis(() => finde(wahl, text), `${wahl} „${text}“`)).click();
+
+  let fotos = 0;
+  /** Bildschirmfoto anfordern und warten, bis es gemacht ist. */
+  async function foto(name) {
+    await warte(500);
+    fotos += 1;
+    await melde("FOTO " + name);
+    for (let i = 0; i < 150; i++) {
+      const antwort = await (await fetch("/weiter/json?poll=1&since=all", { cache: "no-store" })).text();
+      if (antwort.split("\n").filter((z) => z.includes('"message"')).length >= fotos) return;
+      await warte(200);
+    }
+  }
+
+  async function lauf() {
+    await melde("Browser", true, navigator.userAgent);
+    await melde("Kann alles, was die App braucht", Boolean(window.CompressionStream && window.EventSource && crypto.subtle && indexedDB && window.BroadcastChannel && navigator.serviceWorker),
+      `Mitteilungen: ${"PushManager" in window ? "ja" : "erst auf dem Home-Bildschirm"}`);
+    const feld = await bis(() => document.getElementById("code"), "Code-Feld");
+    await foto("code");
+    feld.value = "https://ntfy.sh/testcode-1234567890";
+    const t0 = performance.now();
+    await tippe("button", "Weiter");
+    await bis(() => finde("h1", "Passt!"), "Code angenommen", 30);
+    await melde("Code angenommen", true, `${Math.round(performance.now() - t0)} ms`);
+    await tippe("button.leise");
+    await bis(() => document.querySelectorAll(".meldung").length >= 4, "Verlauf");
+    await melde("Verlauf entschlüsselt und gezeigt");
+    await melde("Kerzen-Chart gezeichnet", document.querySelectorAll(".meldung svg .kerze-hoch").length >= 2);
+    await bis(() => finde(".trade"), "offener Trade");
+    await foto("start");
+    scrollTo(0, 640);
+    await foto("start_unten");
+    scrollTo(0, 0);
+    await tippe(".meldung", "KAUFEN");
+    await bis(() => document.querySelector(".ganz .chart svg"), "großer Chart");
+    await foto("signal");
+    await tippe("button", "Zurück");
+    await tippe("button.schnell", "Stand jetzt");
+    const t1 = performance.now();
+    await bis(() => finde(".karte", "Stand jetzt 17:05"), "Antwort");
+    await melde("Antwort auf eine Frage", true, `${((performance.now() - t1) / 1000).toFixed(1)} s`);
+    await tippe("#leiste a", "Aktien");
+    await bis(() => finde(".zeile"), "Aktien-Liste");
+    await foto("aktien");
+    await tippe(".zeile", "Nvidia");
+    await bis(() => document.querySelector(".ganz .chart svg"), "Aktien-Seite");
+    await foto("aktie");
+    const tv = document.querySelector(".tv");
+    tv?.scrollIntoView();
+    await warte(7000);
+    await foto("tradingview");
+    await tippe("#leiste a", "Trades");
+    await foto("trades");
+    await tippe("#leiste a", "Mehr");
+    await foto("mehr");
+    await melde("Nichts ragt seitlich heraus", document.documentElement.scrollWidth <= innerWidth, `${document.documentElement.scrollWidth} von ${innerWidth}`);
+    const reg = await navigator.serviceWorker.ready;
+    await melde("Hintergrund-Teil läuft", Boolean(reg.active), "für den Start ohne Netz");
+    await melde("Zeit bis zum ersten Bild", true, `${Math.round(performance.getEntriesByType("paint").at(-1)?.startTime || 0)} ms`);
+  }
+
+  addEventListener("load", async () => {
+    try { await lauf(); } catch (e) { await foto("abbruch"); await melde("Durchlauf", false, e.message); }
+    await melde("Keine Fehler in der App", !fehler.length, fehler.join(" | "));
+    await melde("ENDE");
+  });
+})();

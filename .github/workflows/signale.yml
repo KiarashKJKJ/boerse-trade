@@ -42,6 +42,7 @@ concurrency:
 permissions:
   contents: read
   actions: write   # damit der Dauerlauf den nächsten Lauf anstoßen kann
+  pages: read      # nachsehen, ob die App schon veröffentlicht werden kann
 
 env:
   NTFY_THEMA: ${{ secrets.NTFY_THEMA }}   # optional, sonst gilt das Thema aus config.yaml
@@ -65,6 +66,18 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+
+      # Sobald GitHub Pages eingeschaltet ist, geht die App von selbst online (Workflow app.yml)
+      - name: App veröffentlichen, falls sie noch nicht online ist
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEITE: https://${{ github.repository_owner }}.github.io
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null)" = workflow ] \
+             && ! curl -sfo /dev/null "$SEITE/${GITHUB_REPOSITORY#*/}/konfig.json"; then
+            gh workflow run app.yml --ref "${{ github.ref_name }}"
+          fi
 
       # Claude Code nur morgens (Tagesbericht mit Recherche) und nur mit Abo-Token installieren,
       # damit die GitHub-Minuten reichen. Tagsüber laufen die Durchläufe ohne KI.

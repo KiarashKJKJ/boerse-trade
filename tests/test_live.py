@@ -135,7 +135,7 @@ def test_handelstag_einstieg_stop_bilanz(umgebung):
 
     # 17:05 – Absturz unter den Stop -> JETZT VERKAUFEN
     msgs = e.tick(_um(17, 5))
-    assert len(msgs) == 1 and msgs[0].startswith("🔴 JETZT LONG VERKAUFEN (Stop erreicht): Nvidia"), msgs
+    assert len(msgs) == 1 and msgs[0].startswith("🛑 JETZT LONG VERKAUFEN (Stop erreicht): Nvidia"), msgs
     assert "−" in msgs[0]  # Verlust
     t = e.depot.trades[0]
     assert t.status == "geschlossen" and t.grund == "stop" and t.ergebnis_eur < 0
@@ -380,7 +380,7 @@ def test_hebel_trade_laufende_kerze_und_tagesende(umgebung):
     assert e.puls(_um(16, 37)) == [] and t.status == "offen"
     # 16:42: Kerze läuft noch – der Stop ist trotzdem schon gerissen, also sofort melden
     msgs = e.puls(_um(16, 42))
-    assert len(msgs) == 1 and msgs[0].startswith("🔴 JETZT LONG VERKAUFEN (Stop erreicht): Nvidia"), msgs
+    assert len(msgs) == 1 and msgs[0].startswith("🛑 JETZT LONG VERKAUFEN (Stop erreicht): Nvidia"), msgs
     assert "Stop-Loss-Order nicht schon ausgelöst" in msgs[0]
     assert t.grund == "stop" and t.ergebnis_eur == pytest.approx(-50 * (0.5 + 0.015) - 2, abs=0.05)
     assert not e.depot.offene() and e.puls(_um(16, 45)) == []
