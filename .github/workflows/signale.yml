@@ -20,7 +20,7 @@ on:
       aufgabe:
         description: "Was soll laufen?"
         type: choice
-        options: [live, bericht, backtest, tagestest, quellentest, probelauf]
+        options: [live, bericht, backtest, tagestest, quellentest, probelauf, scheine]
         default: live
       fokus:
         description: "Nur diese Werte melden (z. B. META,DIS) – leer = alle"
@@ -37,7 +37,7 @@ on:
         default: nein
 
 concurrency:
-  group: boersen-signale${{ (inputs.aufgabe == 'quellentest' || inputs.aufgabe == 'probelauf') && '-messung' || '' }}   # messen geht neben dem Dauerlauf
+  group: boersen-signale${{ contains(fromJSON('["quellentest", "probelauf", "scheine"]'), inputs.aufgabe) && '-messung' || '' }}   # messen geht neben dem Dauerlauf
   cancel-in-progress: false
 
 permissions:
@@ -144,12 +144,16 @@ jobs:
         if: inputs.aufgabe == 'probelauf'
         run: python quellentest.py --probelauf
 
+      - name: Scheintest (woher kommen Knock-out und Basispreis zu einer ISIN?)
+        if: inputs.aufgabe == 'scheine'
+        run: python quellentest.py --scheine
+
       - name: Ist die App online?
         if: always()
         run: cat app_online.txt || true
 
       - name: Zustand speichern (auch bei Abbruch)
-        if: always() && inputs.aufgabe != 'quellentest' && inputs.aufgabe != 'probelauf'
+        if: always() && !contains(fromJSON('["quellentest", "probelauf", "scheine"]'), inputs.aufgabe)
         uses: actions/cache/save@v4
         with:
           path: |

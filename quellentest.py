@@ -607,6 +607,76 @@ def knoepfe_antippen(engine, server: str, thema: str) -> list[float]:
     return dauer
 
 
+REGISTER = "https://registers.esma.europa.eu/solr/esma_registers_firds/select"
+# Für den Scheintest: ein paar bekannte Scheine und die öffentlichen Seiten ihrer Herausgeber
+SCHEIN_SEITEN = {
+    "HSBC Informationsblatt": "https://kid.hsbc-zertifikate.de/DE/DE000HT5H997.pdf",
+    "HSBC Suche": "https://www.hsbc-zertifikate.de/home/suche?query=DE000HT5H997",
+    "SG Produktseite": "https://www.sg-zertifikate.de/product-details/su0yu8",
+    "SG Endgültige Bedingungen": "https://www.sg-zertifikate.de/EmcWebApi/api/Downloads/document/mostrecent/FINAL_TERMS/DE000SU0YU84",
+    "SG Informationsblatt": "https://www.sg-zertifikate.de/EmcWebApi/api/Downloads/document/mostrecent/KID/DE000SU0YU84",
+    "UBS Produktseite": "https://keyinvest-de.ubs.com/produkt/detail/index/isin/DE000WB26C33",
+    "Vontobel Produktseite": "https://markets.vontobel.com/de-de/produkte/hebel/turbo-optionsscheine-open-end/DE000VM4S9K1",
+}
+STAMMDATEN = re.compile(r"Basispreis|Knock-?\s?Out|Barriere|Bezugsverh|Ratio|Strike|barrier|strike", re.I)
+
+
+def teste_scheine() -> None:
+    """Woher kommen die Stammdaten eines Knock-out-Scheins? EU-Register (ESMA FIRDS) und öffentliche Seiten der Herausgeber.
+    Zeigt nur Stammdaten bekannter Scheine, keine Kurse und nichts von euch."""
+    from urllib.robotparser import RobotFileParser
+    from urllib.parse import urlsplit
+    kopf = {"User-Agent": USER_AGENT}
+
+    def register(**frage) -> dict:
+        t0 = time.monotonic()
+        r = requests.get(REGISTER, params={"wt": "json", **frage}, headers=kopf, timeout=25)
+        print(f"  HTTP {r.status_code} nach {time.monotonic() - t0:.1f} s, {len(r.content)} Zeichen")
+        return r.json() if r.ok else {}
+
+    print("\n== EU-Register (ESMA FIRDS)")
+    try:
+        for isin in ("DE000HT5H997", "DE000WB26C33", "DE000VM4S9K1", "DE000SU0YU84"):
+            antwort = register(q=f"isin:{isin}", rows=2).get("response", {})
+            print(f"  {isin}: {antwort.get('numFound')} Einträge")
+            for d in antwort.get("docs", [])[:1]:
+                print("   ", json.dumps(d, ensure_ascii=False)[:2500])
+        neu = register(q="drv_ul_isin:US67066G1040", rows=12, sort="mrkt_trdng_start_date desc").get("response", {})
+        print(f"  Scheine auf Nvidia: {neu.get('numFound')}")
+        for d in neu.get("docs", []):
+            print("   ", {k: v for k, v in d.items() if re.search(r"isin|full_name|start|strk|sp_|opt|mltp|mic|lei|date|status", k)})
+    except Exception as e:
+        print(f"  {type(e).__name__}: {e}")
+
+    print("\n== Seiten der Herausgeber")
+    regeln: dict[str, RobotFileParser] = {}
+    for name, url in SCHEIN_SEITEN.items():
+        ort = "{0.scheme}://{0.netloc}".format(urlsplit(url))
+        try:
+            if ort not in regeln:
+                r = requests.get(ort + "/robots.txt", headers=kopf, timeout=15)
+                regeln[ort] = RobotFileParser()
+                regeln[ort].parse(r.text.splitlines() if r.ok and "html" not in r.headers.get("content-type", "") else [])
+                print(f"-- {ort}/robots.txt: HTTP {r.status_code} {r.headers.get('content-type')}\n{r.text[:700] if r.ok else ''}")
+            if not regeln[ort].can_fetch(USER_AGENT, url):
+                print(f"{name}: laut robots.txt nicht erlaubt")
+                continue
+            t0 = time.monotonic()
+            r = requests.get(url, headers=kopf, timeout=20)
+            text = r.text if "pdf" not in r.headers.get("content-type", "") else ""
+            titel = re.search(r"<title[^>]*>(.*?)</title>", text, re.S)
+            print(f"{name}: HTTP {r.status_code} nach {time.monotonic() - t0:.1f} s, {r.headers.get('content-type')}, {len(r.content)} Bytes, "
+                  f"am Ende {r.url[:120]}, Titel {titel.group(1).strip()[:90] if titel else None}")
+            stellen = [m.start() for m in STAMMDATEN.finditer(text)]
+            gezeigt = -1000
+            for s in stellen[:60]:
+                if s - gezeigt > 160:
+                    gezeigt = s
+                    print("     …" + re.sub(r"\s+", " ", text[max(0, s - 60):s + 160]))
+        except Exception as e:
+            print(f"{name}: {type(e).__name__}: {str(e)[:200]}")
+
+
 def probelauf(cfg: dict, minuten: float = 1.0) -> int:
     """Der ganze Dauerlauf mit echten Kursen und Nachrichten. Alle Meldungen gehen an ein zufälliges,
     einmaliges ntfy-Thema (nicht an dich). Danach wird nachgelesen, was wirklich angekommen ist."""
@@ -713,11 +783,15 @@ def main() -> int:
     ap.add_argument("--strom-sekunden", type=float, default=45)
     ap.add_argument("--auswahl", action="store_true", help="nur zeigen, welche echten Schlagzeilen durchkämen")
     ap.add_argument("--roh", action="store_true", help="zusätzlich Beispiele im Original und einen Belastungstest")
+    ap.add_argument("--scheine", action="store_true", help="nur prüfen, woher die Stammdaten der Knock-out-Scheine kommen")
     args = ap.parse_args()
     konsole_utf8()
     cfg = lade_config()
     symbole = [a["symbol"] for a in cfg["watchlist"]] + ["^GSPC", "^IXIC", "^VIX"] + FUTURES
     print(f"Quellentest {datetime.now(timezone.utc):%d.%m.%Y %H:%M} UTC")
+    if args.scheine:
+        teste_scheine()
+        return 0
     if args.auswahl:
         zeige_ueberblick(cfg)
         zeige_auswahl(cfg)
