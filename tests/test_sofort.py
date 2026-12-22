@@ -12,7 +12,7 @@ from signal_system import live_engine
 from signal_system.alarme import bestaetigt, finde_sprung, reaktion, sprung_schwelle
 from signal_system.config import lade_config, ordner
 from signal_system.eilnews import NewsTicker, Quelle
-from signal_system.kalender import Kalender, Termin
+from signal_system.kalender import Kalender, Termin, zahl_deutsch
 from signal_system.kurse import Kursspeicher
 from signal_system.live_logik import us_lage
 from signal_system.news import Meldung
@@ -485,10 +485,16 @@ def test_grund_fuer_grosse_bewegungen(buehne):
 
 
 # ---------------------------------------------------------------- US-Zahlen mit festem Termin
+def us_termin(zp: datetime, titel: str, original: str, prognose: str = "", zuletzt: str = "") -> Termin:
+    """Ein Termin, wie ihn der Wirtschaftskalender liefert."""
+    zusatz = ", ".join(f"{wort} {zahl_deutsch(w)}" for wort, w in (("Prognose", prognose), ("zuletzt", zuletzt)) if w)
+    return Termin(zp.date().isoformat(), "makro", titel, zeit=zp.isoformat(), zusatz=zusatz, land="USD", original=original, prognose=prognose, zuletzt=zuletzt)
+
+
 def _termine_1430(b: Buehne) -> None:
     b.engine._kalender_fest = Kalender([
-        Termin("2026-12-09", "makro", "USA: Kerninflation (PCE)", zeit="2026-12-09T14:30:00+01:00", zusatz="Prognose 0,2 %, zuletzt 0,3 %", land="USD"),
-        Termin("2026-12-09", "makro", "USA: Bruttoinlandsprodukt", zeit="2026-12-09T14:30:00+01:00", zusatz="Prognose 4,3 %", land="USD")], "")
+        us_termin(um(14, 30), "USA: Kerninflation (PCE)", "Core PCE Price Index m/m", "0.2%", "0.3%"),
+        us_termin(um(14, 30), "USA: Bruttoinlandsprodukt", "Final GDP q/q", "4.3%")], "")
 
 
 def test_zahlen_derselben_uhrzeit_eine_vorwarnung(buehne):
@@ -496,8 +502,8 @@ def test_zahlen_derselben_uhrzeit_eine_vorwarnung(buehne):
     _termine_1430(b)
     b.engine._makro_vorwarnung(b.zeit)
     b.engine._makro_vorwarnung(b.zeit + timedelta(minutes=5))
-    assert b.texte == ["⏰ In 45 Min (14:30 Uhr): 2 wichtige US-Zahlen\n• Kerninflation (PCE): Prognose 0,2 %, zuletzt 0,3 %\n"
-                       "• Bruttoinlandsprodukt: Prognose 4,3 %\nInflation über der Prognose ist meist schlecht für Tech-Aktien, darunter meist gut.\n"
+    assert b.texte == ["⏰ In 45 Min (14:30 Uhr): 2 wichtige US-Zahlen\n• Kerninflation (PCE) zum Vormonat: Prognose 0,2 %, zuletzt 0,3 %\n"
+                       "• Wirtschaftswachstum (BIP, aufs Jahr gerechnet): Prognose 4,3 %\nInflation über der Prognose ist meist schlecht für Tech-Aktien, darunter meist gut.\n"
                        "Die Kurse können dann in Sekunden springen, auch durch einen Knock-out."], b.texte
     assert b.engine.nachrichten[0].chart is not None
 
@@ -570,6 +576,51 @@ def test_kurssprung_nennt_das_ergebnis_der_zahlen(buehne):
     b.weiter(16, QQQ=100.0)
     texte = b.weiter(100, QQQ=98.8)
     assert len(texte) == 1 and "📰 Wahrscheinlicher Grund: Kerninflation höher als erwartet (um 14:30)" in texte[0], texte
+
+
+def test_monats_und_jahresrate_stehen_beide_in_der_vorwarnung(buehne):
+    b, zp = buehne(um(13, 45)), um(14, 30)
+    b.engine._kalender_fest = Kalender([us_termin(zp, "USA: Kerninflation (CPI)", "Core CPI m/m", "0.3%", "0.2%"),
+                                        us_termin(zp, "USA: Inflationsdaten (CPI)", "CPI m/m", "0.3%"), us_termin(zp, "USA: Inflationsdaten (CPI)", "CPI y/y", "2.8%", "2.7%")], "")
+    b.engine._makro_vorwarnung(b.zeit)
+    assert b.texte[0].split("\n")[:4] == ["⏰ In 45 Min (14:30 Uhr): 3 wichtige US-Zahlen", "• Kerninflation (CPI) zum Vormonat: Prognose 0,3 %, zuletzt 0,2 %",
+                                          "• Inflation (CPI) zum Vormonat: Prognose 0,3 %", "• Inflation (CPI) zum Vorjahr: Prognose 2,8 %, zuletzt 2,7 %"]
+
+
+def test_nackter_wert_reicht_die_prognose_steht_im_kalender(buehne):
+    b = buehne(um(14, 25))
+    _termine_1430(b)
+    b.weiter(304, QQQ=100.0)
+    b.meldung("US core PCE prices rose 0.4% in November", quelle="CNBC", vor_sekunden=2)
+    texte = b.weiter(20, QQQ=100.0)
+    assert [t.split("\n")[:2] for t in texte] == [["🌍 US-Zahlen: Kerninflation höher als erwartet – eher schlecht 📉",
+                                                  "• Kerninflation (PCE) zum Vormonat: 0,4 %, erwartet 0,2 %, zuletzt 0,3 % → höher als erwartet"]]
+    b = buehne(um(14, 55))
+    _termine_1430(b)
+    b.weiter(4, QQQ=100.0)
+    b.meldung("US core PCE prices rose 0.4% in November", quelle="CNBC", vor_sekunden=2)
+    assert b.weiter(60, QQQ=100.0) == [], "eine halbe Stunde später ist das keine Neuigkeit mehr"
+
+
+@pytest.mark.parametrize("satz, prognose, kopf", [
+    ("lower the target range for the federal funds rate by 1/4 percentage point to 3-1/4 to 3-1/2 percent", "3.50%",
+     "Fed senkt die Zinsen um 0,25 Punkte auf 3,25 bis 3,50 %, wie erwartet"),
+    ("maintain the target range for the federal funds rate at 3-1/2 to 3-3/4 percent", "3.50%",
+     "Fed lässt die Zinsen unverändert bei 3,50 bis 3,75 %, anders als erwartet"),
+])
+def test_zinsentscheid_direkt_von_der_fed(buehne, satz, prognose, kopf):
+    zp = um(20, 0)
+    b = buehne(zp - timedelta(minutes=5))
+    b.engine._kalender_fest = Kalender([us_termin(zp, "Fed-Zinsentscheid", "FOMC Statement"),
+                                        us_termin(zp, "Fed-Zinsentscheid", "Federal Funds Rate", prognose, "3.75%")], "")
+    b.engine.zustand["gewarnt"].append(f"makro|{zp.isoformat()}")
+    b.weiter(304, QQQ=100.0)
+    b.meldung(f"Fed decided to {satz}", quelle="US-Notenbank", vor_sekunden=1)
+    texte = b.weiter(12, QQQ=100.0)
+    assert [t.split("\n")[0] for t in texte] == [f"🌍 {kopf}"]
+    b.meldung("FED DECISION: RATES TO 3.25%-3.50%", quelle="marketfeed", vor_sekunden=1)
+    texte = b.weiter(80, QQQ=99.0)
+    assert len(texte) == 1 and f"📰 Wahrscheinlicher Grund: {kopf} (um 20:00)" in texte[0], texte
 
 
 def test_rund_um_den_termin_fragen_schnelle_quellen_oefter(buehne):

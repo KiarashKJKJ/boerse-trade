@@ -78,7 +78,7 @@ news:
     # Zahlen nicht mehr fragen, dafür genau in dem Moment, in dem sie da sind
     - {name: marketfeed, telegram: marketfeed, sekunden: 20, eilig: 8}
     - {name: FinancialJuice, telegram: financialjuice, sekunden: 20, eilig: 8}
-    - {name: FinancialJuice, url: "https://www.financialjuice.com/feed.ashx?xy=rss", sekunden: 95, aufsparen: true}  # lehnt häufigere Anfragen ab
+    - {name: FinancialJuice, url: "https://www.financialjuice.com/feed.ashx?xy=rss", sekunden: 65, aufsparen: true}  # lehnt häufigere Anfragen ab
     - {name: SeekingAlpha, url: "https://seekingalpha.com/market_currents.xml", sekunden: 30}
     - {name: investingLive, url: "https://investinglive.com/feed/news", sekunden: 120}  # gemessen: neue Meldungen erst nach Stunden
     - {name: CNBC, url: "https://www.cnbc.com/id/100003114/device/rss/rss.html", sekunden: 45, eilig: 15}
@@ -90,6 +90,10 @@ news:
     - {name: Benzinga, url: "https://www.benzinga.com/feed", sekunden: 60}
     - {name: PR Newswire, url: "https://www.prnewswire.com/rss/news-releases-list.rss", sekunden: 60}
     - {name: US-Notenbank, url: "https://www.federalreserve.gov/feeds/press_all.xml", sekunden: 60}
+    # Direkt vom Amt, nur in den ersten vier Minuten nach dem passenden Termin (nur_bei = Wort im Namen des Termins)
+    - {name: US-Notenbank, amt: fed, nur_bei: Zinsentscheid, sekunden: 3}
+    - {name: US-Statistikamt BEA, amt: bea, nur_bei: "PCE|Bruttoinlandsprodukt", sekunden: 4}
+    - {name: US-Statistikamt Census, amt: census, nur_bei: "Einzelhandelsumsatz|Durable Goods", sekunden: 4}
   allgemeine_feeds:
     - name: tagesschau Wirtschaft
       url: https://www.tagesschau.de/wirtschaft/index~rss2.xml

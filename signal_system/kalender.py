@@ -80,6 +80,9 @@ class Termin:
     wichtigkeit: str = "hoch"
     quelle: str = ""
     land: str = ""           # bei Wirtschaftsterminen: USD, EUR
+    original: str = ""       # Name im Wirtschaftskalender: „Core PCE Price Index m/m“
+    prognose: str = ""       # „0.2%“
+    zuletzt: str = ""
 
     @property
     def tag(self) -> date:
@@ -209,7 +212,8 @@ def _makro(heute: date) -> list[Termin]:
                 continue
             termine.append(Termin(tag.isoformat(), "makro", _makro_name(e.get("title", ""), e["country"]),
                                   zeit=zp.astimezone(BERLIN).isoformat(), quelle="Wirtschaftskalender", land=e["country"],
-                                  zusatz=", ".join(f"{wort} {zahl_deutsch(e[k])}" for k, wort in (("forecast", "Prognose"), ("previous", "zuletzt")) if e.get(k))))
+                                  zusatz=", ".join(f"{wort} {zahl_deutsch(e[k])}" for k, wort in (("forecast", "Prognose"), ("previous", "zuletzt")) if e.get(k)),
+                                  original=e.get("title", ""), prognose=e.get("forecast") or "", zuletzt=e.get("previous") or ""))
     return termine
 
 
@@ -300,12 +304,12 @@ class Kalender:
     def naechste_zahlen(self, symbol: str) -> Termin | None:
         return next((t for t in self.termine if t.art == "zahlen" and t.symbol == symbol), None)
 
-    def makro(self, von: date, bis: date) -> list[Termin]:
+    def makro(self, von: date, bis: date, alle: bool = False) -> list[Termin]:
         """Wirtschaftstermine. Dieselbe Meldung (gleiche Zeit, gleicher Titel – z. B. Monats- und
-        Jahresrate der Erzeugerpreise) kommt nur einmal vor."""
+        Jahresrate der Erzeugerpreise) kommt nur einmal vor, mit `alle` jede einzeln."""
         res, schon = [], set()
         for t in self.termine:
-            if t.art == "makro" and von <= t.tag <= bis and (t.tag, t.zeitpunkt, t.titel) not in schon:
+            if t.art == "makro" and von <= t.tag <= bis and (alle or (t.tag, t.zeitpunkt, t.titel) not in schon):
                 schon.add((t.tag, t.zeitpunkt, t.titel))
                 res.append(t)
         return res

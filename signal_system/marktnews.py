@@ -59,6 +59,7 @@ _ENTSCHEID = _r(
     rf"^\W*(?:breaking\W+)?{_FED}(?:(?!\b(?:expected|seen|likely|may|might|could|should|will|would|to|can|won['’]t|not|if|when|whether)\b)[^,;:?]){{0,40}}"
     r"\b(?:cuts?|hikes?|raises?|lowers?|slashes|trims?|holds?|leaves?|keeps?|maintains?|senkt|erhöht|belässt|lässt|hebt)\b"
     rf"(?:{_ZINS}|.{{0,15}}\b\d+ ?(?:bps|basis points|basispunkte)\b|.{{0,20}}\b(?:quarter|half)[- ](?:percentage[- ])?point\b)|"
+    r"^Fed decided to (?:maintain|keep|leave|hold|lower|reduce|raise|increase) the target range\b|"  # der Satz der Fed selbst, siehe amtlich.py
     rf"^\W*{_FED}.{{0,20}}\bdelivers?\b.{{0,40}}\brate (?:cut|hike)\b|\bemergency (?:fed )?rate (?:cut|hike)\b|^\W*(?:us )?fed (?:interest )?rate decision\b.{{0,20}}\bactual\b")
 _KEIN_ENTSCHEID = _r(r"\b(?:polls?|surveys?|odds|traders?|bets?|economists?|goldman|jp ?morgan|morgan stanley|bofa|citi|ubs|barclays|if)\b")
 _NEUER_CHEF = _r(r"\b(?:pick(?:s|ed)|nominat(?:es|ed)|nam(?:es|ed)|chooses|chose|tap(?:s|ped)|select(?:s|ed)|appoint(?:s|ed)|confirm(?:s|ed))\b.{0,60}"
@@ -73,14 +74,28 @@ _FED_SAGT = _r(r"^(?!(?:trump|bessent|hassett|white house|senat\w+|vance)\b).*\b
 _KEIN_ZITAT = _r(r"\b(?:next|new|for|as|pick|nominee|candidates?|court|judges?) fed chair|\b(?:courts?|judges?|sues?)\b|\bfir(?:es|ed|ing)\b|^\W*(?:trump|white house)\b")
 
 
-_RICHTUNG = _r(r"\b(?:(?P<runter>cuts?|lowers?|slashes|trims?|senkt)|(?P<hoch>hikes?|raises?|erhöht|hebt)|(?P<gleich>holds?|leaves?|keeps?|maintains?|unchanged|belässt|lässt))\b")
-_SCHRITT = _r(r"\b(?P<bp>\d{2,3}) ?(?:bps?|basis points|basispunkte)\b|\b(?P<wort>quarter|half)[- ](?:of )?(?:a[- ])?(?:percentage[- ])?point\b")
+_RICHTUNG = _r(r"\b(?:(?P<runter>cuts?|lowers?|reduces?|slashes|trims?|senkt)|(?P<hoch>hikes?|raises?|increases?|erhöht|hebt)|(?P<gleich>holds?|leaves?|keeps?|maintains?|unchanged|belässt|lässt))\b")
+_SCHRITT = _r(r"\b(?P<bp>\d{2,3}) ?(?:bps?|basis points|basispunkte)\b|\b(?P<punkte>[01]\.\d\d) percentage points?\b|\b(?P<wort>quarter|half)[- ](?:of )?(?:a[- ])?(?:percentage[- ])?point\b")
 _SPANNE = _r(r"\b(\d\.\d\d) ?%? ?(?:-|–|to|bis) ?(\d\.\d\d) ?(?:%|percent|pct)")
 _AKTUELL = _r(r"\bactual (?P<ist>\d\.\d+)%.*\bprevious (?P<vorher>\d\.\d+)%")
 
 
+def _dezimal(titel: str) -> str:
+    """„3-1/2 to 3-3/4 percent“ → „3.50 to 3.75 percent“: So schreibt es die Fed selbst."""
+    return re.sub(r"\b(?:(\d)-)?([1-7])/([248])\b", lambda m: f"{int(m[1] or 0) + int(m[2]) / int(m[3]):.2f}", titel)
+
+
+def zins_oben(titel: str) -> float | None:
+    """Das obere Ende der neuen Zinsspanne. Darauf bezieht sich die Prognose im Kalender."""
+    if a := _AKTUELL.search(titel):
+        return float(a["ist"])
+    spanne = _SPANNE.search(_dezimal(titel))
+    return float(spanne[2]) if spanne else None
+
+
 def zinsentscheid(titel: str) -> str:
     """„Fed senkt die Zinsen um 0,25 Punkte auf 3,25 bis 3,50 %, wie erwartet“ – nur, was in der Schlagzeile steht."""
+    titel = _dezimal(titel)
     if a := _AKTUELL.search(titel):
         diff = float(a["ist"]) - float(a["vorher"])
         richtung = "gleich" if abs(diff) < 0.01 else "hoch" if diff > 0 else "runter"
@@ -88,7 +103,8 @@ def zinsentscheid(titel: str) -> str:
     elif r := _RICHTUNG.search(titel):  # das erste Wort zählt: „Fed holds rates, signals one cut“
         s = _SCHRITT.search(titel)
         richtung = r.lastgroup
-        schritt = "" if not s else f"{int(s['bp']) / 100:.2f}".replace(".", ",") if s["bp"] else {"quarter": "0,25", "half": "0,50"}[s["wort"].lower()]
+        schritt = "" if not s else f"{int(s['bp']) / 100:.2f}".replace(".", ",") if s["bp"] else s["punkte"].replace(".", ",") if s["punkte"] else \
+            {"quarter": "0,25", "half": "0,50"}[s["wort"].lower()]
     else:
         return "Fed-Zinsentscheid"
     spanne = _SPANNE.search(titel)

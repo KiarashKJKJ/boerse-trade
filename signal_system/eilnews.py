@@ -24,7 +24,7 @@ from urllib.parse import quote_plus
 import requests
 
 from .data import USER_AGENT
-from . import firmenzahlen, konjunktur, marktnews
+from . import amtlich, firmenzahlen, konjunktur, marktnews
 from .news import Meldung, _passt, ist_feed, parse_rss
 from .sentiment import KRITISCH, bewerte_titel
 
@@ -39,6 +39,7 @@ _MUELL = re.compile("|".join((
     r"\bif you('d| had)? (invested|bought|put)\b", r"(?<!: )\bi (put|bought|sold|own|have|am|'m|want)\b", r"\bmy (nephew|son|wife|husband|portfolio|401)",
     r"\b(motley fool|zacks)\b", r"\b(millionaire|retire(ment)? (rich|early)|billionaire)\b",
     r"\b(undervalued|overvalued|valuation|fair value|bull case|bear case|bullish or bearish)\b", r"\bopinion\b", r"^analysis:",
+    r"^(?:i|my)(?:['’](?:m|ve|d|ll))?\s", r"\bbest\b.{0,40}\bto (?:buy|get|give|gift|watch|stream|play)\b", r"\bwe (?:tested|tried|reviewed|ranked)\b",
     r"\b(?:vs|versus)\b(?!\.?\s*(?:[a-z]+ ){0,2}(?:(?:est|exp|cons|fcst)\w*\.? |of )*(?:nt|hk|us)?[-+−$€£]*\d)", r"\bstock market today\b", r"\b(news|markets?|morning|evening|week(ly)?|daily) (recap|wrap|brief(ing)?|preview|bid|ahead)\b",
     r"\b(technical analysis|economic calendar|main events|key levels|futures analysis)\b",
     r"\bwinners and losers\b", r"\bmost active\b", r"\b(podcast|video|webinar|quiz|gift guide|deals? of the day|black friday)\b",
@@ -110,7 +111,7 @@ _ERWARTET = r"(?:estimates?|expectations?|consensus|views?|forecasts?|erwartunge
 _REGEL = r"(?:bills?|acts?|laws?|legislation|crackdown|curbs?|controls?|restrict\w*|ban|limits?|rules?|requir\w*)"
 _NAMENWORTE = r"(?:(?!(?:amid|as|after|over|due|because|on|under|to|with|in|for|ahead|and|but|of|at|by|from|lower|higher)\b)[\w'’.&-]+\s+){0,5}"
 _ERLAUBT = r"(?:(?:allow|permit|clear|green-?light|restart)(?:s|ted|ed|ing|ting)?|(?:approv|resum|authori[sz])(?:es?|ed|ing))"
-_ABFINDUNG = (r"(?:\b(?:voluntary|employee|staff|worker) (?:buyout|exit|separation)s?\b|\bbuyouts?\b.{0,60}\b(?:employees|staff|workers|memo|packages?)\b|"
+_ABFINDUNG = (r"(?:\b(?:voluntary|employee|staff|worker|retirement) (?:buyout|exit|separation)s?\b|\bbuyouts?\b.{0,60}\b(?:employees|staff|workers|memo|packages?)\b|"
               r"\b(?:employees|staff|workers)\b.{0,60}\bbuyouts?\b)")
 _NICHT_REGEL = rf"(?:(?!\b(?:{_REGEL}|bans|tight\w*|strict\w*|block\w*|halt\w*|stop\w*|prevent\w*)\b).)"
 _SIEHT = r"\b(?:sees?|forecasts?|expects?|projects?|guid(?:es|ed)|predicts?|signals?|flags?)\b"
@@ -134,8 +135,8 @@ KLASSEN = (
     _k("Zahlen besser als erwartet", 3, 1, rf"\b(?:beat|top|exceed|surpass|crush|smash)(?:s|es|ed|ped|ing)?\b.{{0,50}}{_ERWARTET}|(?:earnings|results|revenue|sales|profit|eps|q[1-4]).{{0,30}}\bbeats?\b|"
                                            rf"\bbetter[- ]than[- ]expected\b|übertr\w+.{{0,40}}{_ERWARTET}|über (?:den )?erwartungen|besser als erwartet|\brecord (?:revenue|profit|quarter|sales)\b|rekordgewinn|rekordumsatz|{_ERWARTET}\b.{{0,15}}\bübertr\w+"),
     _k("Exportregeln und Verbote", 3, -1, r"\bexport\w*.{0,25}\b(?:controls?|curbs?|restrict\w+|ban(?:s|ned)?|licen[cs]\w+|rules?|limits?|bills?|crackdown)\b(?! compliance)|\bchip (?:curbs?|controls?|restrictions?|ban)\b|\b(?:ban(?:s|ned)?|bar(?:s|red)|block(?:s|ed)?)\b.{0,40}\b(?:chips?|sales?|exports?|imports?|app|iphones?|purchases?|deal)\b|"
-                                          r"\bblacklist\w*|\bsanction\w*|(?:export|ausfuhr)(?:verbot|kontroll|beschränk|regel|auflage)\w*|\bverbietet\b|"
-                                          r"\b(?:sign|pass|approv|clear|adopt)\w*\b.{0,50}\bchips? (?:[\w-]+ ){0,2}(?:bills?|legislation|crackdown)\b|"
+                                          r"\bblacklist\w*|\bsanction\w*|(?:export|ausfuhr)(?:verbot|kontroll|beschränk|regel|auflage|gesetz)\w*|\bverbietet\b|"
+                                          r"\b(?:sign|pass|approv|clear|adopt|enact)\w*\b.{0,50}(?:\bchips? (?:[\w-]+ ){0,2}(?:bills?|legislation|laws?|crackdown)|\bexport (?:law|act|legislation))\b|"
                                           r"\b(?:halt|stop|suspend|prohibit|restrict)\w*\b.{0,40}\b(?:exports?|shipments?|sales)\b.{0,30}\bchina\b|"
                                           r"\b(?:restrict|limit|curb|tighten|ban|block|halt|prohibit)\w*\s+(?:\w+\s+){0,2}(?:chips?|gpus?|semiconductors?)\s+(?:exports?|sales|shipments?)\b|"
                                           r"\brequir\w+\b.{0,30}\blicen[cs]\w+|\blicen[cs]\w+ (?:requirements?|rules?)\b|"
@@ -198,7 +199,7 @@ KLASSEN = (
 
 _MARKT_WORTE = re.compile(r"\b(?:trump|white house|fed|powell|treasury|tariffs?|china|beijing|taiwan|iran|israel|russia|ukraine|opec|crude|missiles?|strikes?|war|"
                           r"nasdaq|s&p|futures?|wall street|yields?|inflation|cpi|payrolls|nvidia|openai|deepseek|ai|chips?|semiconductors?|shutdown|supreme court)\b", re.IGNORECASE)
-_SCHNELL_MARKT = re.compile(r"financialjuice|marketfeed|investinglive|notenbank|cnbc|reuters|bloomberg|trump|marketwatch", re.IGNORECASE)
+_SCHNELL_MARKT = re.compile(r"financialjuice|marketfeed|investinglive|notenbank|statistikamt|cnbc|reuters|bloomberg|trump|marketwatch", re.IGNORECASE)
 
 
 @dataclass
@@ -289,7 +290,10 @@ def nennt(titel: str, aktie: dict) -> bool:
     if (falsch := _VERWECHSELT.get(aktie["symbol"])) and not titel.islower():
         titel = falsch.sub(" ", titel)
     namen = aktie["suche"] + aktie.get("auch", []) + [aktie["name"]]
-    if not _passt(titel, namen) and not re.search(rf"(?<![\w-])(?:{'|'.join(map(re.escape, namen))}){_ANHAENGSEL}", titel, re.IGNORECASE):
+    oder = "|".join(map(re.escape, namen))
+    # „Revolgy, a Leading Google Cloud Partner, Is Acquired by Sela Cloud“ handelt vom Partner, nicht von Google
+    titel = re.sub(rf"\b(?:an?|the) (?:[\w-]+ ){{0,3}}(?:{oder})(?: [\w-]+){{0,2}} (?:partner|reseller|integrator|consultancy)\b", " ", titel, flags=re.IGNORECASE)
+    if not _passt(titel, namen) and not re.search(rf"(?<![\w-])(?:{oder}){_ANHAENGSEL}", titel, re.IGNORECASE):
         if not re.search(rf"\$?\b{re.escape(aktie['symbol'])}\b", titel) or len(aktie["symbol"]) < 3 or (titel.isupper() and " " in titel.strip()):
             return False
     return not (aktie["symbol"] == "JPM" and _BANK_ALS_ANALYST.search(titel))
@@ -556,9 +560,12 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     return e
 
 
-def einordnungen(m: Meldung, watchlist: list[dict]) -> list[tuple[dict | None, Einordnung]]:
+def einordnungen(m: Meldung, watchlist: list[dict], prognosen: dict[str, tuple[str, str]] | None = None) -> list[tuple[dict | None, Einordnung]]:
     """Für welche Aktien ist die Meldung wichtig (None = für den ganzen Markt)? Sammelmeldungen („Apple, Nvidia, Tesla und …“) zählen nicht je Aktie.
-    „100 % Zölle auf Chips, Apple ausgenommen“ nennt zwar eine Aktie, trifft aber alle."""
+    „100 % Zölle auf Chips, Apple ausgenommen“ nennt zwar eine Aktie, trifft aber alle.
+    Kurz nach US-Zahlen kommen die Prognosen aus dem Kalender dazu: Dann reicht der nackte Wert."""
+    if prognosen and _SCHNELL_MARKT.search(m.quelle) and not ist_muell(m.titel, m.quelle) and konjunktur.lesen(m.titel, prognosen):
+        return [(None, Einordnung(marktnews.DATEN, 3, 0.0, False))]
     aktien = betroffen(m.titel, watchlist)
     treffer = [(a, e) for a in (aktien if len(aktien) <= 3 else []) if (e := einordnen(m, a)) is not None]
     if not any(e.wirkung for _, e in treffer) and (e := einordnen(m, None)) is not None:
@@ -566,9 +573,9 @@ def einordnungen(m: Meldung, watchlist: list[dict]) -> list[tuple[dict | None, E
     return treffer
 
 
-def zahlenzeilen(titel: str) -> list[firmenzahlen.Zahl]:
+def zahlenzeilen(titel: str, prognosen: dict[str, tuple[str, str]] | None = None) -> list[firmenzahlen.Zahl]:
     """Konjunktur- oder Quartalszahlen aus einer Schlagzeile, auf Deutsch."""
-    return konjunktur.lesen(titel) or firmenzahlen.lesen(titel)
+    return konjunktur.lesen(titel, prognosen) or firmenzahlen.lesen(titel)
 
 
 def marktrelevant(m: Meldung) -> bool:
@@ -718,6 +725,7 @@ class Quelle:
     holen: Callable[[], list[Meldung]]
     eilig: float = 0.0                           # Takt, wenn gerade wichtige Zahlen kommen (0 = wie sonst)
     aufsparen: bool = False                      # Antwortet nur alle `takt` Sekunden: vor wichtigen Zahlen nicht mehr fragen, dafür genau dann
+    nur_bei: str = ""                            # Nur nach Terminen fragen, in deren Titel dieses Muster steht (Zahlen direkt vom Amt)
     faellig: float = 0.0
     zuletzt: float = 0.0
     fehler: int = 0                              # Fehler in Folge
@@ -776,9 +784,12 @@ def quellen_aus_config(cfg: dict) -> list[Quelle]:
             return meldungen
         return holen
 
+    def zugang(q: dict):
+        return amtlich.QUELLEN[q["amt"]] if q.get("amt") else telegram(q["telegram"], q["name"]) if q.get("telegram") else feed(q["url"], q["name"])
+
     n = cfg.get("news") or {}
-    ergebnis = [Quelle(f"Telegram {q['telegram']}" if q.get("telegram") else q["name"], float(q.get("sekunden", 45)),
-                       telegram(q["telegram"], q["name"]) if q.get("telegram") else feed(q["url"], q["name"]), float(q.get("eilig", 0)), bool(q.get("aufsparen", False)))
+    ergebnis = [Quelle(f"Telegram {q['telegram']}" if q.get("telegram") else q["name"], float(q.get("sekunden", 45)), zugang(q),
+                       eilig=float(q.get("eilig", 0)), aufsparen=bool(q.get("aufsparen")), nur_bei=q.get("nur_bei", ""))
                 for q in n.get("schnelle_quellen") or []]
     takt_yahoo, takt_google = float(n.get("yahoo_sekunden", 60)), float(n.get("google_sekunden", 300))
     for a in cfg["watchlist"]:
@@ -798,7 +809,7 @@ def aktuelle_lage(quellen: list[Quelle], watchlist: list[dict], stunden: float =
     Dieselbe Geschichte steht nur einmal darin, je Aktie höchstens `je_aktie` Meldungen."""
     jetzt = jetzt or datetime.now(timezone.utc)
     pool = ThreadPoolExecutor(max_workers=12)
-    laufend = [pool.submit(q.aktuell, 90) for q in quellen]
+    laufend = [pool.submit(q.aktuell, 90) for q in quellen if not q.nur_bei]
     wait(laufend, timeout=budget)
     pool.shutdown(wait=False, cancel_futures=True)
     meldungen = [m for f in laufend if f.done() and not f.cancelled() and not f.exception() for m in f.result()
@@ -829,14 +840,20 @@ class NewsTicker:
         self._letzte: deque[Meldung] = deque(maxlen=400)   # für „mögliche Gründe“ und den Überblick
         self._ende = threading.Event()
         self._faden: threading.Thread | None = None
-        self._termin = float("-inf")
+        self._termin, self._worum = float("-inf"), ""
 
-    def termin(self, sekunden: float) -> None:
+    def termin(self, sekunden: float, worum: str = "") -> None:
         """In so vielen Sekunden kommen wichtige Zahlen: Ab dann fragen die geeigneten Quellen vier Minuten lang öfter nach."""
-        self._termin = time.monotonic() + sekunden
+        self._termin, self._worum = time.monotonic() + sekunden, worum
 
     def _dran(self, q: Quelle, jetzt: float) -> bool:
         seit = jetzt - self._termin
+        if q.nur_bei:
+            themen = set(re.findall(q.nur_bei, self._worum))
+            if not themen or not 0 <= seit < 240 or (q.fehler and q.abgelehnt and jetzt < q.faellig):
+                return False
+            fertig = q.antwort and q.antwort[0] >= self._termin and len(q.antwort[1]) >= len(themen)  # zu jedem Thema ist etwas da
+            return not fertig and q.zuletzt + q.takt <= jetzt
         if q.aufsparen and -q.takt <= seit < 30:  # zehn Sekunden danach stehen die Zahlen im Feed: Genau dann muss die Antwort klappen
             return seit >= 10 and q.zuletzt < self._termin
         eilig = q.eilig and not (q.fehler and q.abgelehnt) and -5 <= seit < 240
@@ -891,7 +908,7 @@ class NewsTicker:
     def alle_abfragen(self) -> None:
         """Ein Durchgang ohne Hintergrund-Faden (für einzelne Läufe)."""
         with ThreadPoolExecutor(max_workers=10) as pool:
-            list(pool.map(self.abfragen, self.quellen))
+            list(pool.map(self.abfragen, [q for q in self.quellen if not q.nur_bei]))
 
     def abfragen(self, q: Quelle) -> int:
         q.zuletzt = time.monotonic()

@@ -7,6 +7,7 @@ sonst wäre es nur Lärm.
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -57,11 +58,16 @@ def seit_wort(jetzt: datetime) -> str:
     return {"vor": "vorbörslich", "zu": "seit Börsenschluss"}.get(handelsphase(jetzt), "heute")
 
 
-def termine_titel(termine: list) -> str:
-    """„USA: Inflationsdaten (CPI)“, bei mehreren zur selben Uhrzeit „2 wichtige US-Zahlen“."""
-    if len(termine) == 1:
-        return termine[0].titel
-    return f"{len(termine)} wichtige {'US-Zahlen' if all(t.titel.startswith('USA: ') for t in termine) else 'Termine'}"
+def termine_titel(termine: list) -> tuple[str, list[str]]:
+    """Überschrift und Punkte einer Vorwarnung: „USA: Inflationsdaten (CPI)“, bei mehreren zur selben Uhrzeit „2 wichtige US-Zahlen“."""
+    punkte: dict[str, str] = {}
+    for t in termine:  # „CPI m/m“ und „CPI y/y“ heißen im Kalender gleich, haben aber eigene Prognosen
+        name = (konjunktur.messwert(t.original) if t.land == "USD" else "") or t.titel.removeprefix("USA: ")
+        punkte[name] = punkte.get(name) or t.zusatz
+    if len(punkte) == 1:
+        return termine[0].titel, [z for z in punkte.values() if z]
+    return f"{len(punkte)} wichtige {'US-Zahlen' if all(t.titel.startswith('USA: ') for t in termine) else 'Termine'}", \
+        [f"• {name}" + (f": {zusatz}" if zusatz else "") for name, zusatz in punkte.items()]
 
 
 class Sofort:
@@ -171,13 +177,18 @@ class Sofort:
         zusatz = {"vor": "vorbörslich", "nach": "nach Börsenschluss", "zu": "seit US-Schluss"}.get(phase, "heute")
         return titel, f"{jetzt:%d.%m. %H:%M} · {zusatz}", werte, indizes
 
-    def _makro_termine(self, jetzt: datetime) -> dict[datetime, list]:
+    def _makro_termine(self, jetzt: datetime, alle: bool = False) -> dict[datetime, list]:
         """Wichtige Wirtschaftstermine von heute nach Uhrzeit: Um 14:30 kommen oft mehrere Zahlen auf einmal."""
         termine: dict[datetime, list] = {}
-        for t in self.kalender(jetzt).makro(jetzt.date(), jetzt.date()):
+        for t in self.kalender(jetzt).makro(jetzt.date(), jetzt.date(), alle):
             if t.zeitpunkt:
                 termine.setdefault(t.zeitpunkt.astimezone(BERLIN), []).append(t)
         return termine
+
+    def _prognosen(self, jetzt: datetime) -> dict[str, tuple[str, str]]:
+        """Prognose und letzter Wert zu den US-Zahlen der letzten 20 Minuten, nach Messgröße. Manche Quelle nennt nur den neuen Wert."""
+        return {name: (t.prognose, t.zuletzt) for zp, termine in self._makro_termine(jetzt, alle=True).items() if timedelta(0) <= jetzt - zp <= timedelta(minutes=20)
+                for t in termine if t.land == "USD" and t.prognose and (name := konjunktur.messwert(t.original))}
 
     def _termin_eben(self, jetzt: datetime, minuten: float = 12) -> str:
         """Kamen gerade wichtige Zahlen? „Kerninflation höher als erwartet (um 14:30)“, ohne Werte „Kerninflation (PCE), Bruttoinlandsprodukt (um 14:30)“."""
@@ -292,7 +303,7 @@ class Sofort:
         if s:
             self._news_reaktion["_MARKT"] = (jetzt, bewegung)
         verb = "steigt" if bewegung > 0 else "fällt"
-        kopf = (f"⚡ Der Markt {verb}: Nasdaq {pm_prozent(s.bewegung)} in {round(s.minuten)} Minuten" if s else
+        kopf = (f"⚡ Der Markt {verb}: Nasdaq {pm_prozent(s.bewegung)} in {round(s.minuten)} {'Minute' if round(s.minuten) == 1 else 'Minuten'}" if s else
                 f"⚡ Viele Aktien {'steigen' if bewegung > 0 else 'fallen'} gerade gleichzeitig")
         z = [kopf]
         # Alle Aktien im selben Zeitraum, nicht nur die mit eigenem Alarm
@@ -303,7 +314,7 @@ class Sofort:
         if werte:
             z.append("Am stärksten: " + " · ".join(f"{n} {pm_prozent(r)}" for n, r in werte[:5]))
         grund, termin = self._moeglicher_grund(None, bewegung, jetzt), self._termin_eben(jetzt)
-        if termin and (grund is None or eilnews.zahlenzeilen(grund.titel)):
+        if termin and (grund is None or eilnews.zahlenzeilen(grund.titel) or (eilnews.marktnews.lesen(grund.titel) or ("",))[0] == "Zinsentscheid"):
             z.append(f"📰 Wahrscheinlicher Grund: {termin}")
         elif grund:
             z.append(f"📰 Möglicher Grund: „{grund.titel}“ ({grund.quelle}, {vor_minuten(grund.zeit, jetzt)})")
@@ -351,12 +362,13 @@ class Sofort:
     def _eilnews(self, jetzt: datetime):
         if self.ticker is None:
             return
-        nc = self.cfg.get("news") or {}
-        for m in self.ticker.neue():
+        nc, neue = self.cfg.get("news") or {}, self.ticker.neue()
+        prognosen = self._prognosen(jetzt) if neue else {}
+        for m in neue:
             m.titel = eilnews.saeubern(m.titel, self.cfg["watchlist"])
-            for a, e in eilnews.einordnungen(m, self.cfg["watchlist"]):
+            for a, e in eilnews.einordnungen(m, self.cfg["watchlist"], prognosen):
                 if e.wirkung:
-                    zahlen = eilnews.zahlenzeilen(m.titel) if e.klasse in (eilnews.marktnews.DATEN, eilnews.firmenzahlen.KLASSE) else []
+                    zahlen = eilnews.zahlenzeilen(m.titel, prognosen) if e.klasse in (eilnews.marktnews.DATEN, eilnews.firmenzahlen.KLASSE) else []
                     self._news_warten.append({"m": m, "a": a, "e": e, "seit": jetzt, "zahlen": zahlen,
                                               "bis": jetzt + timedelta(minutes=float(nc.get("reaktion_minuten", 12)))})
         bleiben = []
@@ -428,6 +440,16 @@ class Sofort:
             self._gedaechtnis.merken(x["m"].titel, symbol, klasse, jetzt)
         return False
 
+    def _zins_erwartet(self, titel: str, jetzt: datetime) -> str:
+        """„, wie erwartet“, wenn die Schlagzeile das offenlässt und der Kalender eine Prognose hat."""
+        if "erwartet" in (text := eilnews.marktnews.zinsentscheid(titel)) or "überraschend" in text or (oben := eilnews.marktnews.zins_oben(titel)) is None:
+            return ""
+        for termine in self._makro_termine(jetzt, alle=True).values():
+            for t in termine:
+                if "Zinsentscheid" in t.titel and t.land == "USD" and (p := re.match(r"\d+\.\d+", t.prognose)):
+                    return ", wie erwartet" if abs(float(p[0]) - oben) < 0.01 else ", anders als erwartet"
+        return ""
+
     def _news_senden(self, x: dict, r: float | None, jetzt: datetime, zeilen: list[str] | None = None, thema: str = ""):
         m, a, e = x["m"], x["a"], x["e"]
         symbol, name = (a["symbol"], a["name"]) if a else ("_MARKT", "Markt")
@@ -440,7 +462,7 @@ class Sofort:
             stimmung = 0.5 if r > 0 else -0.5  # der Kurs entscheidet
         zeichen = "🚨" if e.kritisch else "📰" if a else "🌍"
         if a is None and e.klasse == "Zinsentscheid":
-            thema = eilnews.marktnews.zinsentscheid(m.titel)
+            thema = eilnews.marktnews.zinsentscheid(m.titel) + self._zins_erwartet(m.titel, jetzt)
             self._zahlen_thema = (m.zeit, thema)
         if e.klasse in ("Nachricht", "Kurs bewegt sich") and reagiert:
             kopf = f"{zeichen} {name} reagiert auf eine Nachricht: {pm_prozent(r)}"

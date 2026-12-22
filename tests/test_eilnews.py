@@ -33,6 +33,7 @@ def m(titel: str, quelle: str = "Reuters", alter_min: float = 2, link: str = "")
 @pytest.mark.parametrize("symbol, titel, klasse, vorzeichen", [
     ("NVDA", "House passes AI export control bills, sending them to Trump amid Nvidia scandal fallout", "Exportregeln und Verbote", -1),
     ("NVDA", "AI chip curbs passed by U.S. Congress in wake of Nvidia scandal", "Exportregeln und Verbote", -1),
+    ("NVDA", "US Congress Passes AI Chip Export Law After Nvidia Scandal, China and EU Push Back", "Exportregeln und Verbote", -1),
     ("NVDA", "U.S. eases export curbs, allows Nvidia chip sales to China", "Exportregeln gelockert", 1),
     ("META", "Meta raises full-year revenue guidance", "Prognose erhöht", 1),
     ("META", "Meta faces fifth service disruption this year as Facebook, Instagram, WhatsApp go down", "Panne, Rückruf oder Hackerangriff", -1),
@@ -446,6 +447,10 @@ WATCHLIST = {a["symbol"]: a for a in lade_config(str(ORDNER / "config.yaml"))["w
     ("LLY", "AbbVie boosts obesity drug portfolio with $2.2B deal for Zepbound challenger", "BioPharma Dive", ("Konkurrenz", 1, 1, -1)),
     ("LLY", "AbbVie takes on Eli Lilly and Novo Nordisk with $2.2 billion obesity drug deal", "Proactive", ("Konkurrenz", 1, 1, -1)),
     ("AMZN", "Granola bars sold at Walmart & Amazon recalled over choking and dental risks", "Reuters", "weg"),
+    ("GOOGL", "Revolgy, a Leading Google Cloud Partner, Is Acquired by Sela Cloud", "Onvista", "weg"),
+    ("AAPL", "The best iPads to buy in 2026: We tested every tablet in Apple’s lineup", "Mashable", "weg"),
+    ("MSFT", "I took Microsoft's retirement buyout in my 50s. I'm pivoting to working with my hands and volunteering.", "Business Insider", "weg"),
+    ("MSFT", "Microsoft offers retirement buyout to 7% of U.S. employees", "Reuters", ("Stellenabbau", 1, 1, 0)),
     ("AMZN", "Portable chargers sold on Amazon recalled after 16 reports of fires", "Reuters", "weg"),
     ("AMZN", "Amazon recalls 1 million Fire TV Sticks over overheating risk", "Reuters", ("Panne, Rückruf oder Hackerangriff", 2, 2, -1)),
     ("TSLA", "Used Cybertruck asking prices jump 18% since Tesla set the end of production", "MLQ.ai", "weg"),

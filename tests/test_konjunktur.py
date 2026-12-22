@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from signal_system.eilnews import ist_muell
-from signal_system.konjunktur import geordnet, lesen, richtung, ueberschrift, wichtig
+from signal_system.konjunktur import geordnet, lesen, messwert, richtung, ueberschrift, wichtig
 
 KERN_PCE, PCE, KERN_CPI, CPI = ("Kerninflation (PCE)", "Inflation (PCE)", "Kerninflation (CPI)", "Inflation (CPI)")
 BIP, JOBS, HILFE, QUOTE = ("Wirtschaftswachstum (BIP, aufs Jahr gerechnet)", "Neue Jobs", "Neue Anträge auf Arbeitslosenhilfe", "Arbeitslosenquote")
@@ -100,3 +100,33 @@ def test_hoehere_inflation_ist_schlecht_der_rest_bleibt_offen():
     assert [z.wirkung for z in lesen("US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)")] == [-1]
     assert [z.wirkung for z in lesen("US CPI YoY Actual 2.7% (Forecast 2.9%, Previous 2.8%)")] == [1]
     assert [z.wirkung for z in lesen("US GDP QoQ Final Actual 4.3% (Forecast 3.3%, Previous 3.8%)")] == [0]
+
+
+@pytest.mark.parametrize("im_kalender, name", [
+    ("Core PCE Price Index m/m", "Kerninflation (PCE) zum Vormonat"), ("CPI y/y", "Inflation (CPI) zum Vorjahr"), ("Core CPI m/m", "Kerninflation (CPI) zum Vormonat"),
+    ("Final GDP q/q", BIP), ("Advance GDP q/q", BIP), ("Non-Farm Employment Change", "Neue Jobs"), ("ADP Non-Farm Employment Change", "Neue Jobs (Umfrage von ADP)"),
+    ("Unemployment Claims", "Neue Anträge auf Arbeitslosenhilfe"), ("Core PPI m/m", "Erzeugerpreise ohne Energie und Essen zum Vormonat"),
+    ("Retail Sales m/m", "Einzelhandelsumsätze zum Vormonat"), ("ISM Services PMI", "Stimmung der Dienstleister (ISM)"),
+    # Klingt ähnlich, ist aber etwas anderes oder keine Zahl
+    ("Final GDP Price Index q/q", ""), ("Core Retail Sales m/m", ""), ("Prelim Benchmark Payrolls Revision", ""), ("FOMC Statement", ""), ("Fed Chair Speaks", ""),
+])
+def test_groessen_aus_dem_kalender_heissen_wie_in_den_schlagzeilen(im_kalender, name):
+    assert messwert(im_kalender) == name
+
+
+PROGNOSEN = {f"{KERN_PCE} zum Vormonat": ("0.2%", "0.3%"), BIP: ("4.3%", "4.3%"), "Neue Jobs": ("60K", "64K"), "Neue Anträge auf Arbeitslosenhilfe": ("223K", "224K")}
+
+
+@pytest.mark.parametrize("titel, zeilen", [
+    ("US CORE PCE (M/M) NOV: 0.4% (PREV 0.3%)", [f"{KERN_PCE} zum Vormonat: 0,4 %, erwartet 0,2 %, zuletzt 0,3 % → höher als erwartet"]),
+    ("U.S. economy grew at a 4.4% annual rate in third quarter, final estimate shows", [f"{BIP}: 4,4 %, erwartet 4,3 %, zuletzt 4,3 % → höher als erwartet"]),
+    ("US payrolls rose 150,000 in December", ["Neue Jobs: 150.000, erwartet 60 Tsd., zuletzt 64 Tsd. → mehr als erwartet"]),
+    ("US jobless claims fell by 10,000 to 214,000 last week", ["Neue Anträge auf Arbeitslosenhilfe: 214.000, erwartet 223 Tsd., zuletzt 224 Tsd. → weniger als erwartet"]),
+    # Nennt die Quelle selbst eine Prognose, gilt ihre
+    ("US CORE PCE (M/M) NOV: 0.4% (EST 0.3%)", [f"{KERN_PCE} zum Vormonat: 0,4 %, erwartet 0,3 % → höher als erwartet"]),
+    # Anderer Zeitraum, Teilgröße oder nur erwähnt: Dazu passt die Prognose nicht
+    ("Core PCE inflation rate was 2.9% in November, Fed's preferred gauge shows", []), ("US GDP consumer spending (Q/Q) Q3: 3.5%", []),
+    ("US stocks rise 0.4% after core PCE", []), ("US GDP report lifts Nasdaq 0.6%", []), ("US core PCE in line; Nasdaq up 0.6%", []),
+])
+def test_prognose_aus_dem_kalender(titel, zeilen):
+    assert [z.text for z in lesen(titel, PROGNOSEN)] == zeilen

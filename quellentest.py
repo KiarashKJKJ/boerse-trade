@@ -55,22 +55,13 @@ KANDIDATEN = {
     "Google Reuters": "https://news.google.com/rss/search?q=site:reuters.com+(Nvidia+OR+Apple+OR+Meta+OR+Tesla+OR+"
                       "Microsoft)+when:1d&hl=en-US&gl=US&ceid=US:en",
     "FinanzNachrichten": "https://www.finanznachrichten.de/rss-aktien-nachrichten",
-    "FN Marktberichte": "https://www.finanznachrichten.de/rss-marktberichte",
-    "FN Nasdaq 100": "https://www.finanznachrichten.de/rss-nasdaq-100-nachrichten",
-    "FN Analysen": "https://www.finanznachrichten.de/rss-aktien-analysen",
     "Trump (Truth Social)": "https://trumpstruth.org/feed",
 }
 # Für --roh: von diesen Quellen eine Meldung im Original zeigen (welche Felder gibt es?)
 ROH = ["SeekingAlpha Eil", "US-Notenbank", "MarketWatch Eil", "CNBC Tech", "Investing Firmen", "Benzinga", "PR Newswire",
        "Trump (Truth Social)"]
 FINANCIALJUICE = "https://www.financialjuice.com/feed.ashx?xy=rss"
-# Direkt vom Amt: Stehen die Zahlen dort sofort, und steht der Wert schon im Feed?
-AMTLICH = {
-    "BEA (PCE-Inflation, BIP)": "https://apps.bea.gov/rss/rss.xml",
-    "BLS (CPI-Inflation, Jobs)": "https://www.bls.gov/feed/bls_latest.rss",
-    "Census (Einzelhandel, Aufträge)": "https://www.census.gov/economic-indicators/indicator.xml",
-    "Fed Geldpolitik": "https://www.federalreserve.gov/feeds/press_monetary.xml",
-}
+FED_GELDPOLITIK = "https://www.federalreserve.gov/feeds/press_monetary.xml"
 TELEGRAM = ["WalterBloomberg", "FirstSquawk", "financialjuice", "marketfeed", "DeItaone", "unusual_whales"]
 
 
@@ -169,14 +160,6 @@ def teste_nachrichten(cfg: dict, minuten: float) -> None:
     for name, werte in sorted(verzug.items(), key=lambda x: statistics.median(v for v, _ in x[1])):
         print(f"{name[:24]:24} {len(werte):3} neu · Verzug im Mittel {statistics.median(v for v, _ in werte):6.1f} Min · "
               + " | ".join(f"{v:.0f}: {t[:70]}" for v, t in werte[:3]))
-    from signal_system import eilnews
-    from signal_system.news import Meldung
-    print("\n== Deutsche Kandidaten: Was davon ginge um deine Aktien?")
-    for name, titel in sorted(t for t in gesehen if t[0].startswith(("FinanzN", "FN "))):
-        m = Meldung(titel, "", "FinanzNachrichten", datetime.now(timezone.utc))
-        for a in eilnews.betroffen(titel, cfg["watchlist"]):
-            e = eilnews.einordnen(m, a)
-            print(f"  {name[:16]:16} {a['symbol']:6} {f'{e.wirkung} {e.klasse} {e.stimmung:+.1f}' if e else 'M':40} {titel[:140]}")
     print("\n== Antworten je Quelle (alle 30 bis 40 Sekunden gefragt)")
     for name, zaehler in antworten.items():
         if set(zaehler) != {"200"}:
@@ -184,16 +167,41 @@ def teste_nachrichten(cfg: dict, minuten: float) -> None:
 
 
 def teste_amtlich() -> None:
+    """Zahlen direkt vom Amt: Kommt der Zugang durch, und liest das System die letzten echten Veröffentlichungen richtig?"""
+    from signal_system import amtlich, marktnews
     print("\n== Direkt vom Amt")
-    for name, url in AMTLICH.items():
+
+    def hole(name: str, url: str) -> bytes:
         try:
             r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=10)
-            teile = re.findall(r"<item[ >].*?</item>", r.content.decode("utf-8", "replace"), flags=re.S)
-            print(f"--- {name}: {r.status_code}, {len(teile)} Meldungen, {r.elapsed.total_seconds():.1f} s")
-            for t in teile[:3]:
-                print("  " + re.sub(r"\s+", " ", t)[:900])
+            print(f"--- {name}: {r.status_code}, {len(r.content)} Bytes, {r.elapsed.total_seconds():.1f} s")
+            return r.content if r.ok else b""
         except requests.RequestException as e:
             print(f"--- {name}: {type(e).__name__}")
+            return b""
+
+    for name, url, lesen in (("BEA (PCE-Inflation, BIP)", amtlich.BEA, lambda titel, text: amtlich.bea_werte(text)),
+                             ("Census (Einzelhandel, langlebige Güter)", amtlich.CENSUS, amtlich.census_werte)):
+        gezeigt = 0
+        for tag, titel, text, link in amtlich.veroeffentlichungen(hole(name, url)):
+            werte = lesen(titel, text)
+            if werte or re.search(r"^personal income and outlays|^gdp|^gross domestic product \(|durable goods|retail and food", titel, re.IGNORECASE):
+                gezeigt += 1
+                print(f"  {tag} {titel[:90]}\n     gelesen: {werte or 'NICHTS'}")
+                if gezeigt <= 3:
+                    print(f"     Text: {text[:1800]}\n     {link}")
+    for x in re.findall(rb"<item[ >].*?</item>", hole("BEA im Original", amtlich.BEA), flags=re.S):
+        if b"Personal Income and Outlays" in x:
+            print("  " + re.sub(r"\s+", " ", x.decode("utf-8", "replace"))[-900:])
+            break
+    entscheide = [m[1] for m in re.finditer(r"monetary(\d{8})a\.htm\]\]></link>(?:(?!</item>).)*FOMC statement", hole("Fed Geldpolitik", FED_GELDPOLITIK).decode("utf-8", "replace"), flags=re.S)]
+    for tag in entscheide[:3]:
+        try:
+            gelesen = amtlich.fed_entscheid(datetime.strptime(tag, "%Y%m%d").date())
+            print(f"  Entscheid {tag}: " + (f"{gelesen[0].titel}\n     = {marktnews.zinsentscheid(gelesen[0].titel)}" if gelesen else "NICHTS GELESEN"))
+        except requests.RequestException as e:
+            print(f"  Entscheid {tag}: {type(e).__name__}")
+    print("  " + hole("BLS-Schnittstelle (CPI, Jobs)", "https://api.bls.gov/publicAPI/v1/timeseries/data/CUSR0000SA0").decode("utf-8", "replace")[:500])
 
 
 def teste_abstand(adresse: str, abstaende: tuple[int, ...] = (45, 60, 60, 75, 75, 90, 90)) -> str:

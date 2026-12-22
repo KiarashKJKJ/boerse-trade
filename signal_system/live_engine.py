@@ -563,15 +563,12 @@ class LiveEngine(Sofort):
         for zp, termine in self._makro_termine(jetzt).items():
             sekunden, schluessel = (zp - jetzt).total_seconds(), f"makro|{zp.isoformat()}"
             if self.ticker is not None and -240 < sekunden <= 200:
-                self.ticker.termin(sekunden)
+                self.ticker.termin(sekunden, " ".join(t.titel for t in termine))
             if not 0 < sekunden <= vorlauf * 60 or schluessel in self.zustand["gewarnt"]:
                 continue
             self.zustand["gewarnt"].append(schluessel)
-            z = [f"⏰ In {round(sekunden / 60)} Min ({zp:%H:%M} Uhr): {termine_titel(termine)}"]
-            if len(termine) > 1:
-                z += [f"• {t.titel.removeprefix('USA: ')}" + (f": {t.zusatz}" if t.zusatz else "") for t in termine]
-            elif termine[0].zusatz:
-                z.append(termine[0].zusatz)
+            titel, punkte = termine_titel(self._makro_termine(jetzt, alle=True)[zp])
+            z = [f"⏰ In {round(sekunden / 60)} Min ({zp:%H:%M} Uhr): {titel}", *punkte]
             if any("nflation" in t.titel or "Erzeugerpreise" in t.titel for t in termine):
                 z.append("Inflation über der Prognose ist meist schlecht für Tech-Aktien, darunter meist gut.")
             z.append("Die Kurse können dann in Sekunden springen, auch durch einen Knock-out.")

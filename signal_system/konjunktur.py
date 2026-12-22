@@ -26,6 +26,7 @@ _KEINE_ZAHLEN = re.compile(
 _OHNE = r",? (?:ex\b|excluding|less)(?:[- ]?(?:food|energy|autos?|transport\w*|defen[cs]e|and|&|,))*"
 _PREISE = r"(?: price\w*| index| inflation| rate| gauge)*"
 _GROESSEN = tuple((re.compile(muster), name, richtung) for muster, name, richtung in (
+    (r"\bcore (?:retail sales|durable goods)\b|\bpayrolls? (?:benchmark )?revisions?\b|\bbenchmark (?:payrolls?|revisions?)\b", None, 0),
     (r"\bgdp[- ](?:price\w*|deflator|sales|chain\w*|consumer\w*)|inflation expectations?|expectations? index|current conditions|real (?:pce|consumer spending)|pce spending", None, 0),
     (rf"\bcore pce\b{_PREISE}|\bpce core\b{_PREISE}|\bpce{_PREISE}{_OHNE}|\bcore inflation \w+ (?:watched|favou?red|preferred) by|fed['’]s (?:preferred|favou?rite) core inflation",
      "Kerninflation (PCE)", -1),
@@ -35,7 +36,7 @@ _GROESSEN = tuple((re.compile(muster), name, richtung) for muster, name, richtun
     (rf"\bppi\b{_PREISE}|\bproducer prices?\b{_PREISE}|\bwholesale (?:prices?|inflation)\b", "Erzeugerpreise", -1),
     (r"\bcpi\b|\bconsumer prices?\b|\binflation\b", "Inflation (CPI)", -1),
     (r"\bhourly (?:earnings|wages)\b|\bwage growth\b", "Stundenlöhne", -1),
-    (r"\badp\b|\bprivate (?:payrolls|employers|sector)\b", "Neue Jobs (Umfrage von ADP)", 0),
+    (r"\badp\b(?:.{0,20}\b(?:payrolls?|employment|jobs)\b)?|\bprivate (?:payrolls|employers|sector)\b", "Neue Jobs (Umfrage von ADP)", 0),
     (r"\bnon-? ?farm\b|\bnfp\b|\bpayrolls?\b", "Neue Jobs", 0),
     (r"\b(?:unemployment|jobless) rate\b", "Arbeitslosenquote", 0),
     (r"\bcontinu(?:ing|ed) (?:jobless |unemployment )?claims\b", "Arbeitslose mit laufender Hilfe", 0),
@@ -77,6 +78,10 @@ _KERN = {"Inflation (CPI)": "Kerninflation (CPI)", "Inflation (PCE)": "Kerninfla
 _RANG = ("Kerninflation", "Inflation", "Neue Jobs", "Arbeitslosenquote", "Stundenlöhne", "Erzeugerpreise", "Wirtschaftswachstum", "Einzelhandel", "Stimmung der")
 _TAKT = {"y/y": " zum Vorjahr", "m/m": " zum Vormonat", "q/q": " im Quartal"}
 _MIT_TAKT = ("Kerninflation", "Inflation", "Erzeugerpreise", "Stundenlöhne", "Einzelhandel", "Bestellungen")
+# Hilft der Terminkalender mit der Prognose aus, darf zwischen Messgröße und Wert nur stehen, was zum Wert gehört:
+# „GDP consumer spending 3.5%“ ist nicht das Wirtschaftswachstum
+_DIREKT = re.compile(r"(?:\W|[ymq]/[ymq]|\b(?:price|prices|index|inflation|rate|growth|gauge|sa|nsa|actual|final|prelim\w*|advance|estimate|reading|[tpfr]|was|is|came|comes|in|at|by|to|the|of|"
+                     r"a|an|pace|rose|rises?|rising|fell|falls?|up|down|increas\w+|decreas\w+|declin\w+|grew|grows?|expand\w+|gain\w*|climb\w*|accelerat\w+|slow\w*|cool\w*|eas\w+)\b)*")
 _EINHEIT = {"%": 1.0, "k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "b": 1e9, "billion": 1e9, "": 1.0}
 
 
@@ -109,26 +114,49 @@ def _rolle(vor: str, nach: str, naechste_ist_soll: bool, hat_wert: bool) -> str:
     return "vs" if re.search(r"\b(?:vs|versus|against)\b\.?\s*$", vor) else "ist"
 
 
+def _gleich(titel: str) -> str:
+    t = titel.lower()
+    for muster, neu in _GLEICHMACHEN:
+        t = muster.sub(neu, t)
+    return t
+
+
+def _groesse(text: str) -> tuple[int, str | None, int] | None:
+    """Die letzte Messgröße im Text: (wo sie endet, deutscher Name oder None, Richtung)."""
+    stellen, rest = [], text
+    for muster, name, richtung in _GROESSEN:  # das Genauere zuerst; was schon gefunden ist, zählt nicht noch einmal
+        stellen += [(s.end(), name, richtung) for s in muster.finditer(rest)]
+        rest = muster.sub(lambda s: " " * len(s[0]), rest)
+    return max(stellen, key=lambda s: s[0]) if stellen else None
+
+
+def messwert(titel: str) -> str:
+    """So heißt eine Größe aus dem Wirtschaftskalender hier: „Core PCE Price Index m/m“ → „Kerninflation (PCE) zum Vormonat“. Leer = unbekannt."""
+    t = _gleich(titel)
+    g, takt = _groesse(t), re.findall(r"[ymq]/[ymq]", t)
+    if not g or not g[1]:
+        return ""
+    return g[1] + (_TAKT[takt[-1]] if g[1].startswith(_MIT_TAKT) and takt else "")
+
+
 def _saetze(t: str) -> list[dict]:
     """Zerlegt den vereinheitlichten Text in Datensätze {name, richtung, takt, ist, soll, zuletzt}."""
     treffer, saetze, ende = list(_ZAHL.finditer(t)), [], 0
-    name, neu = None, True
+    name, neu, direkt_bis = None, True, False
     for i, m in enumerate(treffer):
         vor, nach = t[ende:m.start()], t[m.end():treffer[i + 1].start() if i + 1 < len(treffer) else len(t)]
         ende = m.end()
-        stellen = []
-        rest = vor
-        for muster, n, richtung in _GROESSEN:  # das Genauere zuerst; was schon gefunden ist, zählt nicht noch einmal
-            for s in muster.finditer(rest):
-                stellen.append((s.end(), n, richtung))
-            rest = muster.sub(lambda s: " " * len(s[0]), rest)
-        if stellen:
-            name, neu = max(stellen, key=lambda s: s[0])[1:], True
+        groesse = _groesse(vor)
+        if groesse:
+            name, neu = groesse[1:], True
         elif _JOBS_VOR.search(vor) and _JOBS_NACH.match(nach):  # „employers added 64,000 jobs“
             name, neu = ("Neue Jobs", 0), True
         elif name and name[0] in _KERN and re.search(r"\bcore\b", vor):  # „CPI +2.7%, est. 3.1%; core +2.6%, est. 3.0%“
             name, neu = (_KERN[name[0]], -1), True
+        am_stueck = bool(_DIREKT.fullmatch(vor[groesse[0]:] if groesse else vor)) and (groesse is not None or direkt_bis)
+        direkt_bis = False
         if re.fullmatch(r"\s?(?:points?\s)?to\s*", nach) and not _ZULETZT_VOR.search(vor):
+            direkt_bis = am_stueck
             continue  # „fell by 10,000 to 214,000“: Der neue Wert kommt erst
         satz = saetze[-1] if saetze else None
         takte = re.findall(r"[ymq]/[ymq]", vor)
@@ -137,7 +165,8 @@ def _saetze(t: str) -> list[dict]:
         rolle = _rolle(vor, nach, i + 1 < len(treffer) and bool(_SOLL_VOR.search(nach)), not neu and bool(satz) and "ist" in satz)
         if neu and name and not (rolle == "soll" and satz and "ist" in satz and "soll" not in satz):
             direkt = re.match(r"\s{0,3}([ymq]/[ymq])", nach)
-            satz = {"name": name[0], "richtung": name[1], "takt": direkt[1] if direkt else takte[-1] if takte else ""}
+            satz = {"name": name[0], "richtung": name[1], "takt": direkt[1] if direkt else takte[-1] if takte else "",
+                    "direkt": am_stueck}
             saetze.append(satz)
         neu = False
         if satz is None:
@@ -184,17 +213,29 @@ def ueberschrift(zahlen: list[Zahl]) -> str:
     return f"{name} {wort}"
 
 
-def lesen(titel: str) -> list[Zahl]:
-    """Alle US-Konjunkturzahlen mit Prognose in einer Schlagzeile, auf Deutsch. Leer = keine."""
+def _aus_kalender(wert: str) -> tuple[float, str, str] | None:
+    m = _ZAHL.search(f" {wert.lower()}")
+    return _wert(m, "", "") if m else None
+
+
+def lesen(titel: str, prognosen: dict[str, tuple[str, str]] | None = None) -> list[Zahl]:
+    """Alle US-Konjunkturzahlen mit Prognose in einer Schlagzeile, auf Deutsch. Leer = keine.
+    Nennt die Schlagzeile keine Prognose, hilft der Kalender: {Messwert: („0.2%“, zuletzt „0.3%“)}, siehe `messwert`."""
     if not _USA.search(titel) or _KEINE_ZAHLEN.search(titel):
         return []
-    t = titel.lower()
-    for muster, neu in _GLEICHMACHEN:
-        t = muster.sub(neu, t)
+    t = _gleich(titel)
     ergebnis: dict[str, Zahl] = {}
     saetze = [s for s in _saetze(t) if s["name"] and "ist" in s]
     for s in saetze:
         (ist, einheit, text), soll, name = s["ist"], s.get("soll"), s["name"]
+        if name.startswith(_MIT_TAKT):
+            teuerung = not name.startswith(("Einzelhandel", "Bestellungen"))
+            quartal = "(PCE)" in name and "q/q" in t  # kommt zusammen mit dem BIP
+            name += _TAKT[s["takt"] or ("q/q" if quartal else "y/y" if teuerung and abs(ist) >= 1.5 else "m/m")]
+        if not soll and prognosen and name in prognosen and s["direkt"]:
+            soll = _aus_kalender(prognosen[name][0])
+            if "zuletzt" not in s and (alt := _aus_kalender(prognosen[name][1])):
+                s["zuletzt"] = alt
         if soll:
             groesser, kleiner = max(abs(ist), abs(soll[0])), min(abs(ist), abs(soll[0]))
             if {einheit, soll[1]} >= {"%", "k"} or (groesser > 20 and groesser > 25 * max(kleiner, 1e-9) and "%" not in (einheit, soll[1])):
@@ -210,10 +251,6 @@ def lesen(titel: str) -> list[Zahl]:
                 lage = 1 if wertung[0] in ("worse", "weaker", "miss") else -1  # „besser als erwartet“ heißt hier: weniger
         else:
             continue
-        if name.startswith(_MIT_TAKT):
-            teuerung = not name.startswith(("Einzelhandel", "Bestellungen"))
-            quartal = "(PCE)" in name and "q/q" in t  # kommt zusammen mit dem BIP
-            name += _TAKT[s["takt"] or ("q/q" if quartal else "y/y" if teuerung and abs(ist) >= 1.5 else "m/m")]
         menge = name.split(" (")[0] in _MENGEN
         wort = {1: f"{'mehr' if menge else 'höher'} als erwartet", -1: f"{'weniger' if menge else 'niedriger'} als erwartet", 0: "wie erwartet"}[lage]
         zeile = f"{name}: {text}" + (f", erwartet {soll[2]}" if soll else "") + (f", zuletzt {s['zuletzt'][2]}" if "zuletzt" in s else "") + f" → {wort}"
