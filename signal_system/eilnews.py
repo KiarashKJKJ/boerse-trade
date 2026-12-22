@@ -144,7 +144,7 @@ KLASSEN = (
                                                rf"{_ERWARTET}\b.{{0,15}}\bverfehl\w+|\b(?:zahlen|umsatz|gewinn|auslieferungen|absatz)\b.{{0,20}}\benttäusch\w+"),
     _k("Zahlen besser als erwartet", 3, 1, rf"\b(?:(?:beat|exceed|surpass|crush|smash)(?:s|es|ed|ing)?|tops|topped|topping|"  # „Top Analyst Forecasts“ ist nur eine Liste
                                            rf"(?:earnings|results|revenues?|sales|profits?|eps|deliveries|bookings|orders|numbers|figures)(?: \w+ly)? top)\b.{{0,50}}{_ERWARTET}|(?:earnings|results|revenue|sales|profit|eps|q[1-4]).{{0,30}}\bbeats?\b|"
-                                           rf"\bbetter[- ]than[- ]expected\b|übertr\w+.{{0,40}}{_ERWARTET}|über (?:den )?erwartungen|besser als erwartet|\brecord (?:revenue|profit|quarter|sales)\b|rekordgewinn|rekordumsatz|{_ERWARTET}\b.{{0,15}}\bübertr\w+"),
+                                           rf"\bbetter[- ]than[- ]expected\b|übertr\w+.{{0,40}}{_ERWARTET}|über (?:den )?erwartungen|besser als erwartet|(?<!after )(?<!after a )(?<!after its )(?<!despite )(?<!despite a )\brecord (?:revenue|profit|quarter|sales)\b|rekordgewinn|rekordumsatz|{_ERWARTET}\b.{{0,15}}\bübertr\w+"),
     _k("Exportregeln und Verbote", 3, -1, r"\bexport\w*.{0,25}\b(?:controls?|curbs?|restrict\w+|ban(?:s|ned)?|licen[cs]\w+|rules?|limits?|bills?|crackdown)\b(?! compliance)|\bexport (?:law|act|legislation|package)\b|\bchip (?:curbs?|controls?|restrictions?|ban)\b|\b(?:ban(?:s|ned)?|bar(?:s|red)|block(?:s|ed)?)\b.{0,40}\b(?:chips?|sales?|exports?|imports?|app|iphones?|purchases?|deal)\b|"
                                           r"\bblacklist\w*|\bsanction\w*|(?:export|ausfuhr)(?:verbot|kontroll|beschränk|regel|auflage|gesetz)\w*|\bverbietet\b|"
                                           r"\b(?:sign|pass|approv|clear|adopt|enact|advanc)\w*\b.{0,50}(?:\bchips? (?:[\w-]+ ){0,2}(?:bills?|legislation|laws?|crackdown)|\bexport (?:law|act|legislation)|"
@@ -278,6 +278,8 @@ def ist_muell(titel: str, anbieter: str = "") -> bool:
         return True  # Quellen in anderer Schrift
     if anbieter == "Seeking Alpha" and re.match(r"[^:]{2,40}: ", titel):
         return True  # „Broadcom: Forget Margin Fears“ sind Meinungsartikel. Die Meldungen von dort heißen bei mir „SeekingAlpha“
+    if re.search(r"\((?:nasdaq|nyse|xetra)\s?:\s?[\w.]+\)", titel, re.IGNORECASE) and not re.search(r"wire\b", anbieter, re.IGNORECASE):
+        return True  # „… And That's The Opportunity (NASDAQ:MU)“: So sehen Meinungsartikel und Automaten-Texte aus, außer in Pressemitteilungen
     if _PROMI.search(titel) and not (_PROMI_HANDELT.search(titel) and serioes(anbieter)):
         return True
     return len(titel) < 15 or bool(_ANBIETER_WEG.search(anbieter)) or bool(_MUELL.search(titel))

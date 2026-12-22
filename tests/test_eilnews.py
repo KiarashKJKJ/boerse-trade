@@ -410,6 +410,16 @@ def test_taegliche_listen_sind_keine_nachricht(titel):
     assert not [x for x in einordnungen(m(titel, "Benzinga"), list(AKTIEN.values())) if x[1].wirkung], titel
 
 
+def test_meinungsartikel_mit_boersenkuerzel_ist_keine_nachricht():
+    """Kam am 22.12.2026 als „Micron: Zahlen besser als erwartet“, während die Aktie 5,6 % verlor."""
+    assert ist_muell("Micron Fell After A Record Quarter, And That's The Opportunity (NASDAQ:MU)", "Seeking Alpha")
+    assert ist_muell("NVIDIA (NASDAQ:NVDA) Shares Down 4.5% - Here's Why", "MarketBeat")
+    assert not ist_muell("Meta Platforms (NASDAQ: META) Announces Quarterly Cash Dividend", "PR Newswire")
+    e = einordnen(m("Meta falls after a record quarter as spending worries grow"), AKTIEN["META"])
+    assert e is None or e.klasse != "Zahlen besser als erwartet"
+    assert einordnen(m("Meta posts record revenue on strong ad demand"), AKTIEN["META"]).klasse == "Zahlen besser als erwartet"
+
+
 def test_top_als_verb_zaehlt_weiter():
     for titel in ("Meta earnings top estimates on strong ad sales", "Meta tops Wall Street forecasts", "Meta quarterly revenue easily top analyst expectations"):
         assert einordnen(m(titel), AKTIEN["META"]).klasse == "Zahlen besser als erwartet", titel
