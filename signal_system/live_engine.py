@@ -725,10 +725,7 @@ class LiveEngine(Sofort):
                               f"({_pm_prozent(ik['eroeffnung'] / ik['vortag'] - 1)} zu gestern), "
                               f"jetzt {eur(ik['kurs'], symbol=w)}")
                 continue
-            hoch, trend = ik["kurs"] > ik["vwap"], ik["ema9"] > ik["ema21"]
-            zeichen = "🟢" if hoch and trend else "🔴" if not hoch and not trend else "➖"
-            lage = ("über dem Tagesdurchschnitt, Trend aufwärts" if zeichen == "🟢" else
-                    "unter dem Tagesdurchschnitt, Trend abwärts" if zeichen == "🔴" else "gemischt")
+            zeichen, lage = self._richtung_text(ik, (jetzt - auf).total_seconds() / 60)
             zeilen.append(f"{zeichen} {n} {eur(ik['kurs'], symbol=w)} · {_pm_prozent(ik['veraenderung'])} heute · "
                           f"seit Eröffnung ({eur(ik['eroeffnung'], symbol=w)}) {_pm_prozent(ik['kurs'] / ik['eroeffnung'] - 1)}"
                           f" · {lage}")
@@ -760,6 +757,20 @@ class LiveEngine(Sofort):
             z.append("Steigt der Kurs über die Long-Marke (bzw. fällt unter die Short-Marke) und passt der Rest, "
                      "kommt sofort „🟢 JETZT LONG KAUFEN“ bzw. „🔴 JETZT SHORT KAUFEN“.")
         return "\n".join(z)
+
+    @staticmethod
+    def _richtung_text(ik: dict, minuten: float) -> tuple[str, str]:
+        """(Zeichen, Worte) zur Richtung im Zwischenstand. In der ersten Viertelstunde zählt nur die Bewegung seit dem Eröffnungskurs:
+        Aus zwei, drei Kerzen ist noch kein Trend abzulesen. Winzige Abstände gelten nie als Richtung."""
+        if minuten < 15:
+            v = ik["kurs"] / ik["eroeffnung"] - 1
+            return ("➖", "noch keine klare Richtung") if abs(v) < 0.003 else ("🟢", "bisher aufwärts") if v > 0 else ("🔴", "bisher abwärts")
+        abstand, trend = ik["kurs"] / ik["vwap"] - 1, ik["ema9"] - ik["ema21"]
+        if abstand > 0.001 and trend > 0:
+            return "🟢", "über dem Tagesdurchschnitt, Trend aufwärts"
+        if abstand < -0.001 and trend < 0:
+            return "🔴", "unter dem Tagesdurchschnitt, Trend abwärts"
+        return "➖", "keine klare Richtung"
 
     def _marken_text(self, sym: str, ik: dict, w: str) -> str:
         """„Long über 184,10 $ · Short unter 179,90 $“ – ist eine Marke schon durchbrochen, steht hier, was zum Kaufsignal noch fehlt."""

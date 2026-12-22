@@ -688,6 +688,16 @@ def test_schwerpunkt_wichtiger_wert_trotz_starker_schwankung(umgebung, monkeypat
     assert e._schwerpunkt_zeilen(_um(16, 25), vor_start=False)[1].endswith("· heute schon gemeldet")
 
 
+def test_richtung_im_zwischenstand_behauptet_nicht_zu_viel():
+    def text(kurs, minuten, vwap=100.0, ema9=100.2, ema21=100.0):
+        return live_engine.LiveEngine._richtung_text({"kurs": kurs, "eroeffnung": 100.0, "vwap": vwap, "ema9": ema9, "ema21": ema21}, minuten)
+    assert text(100.02, 5) == text(99.8, 10) == ("➖", "noch keine klare Richtung")
+    assert text(99.5, 10) == ("🔴", "bisher abwärts") and text(100.6, 14.9) == ("🟢", "bisher aufwärts")
+    assert text(100.6, 15) == ("🟢", "über dem Tagesdurchschnitt, Trend aufwärts")
+    assert text(99.4, 60, ema9=99.6) == ("🔴", "unter dem Tagesdurchschnitt, Trend abwärts")
+    assert text(100.05, 60) == text(99.4, 60) == ("➖", "keine klare Richtung"), "winziger Abstand oder Trend und Kurs widersprechen sich"
+
+
 def test_schwerpunkt_boersenstart_vorher_zum_start_und_danach(umgebung):
     """Fokus-Werte rund um den US-Start: 15:20 Überblick, 15:30 Eröffnung, danach alle 5 Minuten."""
     u, e = umgebung, umgebung.engine
@@ -724,7 +734,8 @@ def test_schwerpunkt_boersenstart_vorher_zum_start_und_danach(umgebung):
     assert u.gesendet[-1] == start, "bis 15:35 nichts Neues"
     e._boersenstart(_um(15, 35))
     zwischen = u.gesendet[-1]
-    assert zwischen.startswith("📊 Zwischenstand 15:35 – Nvidia\n🟢 Nvidia 101,10 $ · +1,1 % heute · seit Eröffnung (101,00 $) +0,1 %")
+    assert zwischen.startswith("📊 Zwischenstand 15:35 – Nvidia\n➖ Nvidia 101,10 $ · +1,1 % heute · seit Eröffnung (101,00 $) +0,1 % · "
+                               "noch keine klare Richtung"), "nach einer Kerze gibt es noch keinen Trend"
     assert "Long über" not in zwischen and "Kaufsignale frühestens ab 16:00" in zwischen
     e._boersenstart(_um(16, 2))   # erste 30 Minuten vorbei: Auslöse-Kurse
     ik = e._intraday("NVDA", _um(16, 2))
