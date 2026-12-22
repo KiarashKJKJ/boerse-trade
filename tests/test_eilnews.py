@@ -10,7 +10,7 @@ import requests
 
 from signal_system.config import lade_config
 from signal_system.eilnews import (NewsGedaechtnis, betroffen, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, einordnungen, ist_muell,
-                                   konjunktur_deutsch, lies_telegram, marktrelevant, nennt, quellen_aus_config, saeubern, serioes)
+                                   lies_telegram, marktrelevant, nennt, quellen_aus_config, saeubern, serioes, zahlenzeilen)
 from signal_system.news import Meldung
 
 ORDNER = Path(__file__).resolve().parent.parent
@@ -276,7 +276,7 @@ def test_marktnachrichten(titel, klasse, vorzeichen):
     ("US GDP growth surprises economists", None, 0), ("German CPI Actual 2.0% (Forecast 2.1%)", None, 0),
 ])
 def test_konjunkturdaten_auf_deutsch(titel, text, wirkung):
-    assert konjunktur_deutsch(titel) == ((text, wirkung) if text else None)
+    assert [(z.text, z.wirkung) for z in zahlenzeilen(titel)] == ([(text, wirkung)] if text else [])
 
 
 def test_ueberblick_dieselbe_geschichte_nur_einmal_und_nur_gute_quellen():
@@ -396,6 +396,9 @@ def test_telegram_vorschau():
     x, = lies_telegram(seite, "marketfeed")
     assert x.titel == "Nvidia halts H20 production & tells suppliers" and x.link == "https://t.me/marketfeed/77"
     assert x.zeit == datetime(2026, 12, 21, 14, 59, 30, tzinfo=timezone.utc)
+    x, = lies_telegram(seite.replace("*NVIDIA HALTS H20 PRODUCTION &amp; TELLS SUPPLIERS<br/>second line", "🇺🇸 US GDP QoQ Final Actual 4.3% (Forecast 3.3%)<br/>"
+                                     "US Core PCE Price Index MoM Actual 0.2% (Forecast 0.2%)"), "FinancialJuice")
+    assert [z.name for z in zahlenzeilen(x.titel)] == ["Wirtschaftswachstum (BIP, aufs Jahr gerechnet)", "Inflation (PCE) ohne Energie und Essen zum Vormonat"]
 
 
 def test_quellen_aus_der_config():
@@ -403,7 +406,7 @@ def test_quellen_aus_der_config():
     cfg = lade_config()
     cfg["watchlist"] = [AKTIEN["NVDA"]]
     namen = [q.name for q in quellen_aus_config(cfg)]
-    assert "marketfeed" in namen and namen[-3:] == ["Yahoo NVDA", "Google NVDA de", "Google NVDA en"]
+    assert "Telegram marketfeed" in namen and namen[-3:] == ["Yahoo NVDA", "Google NVDA de", "Google NVDA en"]
 
 
 # ---------------------------------------------------------------- Prüfliste mit der echten Watchlist

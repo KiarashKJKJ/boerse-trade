@@ -92,7 +92,8 @@ def test_handelstag_einstieg_stop_bilanz(umgebung):
 
     # 13:50 – Vorwarnung vor den US-Inflationsdaten (14:30), nur einmal
     msgs = e.tick(_um(13, 50))
-    assert len(msgs) == 1 and msgs[0].startswith("⏰ In 40 Min (14:30 Uhr): USA: Inflationsdaten (CPI)")
+    assert len(msgs) == 1 and msgs[0].startswith("⏰ In 40 Min (14:30 Uhr): USA: Inflationsdaten (CPI)\nInflation über der Prognose ist meist schlecht")
+    assert "Von 14:00 bis 15:00 kommen keine neuen Kaufsignale." in msgs[0]
     assert e.tick(_um(13, 55)) == []
 
     # Intraday-Kurse: Eröffnungsspanne, dann Ausbruch nach oben, später Absturz unter den Stop

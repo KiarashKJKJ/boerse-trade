@@ -1,6 +1,7 @@
 """Sofort-Alarme: Kurssprünge, Eilmeldungen mit Kursreaktion, Live-Prüfung offener Trades (alles künstlich, kein Netz)."""
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
@@ -11,7 +12,7 @@ from signal_system import live_engine
 from signal_system.alarme import bestaetigt, finde_sprung, reaktion, sprung_schwelle
 from signal_system.config import lade_config, ordner
 from signal_system.eilnews import NewsTicker, Quelle
-from signal_system.kalender import Kalender
+from signal_system.kalender import Kalender, Termin
 from signal_system.kurse import Kursspeicher
 from signal_system.live_logik import us_lage
 from signal_system.news import Meldung
@@ -481,3 +482,59 @@ def test_grund_fuer_grosse_bewegungen(buehne):
     bewegt = [("NVDA", "Nvidia", -0.05), ("AMD", "AMD", -0.04), ("TSLA", "Tesla", -0.03), ("AAPL", "Apple", -0.03), ("MU", "Micron", -0.01)]
     assert e._gruende(bewegt, jetzt) == ["📰 Warum: Nvidia, AMD – Exportregeln und Verbote"], "Tesla fällt trotz guter Nachricht: Das ist nicht der Grund"
     assert e._gruende([("TSLA", "Tesla", 0.03)], jetzt) == ["📰 Warum: Tesla – Mehr Absatz"] and e._gruende([("TSLA", "Tesla", 0.03)], um(17, 0, tag=11)) == []
+
+
+# ---------------------------------------------------------------- US-Zahlen mit festem Termin
+def _termine_1430(b: Buehne) -> None:
+    b.engine._kalender_fest = Kalender([
+        Termin("2026-12-09", "makro", "USA: Kerninflation (PCE)", zeit="2026-12-09T14:30:00+01:00", zusatz="Prognose 0,2 %, zuletzt 0,3 %", land="USD"),
+        Termin("2026-12-09", "makro", "USA: Bruttoinlandsprodukt", zeit="2026-12-09T14:30:00+01:00", zusatz="Prognose 4,3 %", land="USD")], "")
+
+
+def test_zahlen_derselben_uhrzeit_eine_vorwarnung(buehne):
+    b = buehne(um(13, 45))
+    _termine_1430(b)
+    b.engine._makro_vorwarnung(b.zeit)
+    b.engine._makro_vorwarnung(b.zeit + timedelta(minutes=5))
+    assert b.texte == ["⏰ In 45 Min (14:30 Uhr): 2 wichtige US-Zahlen\n• Kerninflation (PCE): Prognose 0,2 %, zuletzt 0,3 %\n"
+                       "• Bruttoinlandsprodukt: Prognose 4,3 %\nInflation über der Prognose ist meist schlecht für Tech-Aktien, darunter meist gut.\n"
+                       "Die Kurse können dann in Sekunden springen, auch durch einen Knock-out."], b.texte
+    assert b.engine.nachrichten[0].chart is not None
+
+
+@pytest.mark.parametrize("werte_kamen", [False, True])
+def test_ohne_werte_wenigstens_die_reaktion(buehne, werte_kamen):
+    b = buehne(um(14, 25))
+    _termine_1430(b)
+    b.weiter(320, QQQ=100.0)
+    if werte_kamen:
+        b.meldung("US Core PCE Price Index MoM Actual 0.4% (Forecast 0.2%, Previous 0.3%)", quelle="FinancialJuice", vor_sekunden=5)
+    texte = b.weiter(170, QQQ=99.5)
+    b.engine._makro_danach(b.zeit)
+    b.engine._makro_danach(b.zeit + timedelta(minutes=2))
+    danach = [t for t in b.texte if t.startswith("🌍 Die Zahlen von 14:30")]
+    if werte_kamen:
+        assert danach == [] and "• Inflation (PCE) ohne Energie und Essen zum Vormonat: 0,4 %, erwartet 0,2 %, zuletzt 0,3 % → höher als erwartet" in texte[0], b.texte
+    else:
+        assert danach == ["🌍 Die Zahlen von 14:30 sind raus: Kerninflation (PCE), Bruttoinlandsprodukt\nDer Markt nimmt sie schlecht auf: Nasdaq seitdem −0,5 %\n"
+                          "Die genauen Werte habe ich noch nicht. Sie kommen, sobald eine Quelle sie meldet."], b.texte
+
+
+def test_kurssprung_nennt_den_termin_als_grund(buehne):
+    b = buehne(um(14, 25))
+    _termine_1430(b)
+    b.weiter(300, QQQ=100.0, NVDA=100.0)
+    texte = b.weiter(100, QQQ=98.8, NVDA=97.0)
+    assert any("📰 Wahrscheinlicher Grund: Kerninflation (PCE), Bruttoinlandsprodukt (um 14:30)" in t for t in texte), texte
+
+
+def test_rund_um_den_termin_fragen_schnelle_quellen_oefter(buehne):
+    schnell, normal = Quelle("marketfeed", 20, list, eilig=8), Quelle("CNBC", 45, list)
+    t = NewsTicker([schnell, normal], log=lambda t: None)
+    t.abfragen(schnell), t.abfragen(normal)
+    in_neun = time.monotonic() + 9
+    assert not t._dran(schnell, in_neun) and not t._dran(normal, in_neun)
+    t.eilig(-5, 240)
+    assert t._dran(schnell, in_neun) and not t._dran(schnell, in_neun - 4) and not t._dran(normal, in_neun)
+    schnell.fehler = 1
+    assert not t._dran(schnell, in_neun), "wer gerade blockt, wird nicht noch öfter gefragt"

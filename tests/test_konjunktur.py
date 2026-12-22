@@ -1,0 +1,82 @@
+"""US-Konjunkturzahlen: Jede Quelle schreibt sie anders, herauskommen muss immer dasselbe."""
+from __future__ import annotations
+
+import pytest
+
+from signal_system.eilnews import ist_muell
+from signal_system.konjunktur import lesen
+
+KERN_PCE, PCE, KERN_CPI, CPI = ("Inflation (PCE) ohne Energie und Essen", "Inflation (PCE)", "Inflation ohne Energie und Essen", "Inflation (Verbraucherpreise)")
+BIP, JOBS, HILFE, QUOTE = ("Wirtschaftswachstum (BIP, aufs Jahr gerechnet)", "Neue Jobs", "Neue Anträge auf Arbeitslosenhilfe", "Arbeitslosenquote")
+
+
+@pytest.mark.parametrize("titel, zeilen", [
+    # Kerninflation (PCE), dieselbe Zahl in acht Schreibweisen
+    ("US Core PCE Price Index MoM Actual 0.2% (Forecast 0.2%, Previous 0.3%)", [f"{KERN_PCE} zum Vormonat: 0,2 %, erwartet 0,2 %, zuletzt 0,3 % → wie erwartet"]),
+    ("US NOV CORE PCE PRICE INDEX +0.2 PCT (CONSENSUS +0.2 PCT) VS OCT +0.3 PCT", [f"{KERN_PCE} zum Vormonat: 0,2 %, erwartet 0,2 %, zuletzt 0,3 % → wie erwartet"]),
+    ("US CORE PCE PRICE INDEX (MOM) (NOV) ACTUAL: 0.2% VS 0.3% PREVIOUS; EST 0.2%", [f"{KERN_PCE} zum Vormonat: 0,2 %, erwartet 0,2 %, zuletzt 0,3 % → wie erwartet"]),
+    ("US Core PCE Price Index MM (Nov) 0.2% vs. Exp. 0.2% (Prev. 0.3%)", [f"{KERN_PCE} zum Vormonat: 0,2 %, erwartet 0,2 %, zuletzt 0,3 % → wie erwartet"]),
+    ("US CORE PCE PRICE INDEX NOV +0.2% (EST +0.2%, REV. PREV +0.3%)", [f"{KERN_PCE} zum Vormonat: 0,2 %, erwartet 0,2 %, zuletzt 0,3 % → wie erwartet"]),
+    ("US NOV. CORE PCE PRICES RISE 0.3% M/M; EST. 0.2%", [f"{KERN_PCE} zum Vormonat: 0,3 %, erwartet 0,2 % → höher als erwartet"]),
+    ("BREAKING: US Core PCE inflation rises to 2.9%, above expectations of 2.8%", [f"{KERN_PCE} zum Vorjahr: 2,9 %, erwartet 2,8 % → höher als erwartet"]),
+    ("Core inflation rate watched by Fed hit 2.8% in November, lower than expected", [f"{KERN_PCE} zum Vorjahr: 2,8 % → niedriger als erwartet"]),
+    ("US CORE PCE M/M 0.2% (EST 0.2%; PREV 0.3%); Y/Y 2.8% (EST 2.9%; PREV 2.8%)",
+     [f"{KERN_PCE} zum Vormonat: 0,2 %, erwartet 0,2 %, zuletzt 0,3 % → wie erwartet", f"{KERN_PCE} zum Vorjahr: 2,8 %, erwartet 2,9 %, zuletzt 2,8 % → niedriger als erwartet"]),
+    ("US NOV PCE PRICE INDEX +2.8 PCT YR/YR (CONS +2.7 PCT) VS OCT +2.7 PCT", [f"{PCE} zum Vorjahr: 2,8 %, erwartet 2,7 %, zuletzt 2,7 % → höher als erwartet"]),
+    ("Fed's preferred inflation gauge rose 2.8% in November, in line with estimates", [f"{PCE} zum Vorjahr: 2,8 % → wie erwartet"]),
+    # Wirtschaftswachstum
+    ("US GDP Growth Rate QoQ Final Actual 4.3% (Forecast 3.3%, Previous 3.8%)", [f"{BIP}: 4,3 %, erwartet 3,3 %, zuletzt 3,8 % → höher als erwartet"]),
+    ("US Q3 FINAL GDP +4.3 PCT (CONSENSUS +3.3 PCT), PRELIM +3.8 PCT", [f"{BIP}: 4,3 %, erwartet 3,3 %, zuletzt 3,8 % → höher als erwartet"]),
+    ("US GDP (Annualised) Q3 4.3% vs. Exp. 3.3% (Prev. 3.8%)", [f"{BIP}: 4,3 %, erwartet 3,3 %, zuletzt 3,8 % → höher als erwartet"]),
+    ("*US 3Q GDP RISES AT 4.3% ANNUALIZED RATE; EST. 3.3%", [f"{BIP}: 4,3 %, erwartet 3,3 % → höher als erwartet"]),
+    ("U.S. GDP GREW 4.3% IN Q3, VS. 3.3% EXPECTED", [f"{BIP}: 4,3 %, erwartet 3,3 % → höher als erwartet"]),
+    ("US economy grew at 4.3% rate in third quarter, above 3.3% estimate", [f"{BIP}: 4,3 %, erwartet 3,3 % → höher als erwartet"]),
+    ("US Economy Expands at 4.3% Pace in Third Quarter, Fastest in Two Years, Topping Estimates", [f"{BIP}: 4,3 % → höher als erwartet"]),
+    ("US Q3 GDP +4.3% vs +3.3% est.; core PCE +2.9% vs +2.9% est.",
+     [f"{BIP}: 4,3 %, erwartet 3,3 % → höher als erwartet", f"{KERN_PCE} im Quartal: 2,9 %, erwartet 2,9 % → wie erwartet"]),
+    # Verbraucherpreise
+    ("US NOV CPI +2.7% Y/Y, EST. +3.1%; CORE CPI +2.6% Y/Y, EST. +3.0%",
+     [f"{CPI} zum Vorjahr: 2,7 %, erwartet 3,1 % → niedriger als erwartet", f"{KERN_CPI} zum Vorjahr: 2,6 %, erwartet 3,0 % → niedriger als erwartet"]),
+    ("US consumer prices rise 0.2% in November vs 0.3% estimate; core up 0.2% vs 0.3% estimate",
+     [f"{CPI} zum Vormonat: 0,2 %, erwartet 0,3 % → niedriger als erwartet", f"{KERN_CPI} zum Vormonat: 0,2 %, erwartet 0,3 % → niedriger als erwartet"]),
+    ("US CPI falls from 3.0% to 2.7% in November; 3.1% was expected", [f"{CPI} zum Vorjahr: 2,7 %, erwartet 3,1 %, zuletzt 3,0 % → niedriger als erwartet"]),
+    ("US May CPI +2.7% y/y vs +3.1% expected", [f"{CPI} zum Vorjahr: 2,7 %, erwartet 3,1 % → niedriger als erwartet"]),
+    ("US core CPI inflation slows to 2.6% y/y, lowest since 2021, vs 3.0% expected", [f"{KERN_CPI} zum Vorjahr: 2,6 %, erwartet 3,0 % → niedriger als erwartet"]),
+    # Arbeitsmarkt
+    ("US NOV NONFARM PAYROLLS +64,000 (CONSENSUS +50,000) VS OCT -105,000", [f"{JOBS}: 64.000, erwartet 50.000, zuletzt −105.000 → höher als erwartet"]),
+    ("U.S. added 64,000 jobs in November, more than the 50,000 economists expected", [f"{JOBS}: 64.000, erwartet 50.000 → höher als erwartet"]),
+    ("US employers added 64,000 jobs in November vs. 50,000 estimate; unemployment rate at 4.6% vs. 4.4% expected",
+     [f"{JOBS}: 64.000, erwartet 50.000 → höher als erwartet", f"{QUOTE}: 4,6 %, erwartet 4,4 % → höher als erwartet"]),
+    ("US unemployment rate rises to 4.6%, worse than expected", [f"{QUOTE}: 4,6 % → höher als erwartet"]),
+    ("US JOBLESS CLAIMS FELL TO 214,000 DEC 20 WEEK (CONSENSUS 223,000) FROM 224,000 PRIOR WEEK", [f"{HILFE}: 214.000, erwartet 223.000, zuletzt 224.000 → niedriger als erwartet"]),
+    ("US Initial Jobless Claims w/e 214.0k vs. Exp. 223.0k (Prev. 224.0k)", [f"{HILFE}: 214 Tsd., erwartet 223 Tsd., zuletzt 224 Tsd. → niedriger als erwartet"]),
+    ("US jobless claims fall by 10,000 to 214,000, below 223,000 estimate", [f"{HILFE}: 214.000, erwartet 223.000 → niedriger als erwartet"]),
+    ("US private payrolls rose by 41,000 in December, below 47,000 forecast, ADP says", ["Neue Jobs (Umfrage von ADP): 41.000, erwartet 47.000 → niedriger als erwartet"]),
+    ("US JOLTS JOB OPENINGS OCT 7.67M VS 7.15M ESTIMATE", ["Offene Stellen (JOLTS): 7,67 Mio., erwartet 7,15 Mio. → höher als erwartet"]),
+    # Handel, Industrie, Stimmung
+    ("US retail sales fell 0.2% in November, vs. 0.1% gain expected", ["Einzelhandelsumsätze zum Vormonat: −0,2 %, erwartet 0,1 % → niedriger als erwartet"]),
+    ("US OCT RETAIL SALES UNCHANGED (CONSENSUS +0.1 PCT) VS SEPT +0.1 PCT", ["Einzelhandelsumsätze zum Vormonat: 0,0 %, erwartet 0,1 %, zuletzt 0,1 % → niedriger als erwartet"]),
+    ("US OCT DURABLES ORDERS -2.2 PCT (CONSENSUS -1.5 PCT) VS SEPT +0.7 PCT", ["Bestellungen langlebiger Güter zum Vormonat: −2,2 %, erwartet −1,5 %, zuletzt 0,7 % → niedriger als erwartet"]),
+    ("US ISM MANUFACTURING PMI NOV 48.2 VS 49.0 FORECAST; PRICES PAID 58.5 VS 59.5 FORECAST", ["Stimmung der Industrie (ISM): 48,2, erwartet 49,0 → niedriger als erwartet"]),
+    ("US Services ISM rises to 54.0 in December, above the 52.3 expected and the highest since 2024", ["Stimmung der Dienstleister (ISM): 54,0, erwartet 52,3 → höher als erwartet"]),
+    ("US UMICH SENTIMENT DEC PRELIM 53.3 VS 52.0 EST", ["Verbraucherstimmung (Uni Michigan): 53,3, erwartet 52,0 → höher als erwartet"]),
+])
+def test_jede_schreibweise(titel, zeilen):
+    assert [z.text for z in lesen(titel)] == zeilen and not ist_muell(titel, "marketfeed")
+
+
+@pytest.mark.parametrize("titel", [
+    "US Q3 GDP data due at 8:30 a.m. ET, economists expect 3.3%", "US November retail sales expected to rise 0.4% vs 0.0% prior",
+    "Atlanta Fed GDPNow Q4 estimate 3.0% vs 2.7% prior", "Goldman raises US GDP forecast to 2.8% vs 2.1% consensus", "Euro zone CPI YoY Actual 2.1% (Forecast 2.2%, Previous 2.2%)",
+    "UK GDP QoQ Actual 0.1% (Forecast 0.1%, Previous 0.2%)", "US GDP Price Index QoQ Final Actual 3.8% (Forecast 3.8%, Previous 2.1%)", "US GDP Sales Final Actual 3.0% (Forecast 2.9%)",
+    "US Michigan 1-Year Inflation Expectations Final Actual 4.2% (Forecast 4.1%)", "US 30-YEAR MORTGAGE RATE AVERAGES 6.21% VS 6.22% PRIOR WEEK",
+    "US stocks fall 1% vs 2% drop expected after CPI", "US CPI 2.7% vs 3.1%", "US jobless claims 214K vs 5.2% expected",
+])
+def test_nichts_davon_ist_eine_neue_zahl(titel):
+    assert lesen(titel) == []
+
+
+def test_hoehere_inflation_ist_schlecht_der_rest_bleibt_offen():
+    assert [z.wirkung for z in lesen("US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)")] == [-1]
+    assert [z.wirkung for z in lesen("US CPI YoY Actual 2.7% (Forecast 2.9%, Previous 2.8%)")] == [1]
+    assert [z.wirkung for z in lesen("US GDP QoQ Final Actual 4.3% (Forecast 3.3%, Previous 3.8%)")] == [0]

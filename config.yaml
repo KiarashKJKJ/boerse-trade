@@ -74,11 +74,13 @@ news:
   yahoo_sekunden: 60            # Yahoo Finance je Aktie (Reuters, Bloomberg, MT Newswires …), 0 = aus
   google_sekunden: 300          # Google News je Aktie, nur Meldungen der letzten Stunde, 0 = aus
   schnelle_quellen:
-    - {name: marketfeed, telegram: marketfeed, sekunden: 20}
-    - {name: FinancialJuice, url: "https://www.financialjuice.com/feed.ashx?xy=rss", sekunden: 30}
+    # eilig = Abstand der Abfragen, wenn gerade wichtige US-Zahlen kommen
+    - {name: marketfeed, telegram: marketfeed, sekunden: 20, eilig: 8}
+    - {name: FinancialJuice, telegram: financialjuice, sekunden: 20, eilig: 8}
+    - {name: FinancialJuice, url: "https://www.financialjuice.com/feed.ashx?xy=rss", sekunden: 45}  # lehnt zwei von drei Anfragen ab
     - {name: SeekingAlpha, url: "https://seekingalpha.com/market_currents.xml", sekunden: 30}
-    - {name: investingLive, url: "https://investinglive.com/feed/news", sekunden: 30}
-    - {name: CNBC, url: "https://www.cnbc.com/id/100003114/device/rss/rss.html", sekunden: 45}
+    - {name: investingLive, url: "https://investinglive.com/feed/news", sekunden: 120}  # gemessen: neue Meldungen erst nach Stunden
+    - {name: CNBC, url: "https://www.cnbc.com/id/100003114/device/rss/rss.html", sekunden: 45, eilig: 15}
     - {name: CNBC, url: "https://www.cnbc.com/id/19854910/device/rss/rss.html", sekunden: 60}
     - {name: MarketWatch, url: "https://feeds.content.dowjones.io/public/rss/mw_bulletins", sekunden: 45}
     - {name: MarketWatch, url: "https://feeds.content.dowjones.io/public/rss/mw_topstories", sekunden: 60}

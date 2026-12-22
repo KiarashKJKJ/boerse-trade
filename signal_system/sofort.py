@@ -57,6 +57,13 @@ def seit_wort(jetzt: datetime) -> str:
     return {"vor": "vorbörslich", "zu": "seit Börsenschluss"}.get(handelsphase(jetzt), "heute")
 
 
+def termine_titel(termine: list) -> str:
+    """„USA: Inflationsdaten (CPI)“, bei mehreren zur selben Uhrzeit „2 wichtige US-Zahlen“."""
+    if len(termine) == 1:
+        return termine[0].titel
+    return f"{len(termine)} wichtige {'US-Zahlen' if all(t.titel.startswith('USA: ') for t in termine) else 'Termine'}"
+
+
 class Sofort:
     """Teil der LiveEngine. Nutzt deren cfg, zustand, depot, speicher, ticker, app und senden()."""
 
@@ -164,6 +171,21 @@ class Sofort:
         zusatz = {"vor": "vorbörslich", "nach": "nach Börsenschluss", "zu": "seit US-Schluss"}.get(phase, "heute")
         return titel, f"{jetzt:%d.%m. %H:%M} · {zusatz}", werte, indizes
 
+    def _makro_termine(self, jetzt: datetime) -> dict[datetime, list]:
+        """Wichtige Wirtschaftstermine von heute nach Uhrzeit: Um 14:30 kommen oft mehrere Zahlen auf einmal."""
+        termine: dict[datetime, list] = {}
+        for t in self.kalender(jetzt).makro(jetzt.date(), jetzt.date()):
+            if t.zeitpunkt:
+                termine.setdefault(t.zeitpunkt.astimezone(BERLIN), []).append(t)
+        return termine
+
+    def _termin_eben(self, jetzt: datetime, minuten: float = 12) -> str:
+        """„Kerninflation (PCE), Bruttoinlandsprodukt (um 14:30)“, wenn gerade wichtige Zahlen kamen – sonst ""."""
+        for zp, termine in self._makro_termine(jetzt).items():
+            if timedelta(0) <= jetzt - zp <= timedelta(minutes=minuten):
+                return ", ".join(t.titel.removeprefix("USA: ") for t in termine) + f" (um {zp:%H:%M})"
+        return ""
+
     def _position_zeile(self, symbol: str, dagegen: bool | None = None) -> str:
         """Hinweis auf ein offenes Signal zu dieser Aktie. dagegen=True: Die Nachricht spricht gegen die Richtung."""
         t = self.depot.offen_fuer(symbol)
@@ -250,6 +272,8 @@ class Sofort:
         grund = self._moeglicher_grund(sym, s.bewegung, jetzt)
         if grund:
             z.append(f"📰 Möglicher Grund: „{grund.titel}“ ({grund.quelle}, {vor_minuten(grund.zeit, jetzt)})")
+        elif termin := self._termin_eben(jetzt):
+            z.append(f"📰 Kurz davor: {termin}")
         else:
             z.append("📰 Noch keine passende Nachricht gefunden – ich suche weiter.")
             self._grund_offen[sym] = (jetzt + timedelta(minutes=20), s.bewegung)
@@ -277,6 +301,8 @@ class Sofort:
         grund = self._moeglicher_grund(None, bewegung, jetzt)
         if grund:
             z.append(f"📰 Möglicher Grund: „{grund.titel}“ ({grund.quelle}, {vor_minuten(grund.zeit, jetzt)})")
+        elif termin := self._termin_eben(jetzt):
+            z.append(f"📰 Wahrscheinlicher Grund: {termin}")
         elif davor := self._kurz_davor(jetzt):
             z.append("📰 Kurz davor gemeldet: " + " · ".join(f"„{m.titel}“ ({m.quelle}, {vor_minuten(m.zeit, jetzt)})" for m in davor))
         else:
@@ -372,7 +398,8 @@ class Sofort:
     def _zahlen_pruefen(self, x: dict, symbol: str, jetzt: datetime) -> bool:
         """Konjunktur- und Quartalszahlen kommen in mehreren Zeilen und von mehreren Quellen: kurz sammeln, dann alles in
         einer Meldung. Jede Zahl kommt nur einmal, später nachgereichte (etwa der Ausblick) aber schon."""
-        if jetzt - x["seit"] < timedelta(seconds=12):
+        letzte = self._zahlen_zeit.get(symbol)
+        if jetzt - x["seit"] < timedelta(seconds=12) or (letzte and jetzt - letzte < timedelta(seconds=45)):
             return True
         schon = {k: t for k, t in self.zustand.get("zahlen", {}).items() if jetzt - datetime.fromisoformat(t) < timedelta(hours=18)}
         neu = {}
@@ -382,6 +409,7 @@ class Sofort:
         self.zustand["zahlen"] = schon | {f"{symbol}|{name}": jetzt.isoformat() for name in neu}
         if not neu:
             return False
+        self._zahlen_zeit[symbol] = jetzt
         x["e"].stimmung = 0.6 * eilnews.firmenzahlen.richtung(list(neu.values()))
         teile = self._kerzen(symbol if x["a"] else self._markt_symbol(jetzt), jetzt)
         self._news_senden(x, reaktion(teile[0], x["m"].zeit) if teile else None, jetzt, [z.text for z in neu.values()][:6])

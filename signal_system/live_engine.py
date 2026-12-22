@@ -25,6 +25,8 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from . import marktnews
+from .alarme import bestaetigt, reaktion
 from .bilder import HOCH, RUNTER, Linie, Marke
 from .claude_news import ClaudeAnalyse
 from .config import ordner, regionen, schwerpunkt
@@ -45,7 +47,7 @@ from .report import eur, lade_aktuell, prozent, zahl
 from .risikomodell import Risiko, bewerte_risiko
 from .risk import Position, berechne_position, skaliere_position, zock_haupt, zock_plan, zock_position
 from .sentiment import bewerte_titel
-from .sofort import Sofort, pm_prozent as _pm_prozent, seit_wort
+from .sofort import Sofort, pm_prozent as _pm_prozent, seit_wort, termine_titel
 from .tageslauf import INDEX_NAMEN, fuehre_tageslauf, lade_kalender, naechster_handelstag, termine_text
 from .tiefenanalyse import tiefenanalyse
 
@@ -197,6 +199,7 @@ class LiveEngine(Sofort):
         self._news_warten: list[dict] = []
         self._grund_offen: dict = {}
         self._news_reaktion: dict = {}   # Aktie oder "_MARKT" -> (Zeit, Bewegung): Nachricht, die schon mit Kursreaktion raus ist
+        self._zahlen_zeit: dict = {}     # Aktie oder "_MARKT" -> wann zuletzt Zahlen gemeldet wurden
         self._reif: dict = {}
         self._bald_seit: datetime | None = None
         self._stand_zeit, self._stand_sofort = -1e9, False
@@ -437,7 +440,7 @@ class LiveEngine(Sofort):
         start = len(self.protokoll)
         self._neuer_tag(jetzt)
         self._markt_ik = {}
-        schritte = (self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._markt_check,
+        schritte = (self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._makro_danach, self._markt_check,
                     self._us_eroeffnung, self._boersenstart, self._eilnews if self.ticker is not None else self._news,
                     self._positionen, self._einstiege, self._marktupdate, self._abendbilanz, self._app_stand)
         if self.fokus_aktiv(jetzt):
@@ -553,25 +556,50 @@ class LiveEngine(Sofort):
 
     # 2. Wirtschaftstermine ------------------------------------------
     def _makro_vorwarnung(self, jetzt: datetime):
+        """Vorher eine Warnung mit allen Zahlen dieser Uhrzeit, rund um den Termin fragt der Ticker seine Quellen öfter."""
         vorlauf = self.cfg["live"].get("makro_vorwarnung_minuten", 45)
-        sperre = self.cfg.get("termine", {}).get("makro_sperre_minuten", 30)
-        for t in self.kalender(jetzt).termine:
-            zp = t.zeitpunkt
-            if t.art != "makro" or zp is None:
-                continue
-            minuten = (zp - jetzt).total_seconds() / 60
-            schluessel = f"makro|{t.zeit}|{t.titel}"
-            if not 0 < minuten <= vorlauf or schluessel in self.zustand["gewarnt"]:
+        sperre = timedelta(minutes=self.cfg.get("termine", {}).get("makro_sperre_minuten", 30))
+        for zp, termine in self._makro_termine(jetzt).items():
+            sekunden, schluessel = (zp - jetzt).total_seconds(), f"makro|{zp.isoformat()}"
+            if self.ticker is not None and -240 < sekunden <= 90:
+                self.ticker.eilig(sekunden - 5, sekunden + 240)
+            if not 0 < sekunden <= vorlauf * 60 or schluessel in self.zustand["gewarnt"]:
                 continue
             self.zustand["gewarnt"].append(schluessel)
-            zeilen = [f"⏰ In {round(minuten)} Min ({zp.astimezone(BERLIN):%H:%M} Uhr): {t.titel}",
-                      f"{sperre} Min davor bis {sperre} Min danach meldet das System keine neuen Einstiege – "
-                      "Kurssprünge in beide Richtungen möglich."]
-            offen = self.depot.offene()
-            if offen:
-                zeilen.append("Offene Positionen: " + ", ".join(f"{p.name} {p.richtung.title()}" for p in offen)
-                              + " – Stops prüfen.")
-            self.senden("\n".join(zeilen))
+            z = [f"⏰ In {round(sekunden / 60)} Min ({zp:%H:%M} Uhr): {termine_titel(termine)}"]
+            if len(termine) > 1:
+                z += [f"• {t.titel.removeprefix('USA: ')}" + (f": {t.zusatz}" if t.zusatz else "") for t in termine]
+            elif termine[0].zusatz:
+                z.append(termine[0].zusatz)
+            if any("nflation" in t.titel or "Erzeugerpreise" in t.titel for t in termine):
+                z.append("Inflation über der Prognose ist meist schlecht für Tech-Aktien, darunter meist gut.")
+            z.append("Die Kurse können dann in Sekunden springen, auch durch einen Knock-out.")
+            if "DE" in regionen(self.cfg) or zp + sperre > us_eroeffnung_berlin(jetzt):
+                z.append(f"Von {zp - sperre:%H:%M} bis {zp + sperre:%H:%M} kommen keine neuen Kaufsignale.")
+            if offen := self.depot.offene():
+                z.append("Offene Positionen: " + ", ".join(f"{p.name} {p.richtung.title()}" for p in offen) + " – Stops prüfen.")
+            self.senden("\n".join(z), chart=self._chart(self._markt_symbol(jetzt), jetzt))
+
+    def _makro_danach(self, jetzt: datetime):
+        """Drei Minuten nach wichtigen Zahlen: Hat keine Quelle die Werte geliefert, sagt wenigstens der Kurs, wie sie ankommen."""
+        for zp, termine in self._makro_termine(jetzt).items():
+            schluessel = f"danach|{zp.isoformat()}"
+            if not 180 <= (jetzt - zp).total_seconds() <= 900 or schluessel in self.zustand["gewarnt"]:
+                continue
+            self.zustand["gewarnt"].append(schluessel)
+            gemeldet = any(e["symbol"] == "_MARKT" and e["klasse"] in (marktnews.DATEN, "Zinsentscheid") and datetime.fromisoformat(e["zeit"]) >= zp
+                           for e in self.zustand["news_gesendet"])
+            symbol = self._markt_symbol(jetzt)
+            kerzen = self._kerzen(symbol, jetzt)
+            r = reaktion(kerzen[0], zp) if kerzen else None
+            if gemeldet or r is None or all("Rede" in t.titel or "konferenz" in t.titel for t in termine):
+                continue
+            lage = "nimmt sie gut auf" if r > 0 else "nimmt sie schlecht auf"
+            self.senden("\n".join([
+                f"🌍 Die Zahlen von {zp:%H:%M} sind raus: " + ", ".join(t.titel.removeprefix("USA: ") for t in termine),
+                f"Der Markt {lage if bestaetigt(r, 2, self._atr(symbol, jetzt)) else 'reagiert bisher kaum'}: Nasdaq seitdem {_pm_prozent(r)}",
+                "Die genauen Werte habe ich noch nicht. Sie kommen, sobald eine Quelle sie meldet."]),
+                art="news", chart=self._chart(symbol, jetzt, marken=[Marke(zp, f"Zahlen {zp:%H:%M}")]))
 
     # 3a. US-Eröffnung (meist 15:30 Uhr) ------------------------------
     def _us_eroeffnung(self, jetzt: datetime):
@@ -1474,6 +1502,7 @@ class LiveEngine(Sofort):
         namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
         if self.ticker is not None:  # im Dauerlauf: die schnellen Quellen, in ein bis zwei Sekunden
             lage = aktuelle_lage(self.ticker.quellen, self.cfg["watchlist"], stunden, jetzt=jetzt)
+            lage = [x for x in lage if x[2].wirkung] or lage[:3]  # Belangloses nur, wenn es sonst gar nichts gibt
             z = [f"📰 Wichtigste Nachrichten der letzten {stunden:g} Stunden"]
             z += [self._news_zeile(sym, m, e, jetzt) for sym, m, e in lage[:min(anzahl, 8)]]
             return "\n".join(z if len(z) > 1 else z + ["Gerade nichts, was deine Aktien bewegen dürfte."])

@@ -24,8 +24,7 @@ from urllib.parse import quote_plus
 import requests
 
 from .data import USER_AGENT
-from . import firmenzahlen, marktnews
-from .marktnews import konjunktur_deutsch  # noqa: F401  (auch von sofort.py benutzt)
+from . import firmenzahlen, konjunktur, marktnews
 from .news import Meldung, _passt, parse_rss
 from .sentiment import KRITISCH, bewerte_titel
 
@@ -40,7 +39,7 @@ _MUELL = re.compile("|".join((
     r"\bif you('d| had)? (invested|bought|put)\b", r"(?<!: )\bi (put|bought|sold|own|have|am|'m|want)\b", r"\bmy (nephew|son|wife|husband|portfolio|401)",
     r"\b(motley fool|zacks)\b", r"\b(millionaire|retire(ment)? (rich|early)|billionaire)\b",
     r"\b(undervalued|overvalued|valuation|fair value|bull case|bear case|bullish or bearish)\b", r"\bopinion\b", r"^analysis:",
-    r"\b(?:vs|versus)\b(?!\.?\s*(?:[a-z]+ ){0,2}(?:est\w*\.? |of )*(?:nt|hk|us)?[-+−$€£]*\d)", r"\bstock market today\b", r"\b(news|markets?|morning|evening|week(ly)?|daily) (recap|wrap|brief(ing)?|preview|bid|ahead)\b",
+    r"\b(?:vs|versus)\b(?!\.?\s*(?:[a-z]+ ){0,2}(?:(?:est|exp|cons|fcst)\w*\.? |of )*(?:nt|hk|us)?[-+−$€£]*\d)", r"\bstock market today\b", r"\b(news|markets?|morning|evening|week(ly)?|daily) (recap|wrap|brief(ing)?|preview|bid|ahead)\b",
     r"\b(technical analysis|economic calendar|main events|key levels|futures analysis)\b",
     r"\bwinners and losers\b", r"\bmost active\b", r"\b(podcast|video|webinar|quiz|gift guide|deals? of the day|black friday)\b",
     r"\bfive charts\b", r"\bin charts\b", r"\?\s*$", r"\bbuy or goodbye\b", r"\bnext nvidia\b", r"\bmade .{0,20}\brich\b",
@@ -552,9 +551,7 @@ def einordnungen(m: Meldung, watchlist: list[dict]) -> list[tuple[dict | None, E
 
 def zahlenzeilen(titel: str) -> list[firmenzahlen.Zahl]:
     """Konjunktur- oder Quartalszahlen aus einer Schlagzeile, auf Deutsch."""
-    if d := konjunktur_deutsch(titel):
-        return [firmenzahlen.Zahl(d[0].split(":")[0], *d)]
-    return firmenzahlen.lesen(titel)
+    return konjunktur.lesen(titel) or firmenzahlen.lesen(titel)
 
 
 def marktrelevant(m: Meldung) -> bool:
@@ -631,9 +628,10 @@ def lies_telegram(text: str, name: str) -> list[Meldung]:
         post = re.search(r'data-post="([\w/]+)"', teil)
         if not inhalt or not zeit:
             continue
-        zeile = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", "\n", inhalt.group(1)))).strip().split("\n")[0]
-        zeile = re.sub(r"\s+", " ", zeile).strip(" *•-–")
-        if len(zeile) >= 15:
+        zeilen = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", "\n", inhalt.group(1)))).strip().split("\n")
+        zeilen = [z for z in (re.sub(r"\s+", " ", z).strip(" *•-–") for z in zeilen) if len(z) >= 15]
+        if zeilen:  # die erste Zeile ist die Schlagzeile – außer ein Beitrag enthält mehrere Zahlen untereinander
+            zeile = "; ".join(zeilen[:6]) if any(zahlenzeilen(z) for z in zeilen[1:6]) else zeilen[0]
             ergebnis.append(Meldung(_schreibweise(zeile), f"https://t.me/{post.group(1)}" if post else "", name,
                                     datetime.fromisoformat(zeit.group(1)).astimezone(timezone.utc)))
     return ergebnis
@@ -701,7 +699,9 @@ class Quelle:
     name: str
     takt: float                                  # Sekunden zwischen zwei Abfragen
     holen: Callable[[], list[Meldung]]
+    eilig: float = 0.0                           # Takt, wenn gerade wichtige Zahlen kommen (0 = wie sonst)
     faellig: float = 0.0
+    zuletzt: float = 0.0
     fehler: int = 0                              # Fehler in Folge
     gut: int = 0                                 # Antworten und Ausfälle seit dem letzten Protokoll (siehe NewsTicker.bericht)
     ausfaelle: dict[str, int] = field(default_factory=dict)
@@ -758,8 +758,8 @@ def quellen_aus_config(cfg: dict) -> list[Quelle]:
         return holen
 
     n = cfg.get("news") or {}
-    ergebnis = [Quelle(q["name"], float(q.get("sekunden", 45)),
-                       telegram(q["telegram"], q["name"]) if q.get("telegram") else feed(q["url"], q["name"]))
+    ergebnis = [Quelle(f"Telegram {q['telegram']}" if q.get("telegram") else q["name"], float(q.get("sekunden", 45)),
+                       telegram(q["telegram"], q["name"]) if q.get("telegram") else feed(q["url"], q["name"]), float(q.get("eilig", 0)))
                 for q in n.get("schnelle_quellen") or []]
     takt_yahoo, takt_google = float(n.get("yahoo_sekunden", 60)), float(n.get("google_sekunden", 300))
     for a in cfg["watchlist"]:
@@ -810,6 +810,15 @@ class NewsTicker:
         self._letzte: deque[Meldung] = deque(maxlen=400)   # für „mögliche Gründe“ und den Überblick
         self._ende = threading.Event()
         self._faden: threading.Thread | None = None
+        self._eilig = (0.0, 0.0)
+
+    def eilig(self, ab: float, bis: float) -> None:
+        """Gleich kommen wichtige Zahlen: In dieser Zeit (Sekunden ab jetzt) fragen die geeigneten Quellen öfter nach."""
+        self._eilig = (time.monotonic() + ab, time.monotonic() + bis)
+
+    def _dran(self, q: Quelle, jetzt: float) -> bool:
+        eilig = q.eilig and not q.fehler and self._eilig[0] <= jetzt < self._eilig[1]
+        return q.faellig <= jetzt or bool(eilig and q.zuletzt + q.eilig <= jetzt)
 
     def merke_gesehen(self, kennungen) -> None:
         with self._sperre:
@@ -840,10 +849,10 @@ class NewsTicker:
                     naechster_bericht = jetzt + 1800
                     self.log(f"Nachrichtenquellen, letzte 30 Min: {self.bericht()}")
                 for q in self.quellen:
-                    if q.faellig <= jetzt and q.name not in laufend:
-                        laufend[q.name] = pool.submit(self.abfragen, q)
-                for name in [n for n, f in laufend.items() if f.done()]:
-                    laufend.pop(name)
+                    if id(q) not in laufend and self._dran(q, jetzt):
+                        laufend[id(q)] = pool.submit(self.abfragen, q)
+                for k in [k for k, f in laufend.items() if f.done()]:
+                    laufend.pop(k)
                 self._ende.wait(1.0)
 
     def sofort(self, symbol: str, warten: float = 1.5) -> None:
@@ -863,7 +872,8 @@ class NewsTicker:
             list(pool.map(self.abfragen, self.quellen))
 
     def abfragen(self, q: Quelle) -> int:
-        q.faellig = time.monotonic() + q.takt
+        q.zuletzt = time.monotonic()
+        q.faellig = q.zuletzt + q.takt
         try:
             meldungen = q.aktuell()
             q.fehler, q.gut = 0, q.gut + 1

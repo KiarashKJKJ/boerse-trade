@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from .kalender import zahl_deutsch
+from . import konjunktur
 
 Lesart = tuple[str, int, int]   # (Klasse, Wirkung 0–3, Richtung −1 schlecht / 0 offen / +1 gut für Aktien)
 
@@ -17,7 +17,6 @@ def _r(muster: str) -> re.Pattern:
     return re.compile(muster, re.IGNORECASE)
 
 
-ZAHL = r"[-+−]?\d[\d,]*(?:\.\d+)?"
 # Noch nichts passiert: Vermutung, Umfrage, Bedingung
 _VAGE = _r(r"\b(?:if|could|would|might|may|should|must|whether|unless|expected to|likely|polls?|surveys?|economists?|analysts?|strategists?|odds|"
            r"pric(?:es?|ing|ed) in|bets?|preview|ahead of|scenario\w*|fears?|risks?|consider\w*|weigh\w*|mull\w*|plans? (?:to|new|more)|planning|prepar\w+|proposal|"
@@ -46,63 +45,11 @@ def _handelsstaerke(titel: str, wirkung: int) -> int:
 
 
 # ---------------------------------------------------------------- Konjunkturzahlen
-_DATEN_NAMEN = (  # (Muster, deutscher Name, mehr als erwartet ist für Aktien eher: −1 schlecht, 0 offen)
-    (r"core pce|pce core", "Inflation (PCE) ohne Energie und Essen", -1), (r"\bpce\b", "Inflation (PCE)", -1),
-    (r"core cpi|cpi core|cpi ex", "Inflation ohne Energie und Essen", -1), (r"\bcpi\b", "Inflation (Verbraucherpreise)", -1),
-    (r"\bppi\b", "Erzeugerpreise", -1), (r"average hourly earnings", "Stundenlöhne", -1), (r"\badp\b", "Neue Jobs (Umfrage von ADP)", 0),
-    (r"non-?farm|payrolls", "Neue Jobs", 0), (r"unemployment rate", "Arbeitslosenquote", 0),
-    (r"continuing (?:jobless )?claims", "Arbeitslose mit laufender Hilfe", 0), (r"(?:initial|jobless) (?:jobless )?claims", "Neue Anträge auf Arbeitslosenhilfe", 0),
-    (r"\bgdp\b", "Wirtschaftswachstum (BIP)", 0), (r"retail sales", "Einzelhandelsumsätze", 0),
-    (r"ism (?:manufacturing|mfg)", "Stimmung der Industrie (ISM)", 0), (r"ism (?:services|non)", "Stimmung der Dienstleister (ISM)", 0),
-    (r"consumer confidence", "Verbrauchervertrauen", 0), (r"michigan|consumer sentiment", "Verbraucherstimmung (Uni Michigan)", 0),
-    (r"jolts", "Offene Stellen (JOLTS)", 0), (r"durable goods", "Bestellungen langlebiger Güter", 0),
-)
-_EINHEIT = r" ?(?:%|(?:[KMBT]|thousand|million|billion)\b)?"
-# „US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)“
-_DATEN_IST = _r(rf"^(?:US|U\.S\.) (?P<was>.+?) Actual:? (?P<ist>{ZAHL}{_EINHEIT})\W+(?:Forecast|Fcst|Exp\w*|Est\w*):? (?P<soll>{ZAHL}{_EINHEIT})"
-                rf"(?:\W+(?:Previous|Prev|Prior):? (?P<zuletzt>{ZAHL}{_EINHEIT}))?")
-# „US November CPI +2.7% y/y vs +3.1% expected“
-_DATEN_VS = _r(rf"^(?:US|U\.S\.) (?P<was>.+?):? (?P<ist>{ZAHL}{_EINHEIT})(?P<takt> ?(?:y/y|m/m|q/q|yoy|mom|qoq))?,? (?:vs\.?|versus) "
-               rf"(?P<soll>{ZAHL}{_EINHEIT}) (?:expected|est\w*|exp\b|forecast|consensus)(?P<zuletzt>\b)")
-# „US Dec. Consumer Confidence 89.1, Exp. 91.7“ oder „… 89.1 (est. 91.7)“
-_DATEN_EST = _r(rf"^(?:US|U\.S\.) (?P<was>.+?):? (?P<ist>{ZAHL}{_EINHEIT})(?P<takt> ?(?:y/y|m/m|q/q|yoy|mom|qoq))? ?[,;(]\s*(?:exp\w*|est\w*|forecast|consensus|fcst)\.?:? "
-                rf"(?P<soll>{ZAHL}{_EINHEIT})(?:\W+(?:previous|prev|prior)\.?:? (?P<zuletzt>{ZAHL}{_EINHEIT}))?")
-_NUR_VORSCHAU = _r(r"\b(?:expected to|forecast to|seen (?:at|rising|falling)|preview|due|what to expect|ahead of|polls?|surveys?|economists)\b")
-_TAKT = {"yoy": " zum Vorjahr", "mom": " zum Vormonat", "qoq": " zum Vorquartal"}
 DATEN = "US-Konjunkturdaten"
 
 
-def _daten(titel: str) -> re.Match | None:
-    return None if _NUR_VORSCHAU.search(titel) else _DATEN_IST.search(titel) or _DATEN_VS.search(titel) or _DATEN_EST.search(titel)
-
-
-def _wert(text: str) -> float:
-    faktor = next((f for w, f in (("thousand", 1e3), ("million", 1e6), ("billion", 1e9)) if text.lower().endswith(w)), None) \
-        or {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}.get(text.strip()[-1:].upper(), 1)
-    return float(re.sub(r"[^\d.\-+]", "", text.replace("−", "-").replace(",", ""))) * faktor
-
-
-def konjunktur_deutsch(titel: str) -> tuple[str, int] | None:
-    """„US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)“ -> („Inflation (Verbraucherpreise) zum Vorjahr: 3,1 %,
-    erwartet 2,9 %, zuletzt 2,8 % → höher als erwartet“, −1). Die Zahl: eher gut (+1), schlecht (−1) oder offen (0) für Aktien."""
-    m = _daten(titel)
-    name = next(((n, r) for muster, n, r in _DATEN_NAMEN if m and re.search(muster, m["was"], re.IGNORECASE)), None)
-    if not m or not name:
-        return None
-    try:
-        abweichung = _wert(m["ist"]) - _wert(m["soll"])
-    except ValueError:
-        return None
-    takt = re.search(r"\b([ymq])(?:/|o)([ymq])\b", titel.lower())
-    takt = _TAKT.get(f"{takt[1]}o{takt[2]}", "") if takt else ""
-    lage = "höher als erwartet" if abweichung > 0 else "niedriger als erwartet" if abweichung < 0 else "wie erwartet"
-    zahl = lambda t: zahl_deutsch(t.strip().lstrip("+"))  # noqa: E731
-    return (f"{name[0]}{takt}: {zahl(m['ist'])}, erwartet {zahl(m['soll'])}" + (f", zuletzt {zahl(m['zuletzt'])}" if m["zuletzt"] else "") + f" → {lage}",
-            name[1] * ((abweichung > 0) - (abweichung < 0)))
-
-
 def _konjunktur(titel: str) -> Lesart | None:
-    return (DATEN, 3, 0) if konjunktur_deutsch(titel) else None
+    return (DATEN, 3, 0) if konjunktur.lesen(titel) else None
 
 
 # ---------------------------------------------------------------- Notenbank

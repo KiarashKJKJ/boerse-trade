@@ -396,6 +396,16 @@ def zeige_auswahl(cfg: dict, stunden: float = 60) -> None:
     print(f"\n-- aussortiert: {len(weg)} (M = Werbung/Ratgeber, 0 = nichts Kursbewegendes)")
     for _, z in sorted(weg, reverse=True)[:170]:
         print(z)
+    print("\n-- Konjunkturzahlen im Original (= erkannt, ? nicht erkannt)")
+    daten = re.compile(r"\b(?:cpi|ppi|pce|gdp|pmi|ism|claims|payrolls?|retail sales|confidence|sentiment|durable|orders|inflation|unemployment|housing|home sales)\b", re.IGNORECASE)
+    blitz = [m for name, liste in ergebnis.items() if name.startswith(("Telegram ", "FinancialJuice")) for m in liste]
+    for m in sorted((m for m in blitz if daten.search(m.titel) and re.search(r"\d", m.titel)), key=lambda m: m.zeit, reverse=True)[:60]:
+        print(f"{'=' if eilnews.zahlenzeilen(m.titel) else '?'} {m.zeit:%d.%m. %H:%M} {m.quelle[:15]:15} {m.titel[:200]}")
+    print("\n-- Neueste Zeilen aus Telegram")
+    for name, liste in ergebnis.items():
+        if name.startswith("Telegram "):
+            for m in sorted(liste, key=lambda m: m.zeit, reverse=True)[:12]:
+                print(f"{m.zeit:%d.%m. %H:%M} {name[9:]:15} {m.titel[:200]}")
 
 
 def strom_aus_der_app(herkunft: str) -> None:

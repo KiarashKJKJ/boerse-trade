@@ -3,9 +3,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from signal_system import marktnews
+from signal_system import konjunktur, marktnews
 from signal_system.eilnews import einordnen, ist_muell
-from signal_system.marktnews import konjunktur_deutsch
 from signal_system.news import Meldung
 
 # (Klasse, Wirkung 3 = sofort senden, Richtung für Aktien): Schlagzeilen
@@ -126,7 +125,6 @@ ALARM = {
         "US PCE Price Index YoY Actual 2.8% (Forecast 2.8%, Previous 2.7%)",
         "US Core PCE Prices QoQ Final Actual 2.9% (Forecast 2.8%, Previous 2.8%)",
         "US GDP QoQ Final Actual 3.4% (Forecast 3.2%, Previous 3.2%)",
-        "US GDP Sales Final Actual 3.0% (Forecast 2.9%)",
         "US Durable Goods Actual -2.2% (Forecast -1.5%, Previous 0.7%)",
         "US Q3 PCE core prices +2.9% vs +2.9% expected",
         "US December ADP employment +41K vs +47K expected",
@@ -300,6 +298,8 @@ KEIN_ALARM = [
     "US November new home sales 737K vs 730K expected",
     "US crude oil inventories -1.274M vs -1.1M expected",
     "US CPI due today: what to expect",
+    "US GDP Sales Final Actual 3.0% (Forecast 2.9%)",
+    "US Retail Sales Ex Autos MoM Actual 0.4% (Forecast 0.2%, Previous 0.1%)",
     "Fed's Bostic to step down in February",
     "Fed announces it will buy $40 billion of Treasury bills",
     "Fed officials divided over rate path, minutes show",
@@ -373,11 +373,11 @@ def test_kein_fehlalarm(titel):
     ("US initial jobless claims 224K vs 225K expected", "Neue Anträge auf Arbeitslosenhilfe: 224 Tsd., erwartet 225 Tsd. → niedriger als erwartet", 0),
     ("US December non-farm payrolls -20K vs +50K expected", "Neue Jobs: −20 Tsd., erwartet 50 Tsd. → niedriger als erwartet", 0),
     ("US Dec. Consumer Confidence 89.1, Exp. 91.7", "Verbrauchervertrauen: 89,1, erwartet 91,7 → niedriger als erwartet", 0),
-    ("US Q3 GDP (second reading) 4.3% vs 3.3% expected", "Wirtschaftswachstum (BIP): 4,3 %, erwartet 3,3 % → höher als erwartet", 0),
+    ("US Q3 GDP (second reading) 4.3% vs 3.3% expected", "Wirtschaftswachstum (BIP, aufs Jahr gerechnet): 4,3 %, erwartet 3,3 % → höher als erwartet", 0),
     ("US CPI preview: Economists see 3.1% vs 3.0% previously", None, 0),
 ])
 def test_konjunkturzahlen_in_jeder_schreibweise(titel, text, wirkung):
-    assert konjunktur_deutsch(titel) == ((text, wirkung) if text else None)
+    assert [(z.text, z.wirkung) for z in konjunktur.lesen(titel)] == ([(text, wirkung)] if text else [])
 
 
 def test_marktmeldung_nur_aus_schnellen_quellen():
