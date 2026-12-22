@@ -6,6 +6,7 @@ sonst wäre es nur Lärm.
 """
 from __future__ import annotations
 
+import json
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -13,7 +14,7 @@ from zoneinfo import ZoneInfo
 from . import eilnews, intraday
 from .alarme import Sprung, bestaetigt, finde_sprung, reaktion, sprung_schwelle
 from .bilder import Linie, Marke
-from .config import schwerpunkt
+from .config import ordner, schwerpunkt
 from .data import KeineDaten
 from .intraday import lade_intraday
 from .live_logik import boersenschluss, einstiegsfenster, fehlt_kurz, feiertag, handelstag, markt_offen
@@ -561,7 +562,16 @@ class Sofort:
         return {"l": lage, "ph": phase, "i": indizes, "w": aktien, "p": offen, "e": zu_heute[-8:], "te": termine,
                 "g": [g["trades"], round(g["trefferquote"], 2), round(g["summe_eur"], 1), g["knockouts"]],
                 "pa": bool(self.zustand["pause"]), "li": bool(self.speicher and self.speicher.live),
-                **({"sp": sp["symbole"]} if sp else {})}
+                **({"sp": sp["symbole"]} if sp else {}), **({"rb": rb} if (rb := _rueckblick()) else {})}
+
+
+def _rueckblick() -> list | None:
+    """Wie solche Signale früher gelaufen wären (run_tagestest.py): [Handelstage, Trades, Trefferquote, € je Trade]."""
+    try:
+        d = json.loads((ordner("data") / "tagestest.json").read_text(encoding="utf-8"))
+        return [d["tage"], d["trades"], round(d["treffer"], 2), d["je_trade"]]
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def speicher_aktivieren(engine, speicher) -> None:

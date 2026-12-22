@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import heapq
 import itertools
+import json
 import sys
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -24,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from signal_system import konsole_utf8
-from signal_system.config import lade_config
+from signal_system.config import lade_config, ordner
 from signal_system.data import KeineDaten, lade_kurse
 from signal_system.indicators import berechne_alle
 from signal_system.live_logik import boersenschluss
@@ -423,6 +424,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"\n########## {gruppe} ##########")
                 suche(x, live)
         return 0
+    rueckblick: dict = {}
     for takt, test in tests["Aktien"].items():
         tage = range(RAUSCHTAGE if takt > 1 else VORTAGE, len(test.k.tage))
         print(f"\n===== {takt}-Minuten-Kerzen: {len(test.k.symbole)} Aktien, {len(tage)} Handelstage vom {test.k.tage[tage.start]:%d.%m.%Y} bis {test.k.tage[-1]:%d.%m.%Y} =====")
@@ -440,6 +442,12 @@ def main(argv: list[str] | None = None) -> int:
             print(zeile("  " + name, [x for x in grund if passt(x)], tage))
         gruende = {g: sum(x.grund == g for x in grund) for g in ("ziel", "stop", "knockout", "zeit")}
         print(f"  Ausgang: {gruende}, im Mittel nach {np.mean([x.dauer for x in grund]):.0f} Minuten")
+        if len(tage) > rueckblick.get("tage", 0):
+            b = bilanz(grund, tage)
+            rueckblick = {"stand": date.today().isoformat(), "tage": len(tage), "trades": b["n"], "treffer": round(b["treffer"], 3),
+                          "je_trade": round(b["je_trade"], 2)}
+    if rueckblick:   # steht in der App unter „Trades“
+        (ordner("data") / "tagestest.json").write_text(json.dumps(rueckblick), encoding="utf-8")
     return 0
 
 

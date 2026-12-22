@@ -9,7 +9,7 @@ import pytest
 from hilfen import BERLIN, NEW_YORK, vorsichtig
 from signal_system import live_engine
 from signal_system.alarme import bestaetigt, finde_sprung, reaktion, sprung_schwelle
-from signal_system.config import lade_config
+from signal_system.config import lade_config, ordner
 from signal_system.eilnews import NewsTicker
 from signal_system.kalender import Kalender
 from signal_system.kurse import Kursspeicher
@@ -324,4 +324,6 @@ def test_app_fragen_und_startseite(buehne):
     assert len(staende) == 1, "nur alle paar Minuten"
     s = staende[0]
     assert s["ph"] == "offen" and s["l"] == "US-Börse offen bis 22:00" and [w["s"] for w in s["w"]] == list(AKTIEN)
-    assert len(s["w"][0]["m"]) == 20 and s["li"] is True
+    assert len(s["w"][0]["m"]) == 20 and s["li"] is True and "rb" not in s
+    (ordner("data") / "tagestest.json").write_text('{"stand": "2026-12-22", "tage": 716, "trades": 2493, "treffer": 0.483, "je_trade": -3.16}')
+    assert b.engine.stand_daten(b.zeit)["rb"] == [716, 2493, 0.48, -3.16]

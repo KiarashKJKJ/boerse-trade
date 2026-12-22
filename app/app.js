@@ -349,7 +349,17 @@ function ansichtTrades() {
       el("span", { class: "pille " + richtung(euro) }, (euro ? pfeil(euro) : "") + vz(euro))))) : el("p", { class: "karte leise" }, "Noch nichts."),
     el("h3", { class: "tag" }, "Alle Signale bisher"),
     el("div", { class: "karte" }, el("div", { class: "felder" }, feld("Trades", String(anzahl)), feld("Treffer", `${Math.round(quote * 100)} %`), feld("Ergebnis", vz(summe)), feld("Knock-outs", String(ko))),
-      el("p", { class: "leise" }, "Das ist das Papierdepot: So wäre es mit je 50 € pro Signal gelaufen. Kein echtes Geld, und kein Versprechen für die Zukunft.")));
+      el("p", { class: "leise" }, "Das ist das Papierdepot: So wäre es mit je 50 € pro Signal gelaufen. Kein echtes Geld, und kein Versprechen für die Zukunft.")),
+    z.stand.rb && rueckblick(...z.stand.rb));
+}
+
+/** Ehrlicher Blick zurück: dieselben Regeln über Jahre mit echten Kursen nachgerechnet. */
+function rueckblick(tage, trades, treffer, jeTrade) {
+  const punkte = (n) => n.toLocaleString("de-DE"), schnitt = `${jeTrade < 0 ? "−" : "+"}${zahl(Math.abs(jeTrade), 2)} €`;
+  return el("div", null, el("h3", { class: "tag" }, "Ehrlich nachgerechnet"),
+    el("div", { class: "karte" }, el("p", null, `Mit echten Kursen aus ${punkte(tage)} Handelstagen hätte es ${punkte(trades)} solche Kaufsignale gegeben. ${Math.round(treffer * 100)} % waren Treffer, im Schnitt `,
+      el("b", null, schnitt), " pro Trade, Gebühren und Spread schon abgezogen."),
+      jeTrade < 0 && el("p", { class: "leise" }, "Auf Dauer verlierst du damit also Geld. Sieh die Signale als Spaß und nimm nur Geld, das du nicht brauchst.")));
 }
 
 function ansichtMehr() {

@@ -77,7 +77,7 @@ def stand(nr: int = 0) -> dict:
             "p": [{"s": "AVGO", "n": "Broadcom", "r": "SHORT", "e": 351.0, "st": 353.34, "z": 348.66, "ko": 355.68, "h": 75.0, "k": k,
                    "p": round(-75 * (k / 351.0 - 1) - 0.015, 3), "u": round(50 * (-75 * (k / 351.0 - 1) - 0.015), 2), "t": int(time.time()) - 240, "w": "$", "b": 50.0}],
             "e": [["Tesla", "LONG", 22.3, "ziel"], ["Meta", "SHORT", -28.1, "stop"]], "te": [["16:00", "USA: Verbrauchervertrauen"]],
-            "g": [82, 0.32, -13.0, 9], "pa": False, "li": True}
+            "g": [82, 0.32, -13.0, 9], "rb": [716, 2493, 0.48, -3.16], "pa": False, "li": True}
 
 
 def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorspann: str = ""):

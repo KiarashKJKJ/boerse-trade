@@ -178,6 +178,7 @@ function attrappen({ standalone, push }) {
   // 7. Trades und Einstellungen
   await s.locator("#leiste a", { hasText: "Trades" }).click();
   await s.getByText("Papierdepot").first().waitFor();
+  await s.getByText("716 Handelstagen").waitFor();
   await bild(s, "trades");
   await s.locator("#leiste a", { hasText: "Mehr" }).click();
   await s.getByRole("heading", { name: "Mitteilungen" }).waitFor();
