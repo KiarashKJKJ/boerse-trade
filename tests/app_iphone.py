@@ -72,23 +72,13 @@ def selbstlauf(nachbau, foto) -> bool:
     return False
 
 
-def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
-    """Link mit Code öffnen, zum Home-Bildschirm hinzufügen, von dort starten, Mitteilungen erlauben."""
-    stelle, zertifikat = zertifikate(RECHNER, Path(ablage))
-    simctl("keychain", kennung, "add-root-cert", str(stelle))
-    adresse, code, _, _ = aufbauen(rechner=RECHNER, zertifikat=zertifikat)
-    print(f"Testseite: {adresse}", flush=True)
-    try:
-        simctl("openurl", kennung, adresse)     # Der allererste Start von Safari dauert lange. Er soll nicht in den Test fallen.
-    except subprocess.TimeoutExpired:
-        print("Safari braucht lange zum Starten")
-    time.sleep(60)
+def _test_laufen_lassen(kennung: str, ablage: str, bilder: Path, umgebung: dict[str, str]) -> tuple[int, str]:
+    """(Rückgabewert, Protokoll) – macht nebenbei die Bilder, um die der Test bittet."""
     protokoll = Path(ablage) / "protokoll.txt"
     with protokoll.open("w", encoding="utf-8") as ausgabe:
         test = subprocess.Popen(["xcodebuild", "test-without-building", "-project", "Installieren.xcodeproj", "-scheme", "Installieren",
                                  "-destination", f"id={kennung}", "-derivedDataPath", ablage], cwd=PROJEKT, stdout=ausgabe, stderr=subprocess.STDOUT,
-                                env={**os.environ, "TEST_RUNNER_ADRESSE": f"{adresse}#code={code}", "TEST_RUNNER_CODE": code,
-                                     "TEST_RUNNER_BILDER": str(bilder.resolve())})
+                                env={**os.environ, "TEST_RUNNER_BILDER": str(bilder.resolve()), **{f"TEST_RUNNER_{k}": v for k, v in umgebung.items()}})
         ende = time.monotonic() + 1500
         while test.poll() is None and time.monotonic() < ende:
             for bitte in sorted(bilder.glob("*.bitte")):     # der Test bittet um ein Bild und wartet darauf
@@ -107,15 +97,33 @@ def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
             print("❌ Zeit abgelaufen")
             test.kill()
             test.wait()
+    return test.returncode, protokoll.read_text(encoding="utf-8", errors="replace")
+
+
+def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
+    """Link mit Code öffnen, zum Home-Bildschirm hinzufügen, von dort starten, Mitteilungen erlauben."""
+    stelle, zertifikat = zertifikate(RECHNER, Path(ablage))
+    simctl("keychain", kennung, "add-root-cert", str(stelle))
+    adresse, code, _, _ = aufbauen(rechner=RECHNER, zertifikat=zertifikat)
+    print(f"Testseite: {adresse}", flush=True)
+    try:
+        simctl("openurl", kennung, adresse)     # Der allererste Start von Safari dauert lange. Er soll nicht in den Test fallen.
+    except subprocess.TimeoutExpired:
+        print("Safari braucht lange zum Starten")
+    time.sleep(60)
+    for _ in range(2):
+        code_ende, text = _test_laufen_lassen(kennung, ablage, bilder, {"ADRESSE": f"{adresse}#code={code}", "CODE": code})
+        if "failed to initialize for UI testing" not in text:
+            break
+        print("Der Simulator war noch nicht bereit", flush=True)   # kam gar nicht bis zur App: noch ein Versuch
     # Vom Protokoll nur die Schritte, Fehler und (falls etwas fehlt) das, was gerade zu sehen war
-    text = protokoll.read_text(encoding="utf-8", errors="replace")
     zeilen = [z for z in text.splitlines() if not re.match(r"\s*t =\s", z)]
     print("\n".join(z[:400] for z in zeilen if "SCHRITT" in z or "error:" in z or "label:" in z or "Test Case" in z)[:30000])
-    if test.returncode:
+    if code_ende:
         print("Laufende Apps:\n" + "\n".join(z for z in simctl("spawn", kennung, "launchctl", "list").splitlines() if "UIKitApplication" in z))
         if not any("SCHRITT" in z for z in zeilen):
             print(text[-3000:])
-    return test.returncode == 0
+    return code_ende == 0
 
 
 def main() -> int:
