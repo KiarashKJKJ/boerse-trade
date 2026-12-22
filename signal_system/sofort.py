@@ -29,6 +29,12 @@ INDIZES = {"^IXIC", "^GSPC", "QQQ", "SPY"}  # schwanken deutlich weniger als ein
 OHNE_ERWARTUNG = ("Nachricht", "Kurs bewegt sich")  # hier ist offen, ob die Meldung gut oder schlecht ist
 
 
+def pm_eur(x: float | None) -> str:
+    if x is None:
+        return "–"
+    return ("+" if x > 0 else "−" if x < 0 else "±") + eur(abs(x), 0)
+
+
 def pm_prozent(x: float | None, stellen: int = 1) -> str:
     """0.012 -> „+1,2 %“. Was auf null gerundet wird, bekommt kein Vorzeichen („±0,0 %“)."""
     if x is None:
@@ -652,6 +658,23 @@ class Sofort:
         if ik and ik["or_fertig"]:
             return [Linie(ik["or_hoch"], "Long ab", "long"), Linie(ik["or_tief"], "Short ab", "short")]
         return []
+
+    def _rendite_jetzt(self, t, jetzt: datetime, kurs: float | None = None) -> float:
+        """Was das Zertifikat zum offenen Signal gerade ungefähr gebracht hat (auf den Einsatz, Spread abgezogen)."""
+        if kurs is None and (x := self._tagesbewegung(t.symbol, jetzt)):
+            kurs = x[0]
+        return Papierdepot.rendite(t, kurs or t.letzter_kurs or t.einstieg, jetzt, self.cfg)
+
+    def _signal_stand(self, symbol: str, jetzt: datetime, kurs: float | None = None) -> str:
+        """„💼 Short seit 18:25 (286,73 $): ca. +12 % · Ziel 284,82 $ · Stop 288,64 $“, nach dem Verkauf das Ergebnis, ohne Signal nichts."""
+        w = self._waehrung(symbol)
+        if t := self.depot.offen_fuer(symbol):
+            return (f"💼 {t.richtung.title()} seit {datetime.fromisoformat(t.zeit):%H:%M} ({eur(t.einstieg, symbol=w)}): ca. "
+                    f"{pm_prozent(self._rendite_jetzt(t, jetzt, kurs), 0)} · Ziel {eur(t.ziel, symbol=w)} · Stop {eur(t.stop, symbol=w)}")
+        if symbol not in self.zustand.get("einstiege", {}):
+            return ""
+        fertig = [t for t in self.depot.geschlossene() if t.symbol == symbol and t.zeit.startswith(jetzt.date().isoformat())]
+        return "heute schon gemeldet" + (f": {fertig[-1].richtung.title()} {pm_eur(fertig[-1].ergebnis_eur)}" if fertig else "")
 
     def aktie_kurz_text(self, symbol: str, jetzt: datetime) -> str:
         """Antwort auf „Was ist mit …?“ aus der App: Kurs, Auslöser, was noch fehlt, letzte Schlagzeile."""

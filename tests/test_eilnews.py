@@ -446,6 +446,7 @@ def test_echte_ermittlung_wegen_wertpapierbetrug_ist_eine_nachricht():
     ("MSFT", "Reuters", "Microsoft Stock Holds Steady as Chip Stocks Sink on Export Bill, After Its Best Four-Day Run Since August"),
     ("NVDA", "Investing.com", "Nasdaq sheds over 1% as new U.S. chip export curbs dent year-end rally hopes"),
     ("AMD", "Handelsblatt", "Chip-Aktien unter Druck: Nvidia, AMD und Micron verlieren"),
+    ("NVDA", "Fox News", "“Rich People Do Get Away With Things” — Reacting to the Nvidia Scandal | Tomi Lahren is Fearless"),
 ])
 def test_klingt_nur_wie_eine_nachricht(symbol, anbieter, titel):
     """Alles echte Schlagzeilen vom 21. und 22.12.2026, die falsch beschriftet durchgekommen wären."""

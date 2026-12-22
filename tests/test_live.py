@@ -685,7 +685,8 @@ def test_schwerpunkt_wichtiger_wert_trotz_starker_schwankung(umgebung, monkeypat
     assert kauf.startswith("🟢 JETZT LONG KAUFEN: Nvidia (NVDA)"), u.gesendet
     assert "gegen die Tagesanalyse (die sah eher Short)" in kauf
     assert "⚠️ Sonst gesperrt: Nvidia schwankt gerade extrem (126% pro Jahr) – nur heute als wichtiger Wert dabei." in kauf
-    assert e._schwerpunkt_zeilen(_um(16, 25), vor_start=False)[1].endswith("· heute schon gemeldet")
+    zeile = e._schwerpunkt_zeilen(_um(16, 25), vor_start=False)[1]
+    assert " · 💼 Long seit 16:21 (100,70 $): ca. " in zeile and "Ziel" in zeile and "Stop" in zeile, zeile
 
 
 def test_richtung_im_zwischenstand_behauptet_nicht_zu_viel():

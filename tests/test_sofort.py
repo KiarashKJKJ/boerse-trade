@@ -18,6 +18,7 @@ from signal_system.kalender import Kalender, Termin, zahl_deutsch
 from signal_system.kurse import Kursspeicher
 from signal_system.live_logik import us_lage
 from signal_system.news import Meldung
+from signal_system.papierdepot import PapierTrade
 from signal_system.sofort import handelsphase, speicher_aktivieren
 
 AKTIEN = {"NVDA": "Nvidia", "AAPL": "Apple", "TSLA": "Tesla", "META": "Meta", "MSFT": "Microsoft"}
@@ -889,6 +890,27 @@ def test_aktie_kommt_mitten_am_tag_in_den_fokus(buehne):
     b.engine.zustand["fokus_aktien"] = {"datum": "2026-12-08", "aktien": ["NVDA"]}
     b.engine._fokus_zugang(b.zeit)
     assert sum("Neu im Fokus" in t for t in b.texte) == 1
+
+
+def test_offenes_signal_steht_in_jedem_stand_mit_gewinn_ziel_und_stop(buehne):
+    """Am 22.12.2026 kam um 18:25 „Alphabet Short“. Danach zählt nur noch: Wie steht es, wo ist das Ziel, wo der Stop?"""
+    b = buehne(um(18, 29))
+    _fokus(b, symbole=["NVDA", "AAPL"], wichtig=["NVDA", "AAPL"],
+           boersenstart={"vorher_minuten": 10, "start_ab_minuten": 2, "takt_minuten": 5, "bis_minuten": 60, "danach_minuten": 30})
+    e = b.engine
+    e.zustand["boersenstart"] = {"datum": "2026-12-09", "vorab": True, "takt": 30, "erklaert": True}
+    e.zustand["einstiege"]["AAPL"] = um(18, 25).isoformat()
+    t = PapierTrade("x", "AAPL", "Apple", "SHORT", "US", "$", 100.2, um(18, 25).isoformat(), 75, 101.5, 100.87, 100.87, 99.5, 50, 0)
+    e.depot.trades.append(t)
+    b.zeit = um(18, 30)
+    b.speicher.aktualisieren(0)
+    e._boersenstart(b.zeit)
+    zeile = "💼 Short seit 18:25 (100,20 $): ca. +13 % · Ziel 99,50 $ · Stop 100,87 $"  # 75 x 0,2 % minus Spread
+    assert "   → " + zeile in b.texte[-1].splitlines(), b.texte[-1]
+    update = e.marktupdate_text(b.zeit)
+    assert f"⭐ Apple 100,00 $ · {zeile}" in update.splitlines() and "💼 Offen (Papierdepot): Apple Short +13 %" in update.splitlines(), update
+    e.depot.schliessen(t, 99.5, "ziel", b.zeit, e.cfg)
+    assert t.ergebnis_eur > 20 and e._signal_stand("AAPL", b.zeit) == f"heute schon gemeldet: Short +{t.ergebnis_eur:.0f} €" and e._signal_stand("NVDA", b.zeit) == ""
 
 
 def test_marktupdate_kommt_zur_vollen_stunde_sofort(buehne):

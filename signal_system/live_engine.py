@@ -47,7 +47,7 @@ from .report import eur, lade_aktuell, prozent, zahl
 from .risikomodell import Risiko, bewerte_risiko
 from .risk import Position, berechne_position, skaliere_position, zock_haupt, zock_plan, zock_position
 from .sentiment import bewerte_titel
-from .sofort import handelsphase, pm_prozent as _pm_prozent, seit_wort, Sofort, termine_titel
+from .sofort import handelsphase, pm_eur as _pm_eur, pm_prozent as _pm_prozent, seit_wort, Sofort, termine_titel
 from .tageslauf import INDEX_NAMEN, fuehre_tageslauf, lade_kalender, naechster_handelstag, termine_text
 from .tiefenanalyse import tiefenanalyse
 
@@ -118,12 +118,6 @@ def _hebel(h: float) -> str:
 def _uhrzeit(text: str) -> time:
     h, m = str(text).split(":")
     return time(int(h), int(m))
-
-
-def _pm_eur(x: float | None) -> str:
-    if x is None:
-        return "–"
-    return ("+" if x > 0 else "−" if x < 0 else "±") + eur(abs(x), 0)
 
 
 def zock_vorschlag(atr_anteil: float, lang: bool, kurs: float, waehrung: str, cfg: dict) -> str:
@@ -789,8 +783,8 @@ class LiveEngine(Sofort):
         zeichen, lage = self._richtung_text(ik, (jetzt - auf).total_seconds() / 60)
         z = [f"{zeichen} {n} {eur(ik['kurs'], symbol=w)} · {_pm_prozent(ik['veraenderung'])} heute · seit Eröffnung "
              f"({eur(ik['eroeffnung'], symbol=w)}) {_pm_prozent(ik['kurs'] / ik['eroeffnung'] - 1)} · {lage}"]
-        if sym in self.zustand.get("einstiege", {}):
-            z.append("   → heute schon gemeldet")
+        if satz := self._signal_stand(sym, jetzt, ik["kurs"]):
+            z.append("   → " + satz)
         elif ik["or_fertig"]:
             z.append("   → " + self._marken_text(sym, ik, w))
         return z
@@ -1340,7 +1334,7 @@ class LiveEngine(Sofort):
         z += self._stark_schwach(jetzt) + self._neue_schlagzeilen(jetzt, ohne=sp["symbole"] if sp else ())
         offen = self.depot.offene()
         if offen:
-            z.append("💼 Offen (Papierdepot): " + ", ".join(f"{p.name} {p.richtung.title()}" for p in offen))
+            z.append("💼 Offen (Papierdepot): " + ", ".join(f"{p.name} {p.richtung.title()} {_pm_prozent(self._rendite_jetzt(p, jetzt), 0)}" for p in offen))
         beob = self.zustand.get("beobachtet", {})
         einer = [b for b in beob.values() if len(b.get("fehlt", [])) == 1 and not gesperrt(b["fehlt"])]
         zu_weit = [b for b in einer if "Rücksetzer" in b["fehlt"][0]]
@@ -1470,8 +1464,8 @@ class LiveEngine(Sofort):
                 continue
             w = a.get("waehrung") or ("$" if a.get("region") == "US" else "€")
             teile = [f"⭐ {a['name']} {eur(ik['kurs'], symbol=w)}"]
-            if sym in self.zustand.get("einstiege", {}):
-                teile.append("heute schon gemeldet")
+            if satz := self._signal_stand(sym, jetzt, ik["kurs"]):
+                teile.append(satz)
             elif not ik["or_fertig"]:
                 teile.append("Auslöse-Kurse nach den ersten 30 Minuten")
             else:

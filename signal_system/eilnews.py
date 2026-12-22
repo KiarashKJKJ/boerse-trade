@@ -44,7 +44,7 @@ _MUELL = re.compile("|".join((
     r"\b(?:vs|versus)\b(?!\.?\s*(?:[a-z]+ ){0,2}(?:(?:est|exp|cons|fcst)\w*\.? |of )*(?:nt|hk|us)?[-+−$€£]*\d)", r"\bstock market today\b", r"\b(news|markets?|morning|evening|week(ly)?|daily) (recap|wrap|brief(ing)?|preview|bid|ahead)\b",
     r"\b(technical analysis|economic calendar|main events|key levels|futures analysis)\b",
     r"\bwinners and losers\b", r"\bmost active\b", r"\b(podcast|video|webinar|quiz|gift guide|deals? of the day|black friday)\b",
-    r"\bfive charts\b", r"\bin charts\b", r"\?\s*$", r"\bbuy or goodbye\b", r"\bnext nvidia\b", r"\bmade .{0,20}\brich\b",
+    r"\bfive charts\b", r"\bin charts\b", r"[”\"“]\s*[—–-]+\s*reacting to\b", r"\breacting to\b.*\|", r"\|.*\bis fearless\b", r"\?\s*$", r"\bbuy or goodbye\b", r"\bnext nvidia\b", r"\bmade .{0,20}\brich\b",
     r"^form \d", r"\bform 4\b", r"\b\d+ ?% off\b", r"\brelease notes\b", r"\bexercises options\b",
     r"\bfrom \$[\d,.]+ to\b", r"\$[\d,.]+ (investment|invested)\b", r"\bunderperforms? market\b", r"\boutperforms? (competitors|market)\b",
     r"\b(insider|institutional) (buying|selling|holdings)\b", r"\b(shares|stake) (sold|bought|acquired|purchased) by\b", r"\bposition in\b",
