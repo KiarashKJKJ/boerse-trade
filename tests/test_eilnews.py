@@ -1,9 +1,11 @@
 """Nachrichten-Filter und Ticker: echte und typische Schlagzeilen, kein Netz."""
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import requests
 
 from signal_system.config import lade_config
 from signal_system.eilnews import (NewsGedaechtnis, betroffen, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, einordnungen, ist_muell,
@@ -331,6 +333,43 @@ def test_ticker_nimmt_nur_neues_und_frisches():
     t2.merke_gesehen(t.kennungen())
     t2.alle_abfragen()
     assert t2.neue() == [], "nach dem Neustart kommt nichts doppelt"
+
+
+class _Antwort:
+    def __init__(self, status=200, text="", kopf=None):
+        self.status_code, self.text, self.headers = status, text, kopf or {}
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(response=self)
+
+
+def test_ausgefallene_quelle_faellt_auf_und_bekommt_eine_pause(monkeypatch):
+    """„Zu viele Anfragen“ blieb früher unbemerkt: Der Ticker hat im selben Takt weitergefragt und wurde weiter ausgesperrt."""
+    feed = "<rss><channel><item><title>Apple raises outlook</title><link>l</link><pubDate>Mon, 21 Dec 2026 14:00:00 GMT</pubDate></item></channel></rss>"
+    antworten = [_Antwort(429, kopf={"Retry-After": "120"}), _Antwort(text="<html>Bitte warten</html>"), _Antwort(text=feed)]
+    monkeypatch.setattr("signal_system.eilnews.requests.get", lambda *a, **k: antworten.pop(0))
+    q, = quellen_aus_config({"news": {"schnelle_quellen": [{"name": "FinancialJuice", "url": "https://x/feed", "sekunden": 30}]}, "watchlist": []})
+    protokoll = []
+    t = NewsTicker([q], log=protokoll.append, uhr=lambda: datetime(2026, 12, 21, 14, 5, tzinfo=timezone.utc))
+    t.abfragen(q)
+    assert 119 < q.faellig - time.monotonic() < 122 and protokoll == ["News FinancialJuice: HTTP 429 (Versuch 1)"], "Die Quelle sagt selbst, wie lange"
+    t.abfragen(q)
+    assert q.fehler == 2 and 118 < q.faellig - time.monotonic() < 121, "Sperrseite statt Feed zählt auch, die Pause verdoppelt sich"
+    t.abfragen(q)
+    assert q.fehler == 0 and [x.titel for x in t.neue()] == ["Apple raises outlook"]
+    assert t.bericht() == "FinancialJuice 1 gut, 1× HTTP 429, 1× KeinFeed" and t.bericht() == "alle 1 ohne Ausfall"
+
+
+def test_ueberblick_fragt_nicht_doppelt_und_ueberbrueckt_ausfaelle():
+    gefragt = []
+    q = Quelle("CNBC", 60, lambda: gefragt.append(1) or [m("Apple raises outlook", "CNBC", 20)])
+    NewsTicker([q], uhr=lambda: JETZT).alle_abfragen()
+    lage = aktuelle_lage([q], list(AKTIEN.values()), jetzt=JETZT)
+    lage[0][1].titel = "verändert"
+    assert len(gefragt) == 1 and aktuelle_lage([q], list(AKTIEN.values()), jetzt=JETZT)[0][1].titel == "Apple raises outlook"
+    q.antwort, q.fehler, q.holen = (q.antwort[0] - 600, q.antwort[1]), 1, lambda: 1 / 0
+    assert len(aktuelle_lage([q], list(AKTIEN.values()), jetzt=JETZT)) == 1, "Quelle gerade gesperrt: die Antwort von eben zählt noch"
 
 
 def test_sofort_fragt_nur_die_quellen_der_aktie():

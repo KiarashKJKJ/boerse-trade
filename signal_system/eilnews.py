@@ -16,7 +16,7 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 from urllib.parse import quote_plus
@@ -26,7 +26,7 @@ import requests
 from .data import USER_AGENT
 from . import marktnews
 from .marktnews import konjunktur_deutsch  # noqa: F401  (auch von sofort.py benutzt)
-from .news import Meldung, _passt, hole_feed
+from .news import Meldung, _passt, parse_rss
 from .sentiment import KRITISCH, bewerte_titel
 
 # ---------------------------------------------------------------- 1. Aussortieren
@@ -571,7 +571,9 @@ def yahoo_aktiennews(symbol: str, anzahl: int = 10) -> list[Meldung]:
     """Neueste Meldungen zu einer Aktie von Yahoo Finance (Reuters, Bloomberg, MT Newswires …), meist mit Bild."""
     import yfinance as yf
     ergebnis = []
-    for x in yf.Ticker(symbol).get_news(count=anzahl) or []:
+    if not (liste := yf.Ticker(symbol).get_news(count=anzahl)):
+        raise KeinFeed
+    for x in liste:
         c = x.get("content") or x
         titel, zeit = str(c.get("title") or "").strip(), str(c.get("pubDate") or "")
         if not titel or not zeit or c.get("contentType") == "VIDEO":
@@ -595,14 +597,47 @@ class Quelle:
     takt: float                                  # Sekunden zwischen zwei Abfragen
     holen: Callable[[], list[Meldung]]
     faellig: float = 0.0
-    fehler: int = 0
+    fehler: int = 0                              # Fehler in Folge
+    gut: int = 0                                 # Antworten und Ausfälle seit dem letzten Protokoll (siehe NewsTicker.bericht)
+    ausfaelle: dict[str, int] = field(default_factory=dict)
+    antwort: tuple[float, list[Meldung]] | None = None
+
+    def aktuell(self, max_alter_s: float = 0) -> list[Meldung]:
+        """Die Meldungen der Quelle. Für Überblicke (max_alter_s > 0) reicht eine frische Antwort von eben: Wer zu oft fragt, wird ausgesperrt.
+        Fällt die Quelle gerade aus, ist eine Antwort der letzten halben Stunde besser als keine."""
+        alter = time.monotonic() - self.antwort[0] if self.antwort else float("inf")
+        if alter > max_alter_s and not (max_alter_s and self.fehler and alter < 1800):
+            self.antwort = (time.monotonic(), self.holen())
+        return [replace(m) for m in self.antwort[1]]
+
+
+class KeinFeed(Exception):
+    """Die Quelle antwortet, aber ohne Meldungen (Sperrseite, Umbau) – das zählt als Ausfall."""
+
+
+def _fehlername(e: Exception) -> str:
+    antwort = getattr(e, "response", None)
+    return f"HTTP {antwort.status_code}" if antwort is not None else type(e).__name__
+
+
+def _wartezeit(e: Exception, takt: float, fehler: int) -> float:
+    """Nach einem Fehler länger warten, jedes Mal doppelt so lang. Nennt die Quelle selbst eine Zeit (Retry-After), gilt die."""
+    kopf = getattr(getattr(e, "response", None), "headers", None) or {}
+    try:
+        return min(900.0, max(takt, float(kopf["Retry-After"]) + 1))
+    except (KeyError, ValueError, TypeError):
+        return min(900.0, takt * 2 ** min(fehler, 6))
 
 
 def quellen_aus_config(cfg: dict) -> list[Quelle]:
     """Schnelle Quellen aus config.yaml (news → schnelle_quellen) plus Meldungen je Aktie."""
     def feed(url: str, name: str):
         def holen() -> list[Meldung]:
-            meldungen = hole_feed(url, name, 8, 1)
+            r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=8)
+            r.raise_for_status()  # ein Fehler muss auffallen: Der Ticker wartet dann länger und protokolliert ihn
+            meldungen = parse_rss(r.text, name)
+            if not meldungen and not re.search(r"<(?:rss|feed|rdf:rdf)\b", r.text[:3000], re.IGNORECASE):
+                raise KeinFeed
             for m in meldungen:
                 m.titel = re.sub(rf"^{re.escape(name)}:\s*", "", m.titel)
             return meldungen
@@ -612,7 +647,9 @@ def quellen_aus_config(cfg: dict) -> list[Quelle]:
         def holen() -> list[Meldung]:
             r = requests.get(f"https://t.me/s/{kanal}", headers={"User-Agent": USER_AGENT}, timeout=8)
             r.raise_for_status()
-            return lies_telegram(r.text, name)
+            if not (meldungen := lies_telegram(r.text, name)):
+                raise KeinFeed
+            return meldungen
         return holen
 
     n = cfg.get("news") or {}
@@ -637,7 +674,7 @@ def aktuelle_lage(quellen: list[Quelle], watchlist: list[dict], stunden: float =
     Dieselbe Geschichte steht nur einmal darin, je Aktie höchstens `je_aktie` Meldungen."""
     jetzt = jetzt or datetime.now(timezone.utc)
     pool = ThreadPoolExecutor(max_workers=12)
-    laufend = [pool.submit(q.holen) for q in quellen]
+    laufend = [pool.submit(q.aktuell, 90) for q in quellen]
     wait(laufend, timeout=budget)
     pool.shutdown(wait=False, cancel_futures=True)
     meldungen = [m for f in laufend if f.done() and not f.cancelled() and not f.exception() for m in f.result()
@@ -691,8 +728,12 @@ class NewsTicker:
     def _lauf(self) -> None:
         with ThreadPoolExecutor(max_workers=10, thread_name_prefix="news") as pool:
             laufend: dict = {}
+            naechster_bericht = time.monotonic() + 1800
             while not self._ende.is_set():
                 jetzt = time.monotonic()
+                if jetzt >= naechster_bericht:
+                    naechster_bericht = jetzt + 1800
+                    self.log(f"Nachrichtenquellen, letzte 30 Min: {self.bericht()}")
                 for q in self.quellen:
                     if q.faellig <= jetzt and q.name not in laufend:
                         laufend[q.name] = pool.submit(self.abfragen, q)
@@ -719,15 +760,25 @@ class NewsTicker:
     def abfragen(self, q: Quelle) -> int:
         q.faellig = time.monotonic() + q.takt
         try:
-            meldungen = q.holen()
-            q.fehler = 0
+            meldungen = q.aktuell()
+            q.fehler, q.gut = 0, q.gut + 1
         except Exception as e:  # jede Quelle kann einmal ausfallen
-            q.fehler += 1
-            q.faellig = time.monotonic() + min(900.0, q.takt * 2 ** min(q.fehler, 6))
+            grund = _fehlername(e)
+            q.fehler, q.ausfaelle[grund] = q.fehler + 1, q.ausfaelle.get(grund, 0) + 1
+            q.faellig = time.monotonic() + _wartezeit(e, q.takt, q.fehler)
             if q.fehler in (1, 5):
-                self.log(f"News {q.name}: {type(e).__name__} (Versuch {q.fehler})")
+                self.log(f"News {q.name}: {grund} (Versuch {q.fehler})")
             return 0
         return self.aufnehmen(meldungen)
+
+    def bericht(self) -> str:
+        """Welche Quellen seit dem letzten Bericht ausgefallen sind („FinancialJuice 41 gut, 3× HTTP 429“) – fürs Protokoll."""
+        zeilen = []
+        for q in self.quellen:
+            if q.ausfaelle:
+                zeilen.append(f"{q.name} {q.gut} gut, " + ", ".join(f"{n}× {grund}" for grund, n in q.ausfaelle.items()))
+            q.gut, q.ausfaelle = 0, {}
+        return " · ".join(zeilen) or f"alle {len(self.quellen)} ohne Ausfall"
 
     def aufnehmen(self, meldungen: list[Meldung]) -> int:
         jetzt, n = self._uhr(), 0

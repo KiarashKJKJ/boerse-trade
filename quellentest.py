@@ -140,10 +140,13 @@ def teste_nachrichten(cfg: dict, minuten: float) -> None:
     print("\n== Nachrichten")
     gesehen: set[tuple[str, str]] = set()
     verzug: dict[str, list[tuple[float, str]]] = {}
+    antworten: dict[str, dict[str, int]] = {}
     ende, erste = time.time() + minuten * 60, True
     while True:
         jetzt = datetime.now(timezone.utc)
         for q in alle_nachrichtenquellen(cfg):
+            zaehler = antworten.setdefault(q["name"], {})
+            zaehler[str(q["status"])] = zaehler.get(str(q["status"]), 0) + 1
             if erste:
                 alter = [(jetzt - z).total_seconds() / 60 for _, z in q["meldungen"] if z]
                 print(f"{q['name'][:24]:24} {q['status']:18} {q['dauer']:5.1f} s · {len(q['meldungen']):3} Meldungen · "
@@ -165,6 +168,10 @@ def teste_nachrichten(cfg: dict, minuten: float) -> None:
     for name, werte in sorted(verzug.items(), key=lambda x: statistics.median(v for v, _ in x[1])):
         print(f"{name[:24]:24} {len(werte):3} neu · Verzug im Mittel {statistics.median(v for v, _ in werte):6.1f} Min · "
               + " | ".join(f"{v:.0f}: {t[:70]}" for v, t in werte[:3]))
+    print("\n== Antworten je Quelle (alle 30 bis 40 Sekunden gefragt)")
+    for name, zaehler in antworten.items():
+        if set(zaehler) != {"200"}:
+            print(f"{name[:24]:24} " + ", ".join(f"{n}× {status}" for status, n in zaehler.items()))
 
 
 def teste_kurse(symbole: list[str]) -> None:
@@ -479,7 +486,7 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
     # Wie lange dauern die großen Texte mit echten Daten? (werden hier nur berechnet, nicht verschickt)
     auf = live_engine.us_eroeffnung_berlin(jetzt)
     for name, f in {"Marktupdate": lambda: engine.marktupdate_text(jetzt), "Vorbörse": lambda: engine._vorboerse_text(jetzt, auf),
-                    "Ausblick 15 Uhr": lambda: engine._us_vorab_text(jetzt, auf), "US-Start": lambda: engine._us_start_text(auf, *(engine._intraday(x, jetzt) for x in ("^GSPC", "^IXIC"))),
+                    "Ausblick 15 Uhr": lambda: engine._us_vorab_text(jetzt, auf), "US-Start": lambda: engine._us_start_text(auf, ik, engine._intraday("^IXIC", jetzt)) if (ik := engine._intraday("^GSPC", jetzt)) else "(erst nach dem US-Start)",
                     "Bilanz": lambda: engine.bilanz_text(jetzt), "Aktie": lambda: engine.aktie_kurz_text("NVDA", jetzt),
                     "Startseite": lambda: json.dumps(engine.stand_daten(jetzt), ensure_ascii=False)}.items():
         t1 = time.monotonic()
