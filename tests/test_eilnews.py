@@ -240,6 +240,13 @@ def test_chipregeln_treffen_nvidia_auch_ohne_namen():
     assert wer == ["NVDA"] and e.stimmung > 0.5
     assert lage("Trump signs AI chip export control bills into law", "Irgendein Blog") == (["NVDA"], None), "ohne Namen nur aus schnellen Quellen"
     assert lage("Snack maker recalls potato chips across the US") == ([], None)
+    # Das Gesetz heißt „MATCH Act“ – oft steht nur der Name da
+    for titel, richtung in (("Trump signs MATCH Act into law", -1), ("Senate passes GAIN AI Act as part of defense bill", -1), ("Trump vetoes MATCH Act", 1),
+                            ("Trump delays signing of Match Act", 1), ("White House: Trump declines to sign chip export bill for now", 1)):
+        wer, e = lage(titel)
+        assert wer == ["NVDA"] and e.wirkung == 3 and e.stimmung * richtung > 0.5, (titel, e)
+    assert lage("ASML: Congressional vote on MATCH Act does not in itself introduce immediate changes to ASML's operations", "FinancialJuice") == ([], None)
+    assert lage("Couples match act on stage in new Broadway show") == ([], None)
     assert lage("Apple hit by US export curbs on AI chips")[0] == ["AAPL"], "steht ein Name da, zählt der"
 
 
@@ -466,6 +473,7 @@ WATCHLIST = {a["symbol"]: a for a in lade_config(str(ORDNER / "config.yaml"))["w
     ("NVDA", "Nvidia Shareholders Reportedly Push For Easier Director Removal, Greater Lobbying Disclosure Amid Board Scrutiny", "Reuters", ("*", 0, 1, None)),
     ("NVDA", "European Commission to assess the proposed acquisition of Hugging Face by NVIDIA", "Reuters", ("*", 1, 3, None)),
     ("NVDA", "Chip stocks fall after House passes bill tightening AI export controls", "CNBC", ("Exportregeln und Verbote", 3, 3, -1)),
+    ("NVDA", "Nvidia and ASML stock fall after Congress passes the Match Act. Why Beijing may hold its fire.", "MarketWatch", ("Exportregeln und Verbote", 3, 3, -1)),
     ("AMZN", "Amazon founder Jeff Bezos to donate billions", "Reuters", ("*", 0, 0, None)),
     ("AMZN", "Man, 74, With Alzheimer's Survives 11 Days in the Amazon", "Reuters", "weg"),
     ("AMZN", "Raoni Metuktire's Legacy of Struggle for the Amazon Rainforest", "Reuters", "weg"),

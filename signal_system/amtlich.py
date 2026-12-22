@@ -85,7 +85,7 @@ def _wert(name: str) -> str:
 _PCE = re.compile(r"From the (?:(?P<monat>preceding month)|same month one year ago),? the PCE price index(?: for \w+)? " + _wert("alles")
                   + r"(?:[^.]|\.(?=\d))*\. ?Excluding food and energy,? the PCE price index " + _wert("kern"), re.IGNORECASE)
 _BIP = re.compile(r"\bReal (?:gross domestic product \(GDP\)|gross domestic product|GDP) " + _wert("bip"), re.IGNORECASE)
-_MONATSWERT = re.compile(r"\b20\d\d(?: \(\w\))?: ([-+]?\d+\.\d)\*? ?% Change", re.IGNORECASE)  # „November 2026: +0.3* % Change“, der neueste Monat zuerst
+_MONATSWERT = re.compile(r"\b20\d\d(?: \(\w\))?: ([-+]?\d+\.\d)[*°]* ?% Change", re.IGNORECASE)  # „November 2026: +0.3* % Change“, der neueste Monat zuerst
 
 
 def _prozent(m: re.Match, name: str) -> str:

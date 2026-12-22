@@ -82,6 +82,25 @@ def test_amt_wird_gefragt_bis_zu_jedem_thema_etwas_da_ist():
     assert [m.titel for m in t.neue()] == [pce.titel, bip.titel], "nichts doppelt"
 
 
+def test_zweiter_termin_am_selben_tag():
+    """BIP um 14:30, Inflation erst um 16:00: Was schon da war, zählt beim zweiten Termin nicht mit."""
+    bip, pce = (Meldung(t, t, "US-Statistikamt", datetime.now(timezone.utc)) for t in ("US GDP q/q 4.4%", "US core PCE m/m 0.4%"))
+    antworten = [[bip], [bip], [bip, pce]]
+    q = Quelle("US-Statistikamt", 4, lambda: antworten.pop(0), nur_bei="PCE|Bruttoinlandsprodukt")
+    t = NewsTicker([q], log=lambda t: None)
+    jetzt = time.monotonic()
+    t.termin(0, "USA: Bruttoinlandsprodukt")
+    t.abfragen(q)
+    assert not t._dran(q, jetzt + 30)
+    t.termin(100, "USA: Kerninflation (PCE)")
+    assert not t._dran(q, jetzt + 50), "noch nicht so weit"
+    assert t._dran(q, jetzt + 101)
+    t.abfragen(q)
+    assert t._dran(q, jetzt + 110), "nur das alte BIP"
+    t.abfragen(q)
+    assert not t._dran(q, jetzt + 120)
+
+
 def test_amt_steht_in_der_config():
     q, = quellen_aus_config({"news": {"schnelle_quellen": [{"name": "US-Notenbank", "amt": "fed", "nur_bei": "Zinsentscheid", "sekunden": 3}]}, "watchlist": []})
     assert q.holen is amtlich.fed_entscheid and q.nur_bei == "Zinsentscheid" and q.takt == 3
@@ -172,7 +191,9 @@ def test_einzelhandel_steht_im_feed_des_statistikamts(monkeypatch):
                   "U.S. retail and food services sales for November 2026 were $748.7 billion, virtually unchanged (+/-0.4 percent)* from the previous month.<p>"
                   "<br>November 2026: 0.0* % Change<br>October 2026 (r): +0.3 % Change<br></p>"),
                  ("Manufacturing and Trade Inventories and Sales", "Wed, 16 Dec 2026 10:00:00 -0500", "October 2026: +0.7 % Change in Inventories"),
-                 ("Advance Monthly Manufacturers' Shipments, Inventories, and Orders", "Thu, 24 Dec 2026 08:30:00 -0500", "New orders … November 2026: -2.1 % Change in New Orders"))
+                 ("Advance Monthly Manufacturers' Shipments, Inventories, and Orders", "Thu, 24 Dec 2026 08:30:00 -0500", 
+                  "New orders for manufactured durable goods in November, down after eight months of increases, decreased $7.3 billion or 2.1 percent to $339.4 billion."
+                  "<p><br>November 2026: -2.1° % Change<br>October 2026 (r): +0.2° % Change<br></p>"))
     monkeypatch.setattr(amtlich.requests, "get", lambda url, **k: _Antwort(200, feed))
     assert [m.titel for m in amtlich.census_zahlen(date(2026, 12, 24))] == ["US durable goods orders m/m -2.1%"]
     m, = amtlich.census_zahlen(date(2026, 12, 16))

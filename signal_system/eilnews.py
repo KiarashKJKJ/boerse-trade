@@ -110,6 +110,7 @@ _ERWARTET = r"(?:estimates?|expectations?|consensus|views?|forecasts?|erwartunge
 # Regeln: „beschließt Exportkontrollen“ ist schlecht, „lockert Exportkontrollen“ und „genehmigt Exporte“ sind gut
 _REGEL = r"(?:bills?|acts?|laws?|legislation|crackdown|curbs?|controls?|restrict\w*|ban|limits?|rules?|requir\w*)"
 _NAMENWORTE = r"(?:(?!(?:amid|as|after|over|due|because|on|under|to|with|in|for|ahead|and|but|of|at|by|from|lower|higher)\b)[\w'’.&-]+\s+){0,5}"
+_CHIPGESETZ = r"(?:match|gain ai|chip security|ai overwatch) act"  # die US-Gesetze gegen Chip-Verkäufe nach China
 _ERLAUBT = r"(?:(?:allow|permit|clear|green-?light|restart)(?:s|ted|ed|ing|ting)?|(?:approv|resum|authori[sz])(?:es?|ed|ing))"
 _ABFINDUNG = (r"(?:\b(?:voluntary|employee|staff|worker|retirement) (?:buyout|exit|separation)s?\b|\bbuyouts?\b.{0,60}\b(?:employees|staff|workers|memo|packages?)\b|"
               r"\b(?:employees|staff|workers)\b.{0,60}\bbuyouts?\b)")
@@ -136,7 +137,8 @@ KLASSEN = (
                                            rf"\bbetter[- ]than[- ]expected\b|übertr\w+.{{0,40}}{_ERWARTET}|über (?:den )?erwartungen|besser als erwartet|\brecord (?:revenue|profit|quarter|sales)\b|rekordgewinn|rekordumsatz|{_ERWARTET}\b.{{0,15}}\bübertr\w+"),
     _k("Exportregeln und Verbote", 3, -1, r"\bexport\w*.{0,25}\b(?:controls?|curbs?|restrict\w+|ban(?:s|ned)?|licen[cs]\w+|rules?|limits?|bills?|crackdown)\b(?! compliance)|\bchip (?:curbs?|controls?|restrictions?|ban)\b|\b(?:ban(?:s|ned)?|bar(?:s|red)|block(?:s|ed)?)\b.{0,40}\b(?:chips?|sales?|exports?|imports?|app|iphones?|purchases?|deal)\b|"
                                           r"\bblacklist\w*|\bsanction\w*|(?:export|ausfuhr)(?:verbot|kontroll|beschränk|regel|auflage|gesetz)\w*|\bverbietet\b|"
-                                          r"\b(?:sign|pass|approv|clear|adopt|enact)\w*\b.{0,50}(?:\bchips? (?:[\w-]+ ){0,2}(?:bills?|legislation|laws?|crackdown)|\bexport (?:law|act|legislation))\b|"
+                                          r"\b(?:sign|pass|approv|clear|adopt|enact|advanc)\w*\b.{0,50}(?:\bchips? (?:[\w-]+ ){0,2}(?:bills?|legislation|laws?|crackdown)|\bexport (?:law|act|legislation)|"
+                                          rf"\b{_CHIPGESETZ})\b|"
                                           r"\b(?:halt|stop|suspend|prohibit|restrict)\w*\b.{0,40}\b(?:exports?|shipments?|sales)\b.{0,30}\bchina\b|"
                                           r"\b(?:restrict|limit|curb|tighten|ban|block|halt|prohibit)\w*\s+(?:\w+\s+){0,2}(?:chips?|gpus?|semiconductors?)\s+(?:exports?|sales|shipments?)\b|"
                                           r"\brequir\w+\b.{0,30}\blicen[cs]\w+|\blicen[cs]\w+ (?:requirements?|rules?)\b|"
@@ -144,8 +146,9 @@ KLASSEN = (
                                           r"\bchina\w*\b.{0,40}\b(?:bans?|blocks?|halts?|bars?|discourag\w+|(?:urges?|tells?|orders?|asks?|warns?)\b.{0,40}\b(?:avoid|stop|halt|not to|against|cancel|limit|suspend|refrain|away from)\w*)\b.{0,50}"
                                           r"\b(?:chips?|purchas\w+|buying|h20|h200|gpus?|iphones?)\b"),
     _k("Exportregeln gelockert", 3, 1, rf"\b(?:eas(?:es?|ed|ing)|lift(?:s|ed|ing)?|relax\w*|loosen\w*|roll\w* back)\b.{{0,50}}\b(?:export|curbs?|restrictions?|ban|shipments?)\b|"
-                                         rf"^(?=.*\b(?:exports?|chips?|china|imports?)\b).*\b(?:drop|scrap|remov|revers|paus|suspend|delay|postpon|waiv|end|kill|veto)\w{{0,4}}\s+{_NAMENWORTE}{_REGEL}\b|"
+                                         rf"^(?=.*\b(?:exports?|chips?|china|imports?|{_CHIPGESETZ})\b).*\b(?:drop|scrap|remov|revers|paus|suspend|delay|postpon|waiv|end|kill|veto)\w{{0,4}}\s+{_NAMENWORTE}{_REGEL}\b|"
                                          rf"\b(?:threat|promis|vow|plan)\w*\b.{{0,15}}\bveto\b|"
+                                         rf"^(?=.*\b(?:exports?|chips?|{_CHIPGESETZ})\b).*\b(?:delay|postpon|declin|refus|hold)\w*\b.{{0,12}}\bsign(?:ing)?\b.{{0,60}}\b{_REGEL}\b|"
                                          rf"^(?=.*\b(?:exports?|chips?|china)\b).*\b{_ERLAUBT}\b{_NICHT_REGEL}{{0,60}}\b(?:exports?|sales|sell\w*|ship(?:s|ping|ments?)?|purchases?|licen[cs]es?)\b(?!\W+(?:\w+\W+)?{_REGEL}\b)|"
                                          rf"^(?!.*(?:streng|verschärf|schärfer)).*\b(?:locker[nt]\w*|erlaub\w+|genehmig\w+)\b.{{0,60}}(?:export|ausfuhr|chips?\b)|"
                                          r"\bchina\b.{0,20}\b(?:sales|shipments|exports)\b.{0,20}\b(?:resum\w+|restart\w*)\b|"
@@ -299,7 +302,7 @@ def nennt(titel: str, aktie: dict) -> bool:
     return not (aktie["symbol"] == "JPM" and _BANK_ALS_ANALYST.search(titel))
 
 
-_CHIPREGEL = re.compile(r"^(?=.*(?:\b(?:chips?|semiconductors?|gpus?|h20|h200)\b|halbleiter)).*\b(?:u\.?s\.?|usa|america\w*|trump|white house|commerce|congress|kongress|senate?|house|"
+_CHIPREGEL = re.compile(rf"^(?=.*(?:\b(?:chips?|semiconductors?|gpus?|h20|h200|{_CHIPGESETZ})\b|halbleiter)).*\b(?:u\.?s\.?|usa|america\w*|trump|white house|commerce|congress|kongress|senate?|house|"
                         r"lawmakers?|china|chinese|beijing|netherlands|dutch|eu)\b", re.IGNORECASE)
 
 
@@ -726,6 +729,7 @@ class Quelle:
     eilig: float = 0.0                           # Takt, wenn gerade wichtige Zahlen kommen (0 = wie sonst)
     aufsparen: bool = False                      # Antwortet nur alle `takt` Sekunden: vor wichtigen Zahlen nicht mehr fragen, dafür genau dann
     nur_bei: str = ""                            # Nur nach Terminen fragen, in deren Titel dieses Muster steht (Zahlen direkt vom Amt)
+    neu: int = 0                                 # so viele neue Meldungen seit dem letzten Termin (nur mit nur_bei)
     faellig: float = 0.0
     zuletzt: float = 0.0
     fehler: int = 0                              # Fehler in Folge
@@ -850,10 +854,11 @@ class NewsTicker:
         seit = jetzt - self._termin
         if q.nur_bei:
             themen = set(re.findall(q.nur_bei, self._worum))
+            if seit < 0:
+                q.neu = 0
             if not themen or not 0 <= seit < 240 or (q.fehler and q.abgelehnt and jetzt < q.faellig):
                 return False
-            fertig = q.antwort and q.antwort[0] >= self._termin and len(q.antwort[1]) >= len(themen)  # zu jedem Thema ist etwas da
-            return not fertig and q.zuletzt + q.takt <= jetzt
+            return q.neu < len(themen) and q.zuletzt + q.takt <= jetzt  # bis zu jedem Thema etwas da ist
         if q.aufsparen and -q.takt <= seit < 30:  # zehn Sekunden danach stehen die Zahlen im Feed: Genau dann muss die Antwort klappen
             return seit >= 10 and q.zuletzt < self._termin
         eilig = q.eilig and not (q.fehler and q.abgelehnt) and -5 <= seit < 240
@@ -924,7 +929,9 @@ class NewsTicker:
             if q.fehler in (1, 5):
                 self.log(f"News {q.name}: {grund} (Versuch {q.fehler})")
             return 0
-        return self.aufnehmen(meldungen)
+        neu = self.aufnehmen(meldungen)
+        q.neu += neu
+        return neu
 
     def bericht(self) -> str:
         """Welche Quellen seit dem letzten Bericht ausgefallen sind („FinancialJuice 41 gut, 3× HTTP 429“) – fürs Protokoll."""
