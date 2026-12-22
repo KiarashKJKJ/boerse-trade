@@ -59,7 +59,12 @@ KANDIDATEN = {
     "Google Reuters": "https://news.google.com/rss/search?q=site:reuters.com+(Nvidia+OR+Apple+OR+Meta+OR+Tesla+OR+"
                       "Microsoft)+when:1d&hl=en-US&gl=US&ceid=US:en",
     "FinanzNachrichten": "https://www.finanznachrichten.de/rss-aktien-nachrichten",
+    "Yahoo Schlagzeilen": "https://finance.yahoo.com/rss/topstories",
+    "Trump (Truth Social)": "https://trumpstruth.org/feed",
 }
+# Für --roh: von diesen Quellen eine Meldung im Original zeigen (welche Felder gibt es?)
+ROH = ["SeekingAlpha Eil", "FinancialJuice", "MarketWatch Eil", "CNBC Tech", "Investing Firmen", "Benzinga", "PR Newswire",
+       "Trump (Truth Social)"]
 TELEGRAM = ["WalterBloomberg", "FirstSquawk", "financialjuice", "marketfeed", "DeItaone", "unusual_whales"]
 
 
@@ -230,6 +235,54 @@ def teste_strom(symbole: list[str], sekunden: float) -> None:
         print(f"Verzug: Mitte {statistics.median(verzug):.1f} s, 90 % unter {verzug[int(len(verzug) * 0.9)]:.1f} s")
 
 
+def teste_last(symbole: list[str], abstand: float = 5, mal: int = 8) -> None:
+    """Verträgt Yahoo eine Abfrage aller Werte alle paar Sekunden?"""
+    print(f"\n== Alle Werte {mal}x im Abstand von {abstand:g} s")
+    try:
+        import yfinance as yf
+    except ImportError:
+        return
+    for _ in range(mal):
+        start = time.time()
+        try:
+            d = yf.download(symbole, period="1d", interval="1m", group_by="ticker", threads=8, progress=False,
+                            auto_adjust=False, prepost=True)
+            da = sum(d[s]["Close"].notna().any() for s in symbole if s in d.columns.get_level_values(0))
+            print(f"{datetime.now(timezone.utc):%H:%M:%S} {da}/{len(symbole)} in {time.time() - start:.1f} s, letzte {d.index[-1]:%H:%M}")
+        except Exception as e:
+            print(f"{type(e).__name__}: {str(e)[:120]}")
+        time.sleep(max(0.0, abstand - (time.time() - start)))
+
+
+def zeige_roh(symbole: list[str]) -> None:
+    """Je eine Meldung im Original: welche Felder (Bild, Aktienkürzel, Kategorie) liefert die Quelle?"""
+    print("\n== Meldungen im Original")
+    for name in ROH:
+        try:
+            r = requests.get(KANDIDATEN[name], headers={"User-Agent": USER_AGENT}, timeout=10)
+            teile = re.findall(r"<item[ >].*?</item>", r.text, flags=re.S)
+            print(f"--- {name}\n" + re.sub(r"\s+", " ", teile[0] if teile else r.text[:500])[:1300])
+        except requests.RequestException as e:
+            print(f"--- {name}: {type(e).__name__}")
+    try:
+        r = requests.get("https://t.me/s/marketfeed", headers={"User-Agent": USER_AGENT}, timeout=10)
+        print("--- Telegram marketfeed\n" + re.sub(r"\s+", " ", r.text.split('<div class="tgme_widget_message_wrap')[-1])[:2200])
+    except requests.RequestException as e:
+        print(f"--- Telegram: {type(e).__name__}")
+    try:
+        import yfinance as yf
+        start = time.time()
+        for s in symbole[:16]:
+            n = yf.Ticker(s).get_news(count=8)
+            inhalt = [x.get("content", x) for x in n]
+            print(f"{s}: {len(n)} · neueste {max((str(c.get('pubDate')) for c in inhalt), default='–')} · "
+                  + " | ".join(f"{(c.get('provider') or {}).get('displayName')}: {str(c.get('title'))[:60]}" for c in inhalt[:3]))
+        print(f"yfinance Nachrichten für {len(symbole[:16])} Werte in {time.time() - start:.1f} s")
+        print(json.dumps(n[0], ensure_ascii=False)[:1800])
+    except Exception as e:
+        print(f"--- yfinance Nachrichten: {type(e).__name__}: {str(e)[:150]}")
+
+
 def teste_versand() -> None:
     """Sind die Wege zum Handy erreichbar? Schickt nichts ab (bei Apple bewusst eine ungültige Adresse)."""
     print("\n== Versandwege und Einbettungen")
@@ -256,6 +309,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Kurs- und Nachrichtenquellen prüfen")
     ap.add_argument("--minuten", type=float, default=0, help="so lange auf neue Meldungen warten und den Verzug messen")
     ap.add_argument("--strom-sekunden", type=float, default=45)
+    ap.add_argument("--roh", action="store_true", help="zusätzlich Beispiele im Original und einen Belastungstest")
     args = ap.parse_args()
     konsole_utf8()
     cfg = lade_config()
@@ -263,6 +317,9 @@ def main() -> int:
     print(f"Quellentest {datetime.now(timezone.utc):%d.%m.%Y %H:%M} UTC")
     teste_versand()
     teste_kurse(symbole)
+    if args.roh:
+        teste_last(symbole)
+        zeige_roh(symbole)
     teste_strom(symbole, args.strom_sekunden)
     teste_nachrichten(cfg, args.minuten)
     return 0

@@ -118,7 +118,7 @@ jobs:
 
       - name: Quellentest (Kurse, Nachrichten, Versandwege)
         if: inputs.aufgabe == 'quellentest'
-        run: python quellentest.py --minuten 8
+        run: python quellentest.py --minuten 2 --roh
 
       - name: Zustand speichern (auch bei Abbruch)
         if: always()
