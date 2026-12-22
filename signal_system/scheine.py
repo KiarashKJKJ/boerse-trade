@@ -212,7 +212,7 @@ def _im_register(isin: str, jetzt: datetime) -> tuple[Schein | None, str]:
     return aus_register(eintraege, isin, jetzt), next((LEI[e["lei"]] for e in eintraege if e.get("lei") in LEI), "")
 
 
-def _von_heute(s: Schein, heute: date) -> bool:
+def von_heute(s: Schein, heute: date) -> bool:
     """Werte vom letzten Handelstag sind auch recht: Der Basispreis ändert sich über Nacht nur um etwa 0,02 %."""
     gestern = heute - timedelta(days=1)
     while gestern.weekday() >= 5:
@@ -233,7 +233,7 @@ def nachschlagen(isin: str, jetzt: datetime) -> Schein:
                 blatt = _beim_herausgeber(isin, haus, heute)
             except (requests.RequestException, ValueError, KeyError) as e:
                 fehler = e
-            if blatt and _von_heute(blatt, heute):
+            if blatt and von_heute(blatt, heute):
                 return blatt
         try:
             laut_eu, haus_eu = (register or pool.submit(_im_register, isin, jetzt)).result()

@@ -286,23 +286,24 @@ markt:
 watchlist:
   # Bewusst klein: die größten US-Werte plus eure Favoriten (Meta, Disney, Micron …).
   # Mehr Werte = mehr Meldungen. Deutsche Aktien, Rohstoffe und Krypto sind raus.
-  - {symbol: NVDA,  name: Nvidia,    region: US, suche: ["Nvidia"]}
+  - {symbol: NVDA,  name: Nvidia,    region: US, isin: US67066G1040, suche: ["Nvidia"]}
   # auch = Produkte und Dienste, an denen eine Schnellmeldung zur Firma zu erkennen ist („AWS outage“)
-  - {symbol: AAPL,  name: Apple,     region: US, suche: ["Apple"], auch: ["iPhone", "App Store"]}
-  - {symbol: MSFT,  name: Microsoft, region: US, suche: ["Microsoft"], auch: ["Azure"]}
-  - {symbol: GOOGL, name: Alphabet,  region: US, suche: ["Alphabet", "Google"], auch: ["YouTube", "Waymo"]}
-  - {symbol: AMZN,  name: Amazon,    region: US, suche: ["Amazon"], auch: ["AWS"]}
-  - {symbol: META,  name: Meta,      region: US, suche: ["Meta Platforms", "Facebook"], auch: ["Instagram", "WhatsApp"]}
-  - {symbol: AVGO,  name: Broadcom,  region: US, suche: ["Broadcom"]}
-  - {symbol: TSLA,  name: Tesla,     region: US, suche: ["Tesla"], auch: ["Cybertruck", "Model Y"]}
-  - {symbol: ORCL,  name: Oracle,    region: US, suche: ["Oracle"]}
-  - {symbol: NFLX,  name: Netflix,   region: US, suche: ["Netflix"]}
-  - {symbol: AMD,   name: AMD,       region: US, suche: ["AMD", "Advanced Micro Devices"]}
-  - {symbol: PLTR,  name: Palantir,  region: US, suche: ["Palantir"]}
-  - {symbol: MU,    name: Micron,    region: US, suche: ["Micron"]}
-  - {symbol: LLY,   name: Eli Lilly, region: US, suche: ["Eli Lilly"], auch: ["Zepbound", "Mounjaro"]}
-  - {symbol: JPM,   name: JPMorgan,  region: US, suche: ["JPMorgan", "JP Morgan"]}
-  - {symbol: DIS, name: "Disney", region: US, suche: ["Disney"], auch: ["ESPN", "Hulu"]}
+  # isin = Nummer der Aktie: Daran erkennt die App, zu welcher ein Knock-out-Schein gehört
+  - {symbol: AAPL,  name: Apple,     region: US, isin: US0378331005, suche: ["Apple"], auch: ["iPhone", "App Store"]}
+  - {symbol: MSFT,  name: Microsoft, region: US, isin: US5949181045, suche: ["Microsoft"], auch: ["Azure"]}
+  - {symbol: GOOGL, name: Alphabet,  region: US, isin: US02079K3059, suche: ["Alphabet", "Google"], auch: ["YouTube", "Waymo"]}
+  - {symbol: AMZN,  name: Amazon,    region: US, isin: US0231351067, suche: ["Amazon"], auch: ["AWS"]}
+  - {symbol: META,  name: Meta,      region: US, isin: US30303M1027, suche: ["Meta Platforms", "Facebook"], auch: ["Instagram", "WhatsApp"]}
+  - {symbol: AVGO,  name: Broadcom,  region: US, isin: US11135F1012, suche: ["Broadcom"]}
+  - {symbol: TSLA,  name: Tesla,     region: US, isin: US88160R1014, suche: ["Tesla"], auch: ["Cybertruck", "Model Y"]}
+  - {symbol: ORCL,  name: Oracle,    region: US, isin: US68389X1054, suche: ["Oracle"]}
+  - {symbol: NFLX,  name: Netflix,   region: US, isin: US64110L1061, suche: ["Netflix"]}
+  - {symbol: AMD,   name: AMD,       region: US, isin: US0079031078, suche: ["AMD", "Advanced Micro Devices"]}
+  - {symbol: PLTR,  name: Palantir,  region: US, isin: US69608A1088, suche: ["Palantir"]}
+  - {symbol: MU,    name: Micron,    region: US, isin: US5951121038, suche: ["Micron"]}
+  - {symbol: LLY,   name: Eli Lilly, region: US, isin: US5324571083, suche: ["Eli Lilly"], auch: ["Zepbound", "Mounjaro"]}
+  - {symbol: JPM,   name: JPMorgan,  region: US, isin: US46625H1005, suche: ["JPMorgan", "JP Morgan"]}
+  - {symbol: DIS, name: "Disney", region: US, isin: US2546871060, suche: ["Disney"], auch: ["ESPN", "Hulu"]}
 
 # ---------------------------------------------------------------------
 # Benachrichtigung aufs Handy per ntfy (kostenlos, ohne Konto, ohne Token)
@@ -315,7 +316,7 @@ watchlist:
 benachrichtigung:
   ntfy_thema: ""   # steht als geheimes GitHub-Secret NTFY_THEMA (Repository ist öffentlich)
   ntfy_server: "https://ntfy.sh"   # eigener ntfy-Server möglich
-  knoepfe: true   # Knöpfe unter den Meldungen: Fokus wählen, „Bin drin“, Stand (was einer tippt, gilt für alle)
+  knoepfe: true   # Knöpfe unter den Meldungen: Details, Stand, News. Fokus und eigene Käufe stellt jeder in der eigenen App ein, nur für sich
   # Rückweg der eigenen App (Anmeldung und Fragen, verschlüsselt). Eines davon genügt, die anderen sind Reserve.
   # Prüfen oder ersetzen: node werkzeuge/relays_messen.mjs --alle
   app_relays: ["wss://nos.lol", "wss://relay.primal.net", "wss://relay.ditto.pub", "wss://nostr.mom", "wss://relay.snort.social", "wss://nostr.bitcoiner.social"]

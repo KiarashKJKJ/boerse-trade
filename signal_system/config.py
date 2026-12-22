@@ -84,6 +84,13 @@ def ordner(name: str) -> Path:
     return p
 
 
+# Einstellungen für Aktien im Fokus, soweit config.yaml (live → schwerpunkt) nichts anderes sagt
+FOKUS_VORGABE = {
+    "name": "Dein Fokus", "zeichen": "⭐", "index": {"Chip-Index": "^SOX"}, "sprung_faktor": 0.6,
+    "nachrichten": {"yahoo_sekunden": 20, "google_sekunden": 120},
+    "boersenstart": {"vorher_minuten": 10, "start_ab_minuten": 2, "takt_minuten": 5, "bis_minuten": 60, "danach_minuten": 30}}
+
+
 def schwerpunkt(cfg: dict, heute=None) -> dict | None:
     """Aktiver Tages-Schwerpunkt (z. B. KI-Chips) oder None. Gilt bis einschließlich `bis`;
     nur Werte, die auch auf der Watchlist stehen."""

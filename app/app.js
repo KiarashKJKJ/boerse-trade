@@ -5,6 +5,7 @@ import { anteil, chartsZeichnen, entpacke, kerzenChart, kerzenTabelle, kurslinie
 import { Kanal } from "./kanal.js";
 import { b64, kennungAus, schluesselAusCode, unb64 } from "./krypto.js";
 import { LiveKurse } from "./kurse.js";
+import { Schein } from "./schein.js";
 
 const $ = (id) => document.getElementById(id);
 const S = globalThis.Speicher;
@@ -14,7 +15,6 @@ const HANDY = APPLE || /Android/.test(navigator.userAgent);
 const NYSE = new Set(["ORCL", "LLY", "JPM", "DIS"]);
 const MAERKTE = [["Nasdaq 100", null, "QQQ"], ["S&P 500", null, "SPY"]]; // ETFs auf die Indizes: kommen auch vor der Börse live
 const ZEITEN = "Mo–Fr von 6:30 bis 22:20 Uhr";
-const HEBEL = [30, 50, 75, 100, 150];
 const TAKTE = [[1, "1 Min"], [5, "5 Min"], [15, "15 Min"], [60, "1 Std"], [1440, "1 Tag"]]; // so lang ist eine Kerze im großen Chart
 const TRADINGVIEW = true;
 // Der Code kann im Link mitkommen, dann muss ihn niemand eintippen. Auf dem iPhone reist er mit einem Cookie weiter (codeMitgeben).
@@ -26,7 +26,7 @@ const FILTER = {
   markt: ["Markt", "start", "markt", "bericht"],
 };
 const ARTEN = {
-  kauf: "Kaufsignale", verkauf: "Verkaufen", alarm: "Sofort-Alarme", news: "Nachrichten", bald: "Gleich interessant", start: "US-Start",
+  kauf: "Kaufsignale", verkauf: "Verkaufen", alarm: "Sofort-Alarme", news: "Nachrichten", bald: "Gleich interessant", start: "US-Start und Fokus",
   markt: "Marktupdates", bericht: "Tagesbericht und Bilanz", info: "Hinweise", antwort: "Antwort",
 };
 
@@ -36,6 +36,8 @@ const z = {
   meldungen: [], stand: null, kurse: new Map(), live: new Set(), geaendert: new Set(), fragen: new Map(),
   filter: "alle", anzahl: 25, verbunden: false, gescrollt: {}, neue: 0, schritte: 0, installieren: null, frischSeit: 0, linkPruefen: false, ausLink: null, tippt: "",
   takt: 5, minuten: new Map(), geoeffnet: Date.now(),
+  // gehört nur diesem Handy: Aktien im Fokus, der letzte Einsatz, ISIN und Herausgeber zu den eigenen Käufen
+  fokus: { dazu: [], weg: {} }, einsatz: 50, scheine: {}, formulare: new Map(), gehoert: new Set(),
 };
 
 // ---------------------------------------------------------------- Zeit und Kurse
@@ -103,11 +105,14 @@ const preis = (s, klasse = "preis") => live(el("span", { class: klasse }), s, (e
   if (k) e.dataset.kurs = k.kurs;
 });
 
-/** Den Chart mit dem Live-Kurs weiterlaufen lassen. */
-function laufend(chart, s) {
-  for (const l of z.live) if (l.e === chart) z.live.delete(l); // derselbe Chart wird beim Auffrischen wieder eingesetzt
-  return live(chart, s, (e, k) => { if (k?.live) e.neuerKurs(k.kurs, k.live); });
+/** Wie live, für Elemente, die beim Auffrischen wieder eingesetzt werden: nicht doppelt anmelden. */
+function liveEinmal(e, s, tun) {
+  for (const l of z.live) if (l.e === e) z.live.delete(l);
+  return live(e, s, tun);
 }
+
+/** Den Chart mit dem Live-Kurs weiterlaufen lassen. */
+const laufend = (chart, s) => liveEinmal(chart, s, (e, k) => { if (k?.live) e.neuerKurs(k.kurs, k.live); });
 
 // ---------------------------------------------------------------- Meldungen
 /** Kurs, ab dem „seitdem“ zählt: der Kaufkurs im Signal, sonst die letzte Kerze im Chart. */
@@ -189,7 +194,8 @@ function ansichtMeldung(kennung) {
     m.k && el("p", { class: "leise" }, "Der ganze Text kommt nach, sobald du online bist."),
     el("div", { class: "knoepfe" },
       m.a === "kauf" && !selbstDrin(m.s) && standFrisch() && z.stand.p.some((p) => p.s === m.s)
-        && tippKnopf(`drin ${m.s} ${farbeVon(m) === "runter" ? "SHORT" : "LONG"}`, "✅ Notiert. Tippe hier und stell deinen Hebel ein.", { class: "knopf hoch" }, "✅ Bin drin"),
+        && tippKnopf({ class: "knopf hoch" }, () => scheinMerken(m.s, null) || eintragen(m.s, farbeVon(m) === "runter" ? "SHORT" : "LONG", { g: z.einsatz }),
+          "✅ Notiert. Tippe hier und trage noch die ISIN ein.", "✅ Bin drin", "#schein=" + m.s),
       link && el("a", { class: "knopf", href: link, target: "_blank", rel: "noopener noreferrer" }, symbol("link"), "Artikel lesen"),
       englisch && el("a", { class: "knopf", target: "_blank", rel: "noopener noreferrer",
         href: `https://translate.google.com/?sl=auto&tl=de&op=translate&text=${encodeURIComponent(englisch)}` }, symbol("sprache"), "Auf Deutsch"),
@@ -203,12 +209,15 @@ function rendite(p, kurs) {
   return Math.max(-1, p.p + (p.h * (p.r === "SHORT" ? -1 : 1) * (kurs - p.k)) / p.e);
 }
 
+const euro = (x) => `${x < 0 ? "−" : "+"}${zahl(Math.abs(x))} €`;
+
 function trade(p) {
-  const kopf = el("header", null, el("div", null, el("h2", null, p.n), el("p", { class: "leise" }, `seit ${wann(p.t)} · ${Math.round(p.h)}x`)),
+  const schein = p.an ? z.scheine[p.s] : null, was = p.an ? `${zahl(p.b, p.b % 1 ? 2 : 0)} € · ca. ${Math.round(p.h)}x · seit ${wann(p.t)}` : `seit ${wann(p.t)} · ${Math.round(p.h)}x`;
+  const kopf = el("header", null, el("div", null, el("h2", null, p.n), el("p", { class: "leise" }, was)),
     el("span", { class: `marke ${p.r === "SHORT" ? "runter" : "hoch"}` }, p.r === "SHORT" ? "SHORT" : "LONG"));
   const ergebnis = live(el("p", { class: "ergebnis" }), p.s, (e, k) => {
-    const r = rendite(p, k?.kurs ?? p.k), euro = r * (p.b || 50);
-    e.replaceChildren(el("b", { class: richtung(r) }, `${r < 0 ? "−" : "+"}${zahl(Math.abs(euro))} €`), el("span", { class: "leise" }, ` ${prozent(r, 0)} · Kurs ${zahl(k?.kurs ?? p.k)} ${p.w}`));
+    const r = rendite(p, k?.kurs ?? p.k);
+    e.replaceChildren(el("b", { class: richtung(r) }, euro(r * (p.b || 50))), el("span", { class: "leise" }, ` ${prozent(r, 0)} · Kurs ${zahl(k?.kurs ?? p.k)} ${p.w}`));
   });
   const zeiger = live(el("i"), p.s, (e, k) => { e.style.left = `${100 * anteil(k?.kurs ?? p.k, p.st, p.z)}%`; });
   const kauf = el("em");
@@ -219,7 +228,8 @@ function trade(p) {
     p.ko ? live(el("p", { class: "leise" }), p.s, (e, k) => {
       const weg = (k?.kurs ?? p.k) / p.ko - 1, durch = p.r === "SHORT" ? weg >= 0 : weg <= 0;
       e.textContent = `Knock-out bei ${zahl(p.ko)} ${p.w} – ` + (durch ? "erreicht, der Schein ist damit wertlos" : `noch ${zahl(Math.abs(weg) * 100, 1)} % entfernt`);
-    }) : null);
+    }) : null,
+    schein?.i && el("p", { class: "leise" }, `Dein Schein: ${[schein.hs, schein.i].filter(Boolean).join(" · ")}`));
 }
 
 // ---------------------------------------------------------------- Fragen an das System
@@ -260,61 +270,102 @@ function antwort(f, { gross = false, laedt = false } = {}) {
   return el("div", { class: "karte" }, el("header", null, el("h2", null, titel), laedt ? el("span", { class: "dreher" }) : el("time", null, wann(m.t))), textbild(m.x));
 }
 
-// ---------------------------------------------------------------- Fokus und eigene Käufe
-const imFokus = (s) => Boolean(z.stand?.sp?.includes(s));
-/** Eigene Käufe: die von diesem Handy, dazu die gemeinsamen, die jemand in ntfy angetippt hat. Was Freunde in ihrer App eintragen, gehört nur ihnen. */
-function eigene() {
-  const alle = standFrisch() ? z.stand.dr || [] : [], meine = alle.filter((x) => x.an && x.an === z.kennung.slice(0, 6));
-  return [...meine, ...alle.filter((x) => !x.an && !meine.some((m) => m.s === x.s))];
+// ---------------------------------------------------------------- Dein Fokus (steht nur auf diesem Handy, das System bekommt ihn mit jeder Anmeldung)
+/** Deine Sterne, dazu die Aktien, die in den Einstellungen des Systems für alle im Fokus stehen (stand.sp bis zum Tag stand.spb), solange du sie nicht abwählst. */
+function fokusListe() {
+  const { sp = [], spb = "" } = z.stand || {};
+  return [...sp.filter((s) => z.fokus.weg[s] !== spb), ...z.fokus.dazu.filter((s) => !sp.includes(s))];
 }
-const selbstDrin = (s) => eigene().find((x) => x.s === s) || null;
+const imFokus = (s) => fokusListe().includes(s);
+const nameVon = (s) => z.stand?.w.find((w) => w.s === s)?.n || s;
 
-/** Derselbe Tipp wie auf die Knöpfe in ntfy („fokus NVDA“, „drin NVDA LONG“). Gleich danach kommt ein frischer Stand. */
-async function tippe(befehl, danke) {
-  if (!systemLaeuft()) return melde(`Das geht nur, wenn das System läuft: ${ZEITEN}.`);
-  z.tippt = befehl;
+let fokusWecker = null;
+function fokusSetzen(s) {
+  const { sp = [], spb = "" } = z.stand || {}, an = !imFokus(s), weg = Object.fromEntries(Object.entries(z.fokus.weg).filter(([x, bis]) => x !== s && bis === spb));
+  z.fokus = { dazu: z.fokus.dazu.filter((x) => x !== s), weg };
+  if (an && !sp.includes(s)) z.fokus.dazu.push(s);
+  if (!an && sp.includes(s)) weg[s] = spb;
+  const zuViel = fokusListe().length > Math.max(3, sp.length + 1) ? z.fokus.dazu.shift() : "";
+  S.setze("fokus", z.fokus);
+  melde(!an ? `${nameVon(s)} ist nicht mehr in deinem Fokus.` : zuViel ? `⭐ ${nameVon(s)} ist jetzt in deinem Fokus, dafür ${nameVon(zuViel)} nicht mehr.` : `⭐ ${nameVon(s)} ist jetzt in deinem Fokus, nur auf diesem Handy.`);
   neuZeichnen("tipp");
-  const fertig = () => { if (z.tippt === befehl) { z.tippt = ""; neuZeichnen("tipp"); } };
-  try {
-    await z.kanal.senden("tipp/" + z.kennung, { typ: "frage", id: z.kennung, name: "tipp", arg: befehl, offen: true });
-    const [was, s] = befehl.split(" ");
-    melde(danke, was === "drin" && ort()[0] !== "aktie" ? "#aktie=" + s : "");
-    setTimeout(fertig, 12000); // so lange warten die Knöpfe auf den frischen Stand
-  } catch {
-    fertig();
-    melde("Keine Verbindung. Bist du online?");
-  }
+  clearTimeout(fokusWecker);
+  fokusWecker = setTimeout(() => hallo().catch(() => melde("Keine Verbindung – ich merke es mir und sage es dem System später.")), 500);
 }
 
-const tippKnopf = (befehl, danke, attribute, ...inhalt) =>
-  el("button", { type: "button", disabled: Boolean(z.tippt), ...attribute, onclick: () => tippe(befehl, danke) }, ...inhalt);
-
-const fokusKnopf = (s, name, klasse, an, aus) => tippKnopf(`${imFokus(s) ? "fokus-aus" : "fokus"} ${s}`,
-  imFokus(s) ? `${name} ist für alle nicht mehr im Fokus.` : `⭐ ${name} kommt für alle in den Fokus.`, { class: klasse, "aria-pressed": String(imFokus(s)), "aria-label": `${name} im Fokus` }, imFokus(s) ? an : aus);
-
-/** Was du selbst zu einer Aktie sagst: in den Fokus, „Bin drin“, mein Hebel, wieder raus. */
-function selbst(s, name) {
-  if (!z.stand) return null;
-  const p = selbstDrin(s), fokus = fokusKnopf(s, name, "knopf merker", "★ Im Fokus", "☆ In den Fokus");
-  const drin = (r, wort) => tippKnopf(`drin ${s} ${r}`, "✅ Notiert. Stell gleich noch deinen Hebel ein.", { class: `knopf ${r === "SHORT" ? "runter" : "hoch"}` }, wort);
-  if (!p) return el("div", { class: "knoepfe" }, fokus, ["vor", "offen"].includes(z.stand.ph) && [drin("LONG", "Bin Long"), drin("SHORT", "Bin Short")]);
-  return el("section", null, trade(p),
-    el("div", { class: "karte" }, el("h2", null, "Welchen Hebel hat dein Schein?"),
-      el("div", { class: "hebel" }, HEBEL.map((h) => tippKnopf(`hebel ${s} ${h}`, `Rechnet jetzt mit ${h}x Hebel.`, { class: "knopf", "aria-pressed": String(Math.round(p.h) === h) }, `${h}x`))),
-      el("p", { class: "leise" }, "Nur dann stimmen Gewinn und Knock-out-Warnung. Alle 5 Minuten kommt der Stand aufs Handy."),
-      el("p", { class: "leise" }, p.an ? "🔒 Nur für dein Handy. In der App deiner Freunde steht es nicht." : "👥 In ntfy eingetragen, deshalb gilt es für alle.")),
-    el("div", { class: "knoepfe" }, fokus, tippKnopf(`raus ${s}`, `${name}: beendet.`, { class: "knopf" }, "❌ Bin raus")));
-}
+const fokusKnopf = (s, klasse, ...inhalt) =>
+  el("button", { type: "button", class: klasse, "aria-pressed": String(imFokus(s)), "aria-label": `${nameVon(s)} im Fokus`, onclick: () => fokusSetzen(s) }, ...inhalt);
 
 /** Die Aktien im Fokus, oben auf der Startseite. */
 function fokusReihe() {
-  if (!standFrisch()) return null;
-  const aktien = (z.stand.sp || []).filter((s) => z.stand.w.some((w) => w.s === s));
-  return el("div", { class: "filter fokus" }, aktien.map((s) => el("a", { href: "#aktie=" + s }, `⭐ ${z.stand.w.find((w) => w.s === s).n} `, pille(s))),
+  if (!z.stand) return null;
+  const aktien = fokusListe().filter((s) => z.stand.w.some((w) => w.s === s));
+  return el("div", { class: "filter fokus" }, aktien.map((s) => el("a", { href: "#aktie=" + s }, `⭐ ${nameVon(s)} `, pille(s))),
     aktien.length < 3 && el("a", { href: "#aktien" }, aktien.length ? "☆ noch eine" : "☆ Fokus wählen"));
 }
 
+// ---------------------------------------------------------------- Eigene Käufe (der Stand enthält die von allen Handys, „an“ sagt, zu welchem sie gehören)
+const eigene = () => (standFrisch() ? (z.stand.dr || []).filter((x) => x.an && x.an === z.kennung.slice(0, 6)) : []);
+const selbstDrin = (s) => eigene().find((x) => x.s === s) || null;
 const selbstGekauft = () => (eigene().length ? el("section", null, el("h3", { class: "tag" }, "Selbst gekauft"), eigene().map(trade)) : null);
+
+/** Kauf oder Verkauf an das System, je Aktie zählt nur das Neueste. Gleich danach kommt ein frischer Stand. Rückgabe: Ist es unterwegs? */
+async function buchen(s, inhalt) {
+  if (!systemLaeuft()) return melde(`Das geht nur, wenn das System läuft: ${ZEITEN}.`);
+  try {
+    await z.kanal.senden(`kauf/${z.kennung}/${s}`, { typ: "frage", id: z.kennung, offen: true, ...inhalt });
+    return true;
+  } catch {
+    return melde("Keine Verbindung. Bist du online?");
+  }
+}
+const eintragen = (s, r, d) => buchen(s, { name: "kauf", arg: `${s} ${r}`, d });
+
+/** Ein Knopf, der etwas einträgt. Danach sind alle solchen Knöpfe gesperrt, bis der frische Stand da ist. */
+const tippKnopf = (attribute, tun, danke, wort, ziel = "") => el("button", { type: "button", disabled: Boolean(z.tippt), ...attribute, onclick: async () => {
+  const nr = (z.tippt = String(Date.now())), fertig = () => { if (z.tippt === nr) { z.tippt = ""; neuZeichnen("tipp"); } };
+  neuZeichnen("tipp");
+  if (!(await tun())) return fertig();
+  melde(typeof danke === "string" ? danke : danke(), ziel);
+  setTimeout(fertig, 12000);
+} }, wort);
+
+/** ISIN und Herausgeber stehen nur auf dem Handy. daten = null: vergessen. */
+function scheinMerken(s, daten) {
+  if (daten) z.scheine[s] = daten;
+  else delete z.scheine[s];
+  S.setze("scheine", z.scheine);
+}
+
+/** Dein Kauf zu dieser Aktie. Steht noch keiner da, gibt es nur das Formular darunter. */
+function selbst(s) {
+  const p = selbstDrin(s), ergebnis = () => euro(rendite(p, kursVon(s)?.kurs ?? p.k) * p.b);
+  return p && el("section", null, trade(p), el("div", { class: "knoepfe" },
+    z.scheine[s] && el("button", { type: "button", class: "knopf", onclick: () => { formular(s).aendern(); zumSchein(s); } }, "✏️ Ändern"),
+    tippKnopf({ class: "knopf" }, async () => (await buchen(s, { name: "tipp", arg: `raus ${s}` })) && (scheinMerken(s, null), true), () => `${p.n} beendet: ungefähr ${ergebnis()}.`, "❌ Bin raus")));
+}
+
+// ---------------------------------------------------------------- Dein Schein (das Formular dazu: schein.js)
+const amSchein = {
+  waehrung, name: nameVon, laeuft: () => Boolean(systemLaeuft()), einsatz: () => z.einsatz, gemerkt: (s) => z.scheine[s], merken: scheinMerken, zeiten: ZEITEN,
+  nachschlagen: (s, isin) => z.kanal.senden("schein/" + z.kennung, { typ: "frage", id: z.kennung, name: "schein", arg: `${s} ${isin}`, offen: true }),
+  eintragen: (s, r, d) => { S.setze("einsatz", (z.einsatz = d.g)); return eintragen(s, r, d); },
+  eingetragen: (p, geaendert) => melde(geaendert ? "✅ Gespeichert." : "✅ Eingetragen. Alle 5 Minuten kommt der Stand, nur auf dein Handy."),
+  zu: (s, isin, einsatz) => { formular(s).uebernehmen(isin, einsatz); geheZu("schein=" + s); },
+};
+
+function formular(s) {
+  if (!z.formulare.has(s)) z.formulare.set(s, new Schein(s, amSchein));
+  return z.formulare.get(s);
+}
+
+/** Antwort zu deinem Schein: gehört ins Formular. Nur wenn das gerade niemand sieht, sagt es ein Hinweis. */
+function scheinAntwort(m) {
+  if (m.fr === "schein") return z.formulare.get(m.s)?.antwort(m);
+  z.tippt = "";
+  if (!z.formulare.get(m.s)?.problem(m) || ort().join() !== `aktie,${m.s}`) melde(m.h);
+  neuZeichnen("tipp");
+}
 
 // ---------------------------------------------------------------- Ansichten
 function hinweisMitteilungen() {
@@ -371,10 +422,10 @@ function ansichtAktien() {
   else werte.sort((a, b) => imFokus(b.s) - imFokus(a.s));
   const wahl = (k, name) => el("button", { "aria-pressed": String((z.sortierung || "liste") === k), onclick: () => { z.sortierung = k; zeichne(); } }, name);
   return el("div", null, el("div", { class: "filter", role: "group", "aria-label": "Sortieren" }, wahl("liste", "Meine Liste"), wahl("bewegung", "Nach Bewegung")),
-    el("div", { class: "karte liste" }, werte.map((w) => el("div", { class: "zeile" }, fokusKnopf(w.s, w.n, "stern", "★", "☆"),
+    el("div", { class: "karte liste" }, werte.map((w) => el("div", { class: "zeile" }, fokusKnopf(w.s, "stern", imFokus(w.s) ? "★" : "☆"),
       el("a", { class: "zu", href: "#aktie=" + w.s }, el("div", { class: "wer" }, el("b", null, w.n), el("small", null, lage(w) || w.s)),
         kurslinie(w.m, w.v >= 0), el("div", { class: "was" }, preis(w.s), pille(w.s)))))),
-    el("p", { class: "leise mitte" }, `Kurse ${z.kurse.size ? "live von Yahoo" : "vom System, " + wann(z.stand.t)}. Zum Chart antippen, mit dem Stern kommt eine Aktie in den Fokus (höchstens drei, gilt für alle).`));
+    el("p", { class: "leise mitte" }, `Kurse ${z.kurse.size ? "live von Yahoo" : "vom System, " + wann(z.stand.t)}. Aktie antippen: Chart und dein eigener Schein. Stern antippen: dein Fokus, höchstens drei Aktien und nur auf deinem Handy.`));
 }
 
 function tradingview(s) {
@@ -445,7 +496,7 @@ function chartKarte(s, sonst) {
 
 function pruefung(s) {
   const w = z.stand?.w.find((x) => x.s === s), p = z.stand?.p.find((x) => x.s === s);
-  if (p && standFrisch()) return trade(p);
+  if (p && standFrisch()) return el("section", null, el("h3", { class: "tag" }, "Offenes Signal"), trade(p));
   if (!w?.l || z.stand.ph !== "offen") return null;
   const feld = (art, grenze, wort) => live(el("div", { class: "grenze " + art }), s, (e, k) => {
     const weg = k ? (grenze / k.kurs - 1) * (art === "hoch" ? 1 : -1) : 0;
@@ -459,18 +510,32 @@ function pruefung(s) {
 }
 
 function ansichtAktie(s) {
-  const kopf = el("header", { class: "aktie" }), chart = el("div"), check = el("div"), antworten = el("div"), mehr = TRADINGVIEW ? tvAufWunsch(s) : el("div");
+  const titel = el("h1"), stern = fokusKnopf(s, "merker"), rechts = el("div", { class: "was" });
+  const kopf = el("header", { class: "aktie" }, el("div", null, titel, el("div", { class: "unter" }, el("span", { class: "leise" }, s), stern)), rechts);
+  const chart = el("div"), kauf = el("div"), schein = el("div"), check = el("div"), antworten = el("div"), mehr = TRADINGVIEW ? tvAufWunsch(s) : el("div");
   const sonst = { warten: el("div", { class: "karte chartkarte warten", role: "status" }, el("span", { class: "dreher" }), "Der Live-Chart kommt …") };
   z.aktieAuffrischen = () => { // direkt geöffnet kommen Name und Kurs erst mit dem Stand
     const alt = !systemLaeuft() && !z.fragen.has("aktie" + s) && gemerkt(s);
     if (alt) z.fragen.set("aktie" + s, alt);
-    const name = z.stand?.w.find((x) => x.s === s)?.n || z.meldungen.find((m) => m.s === s)?.c?.n || s;
-    kopf.replaceChildren(el("div", null, el("h1", null, name), el("p", { class: "leise" }, s)), el("div", { class: "was" }, preis(s, "preis gross"), pille(s)));
+    const bekannt = Boolean(z.stand?.w.some((x) => x.s === s)), name = bekannt ? nameVon(s) : z.meldungen.find((m) => m.s === s)?.c?.n || s;
+    titel.textContent = name;
+    rechts.replaceChildren(preis(s, "preis gross"), pille(s));
+    stern.hidden = !bekannt;
+    stern.setAttribute("aria-pressed", String(imFokus(s)));
+    stern.setAttribute("aria-label", `${name} im Fokus`);
+    stern.textContent = imFokus(s) ? "★ Im Fokus" : "☆ In den Fokus";
     const oben = chartKarte(s, sonst);
     if (chart.firstChild !== oben) chart.replaceChildren(oben || ""); // sonst reißt ein frischer Stand den Finger vom Chart
     chartsZeichnen(chart);
     mehr.hidden = !oben || oben === sonst.tv;
-    check.replaceChildren(...[selbst(s, name), pruefung(s)].filter(Boolean));
+    if (bekannt) { // Das Formular bleibt stehen, sonst wäre weg, was gerade getippt wird
+      const f = formular(s);
+      kauf.replaceChildren(selbst(s) || "");
+      if (schein.firstChild !== f.element) schein.replaceChildren(f.element);
+      f.zeigen(selbstDrin(s));
+      liveEinmal(f.element, s, (_, k) => f.tick(k));
+    }
+    check.replaceChildren(pruefung(s) || "");
     const f = z.fragen.get("aktie" + s);
     antworten.replaceChildren(...[oben !== sonst.warten && antwort(f, { gross: true }), (!f || f.zustand !== "laeuft") && el("button", { class: "knopf breit", onclick: () => frage("aktie", s) }, symbol("lupe"), f ? "Noch einmal prüfen" : `Was sagt das System zu ${name}?`)].filter(Boolean));
   };
@@ -478,7 +543,7 @@ function ansichtAktie(s) {
   setTimeout(() => z.aktieAuffrischen?.(), 5100); // meldet sich das System nicht, dann doch TradingView
   const dazu = z.meldungen.filter((m) => m.s === s && m.a !== "antwort").slice(0, 8);
   return el("article", { class: "ganz" },
-    kopf, chart, check, antworten,
+    kopf, chart, kauf, schein, check, antworten,
     dazu.length ? el("section", null, el("h3", { class: "tag" }, "Meldungen dazu"), dazu.map(karte)) : null, mehr);
 }
 
@@ -490,6 +555,7 @@ function ansichtTrades() {
   const [anzahl, quote, summe, ko] = z.stand.g, vz = (x) => `${x < 0 ? "−" : x > 0 ? "+" : "±"}${zahl(Math.abs(x), 0)} €`;
   const feld = (name, wert) => el("div", null, el("b", null, wert), el("span", null, name));
   return el("div", null, selbstGekauft(),
+    el("a", { class: "karte tipp", href: "#aktien" }, symbol("dazu"), el("div", null, el("b", null, "Eigenen Kauf eintragen"), el("p", null, "Aktie antippen, dann ISIN und Einsatz eingeben."))),
     el("h3", { class: "tag" }, "Offene Signale"),
     z.stand.p.length ? z.stand.p.map(trade) : el("p", { class: "karte leise" }, "Kein offenes Signal."),
     el("h3", { class: "tag" }, `Abgeschlossen am ${berlin({ day: "2-digit", month: "2-digit" }).format(z.stand.t * 1000)}`),
@@ -520,6 +586,7 @@ function ansichtMehr() {
       : "⚠️ Erlaubt, aber das System weiß es noch nicht. Öffne die App noch einmal, wenn du online bist."),
       el("div", { class: "schalter" }, Object.entries(ARTEN).filter(([k]) => !["info", "antwort"].includes(k)).map(([k, name]) => el("label", null, el("span", null, name),
         el("input", { type: "checkbox", role: "switch", checked: !z.aus.includes(k), onchange: (e) => artSchalten(k, e.target.checked) })))),
+      el("p", { class: "leise" }, "Zu Aktien in deinem Fokus und zu deinen eigenen Käufen kommt mehr. Beides stellst du bei der Aktie ein."),
       el("button", { class: "knopf breit", onclick: (e) => { frage("test"); melde("Test angefordert – schließ die App, dann siehst du die Mitteilung."); e.target.disabled = true; } }, symbol("glocke"), "Testmitteilung schicken"));
   } else {
     mitteilungen.append(...[hinweisMitteilungen() || el("p", { class: "leise" }, "Dieser Browser kann keine Mitteilungen empfangen.")]);
@@ -531,7 +598,7 @@ function ansichtMehr() {
         el("dt", null, "Live-Kurse"), el("dd", null, z.kurse.size ? "🟢 verbunden" : "gerade keine"),
         el("dt", null, "Läuft"), el("dd", null, ZEITEN))),
     el("div", { class: "karte einladen" }, el("h2", null, "Freunde einladen"), el("p", null, "Schick ihnen den Link zur App. Beim ersten Start brauchen sie denselben Code wie du."),
-      el("p", { class: "leise" }, "Ihr lest dieselben Meldungen. Was du unter „Bin Long“ oder „Bin Short“ einträgst und welche Mitteilungen du willst, gilt nur für dein Handy. Nur der Fokus gilt für alle."),
+      el("p", { class: "leise" }, "Jeder hat seinen eigenen Bereich: Fokus, eigene Käufe und Mitteilungen gelten nur auf dem eigenen Handy. Niemand kann bei den anderen etwas ändern. Nur die Kaufsignale sind für alle gleich."),
       el("button", { class: "knopf breit", onclick: teilen }, symbol("teilen"), "Link zur App teilen")),
     el("div", { class: "karte" }, el("h2", null, "Hilfe"),
       el("details", null, el("summary", null, "Es kommen keine Mitteilungen"), el("p", null, "iPhone: Einstellungen → Mitteilungen → „Signale“ → „Mitteilungen erlauben“ einschalten. Prüfe auch, ob ein Fokus wie „Nicht stören“ an ist. Danach hier eine Testmitteilung schicken.")),
@@ -625,6 +692,7 @@ function ort() {
   let hash = location.hash.slice(1);
   try { hash = decodeURIComponent(hash); } catch { /* unlesbare Adresse: so nehmen, wie sie ist */ }
   const [name, wert = ""] = hash.split("=", 2);
+  if (name === "schein" && z.schluessel) return ["aktie", wert]; // die Aktien-Seite, gleich beim Formular geöffnet (siehe wechsel)
   if (name === "code" && wert) return ["installieren", ""]; // Link mit Code im Safari auf dem iPhone (sonst ist er schon aus der Adresse verschwunden)
   if (!z.schluessel && z.linkPruefen) return ["moment", ""];
   if (!z.schluessel) return [name === "installieren" || (!name && HANDY && !INSTALLIERT) ? "installieren" : "code", ""];
@@ -692,27 +760,32 @@ function neuZeichnen(anlass) {
 /** Safari verschluckt einen Sprung, wenn sich im selben Moment der Inhalt ändert. Deshalb kurz nachfassen, bis er sitzt.
  *  Wer selbst scrollt, hat Vorrang (siehe los). */
 let sprung = 0;
-function springe(y) {
+function springe(ziel) {
   const nr = ++sprung, ende = Date.now() + 1500;
-  scrollTo(0, y);
+  scrollTo(0, ziel());
   const nachsehen = () => {
     if (nr !== sprung || Date.now() > ende) return;
+    const y = ziel();
     if (Math.abs(scrollY - y) > 2 && y <= document.documentElement.scrollHeight - innerHeight) scrollTo(0, y);
     setTimeout(nachsehen, 50);
   };
   setTimeout(nachsehen, 50);
 }
 
+/** Das Formular direkt unter die Kopfzeile holen, sonst steht es unter dem Chart und niemand sieht es. */
+const zumSchein = (s) => springe(() => Math.min(scrollY + formular(s).element.getBoundingClientRect().top - $("kopf").offsetHeight - 12, document.documentElement.scrollHeight - innerHeight));
+
 let hier = "";
 function wechsel() {
   if (/^#code=./.test(location.hash)) return location.reload(); // Link mit Code, während die App schon offen ist
   z.gescrollt[hier] = scrollY;
-  const [name] = ort();
+  const [name, s] = ort();
   z.schritte += 1;
   hier = location.hash;
   if (name !== "aktie") z.aktieAuffrischen = null;
   zeichne();
-  springe(TABS[name] ? z.gescrollt[hier] || 0 : 0);
+  if (hier.startsWith("#schein=")) zumSchein(s);
+  else springe(() => (TABS[name] ? z.gescrollt[hier] || 0 : 0));
   $("inhalt").classList.remove("auftritt");
   void $("inhalt").offsetWidth;
   $("inhalt").classList.add("auftritt");
@@ -752,6 +825,7 @@ async function aufnehmen(liste, kennung) {
   let neu = 0, anlass = "meldungen";
   for (const m of liste) {
     if (!m || typeof m.i !== "string" || typeof m.h !== "string" || (m.an && m.an !== z.kennung)) continue;
+    if (m.oh?.includes(z.kennung)) continue; // dieses Handy bekommt dazu eine eigene Meldung, passend zu seinem Fokus
     if (m.fr === "kerzen") { // nur für den offenen Chart, gehört nicht in die Meldungen
       const f = z.fragen.get(`kerzen${m.s} 1`);
       if (f) f.zustand = m.c ? "da" : "stumm";
@@ -759,8 +833,9 @@ async function aufnehmen(liste, kennung) {
       neuZeichnen("fragen");
       continue;
     }
-    if (m.fr === "tipp") { // das Wichtigste zum eigenen Kauf, z. B. „Die US-Börse ist zu“
-      if (jetzt() - m.t < 60) melde(m.h);
+    if (["schein", "kauf", "tipp"].includes(m.fr)) { // gehört ins Formular. Nach einem Neuverbinden kommt dasselbe noch einmal
+      if (jetzt() - m.t < 120 && !z.gehoert.has(m.i)) scheinAntwort(m);
+      z.gehoert.add(m.i);
       continue;
     }
     const unbekannt = await S.merken({ ...m, x: String(m.x || ""), ...(z.erstesMal && jetzt() - m.t > 900 ? { gelesen: 1 } : {}) });
@@ -833,9 +908,10 @@ function versteckt() {
 /** Dem System sagen, dass die App offen ist: Es schickt dann sofort einen frischen Stand. Sind Mitteilungen an, ist das
  *  zugleich die Anmeldung. Sie liegt wochenlang bereit, falls das System gerade nicht läuft. */
 async function hallo(neu = false) {
-  if (!z.abo) return z.kanal.senden("hallo/" + z.kennung, { typ: "hallo", id: z.kennung });
+  const { fokus } = z;
+  if (!z.abo) return z.kanal.senden("hallo/" + z.kennung, { typ: "hallo", id: z.kennung, fokus });
   const j = z.abo.toJSON();
-  await z.kanal.senden("abo/" + z.kennung, { typ: "abo", neu, aus: z.aus, ...(z.vorher ? { vorher: z.vorher } : {}), abo: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } }, ABO_GUELTIG);
+  await z.kanal.senden("abo/" + z.kennung, { typ: "abo", neu, aus: z.aus, fokus, ...(z.vorher ? { vorher: z.vorher } : {}), abo: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } }, ABO_GUELTIG);
   if (z.angemeldet !== z.kennung) {
     z.angemeldet = z.kennung;
     S.setze("angemeldet", z.kennung);
@@ -1025,8 +1101,10 @@ async function los() {
   };
   hier = location.hash;
 
-  const [schluessel, stand, aus, kennung, vorher, angemeldet, takt] = await Promise.all(["schluessel", "stand", "aus", "kennung", "vorher", "angemeldet", "takt"].map((n) => S.wert(n).catch(() => null)));
-  Object.assign(z, { stand: stand || null, aus: aus || [], kennung: kennung || "", vorher: vorher || "", angemeldet: angemeldet || "", takt: takt || 5 });
+  const [schluessel, stand, aus, kennung, vorher, angemeldet, takt, fokus, einsatz, scheine] = await Promise.all(
+    ["schluessel", "stand", "aus", "kennung", "vorher", "angemeldet", "takt", "fokus", "einsatz", "scheine"].map((n) => S.wert(n).catch(() => null)));
+  Object.assign(z, { stand: stand || null, aus: aus || [], kennung: kennung || "", vorher: vorher || "", angemeldet: angemeldet || "", takt: takt || 5,
+    fokus: fokus || z.fokus, einsatz: einsatz || z.einsatz, scheine: scheine || {} });
   if (schluessel) z.schluessel = schluessel; // sofort den letzten Stand zeigen
   else z.linkPruefen = Boolean(LINKCODE) && (!HANDY || INSTALLIERT);
   z.meldungen = schluessel ? (await S.alle()).filter((m) => m.h) : [];

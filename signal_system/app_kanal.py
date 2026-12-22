@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import queue
 import threading
 import time
@@ -31,6 +32,7 @@ NEU_S = 180                    # so lange gilt eine Anmeldung als frisch: Google
 FRAGE_GUELTIG_S = 5 * 60       # ältere Fragen nicht mehr beantworten
 FRAGEN_JE_MINUTE = 30          # Schutz vor Dauerfeuer (alle Handys zusammen)
 STAND_GRENZE = 4000            # die Startseite muss in eine einzige ntfy-Nachricht passen
+FOKUS_AKTIEN = 3               # mehr Aktien im Fokus eines Handys wären zu viele Meldungen
 
 
 def _kuerzen(text: str, grenze: int) -> str:
@@ -41,6 +43,21 @@ def _kuerzen(text: str, grenze: int) -> str:
     kurz = roh[:max(0, grenze - 4)].decode(errors="ignore")
     schnitt = max(kurz.rfind("\n"), kurz.rfind(" "))
     return (kurz[:schnitt] if schnitt > len(kurz) // 2 else kurz).rstrip() + " …"
+
+
+def _fokus_aus(d: dict) -> dict:
+    """Welche Aktien dieses Handy selbst in den Fokus genommen („dazu“) und welche vom Fokus für alle es abgewählt hat („weg“: Aktie ->
+    bis wann dieser Fokus galt, der nächste zählt wieder)."""
+    f = d.get("fokus") if isinstance(d.get("fokus"), dict) else {}
+    dazu, weg = f.get("dazu"), f.get("weg")
+    return {"dazu": [s[:10] for s in dazu if isinstance(s, str)][:FOKUS_AKTIEN] if isinstance(dazu, list) else [],
+            "weg": {str(s)[:10]: str(bis)[:10] for s, bis in list(weg.items())[:20]} if isinstance(weg, dict) else {}}
+
+
+def _angaben(d) -> dict:
+    """Zahlen und kurze Wörter zu einer Frage, etwa Knock-out und Einsatz beim eigenen Kauf. Alles andere fällt weg."""
+    return {k: v for k, v in list(d.items())[:12] if isinstance(k, str) and len(k) <= 4 and not isinstance(v, bool)
+            and (isinstance(v, (int, float)) and math.isfinite(v) or isinstance(v, str) and len(v) <= 20)} if isinstance(d, dict) else {}
 
 
 def push_inhalt(n: Nachricht, adresse: str, ungelesen: int = 1) -> bytes:
@@ -77,8 +94,9 @@ class AppKanal:
         self.adresse, self.server, self.log = adresse.rstrip("/") + "/", server.rstrip("/"), log
         self._pfad = ordner("data") / "app_handys.json"
         self._sperre = threading.RLock()
-        self.abos: dict[str, dict] = {}   # Kennung -> Push-Adresse mit Schlüsseln, abgeschaltete Arten, Zeit der Anmeldung
+        self.abos: dict[str, dict] = {}   # Kennung -> Push-Adresse mit Schlüsseln, abgeschaltete Arten, Fokus, Zeit der Anmeldung
         self._weg: dict[str, float] = {}  # abgemeldete Handys und seit wann
+        self._ohne_push: dict[str, dict] = {}  # Kennung -> Fokus und wann die App zuletzt offen war (ohne Mitteilungen, etwa am Rechner)
         self._laden()
         self.rueckweg = Rueckweg(list(relays), self.s.absender, self._aufnehmen, log)
         self._eingang: queue.Queue[dict] = queue.Queue(maxsize=200)
@@ -96,14 +114,15 @@ class AppKanal:
         try:
             roh = json.loads(self._pfad.read_text(encoding="utf-8"))
             d = push.auspacken(push.unb64(roh["handys"]), self.s.speicher, "handys") or {}
-            self.abos, self._weg = d["abos"], d["weg"]
+            self.abos, self._weg, self._ohne_push = d["abos"], d["weg"], d.get("ohne_push") or {}
         except (FileNotFoundError, json.JSONDecodeError, KeyError, ValueError, TypeError):
-            self.abos, self._weg = {}, {}
+            self.abos, self._weg, self._ohne_push = {}, {}, {}
 
     def speichern(self) -> None:
         with self._sperre:
             self._weg = {k: t for k, t in self._weg.items() if time.time() - t < ABO_GUELTIG_S}
-            paket = push.b64(push.einpacken({"abos": self.abos, "weg": self._weg}, self.s.speicher, "handys"))
+            self._ohne_push = {k: x for k, x in self._ohne_push.items() if time.time() - x["t"] < OFFEN_S}
+            paket = push.b64(push.einpacken({"abos": self.abos, "weg": self._weg, "ohne_push": self._ohne_push}, self.s.speicher, "handys"))
         self._pfad.write_text(json.dumps({"handys": paket}), encoding="utf-8")
 
     def _entfernen(self, kennung: str, zeit: float) -> bool:
@@ -113,6 +132,18 @@ class AppKanal:
             war_da = self.abos.pop(kennung, None) is not None
         self.speichern()
         return war_da
+
+    def fokus(self) -> dict[str, dict]:
+        """Kennung -> was dieses Handy selbst im Fokus haben will: {"dazu": [Aktien], "weg": {Aktie: bis wann}}. Die Auswahl steht auf dem Handy
+        und kommt mit jeder Anmeldung mit. Ohne Mitteilungen zählt ein Handy nur, solange die App vor Kurzem offen war."""
+        with self._sperre:
+            return {k: x["fokus"] for k, x in [*self._ohne_push.items(), *self.abos.items()]
+                    if x.get("fokus") and ("endpoint" in x or time.time() - x["t"] < OFFEN_S)}
+
+    def kennt(self, kennung: str) -> bool:
+        """Ist dieses Handy angemeldet oder hatte es die App vor Kurzem offen?"""
+        with self._sperre:
+            return kennung in self.abos or time.time() - self._ohne_push.get(kennung, {"t": 0})["t"] < OFFEN_S
 
     # ------------------------------------------------------------ Eingang: Anmeldungen und Fragen aus der App
     def starten(self) -> None:
@@ -143,9 +174,9 @@ class AppKanal:
                 pass
 
     def fragen(self) -> list[dict]:
-        """Neue Fragen aus der App als [{"von": Handy-Kennung, "name": …, "arg": …, "offen": …}]. offen: Die App ist
-        gerade zu sehen und liest im Datenkanal mit. Anmeldungen erledigt es selbst. Hat ein Handy dabei eine neue Kennung bekommen
-        (Mitteilungen aus- und wieder eingeschaltet), steht das als „umzug“ mit der alten Kennung in der Liste."""
+        """Neue Fragen aus der App als [{"von": Handy-Kennung, "name": …, "arg": …, "offen": …}], dazu „d“ mit Zahlen zum eigenen Kauf.
+        offen: Die App ist gerade zu sehen und liest im Datenkanal mit. Anmeldungen und den Fokus erledigt es selbst. Hat ein Handy dabei eine
+        neue Kennung bekommen (Mitteilungen aus- und wieder eingeschaltet), steht das als „umzug“ mit der alten Kennung in der Liste."""
         self.weckruf.clear()
         ergebnis = []
         while True:
@@ -160,6 +191,14 @@ class AppKanal:
                     continue
                 if typ in ("abo", "hallo", "frage") and alter < 90:
                     self.zuletzt_offen, self.gerade_geoeffnet = time.time(), True
+                if typ == "hallo" and alter < 600 and (wer := str(d.get("id") or "")[:16]) and wer not in self.abos \
+                        and zeit > self._ohne_push.get(wer, {"t": 0})["t"]:
+                    with self._sperre:
+                        neu = wer not in self._ohne_push and len(self._ohne_push) >= MAX_ABOS
+                        if neu:  # am längsten nicht geöffnet
+                            self._ohne_push.pop(min(self._ohne_push, key=lambda k: self._ohne_push[k]["t"]))
+                        self._ohne_push[wer] = {"fokus": _fokus_aus(d), "t": zeit}
+                    self.speichern()
                 if typ == "abo" and alter < ABO_GUELTIG_S:
                     neu = self._anmelden(d, zeit, frisch=alter < 600)
                     if neu and d.get("vorher"):
@@ -173,7 +212,7 @@ class AppKanal:
                         continue
                     self._fragezeiten.append(jetzt)
                     ergebnis.append({"von": str(d.get("id", ""))[:16], "name": str(d.get("name", ""))[:20],
-                                     "arg": str(d.get("arg", ""))[:40], "offen": bool(d.get("offen"))})
+                                     "arg": str(d.get("arg", ""))[:40], "offen": bool(d.get("offen")), **({"d": x} if (x := _angaben(d.get("d"))) else {})})
             except (TypeError, ValueError):
                 continue
 
@@ -191,7 +230,8 @@ class AppKanal:
                 return ""  # überholt: Ein anderes Relay hatte schon etwas Neueres
             if alt is None and len(self.abos) >= MAX_ABOS:  # am längsten nicht geöffnet
                 self.abos.pop(min(self.abos, key=lambda k: self.abos[k]["t"]))
-            self.abos[kennung] = {"endpoint": abo["endpoint"], "p256dh": abo["p256dh"], "auth": abo["auth"], "aus": aus, "t": zeit}
+            self.abos[kennung] = {"endpoint": abo["endpoint"], "p256dh": abo["p256dh"], "auth": abo["auth"], "aus": aus, "fokus": _fokus_aus(d), "t": zeit}
+            self._ohne_push.pop(str(d.get("vorher"))[:16], None)
         self.speichern()
         if alt is None:
             self.log(f"App: Handy angemeldet ({len(self.abos)} insgesamt)")
@@ -204,9 +244,9 @@ class AppKanal:
     def senden(self, n: Nachricht) -> int:
         """Push an alle angemeldeten Handys (gleichzeitig) und in den Verlauf. Rückgabe: erreichte Handys."""
         with self._sperre:
-            ziele = [k for k, a in self.abos.items() if n.art not in a.get("aus", [])]
+            ziele = [k for k, a in self.abos.items() if n.art not in a.get("aus", []) and k not in n.ohne] if not n.leise else []
         inhalt = push_inhalt(n, self.adresse) if ziele else b""
-        verlauf = self._pool.submit(self.verlauf, [n.fuer_app()], n.id)
+        verlauf = self._pool.submit(self.verlauf, [{**n.fuer_app(), **({"oh": sorted(n.ohne)} if n.ohne else {})}], n.id)
         pushes = [self._pool.submit(self._push, k, inhalt, n) for k in ziele]
         # Ein Handy mit Störung läuft nebenher weiter und hält die nächste Meldung an alle anderen nicht auf
         fertig, _ = wait([verlauf, *pushes], timeout=5)
@@ -217,10 +257,13 @@ class AppKanal:
         ok = self.verlauf([{**n.fuer_app(), "an": frage["von"], "fr": frage.get("name", "")}], n.id)
         return ok if frage.get("offen") else self.an_eines(frage["von"], n) or ok
 
-    def nur_an(self, kennung: str, n: Nachricht) -> bool:
-        """Meldung zu einem eigenen Kauf: Push und Verlauf nur für das Handy, auf dem er eingetragen ist."""
+    def nur_an(self, kennung: str, n: Nachricht, immer: bool = False) -> bool:
+        """Meldung zum eigenen Fokus oder zu einem eigenen Kauf: Push und Verlauf nur für dieses eine Handy. Ist diese Art dort abgeschaltet
+        oder die Meldung leise, steht sie nur in der Liste. immer: auch dann als Push (Warnung vor dem Knock-out)."""
         verlauf = self._pool.submit(self.verlauf, [{**n.fuer_app(), "an": kennung}], n.id)
-        return self.an_eines(kennung, n) or verlauf.result()
+        with self._sperre:
+            still = n.leise or (not immer and n.art in self.abos.get(kennung, {}).get("aus", []))
+        return (not still and self.an_eines(kennung, n)) or verlauf.result()
 
     def an_eines(self, kennung: str, n: Nachricht) -> bool:
         """Push nur an ein einzelnes Handy."""

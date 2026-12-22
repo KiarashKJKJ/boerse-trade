@@ -14,6 +14,13 @@ function verschoben(c, vor = 0) {
   return { ...c, t: c.t + um, z: c.z.map(([i, t]) => [i, t + um]), p: c.p.map(([t, ...rest]) => [t + um, ...rest]) };
 }
 
+/** Von allein ausgedacht, aber zur selben ISIN immer derselbe Schein. */
+function beispielschein(s, isin) {
+  const wuerfel = [...isin].reduce((x, z) => (x * 31 + z.charCodeAt(0)) % 9973, 7), r = isin.at(-1) % 2 ? "LONG" : "SHORT", vz = r === "LONG" ? 1 : -1;
+  const ko = KURSE.get(s) * (1 - vz * (0.012 + (wuerfel % 13) / 1000));
+  return { i: isin, s, r, ko, b: ko, hs: ["HSBC", "Société Générale", "UBS", "Vontobel"][wuerfel % 4] };
+}
+
 /** So sieht eine Mitteilung auf dem Handy aus: kommt von oben herein und führt zur Meldung. */
 export function mitteilung(titel, text, ziel) {
   document.getElementById("mitteilung")?.remove();
@@ -28,7 +35,7 @@ export function mitteilung(titel, text, ziel) {
 
 export class Kanal {
   constructor(server, relays, schluessel, { beiDaten, beiStand, beiVerbindung }) {
-    Object.assign(this, { beiDaten, beiStand, beiVerbindung, fokus: [...daten.fokus], selbst: [], signale: daten.offen.map((p) => ({ ...p, t: jetzt() - p.vor })), nr: 0, kennung: "" });
+    Object.assign(this, { beiDaten, beiStand, beiVerbindung, selbst: [], signale: daten.offen.map((p) => ({ ...p, t: jetzt() - p.vor })), nr: 0, kennung: "" });
   }
 
   async verbinden() {
@@ -50,12 +57,12 @@ export class Kanal {
 
   gewinn(p) {
     const kurs = KURSE.get(p.s), r = Math.max(-1, p.h * (p.r === "SHORT" ? -1 : 1) * (kurs / p.e - 1) - 0.015);
-    return { ...p, k: kurs, p: r, u: r * 50, w: "$", b: 50 };
+    return { ...p, k: kurs, p: r, u: r * (p.b || 50), w: "$", b: p.b || 50 };
   }
 
   stand() {
     const w = daten.aktien.map((a) => ({ ...a, k: KURSE.get(a.s), v: veraenderung(a), m: [...a.m.slice(0, -1), KURSE.get(a.s)] }));
-    this.beiStand({ ...daten.stand, t: jetzt(), w, i: daten.indizes, sp: [...this.fokus], p: this.signale.map((p) => this.gewinn(p)), dr: this.selbst.map((p) => ({ ...this.gewinn(p), an: this.kennung.slice(0, 6) })), d: [this.kennung.slice(0, 6)] });
+    this.beiStand({ ...daten.stand, t: jetzt(), w, i: daten.indizes, sp: daten.fokus, spb: "2099-12-31", p: this.signale.map((p) => this.gewinn(p)), dr: this.selbst.map((p) => ({ ...this.gewinn(p), an: this.kennung.slice(0, 6) })), d: [this.kennung.slice(0, 6)] });
   }
 
   async senden(fach, d) {
@@ -66,7 +73,9 @@ export class Kanal {
 
   async antworten(d) {
     await warte(900);
-    if (d.name === "tipp") return this.tipp(...d.arg.split(" "));
+    if (d.name === "tipp") return this.raus(d.arg.split(" ")[1]);
+    if (d.name === "kauf") return this.kauf(...d.arg.split(" "), d.d);
+    if (d.name === "schein") return this.schein(d.id, ...d.arg.split(" "));
     if (d.name === "kerzen") return this.beiDaten([{ i: `antwort${++this.nr}`, t: jetzt(), a: "antwort", an: d.id, fr: "kerzen", s: d.arg.split(" ")[0], h: "1-Minuten-Kerzen", c: verschoben(aktie(d.arg.split(" ")[0]).c1) }], "");
     const a = aktie(d.arg), fertig = { ...(d.name === "aktie" ? this.details(a) : daten.antworten[d.name]) };
     const m = { i: `antwort${++this.nr}`, t: jetzt(), a: "antwort", an: d.id, fr: d.name, ...fertig, h: fertig.h.replace("{uhr}", uhr.format(Date.now())), c: verschoben(fertig.c), ...(fertig.cc ? { cc: fertig.cc.map((c) => verschoben(c)) } : {}) };
@@ -81,15 +90,25 @@ export class Kanal {
     return { h: `🔎 ${a.n} ${vorzeichen(veraenderung(a) * 100, 1)} %`, x: `Kurs ${zahl(kurs)} $ (heute)\n${x}\n📰 ${a.schlagzeile}`, s: a.s, c: a.c, cc: a.cc };
   }
 
-  tipp(was, s, zusatz = "") {
-    const a = aktie(s), alt = this.selbst.find((p) => p.s === s);
-    if (was === "fokus" || was === "fokus-aus") this.fokus = [...this.fokus.filter((x) => x !== s), ...(was === "fokus" ? [s] : [])].slice(-3);
-    if (was === "raus") this.selbst = this.selbst.filter((p) => p !== alt);
-    if (was === "drin" || was === "hebel") {
-      const kurs = alt?.e ?? KURSE.get(s), r = was === "drin" ? zusatz : alt.r, h = was === "hebel" ? Number(zusatz) : a.x, vz = r === "SHORT" ? -1 : 1;
-      this.selbst = [...this.selbst.filter((p) => p !== alt), { s, n: a.n, r, e: kurs, h, t: alt?.t ?? jetzt(), st: kurs * (1 - (vz * 0.5) / h), z: kurs * (1 + (vz * 0.5) / h), ko: kurs * (1 - vz / h) }];
-      if (was === "drin") setTimeout(() => this.zwischenstand(s), 15000);
-    }
+  schein(an, s, isin) {
+    const d = beispielschein(s, isin);
+    this.beiDaten([{ i: `antwort${++this.nr}`, t: jetzt(), a: "antwort", an, fr: "schein", s, h: `✅ ${aktie(s).n} ${d.r === "LONG" ? "Long" : "Short"} von ${d.hs} (Beispiel)`,
+      x: "In dieser Vorschau sind die Zahlen ausgedacht. In der echten App sucht das System sie heraus.", d }], "");
+  }
+
+  /** „Ich bin drin“ mit eigenen Zahlen, ganz ohne oder als Änderung. Gerechnet wird wie in signal_system/bedienung.py. */
+  kauf(s, r, { e, ko, b, h, g } = {}) {
+    const a = aktie(s), alt = this.selbst.find((p) => p.s === s), vz = r === "SHORT" ? -1 : 1;
+    e ||= KURSE.get(s);
+    h ||= ko ? e / Math.abs(e - (b || ko)) : a.x;
+    ko ||= e * (1 - vz / h);
+    this.selbst = [...this.selbst.filter((p) => p !== alt), { s, n: a.n, r, e, h, ko, t: alt?.t ?? jetzt(), b: g || alt?.b, st: e * (1 - vz * Math.min(0.5 / h, 0.5 * Math.abs(1 - ko / e))), z: e * (1 + (vz * 0.5) / h) }];
+    if (!alt) setTimeout(() => this.zwischenstand(s), 15000);
+    this.stand();
+  }
+
+  raus(s) {
+    this.selbst = this.selbst.filter((p) => p.s !== s);
     this.stand();
   }
 

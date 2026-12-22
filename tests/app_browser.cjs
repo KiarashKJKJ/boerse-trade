@@ -21,16 +21,17 @@ function pruefe(was, ok, info = "") {
 
 async function umgebung() {
   const kind = spawn("python3", [path.join(__dirname, "app_umgebung.py"), "0", ...(daten ? [daten] : [])], { stdio: ["pipe", "pipe", "inherit"] });
-  const pushes = [], warten = [];
+  const pushes = [], warten = [], fokus = {};
   let bereit;
   const start = new Promise((r) => { bereit = r; });
   readline.createInterface({ input: kind.stdout }).on("line", (z) => {
     if (z.startsWith("BEREIT ")) bereit(z.split(" ").slice(1));
     else if (z.startsWith("PUSH ")) { pushes.push(z.slice(5)); warten.splice(0).forEach((f) => f()); }
+    else if (z.startsWith("FOKUS ")) fokus.jetzt = JSON.parse(z.slice(6)); // Handy → seine Aktien, so wie das System sie kennt
     else if (process.env.LAUT) console.log(z);
   });
   const [adresse, code] = await start;
-  return { adresse, code, pushes, befehl: (b) => kind.stdin.write(b + "\n"),
+  return { adresse, code, pushes, fokus, befehl: (b) => kind.stdin.write(b + "\n"),
     naechsterPush: async (ab) => { while (pushes.length <= ab) await Promise.race([new Promise((r) => warten.push(r)), new Promise((_, n) => setTimeout(() => n(new Error("kein Push")), 8000))]); return pushes[ab]; } };
 }
 
@@ -297,44 +298,148 @@ function attrappen({ standalone, push }) {
       `${mit} | ${danach} | ${vorher} → ${anzahl} Kerzen | ${spaeter}`.replace(/\n/g, " "));
     await bild(s, "aktie_live");
   }
-  if (!daten) { // Fokus und „Bin drin“: dieselben Tipps wie auf die Knöpfe in ntfy
-    const knopf = (name) => s.locator("#inhalt").getByRole("button", { name, exact: true }), an = (k) => k.getAttribute("aria-pressed");
-    pruefe("Nvidia ist schon im Fokus", (await an(knopf("Nvidia im Fokus"))) === "true");
-    await knopf("Bin Long").click();
-    await s.getByRole("heading", { name: "Welchen Hebel hat dein Schein?" }).waitFor();
-    pruefe("Eigener Kauf gilt nur für dieses Handy", (await s.getByText("Nur für dein Handy").count()) === 1);
-    pruefe("Einstieg, Ziel und Stop stehen sofort im Chart", /Einstieg .*Ziel .*Stop /.test(await sichtbar(s).first().getAttribute("aria-label")), await sichtbar(s).first().getAttribute("aria-label"));
-    await bild(s, "bin_drin");
-    if (bilder) { await rolle(s, 420); await bild(s, "bin_drin_unten"); await rolle(s, 0); }
-    await knopf("100x").click();
-    await s.locator(".hebel [aria-pressed=true]", { hasText: "100x" }).waitFor();
-    pruefe("Eigener Hebel wird übernommen", (await s.locator(".hebel [aria-pressed=true]").count()) === 1 && /100x/.test(await s.locator(".trade").first().innerText()));
+  const knopfIn = (seite, name) => seite.locator("#inhalt").getByRole("button", { name, exact: true });
+  const meinKauf = (seite, aktie) => seite.evaluate(async (aktie) => (await Speicher.wert("stand")).dr.find((d) => d.s === aktie), aktie);
+  const bis = async (tun, sekunden = 6) => { for (const ende = Date.now() + sekunden * 1000; Date.now() < ende; await new Promise((r) => setTimeout(r, 60))) { const x = await tun(); if (x) return x; } return null; };
+  if (!daten) { // Dein Schein: ISIN und Einsatz eintippen, der Rest kommt vom System
+    const knopf = (name) => knopfIn(s, name), feld = (name) => s.getByLabel(name, { exact: true }), schein = s.locator(".schein"), fund = schein.locator(".fund");
+    const werte = async () => Object.fromEntries(await schein.locator("input").evaluateAll((l) => l.map((x) => [x.id.split("-")[0], x.value])));
+    const gleich = async (soll) => { const ist = await werte(); return Object.entries(soll).every(([k, v]) => ist[k] === v) ? "" : JSON.stringify(ist); };
+    let zeit = 6 * 60000; // Kurse kommen im Test nur der Reihe nach an
+    const steht = async (aktie, preis) => { u.befehl(`kurs ${aktie} ${preis}`); await kurs(s, aktie, preis, zeit += 1000); await s.waitForTimeout(500); };
+    await steht("NVDA", 150);
+    pruefe("Formular auf der Aktien-Seite: ISIN und Einsatz, sonst noch nichts", await feld("ISIN aus Trade Republic").isVisible() && (await feld("Einsatz (€)").inputValue()) === "50" && !(await feld("Knock-out ($)").isVisible()) && !(await knopf("✅ Ich bin drin").isVisible()));
+    await s.locator(".schein").scrollIntoViewIfNeeded();
+    await bild(s, "schein_leer");
+    await feld("ISIN aus Trade Republic").pressSequentially("de000test018", { delay: 15 });
+    await fund.getByText("Diese ISIN stimmt nicht").waitFor();
+    await feld("ISIN aus Trade Republic").fill("");
+    pruefe("Vertippt: Die App merkt es selbst", (await fund.innerText()) === "");
+    await feld("ISIN aus Trade Republic").pressSequentially("de000test017", { delay: 15 });
+    await fund.getByText("Nvidia Long von HSBC").waitFor();
+    let falsch = await gleich({ isin: "DE000TEST017", g: "50", ko: "147,00", e: "150,00", h: "50" });
+    pruefe("ISIN eingetippt: Knock-out, Kurs und Hebel stehen von selbst da", !falsch && (await schein.locator("header .marke").innerText()) === "LONG", falsch);
+    await steht("NVDA", 150.4);
+    falsch = await gleich({ ko: "147,00", e: "150,40", h: "44" });
+    pruefe("Der Aktienkurs läuft mit, der Hebel auch", !falsch, falsch);
+    await feld("Einsatz (€)").fill("75,50");
+    u.befehl("stand");
+    await s.waitForTimeout(700);
+    pruefe("Ein frischer Stand lässt stehen, was gerade getippt wird", (await feld("Einsatz (€)").inputValue()) === "75,50" && await s.evaluate(() => document.activeElement.id === "g-NVDA"));
+    await bild(s, "schein_gefunden");
+    await knopf("✅ Ich bin drin").click();
+    await s.locator("#hinweis", { hasText: "Eingetragen" }).waitFor();
+    const k1 = await meinKauf(s, "NVDA"), text1 = await s.locator(".trade").first().innerText();
+    pruefe("Eingetragen mit eigenen Zahlen", k1.r === "LONG" && k1.e === 150.4 && k1.ko === 147 && k1.b === 75.5 && Math.round(k1.h) === 44 && /75,50 € · ca\. 44x/.test(text1) && /HSBC · DE000TEST017/.test(text1), JSON.stringify(k1) + text1);
+    pruefe("Danach ist das Formular weg", !(await schein.isVisible()));
+    pruefe("Einstieg, Ziel, Stop und Knock-out stehen sofort im Chart", /Einstieg .*Ziel .*Stop .*KO /.test(await sichtbar(s).first().getAttribute("aria-label")), await sichtbar(s).first().getAttribute("aria-label"));
+    await rolle(s, 0);
+    await bild(s, "schein_eingetragen");
+    if (bilder) { await rolle(s, 420); await bild(s, "schein_eingetragen_unten"); }
+    await rolle(s, 0);
+    const imBild = async () => { await s.waitForTimeout(250); const [oben, kopf, leiste] = await s.evaluate(() => ["#inhalt .schein", "#kopf", "#leiste"].map((x) => document.querySelector(x).getBoundingClientRect()[x === "#kopf" ? "bottom" : "top"])); return oben >= kopf && oben < leiste - 350 ? "" : `${oben} (Kopf bis ${kopf}, Leiste ab ${leiste})`; };
+    await knopf("✏️ Ändern").click();
+    falsch = await gleich({ isin: "DE000TEST017", g: "75,50", ko: "147,00", e: "150,40", h: "44" });
+    pruefe("Ändern: Alles steht so da, wie es eingetragen ist", !falsch, falsch);
+    falsch = await imBild();
+    pruefe("Das Formular rückt von selbst ins Bild", !falsch, falsch);
+    await feld("Hebel (ungefähr)").fill("40");
+    await feld("Einsatz (€)").fill("1.100");
+    await bild(s, "schein_aendern");
+    await knopf("Speichern").click();
+    await s.locator("#hinweis", { hasText: "Gespeichert" }).waitFor();
+    const k2 = await meinKauf(s, "NVDA");
+    pruefe("Hebel und Einsatz geändert, der Rest bleibt", k2.h === 40 && k2.b === 1100 && k2.e === 150.4 && k2.t === k1.t, JSON.stringify(k2));
+    await steht("NVDA", 151.5);
     await s.locator("#leiste a", { hasText: "Signale" }).click();
     await s.getByRole("heading", { name: "Selbst gekauft" }).waitFor();
     pruefe("Startseite zeigt Fokus und eigenen Kauf", /Nvidia/.test(await s.locator(".fokus").innerText()) && (await s.locator(".trade").count()) === 2);
     await rolle(s, 0);
     await bild(s, "start_eigen");
     await s.locator("#leiste a", { hasText: "Aktien" }).click();
-    await knopf("Tesla im Fokus").click();
-    await s.locator(".stern[aria-pressed=true]").nth(1).waitFor();
-    const oben = await s.locator(".zeile .wer").allInnerTexts();
-    pruefe("Stern: Tesla kommt in den Fokus und steht oben", /Nvidia/.test(oben[0]) && /Tesla/.test(oben[1]) && /Selbst gekauft: Long/.test(oben[0]), oben.slice(0, 3).join(" | "));
-    await bild(s, "aktien_fokus");
+    pruefe("Liste zeigt den eigenen Kauf", /Selbst gekauft: Long/.test(await s.locator(".zeile").filter({ hasText: "Nvidia" }).innerText()));
     await s.locator(".zeile .zu").first().click();
     await knopf("❌ Bin raus").click();
-    await knopf("Bin Short").waitFor();
-    pruefe("Bin raus: die Position ist weg", (await s.locator(".hebel").count()) === 0);
-    const reihe = await s.locator(".knoepfe .knopf").evaluateAll((l) => l.map((x) => Math.round(x.getBoundingClientRect().top)));
-    pruefe("Fokus, Long und Short stehen in einer Reihe", reihe.length === 3 && new Set(reihe).size === 1, reihe.join(" "));
-    await s.locator("#leiste a", { hasText: "Signale" }).click(); // auch direkt am Kaufsignal
+    await s.locator("#hinweis", { hasText: "Nvidia beendet: ungefähr +" }).waitFor();
+    await schein.waitFor();
+    pruefe("Bin raus: Das Formular ist wieder da, mit dem letzten Einsatz", !(await gleich({ isin: "", g: "1.100" })) && !(await meinKauf(s, "NVDA")), JSON.stringify(await werte()));
+    // Der Schein gehört zu einer anderen Aktie: Die App bringt einen hin
+    await s.evaluate(() => { navigator.clipboard.readText = async () => "Tesla Long, ISIN: DE000TEST033"; });
+    await feld("Einsatz (€)").fill("60");
+    await knopf("Einfügen").click();
+    await fund.getByText("Er gehört zu Tesla, nicht zu Nvidia.").waitFor();
+    await bild(s, "schein_andere_aktie");
+    await knopf("Bei Tesla eintragen").click();
+    await s.getByRole("heading", { name: "Tesla", exact: true }).waitFor();
+    await fund.getByText("Tesla Long von Société Générale").waitFor();
+    falsch = await gleich({ isin: "DE000TEST033", g: "60" }) || await imBild();
+    pruefe("Schein einer anderen Aktie: ein Tipp, und alles ist dort eingetragen", !falsch, falsch);
+    // Was nicht geht
+    const suche = async (isin, text) => { await feld("ISIN aus Trade Republic").fill(isin); return fund.getByText(text).waitFor().then(() => true, () => false); };
+    pruefe("Schein ist schon ausgeknockt oder abgelaufen", await suche("DE000TEST041", "Diesen Schein gibt es nicht mehr") && !(await feld("Knock-out ($)").isVisible()));
+    pruefe("Nichts gefunden: Dann geht es von Hand", await suche("DE000TEST058", "finde ich keinen Knock-out-Schein") && await feld("Knock-out ($)").isVisible());
+    pruefe("Herausgeber antwortet nicht: noch einmal suchen", await suche("DE000TEST066", "antwortet gerade nicht") && await knopf("Noch einmal suchen").isVisible());
+    await feld("ISIN aus Trade Republic").fill("");
+    await steht("TSLA", 400);
+    await feld("Knock-out ($)").fill("4000");
+    await knopf("✅ Ich bin drin").click();
+    await schein.getByRole("alert").getByText("Das passt nicht zu Tesla").waitFor();
+    pruefe("Unmögliche Zahl: Das System sagt, was nicht stimmt", !(await meinKauf(s, "TSLA")));
+    await feld("Knock-out ($)").fill("408");
+    pruefe("Ohne ISIN: Aus dem Knock-out ergeben sich Richtung und Hebel", (await feld("Hebel (ungefähr)").inputValue()) === "50" && (await knopf("🔴 Short").getAttribute("aria-pressed")) === "true");
+    await bild(s, "schein_ohne_isin");
+    await knopf("🟢 Long").click();
+    pruefe("Falsche Seite: Die App erklärt es sofort", /unter dem Aktienkurs/.test(await schein.getByRole("alert").innerText()));
+    await knopf("✅ Ich bin drin").click();
+    await s.locator(".trade").first().waitFor();
+    const k3 = await meinKauf(s, "TSLA");
+    pruefe("Auch ohne ISIN eingetragen", k3.r === "SHORT" && k3.ko === 408 && Math.round(k3.h) === 50 && k3.b === 60, JSON.stringify(k3));
+    await knopf("❌ Bin raus").click();
+    await schein.waitFor();
+    // Direkt am Kaufsignal: ein Tipp, die ISIN geht danach
+    await s.locator("#leiste a", { hasText: "Signale" }).click();
     await rolle(s, 0);
     await s.locator(".meldung.runter").first().click();
     await knopf("✅ Bin drin").click();
     await s.locator("#hinweis a").click();
-    await s.getByRole("heading", { name: "Welchen Hebel hat dein Schein?" }).waitFor();
-    pruefe("„Bin drin“ unter dem Kaufsignal", /Broadcom[^]*SHORT/.test(await s.locator(".trade").first().innerText()));
+    await s.getByRole("heading", { name: "Welchen Schein hast du?" }).waitFor();
+    falsch = await imBild();
+    pruefe("Der Hinweis führt direkt zum Formular", !falsch, falsch);
+    const k4 = await meinKauf(s, "AVGO");
+    pruefe("„Bin drin“ unter dem Kaufsignal nimmt dessen Plan und den letzten Einsatz", /Broadcom[^]*SHORT/.test(await s.locator(".trade").first().innerText()) && k4.ko === 355.68 && k4.st === 353.34 && k4.b === 60, JSON.stringify(k4));
+    await bild(s, "schein_nach_signal");
     await knopf("❌ Bin raus").click();
-    await knopf("Bin Short").waitFor();
+    await s.getByRole("heading", { name: "Dein Schein" }).waitFor();
+    // Auch auf kleinen Handys passt alles nebeneinander
+    await knopf("Ohne ISIN: Knock-out selbst eintippen").click();
+    for (const breite of [320, 375]) {
+      await s.setViewportSize({ width: breite, height: 667 });
+      const eng = await s.evaluate(() => [document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll(".schein *, .aktie *")].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== "inline").map((e) => e.className || e.tagName)]);
+      pruefe(`Formular passt auf ein Handy mit ${breite} Punkten Breite`, eng[0] <= 0 && eng.length === 1, eng.join(" "));
+      await bild(s, "schein_schmal_" + breite);
+    }
+    await s.setViewportSize({ width: 440, height: 956 });
+  }
+  if (!daten) { // Fokus: Jedes Handy hat seinen eigenen
+    const knopf = (name) => knopfIn(s, name), an = async (name) => (await knopf(name + " im Fokus").getAttribute("aria-pressed")) === "true", mein = async () => (await s.evaluate(() => Speicher.wert("kennung")));
+    const kenntSystem = async (soll) => { const k = await mein(); return Boolean(await bis(() => (u.fokus.jetzt?.[k] || ["NVDA"]).join() === soll)); };
+    await s.locator("#leiste a", { hasText: "Aktien" }).click();
+    pruefe("Nvidia ist im Fokus (für alle voreingestellt)", await an("Nvidia") && !(await an("Tesla")));
+    await knopf("Tesla im Fokus").click();
+    await s.locator("#hinweis", { hasText: "Tesla ist jetzt in deinem Fokus, nur auf diesem Handy" }).waitFor();
+    const oben = await s.locator(".zeile .wer").allInnerTexts();
+    pruefe("Stern: Tesla kommt in den Fokus und steht oben", await an("Tesla") && /Nvidia/.test(oben[0]) && /Tesla/.test(oben[1]), oben.slice(0, 3).join(" | "));
+    pruefe("Das System kennt den eigenen Fokus", await kenntSystem("NVDA,TSLA"), JSON.stringify(u.fokus.jetzt));
+    await bild(s, "aktien_fokus");
+    await knopf("Meta im Fokus").click();
+    await knopf("Apple im Fokus").click();
+    await s.locator("#hinweis", { hasText: "dafür Tesla nicht mehr" }).waitFor();
+    pruefe("Höchstens drei: Der älteste Stern geht aus", !(await an("Tesla")) && await an("Meta") && await an("Apple") && await kenntSystem("NVDA,META,AAPL"), JSON.stringify(u.fokus.jetzt));
+    await knopf("Nvidia im Fokus").click();
+    pruefe("Auch die voreingestellte Aktie lässt sich abwählen", !(await an("Nvidia")) && await kenntSystem("META,AAPL"), JSON.stringify(u.fokus.jetzt));
+    await s.locator(".zeile .zu").first().click();
+    await s.locator(".merker[aria-pressed=true]", { hasText: "★ Im Fokus" }).waitFor();
+    await bild(s, "aktie_im_fokus");
   }
   if (bilder) { await rolle(s, 720); await s.waitForTimeout(300); await bild(s, "aktie_unten"); }
 
@@ -409,21 +514,50 @@ function attrappen({ standalone, push }) {
     await h.goto(u.adresse + "#aktien"); await h.waitForTimeout(400); await bild(h, "aktien_hell");
     await h.goto(u.adresse + "#mehr"); await h.waitForTimeout(400); await bild(h, "mehr_hell");
   }
-  if (!daten) { // zweites Handy: Was ein Freund in seiner App einträgt, taucht hier nicht auf
-    const freund = await seite("dark", { standalone: true, push: false }), knopf = (seite, name) => seite.locator("#inhalt").getByRole("button", { name, exact: true });
+  if (!daten) { // zweites Handy: Jeder hat seinen eigenen Bereich, derselbe Code hin oder her
+    const freund = await seite("dark", { standalone: true, push: false }), knopf = knopfIn, feld = (seite, name) => seite.getByLabel(name, { exact: true });
+    const nummer = (seite) => seite.evaluate(() => Speicher.wert("kennung")), an = async (seite, name) => (await knopf(seite, name + " im Fokus").getAttribute("aria-pressed")) === "true";
+    const kaeufe = (seite, anzahl) => seite.waitForFunction(async (n) => (await Speicher.wert("stand")).dr?.length === n, anzahl).then(() => true, () => false);
     await freund.goto(u.adresse);
     await freund.getByLabel("Dein Code").fill(u.code);
     await freund.getByRole("button", { name: "Weiter" }).click();
     await freund.getByRole("button", { name: /Später|Los geht/ }).click();
     await freund.locator(".trade").first().waitFor();
+    await freund.goto(u.adresse + "#aktien");
+    await knopf(freund, "Nvidia im Fokus").click();
+    await knopf(freund, "Walt Disney im Fokus").click();
+    const [ich, er] = [await nummer(h), await nummer(freund)];
+    const gemeldet = await bis(() => u.fokus.jetzt?.[er]?.join() === "DIS");
+    await h.goto(u.adresse + "#aktien");
+    await h.locator(".zeile").first().waitFor();
+    pruefe("Der Fokus eines Freundes bleibt auf seinem Handy", gemeldet && !(ich in u.fokus.jetzt) && await an(h, "Nvidia") && !(await an(h, "Walt Disney")) && !(await an(freund, "Nvidia")) && await an(freund, "Walt Disney"), JSON.stringify(u.fokus.jetzt));
     await freund.goto(u.adresse + "#aktie=NVDA");
-    await knopf(freund, "Bin Long").click();
+    await feld(freund, "ISIN aus Trade Republic").fill("DE000TEST025");
+    await freund.getByText("Nvidia Short von UBS").waitFor();
+    await feld(freund, "Einsatz (€)").fill("20");
+    await knopf(freund, "✅ Ich bin drin").click();
     await knopf(freund, "❌ Bin raus").waitFor();
     await h.goto(u.adresse + "#start"); // sein Stand kommt bei allen an
-    const angekommen = await h.waitForFunction(async () => (await Speicher.wert("stand")).dr?.length === 1).then(() => true, () => false);
+    const angekommen = await kaeufe(h, 1);
+    pruefe("Der Kauf eines Freundes bleibt auf seinem Handy", angekommen && (await h.getByText("Selbst gekauft").count()) === 0);
     await h.goto(u.adresse + "#aktie=NVDA");
-    await knopf(h, "Bin Long").waitFor();
-    pruefe("Der Kauf eines Freundes bleibt auf seinem Handy", angekommen && (await h.locator(".hebel").count()) === 0 && (await h.getByText("Selbst gekauft").count()) === 0);
+    await feld(h, "ISIN aus Trade Republic").fill("DE000TEST017");
+    await h.getByText("Nvidia Long von HSBC").waitFor();
+    await knopf(h, "✅ Ich bin drin").click();
+    await knopf(h, "❌ Bin raus").waitFor();
+    await kaeufe(freund, 2);
+    const karten = [await h.locator(".trade").first().innerText(), await freund.locator(".trade").first().innerText()];
+    pruefe("Beide haben gleichzeitig ihren eigenen Schein auf dieselbe Aktie", /50 €[^]*LONG[^]*HSBC/.test(karten[0]) && /20 €[^]*SHORT[^]*UBS/.test(karten[1]) && (await h.locator(".trade").count()) === 1 && (await freund.locator(".trade").count()) === 1, karten.join(" | "));
+    if (bilder) { await h.waitForTimeout(3600); await bild(h, "eigener_schein_hell"); await h.goto(u.adresse + "#trades"); await h.locator(".trade").first().waitFor(); await bild(h, "trades_hell"); await h.goto(u.adresse + "#aktie=NVDA"); }
+    u.befehl("getrennt"); // Marktupdate: Wer einen eigenen Fokus hat, bekommt seine eigene Fassung und die gemeinsame nicht
+    const texte = (seite) => bis(async () => { const l = await seite.evaluate(async () => (await Speicher.alle()).filter((m) => m.h?.includes("Marktupdate 18:00")).map((m) => m.x)); return l.length ? l : null; });
+    await Promise.all([texte(h), texte(freund)]);
+    await h.waitForTimeout(500);
+    const [meine, seine] = [await texte(h), await texte(freund)];
+    pruefe("Marktupdate: jeder die Fassung zu seinem Fokus, keiner beide", meine?.join() === "Für alle" && seine?.join() === "⭐ Mit deinem Fokus", `${meine} | ${seine}`);
+    await knopf(h, "❌ Bin raus").click();
+    await h.getByRole("heading", { name: "Dein Schein" }).waitFor();
+    pruefe("Verkauft wird nur auf dem eigenen Handy", await kaeufe(freund, 1) && await knopf(freund, "❌ Bin raus").isVisible());
     await sichtbar(h).first().waitFor();
     await takt(h, "1 Std").click();
     await h.waitForTimeout(250);
@@ -433,7 +567,7 @@ function attrappen({ standalone, push }) {
     pruefe("Die App merkt sich die Kerzenlänge", /Stunden-Kerzen/.test(await sichtbar(h).first().getAttribute("aria-label")), await sichtbar(h).first().getAttribute("aria-label"));
     if (bilder) { await h.waitForTimeout(400); await bild(h, "aktie_hell"); }
     await knopf(freund, "❌ Bin raus").click();
-    await knopf(freund, "Bin Short").waitFor();
+    await freund.getByRole("heading", { name: "Dein Schein" }).waitFor();
     await freund.context().close();
   }
   if (!daten) { // nach langer Pause direkt auf der Aktien-Seite: Sobald das System sich meldet, kommen frische Kerzen von selbst
@@ -468,6 +602,10 @@ function attrappen({ standalone, push }) {
     pruefe("Morgens läuft er von selbst wieder live", wach && lebt);
     u.befehl("feierabend");
     pruefe("Feierabend: Die App weiß sofort, dass das System schläft", await n.locator(".zustand", { hasText: "Verbunden" }).waitFor().then(() => n.locator(".chartkarte > p.leise").isVisible(), () => false));
+    await n.getByLabel("ISIN aus Trade Republic").fill("DE000TEST017");
+    pruefe("Nachts sagt das Formular, wann Eintragen geht, der Fokus geht trotzdem", /schläft gerade.*Mo–Fr von 6:30 bis 22:20/.test(await n.locator(".schein").innerText())
+      && !(await n.locator(".schein .dreher").count()) && await knopfIn(n, "Meta im Fokus").click().then(() => n.locator("#hinweis", { hasText: "in deinem Fokus" }).waitFor()).then(() => true, () => false));
+    await bild(n, "schein_nacht");
     await n.context().close();
   }
   const breite = await h.evaluate(() => document.documentElement.scrollWidth - innerWidth);

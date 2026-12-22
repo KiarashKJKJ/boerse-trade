@@ -253,6 +253,74 @@ def test_eigener_kauf_geht_nur_an_ein_handy(aufbau):
     assert aufbau.k.nur_an("bFremdOhnePush", chart_nachricht()), "ohne Mitteilungen steht es wenigstens in der App"
 
 
+def test_eigener_fokus_kommt_mit_der_anmeldung(aufbau):
+    """Die Auswahl steht auf dem Handy und kommt bei jedem Öffnen mit. So kann niemand sie für andere ändern."""
+    k = aufbau.k
+    ich = anmelden(aufbau, Handy(), fokus={"dazu": ["TSLA", 7, "META", "AMD", "MU"], "weg": {"NVDA": "2026-12-22"}})
+    freund = anmelden(aufbau, Handy("https://web.push.apple.com/QFreund"), "n2") and list(k.abos)[1]
+    assert k.fokus() == {ich: {"dazu": ["TSLA", "META", "AMD"], "weg": {"NVDA": "2026-12-22"}}, freund: {"dazu": [], "weg": {}}}, "höchstens drei, Unsinn fällt weg"
+    # Ohne Mitteilungen (etwa am Rechner) sagt es die App beim Öffnen
+    k._aufnehmen(eintrag(k, {"typ": "hallo", "t": time.time() - 5, "id": "bRechner", "fokus": {"dazu": ["DIS"]}}, "n3"))
+    k._aufnehmen(eintrag(k, {"typ": "hallo", "t": time.time() - 60, "id": "bRechner", "fokus": {"dazu": ["LLY"]}}, "n4"))
+    assert k.fragen() == [] and k.fokus()["bRechner"] == {"dazu": ["DIS"], "weg": {}}, "die neuere Auswahl gilt"
+    assert k.kennt(ich) and k.kennt("bRechner") and not k.kennt("bFremd")
+    datei = (aufbau.pfad / "data" / "app_handys.json").read_text(encoding="utf-8")
+    assert "TSLA" not in datei and "bRechner" not in datei
+    neu = AppKanal(CODE, ADRESSE, log=lambda t: None)
+    assert neu.fokus() == k.fokus(), "nach einem Neustart noch da"
+    neu._ohne_push["bRechner"]["t"] -= app_kanal.OFFEN_S
+    assert set(neu.fokus()) == {ich, freund} and not neu.kennt("bRechner"), "lange nicht geöffnet"
+    for kaputt in ("NVDA", ["NVDA"], {"dazu": "NVDA", "weg": ["NVDA"]}, None):
+        k._aufnehmen(eintrag(k, {"typ": "hallo", "t": time.time(), "id": "bAlt", "fokus": kaputt}, f"k{kaputt}"))
+        assert k.fragen() == [] and k.fokus()["bAlt"] == {"dazu": [], "weg": {}}
+        k._ohne_push.clear()
+
+
+def test_mitteilungen_an_und_der_fokus_zieht_mit(aufbau):
+    k = aufbau.k
+    k._aufnehmen(eintrag(k, {"typ": "hallo", "t": time.time() - 5, "id": "bNeu", "fokus": {"dazu": ["DIS"]}}, "n1"))
+    k.fragen()
+    ich = anmelden(aufbau, Handy(), "n2", vorher="bNeu", fokus={"dazu": ["DIS"]})
+    assert list(k.fokus()) == [ich] and not k.kennt("bNeu"), "dasselbe Handy steht nicht zweimal da"
+
+
+def test_zahlen_zum_eigenen_kauf_kommen_mit(aufbau):
+    k = aufbau.k
+    d = {"e": 181.2, "ko": 178, "h": 48.5, "g": 25, "w": "USD", "an": True, "lang": 1, "langer_name": 1, "nan": float("nan"), "x": [1], "t": "x" * 21}
+    k._aufnehmen(eintrag(k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "kauf", "arg": "NVDA LONG", "d": d}, "a"))
+    k._aufnehmen(eintrag(k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "kauf", "arg": "NVDA LONG", "d": "Unsinn"}, "b"))
+    mit, ohne = k.fragen()
+    assert mit["d"] == {"e": 181.2, "ko": 178, "h": 48.5, "g": 25, "w": "USD", "lang": 1} and "d" not in ohne
+
+
+def test_wer_eine_eigene_meldung_hat_bekommt_die_gemeinsame_nicht(aufbau):
+    """Handys mit eigenem Fokus: Der gemeinsame Zwischenstand klingelt dort nicht und fehlt auch in der Liste."""
+    meins, freund = Handy(), Handy("https://web.push.apple.com/QFreund")
+    ich = anmelden(aufbau, meins, aus=["start"])
+    anmelden(aufbau, freund, "n2")
+    k, netz = aufbau.k, aufbau.netz
+
+    def ziele() -> tuple[list[str], dict]:
+        wait(k._pool.offen)
+        an = [url[-7:] for url, *_ in netz.pushes]
+        netz.pushes.clear()
+        return an, verlauf_lesen(aufbau)[0]
+
+    ziele() if netz.kanal else netz.pushes.clear()
+    assert k.senden(replace(chart_nachricht(), ohne=(ich,))) == 1
+    an, d = ziele()
+    assert an == ["QFreund"] and d["oh"] == [ich]
+    assert k.senden(replace(chart_nachricht(), leise=True)) == 0
+    an, d = ziele()
+    assert an == [] and "oh" not in d and d["h"].startswith("⚡ Nvidia"), "leise: nur in der Liste"
+    stand = replace(chart_nachricht("📊 Zwischenstand 16:30 – Tesla"), art="start")
+    assert k.nur_an(ich, stand)
+    an, d = ziele()
+    assert an == [] and d["an"] == ich, "auf diesem Handy abgeschaltet: nur in der Liste"
+    assert k.nur_an(ich, stand, immer=True)
+    assert ziele()[0] == ["Geraet1"], "ein eigener Kauf klingelt trotzdem"
+
+
 def test_antwort_mit_allen_kerzenlaengen(aufbau):
     """Der große Chart: fünf Kerzenlängen in höchstens drei ntfy-Nachrichten. In einen Push passen sie nicht, dort fehlen sie."""
     n = chart_nachricht("🔎 Nvidia +1,0 %\nKurs 100 $")

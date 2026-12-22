@@ -72,8 +72,11 @@ async function bis(tun, sekunden) {
       const kerzen = da ? await s.locator(".chartkarte .chart:visible").first().evaluate((e) => [...e.querySelectorAll("path[class^=docht]")].reduce((n, p) => n + p.getAttribute("d").split("M").length - 1, 0)) : 0;
       pruefe(`Großer Chart: ${name}`, live && kerzen >= 60, `${kerzen} Kerzen nach ${nach}${live ? "" : ", läuft nicht live"}`);
     }
-    const offen = ["vor", "offen"].includes(await s.evaluate(async () => (await Speicher.wert("stand"))?.ph)); // nach Börsenschluss gibt es nichts mehr einzutragen
-    pruefe(offen ? "Fokus, Bin Long und Bin Short sind da" : "Fokus ist da, die US-Börse ist zu", (await s.locator(".knopf.merker").count()) === 1 && (await s.locator(".knopf.hoch, .hebel").count() >= 1) === offen);
+    pruefe("Fokus und das Formular für den eigenen Schein sind da", await s.locator(".merker").isVisible() && await s.locator(".schein").isVisible());
+    t = Date.now(); // ein öffentliches Beispiel von HSBC, dasselbe wie in quellentest.py. Eingetragen wird nichts
+    await s.getByLabel("ISIN aus Trade Republic").fill("DE000HS4ZUK6");
+    const antwort = s.locator(".schein .fund .text"), gefunden = await antwort.waitFor({ timeout: 26000 }).then(() => antwort.innerText(), () => "");
+    pruefe("Zu einer ISIN antwortet das System", Boolean(gefunden) && !/stimmt nicht|Keine Verbindung/.test(gefunden), seit(t));
     await s.locator("summary", { hasText: "TradingView" }).click();
     const rahmen = await bis(async () => s.frames().find((f) => f.url().includes("tradingview")), 15);
     pruefe("Chart von TradingView auf Wunsch", rahmen && await bis(async () => (await rahmen.locator("canvas").count()) > 2, 30));

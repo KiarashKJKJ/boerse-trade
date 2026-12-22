@@ -258,7 +258,8 @@ live:
   „🔔 US-Start“ mit den Eröffnungskursen, danach bis 60 Minuten nach dem Start alle 5 Minuten
   „📊 Zwischenstand“ (ab 16:00 mit Long-/Short-Marken) mit allem, was an Schlagzeilen dazukam, auch
   kleineren. Mit `danach_minuten` geht es bis zum Börsenschluss alle 30 Minuten weiter; zur vollen
-  Stunde reicht das Marktupdate.
+  Stunde reicht das Marktupdate. Wer in der App einen eigenen Kauf eingetragen hat, bekommt dort statt der
+  Zwischenstände alle 5 Minuten den Stand zum Kauf, und seine übrigen Aktien im Fokus stehen gleich mit drin.
 - `zeichen: "⭐"` ändert das Symbol vor dem Block (Standard 🤖).
 - Aktien, die nur für den Schwerpunkt auf der Watchlist stehen, bekommen dort ebenfalls `bis: "…"`.
   Danach fallen sie automatisch wieder heraus.
@@ -352,11 +353,19 @@ neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Fragt die App trotz
 kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die Adresse öffnet, gibt den Code einmal ein: Das ist
 **der geheime Name deines ntfy-Themas** (Secret `NTFY_THEMA`). Auf Android genauso, in Chrome mit „App installieren“.
 
-- *Fokus und eigene Käufe:* Der Stern in der Aktienliste nimmt eine Aktie in den Fokus (höchstens drei). „Bin Long“,
-  „Bin Short“ auf der Aktien-Seite und „✅ Bin drin“ unter einem Kaufsignal tragen deinen eigenen Kauf ein, danach
-  stellst du den Hebel ein. Eigene Käufe aus der App gehören nur zu dem Handy, auf dem du sie einträgst: Stände und
-  Warnungen kommen nur dort an, in den Apps deiner Freunde steht davon nichts. Der Fokus gilt für alle, ebenso alles,
-  was jemand mit den Knöpfen in ntfy antippt (siehe unten).
+- *Eigenen Kauf eintragen:* Aktie antippen, unter dem Chart bei „Dein Schein“ die **ISIN aus Trade Republic** und deinen
+  **Einsatz** eingeben. Knock-out, Aktienkurs und Hebel kommen von selbst und lassen sich überschreiben. Danach meldet das
+  System alle 5 Minuten deinen ungefähren Gewinn und warnt vor dem Knock-out, bis du „❌ Bin raus“ tippst. Unter einem
+  Kaufsignal genügt „✅ Bin drin“, die ISIN kannst du dort nachtragen. Ohne ISIN geht es auch: Knock-out selbst eintippen.
+- *Woher die Zahlen kommen:* aus dem öffentlichen Informationsblatt des Herausgebers (HSBC, Société Générale, UBS, Vontobel;
+  andere Knock-outs hat Trade Republic nicht) und, wenn das Blatt älter ist, aus dem Wertpapierregister der EU
+  ([ESMA](https://registers.esma.europa.eu/publication/)). Das dauert ein paar Sekunden. Der Hebel ist gerechnet und
+  deshalb ungefähr. `python quellentest.py --scheine` prüft, ob alle Quellen antworten.
+- *Fokus:* Der Stern nimmt eine Aktie in den Fokus (höchstens drei). Stände, Nachrichten und Kurssprünge zu ihr kommen dann
+  öfter.
+- *Jeder für sich:* Fokus, eigene Käufe und die Auswahl der Mitteilungen gelten nur auf dem Handy, auf dem du sie einstellst.
+  Deine Freunde haben dieselben Funktionen und denselben Code, können bei dir aber nichts ändern und sehen in ihrer App
+  deine Käufe nicht. An GitHub kommt über die App niemand. Nur die Kaufsignale sind für alle gleich.
 - *Ausprobieren ohne Einrichten:* `python werkzeuge/app_vorschau.py _vorschau` baut die App mit ausgedachten Kursen und
   Meldungen in den Ordner `_vorschau`. Sie braucht keinen Code und kein Internet, nur einen Webserver
   (`python -m http.server -d _vorschau`).
@@ -397,14 +406,13 @@ Sekunden als neue Meldung, solange der Live-Modus läuft (Mo–Fr 6:30–22:20):
 
 | Knopf | Was er macht |
 |---|---|
-| ⭐ Fokus / ⭐ Fokus wählen | Die Aktie steht heute im Mittelpunkt wie mit `live.schwerpunkt` (Abschnitt 4), höchstens drei auf einmal. Nach Börsenschluss gewählt, gilt es für den nächsten Handelstag. |
-| ☆ Fokus aus | Zurück zu den normalen Meldungen. |
-| ✅ Bin drin | Steht unter jedem Kaufsignal: alle 5 Minuten dein ungefährer Gewinn, dazu eine Warnung vor dem Knock-out, bis du „❌ Bin raus“ tippst. Den Hebel kannst du danach anpassen. |
-| 🟢 Bin Long / 🔴 Bin Short | Dasselbe für einen eigenen Kauf ohne Signal (unter „🔎 Details“). |
-| 📊 Stand, 📰 News, 🔎 Details | Sofort der Überblick, die Nachrichten oder alles zu einer Aktie. |
+| 📊 Stand | Sofort der Überblick über alle Aktien. |
+| 📰 News | Die wichtigsten Nachrichten der letzten Stunden. |
+| 🔎 Details | Alles zu der Aktie aus der Meldung, mit Chart. |
 
-Ein Tipp geht an ein zweites ntfy-Thema, das sich aus deinem geheimen ergibt (`signal_system/knoepfe.py`). Wer die Meldungen
-bekommt, kann also auch tippen, und **was einer antippt, gilt für alle**. Abschalten: `benachrichtigung → knoepfe: false`.
+Ein Tipp geht an ein zweites ntfy-Thema, das sich aus deinem geheimen ergibt (`signal_system/knoepfe.py`). Die Antwort sehen
+alle, die das Thema abonniert haben, verstellen lässt sich damit nichts. Fokus und eigene Käufe gibt es deshalb nur in der
+eigenen App. Abschalten: `benachrichtigung → knoepfe: false`.
 
 Optional: ntfy.sh begrenzt, wie viel ohne Konto je Internet-Adresse gesendet werden darf, und auf GitHub teilst du dir
 die Adresse mit anderen. Mit einem kostenlosen ntfy-Konto zählt nur, was du selbst sendest: auf ntfy.sh unter *Account →

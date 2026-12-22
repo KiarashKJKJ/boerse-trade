@@ -3,7 +3,7 @@
 importScripts("speicher.js");
 
 const VERSION = "__VERSION__";
-const DATEIEN = ["./", "stil.css", "app.js", "ansicht.js", "chart.js", "kanal.js", "krypto.js", "kurse.js", "rueckweg.js", "speicher.js",
+const DATEIEN = ["./", "stil.css", "app.js", "ansicht.js", "chart.js", "kanal.js", "krypto.js", "kurse.js", "rueckweg.js", "schein.js", "speicher.js",
   "lib/secp256k1.js", "manifest.webmanifest", "icons/icon-180.png", "icons/icon-192.png"];
 const PFADE = new Map(DATEIEN.map((d) => [new URL(d, registration.scope).pathname, d]));
 

@@ -19,13 +19,13 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
-from typing import Callable
+from typing import Callable, Collection
 from urllib.parse import quote_plus
 
 import requests
 
 from . import amtlich, firmenzahlen, konjunktur, marktnews
-from .config import schwerpunkt
+from .config import FOKUS_VORGABE, schwerpunkt
 from .data import USER_AGENT
 from .news import Meldung, _passt, ist_feed, parse_rss, suchbegriff
 from .sentiment import KRITISCH, bewerte_titel
@@ -1114,13 +1114,15 @@ def rueckblick_quellen(aktien: list[dict], stunden: float) -> list[Quelle]:
 
 
 def fokus_lage(quellen: list[Quelle], watchlist: list[dict], symbole: list[str], stunden: float, anzahl: int = 5, budget: float = 8,
-               jetzt: datetime | None = None) -> list[tuple[str, Meldung, Einordnung]]:
+               jetzt: datetime | None = None, rueckblick: dict[str, Quelle] | None = None) -> list[tuple[str, Meldung, Einordnung]]:
     """Das Wichtigste zu einzelnen Aktien: erst jedes Thema einmal (Chinas Antwort auf ein Gesetz ist ein eigenes), dann höchstens noch ein
     weiterer Schritt dazu. Mehrere Aktien sind abwechselnd dran: Sonst füllt eine mit vielen Meldungen alle Plätze.
-    Ohne Bedeutung für den Kurs kommt etwas nur, wenn es sonst nichts gibt."""
+    Ohne Bedeutung für den Kurs kommt etwas nur, wenn es sonst nichts gibt.
+    rueckblick: merkt sich die Antworten für ein paar Minuten, wenn mehrere Handys nacheinander dieselbe Aktie im Fokus haben."""
     eigene = [q for q in quellen if not q.name.startswith(("Yahoo ", "Google ")) or q.name.split()[1] in symbole]
     if any(q.name.startswith("Google ") for q in eigene):
-        eigene += rueckblick_quellen([a for a in watchlist if a["symbol"] in symbole], stunden)
+        gemerkt = {} if rueckblick is None else rueckblick
+        eigene += [gemerkt.setdefault(f"{q.name} {round(stunden)}", q) for q in rueckblick_quellen([a for a in watchlist if a["symbol"] in symbole], stunden)]
     lage = [x for x in aktuelle_lage(eigene, watchlist, stunden, 12, budget=budget, jetzt=jetzt, genannt_zuerst=True) if x[0] in symbole]
     themen: dict[tuple, list] = {}
     for x in [x for x in lage if x[2].wirkung] or lage[:2]:
@@ -1130,8 +1132,10 @@ def fokus_lage(quellen: list[Quelle], watchlist: list[dict], symbole: list[str],
     return sorted(auswahl, key=lambda x: -x[2].wirkung)
 
 
-def quellen_aus_config(cfg: dict) -> list[Quelle]:
-    """Schnelle Quellen aus config.yaml (news → schnelle_quellen) plus Meldungen je Aktie."""
+def quellen_aus_config(cfg: dict, wunsch: Collection[str] = ()) -> list[Quelle]:
+    """Schnelle Quellen aus config.yaml (news → schnelle_quellen) plus Meldungen je Aktie.
+    wunsch: Aktien, die jemand auf seinem Handy im Fokus hat. Sie werden öfter gefragt, aber je mehr es sind, desto seltener jede einzelne:
+    Wer zu oft fragt, wird ausgesperrt."""
     def telegram(kanal: str, name: str):
         def holen() -> list[Meldung]:
             r = requests.get(f"https://t.me/s/{kanal}", headers={"User-Agent": USER_AGENT}, timeout=8)
@@ -1149,8 +1153,9 @@ def quellen_aus_config(cfg: dict) -> list[Quelle]:
                        eilig=float(q.get("eilig", 0)), aufsparen=bool(q.get("aufsparen")), nur_bei=q.get("nur_bei", ""))
                 for q in n.get("schnelle_quellen") or []]
     sp = schwerpunkt(cfg) or {"symbole": []}
+    eigene = {k: v * max(1.0, len(wunsch) / 4) for k, v in FOKUS_VORGABE["nachrichten"].items()}
     for a in cfg["watchlist"]:
-        oefter = (sp.get("nachrichten") or {}) if a["symbol"] in sp["symbole"] else {}  # Aktie des Tages
+        oefter = (sp.get("nachrichten") or {}) if a["symbol"] in sp["symbole"] else eigene if a["symbol"] in wunsch else {}  # Aktie des Tages
         takt_yahoo, takt_google = (float({**n, **oefter}.get(f"{name}_sekunden", sonst)) for name, sonst in (("yahoo", 60), ("google", 300)))
         if a.get("region") == "US" and takt_yahoo > 0:
             ergebnis.append(Quelle(f"Yahoo {a['symbol']}", takt_yahoo, lambda s=a["symbol"]: yahoo_aktiennews(s)))
@@ -1221,9 +1226,9 @@ class NewsTicker:
         eilig = q.eilig and not (q.fehler and q.abgelehnt) and -5 <= seit < 240
         return q.faellig <= jetzt or bool(eilig and q.zuletzt + q.eilig <= jetzt)
 
-    def takte_anpassen(self, cfg: dict) -> None:
+    def takte_anpassen(self, cfg: dict, wunsch: Collection[str] = ()) -> None:
         """Andere Aktien im Fokus: Ihre Quellen ab jetzt öfter fragen, die übrigen wieder wie sonst."""
-        neu = {q.name: q.takt for q in quellen_aus_config(cfg)}
+        neu = {q.name: q.takt for q in quellen_aus_config(cfg, wunsch)}
         for q in self.quellen:
             if (takt := neu.get(q.name, q.takt)) != q.takt:
                 q.takt, q.faellig = takt, min(q.faellig, time.monotonic() + takt)

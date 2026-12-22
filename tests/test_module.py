@@ -1223,8 +1223,8 @@ def test_marktupdate_text():
         cfg={"markt": {"update": {"DAX": "^GDAXI", "Gold": "GC=F", "Bitcoin": "BTC-USD"}}},
         _intraday=lambda sym, j: {"veraenderung": kurse[sym]} if sym in kurse else None,
         depot=SimpleNamespace(offene=lambda: []), _keine_kaeufe_mehr=lambda j: j.hour >= 21,
-        _schwerpunkt_zeilen=lambda j, vor_start: [],   # kein Tages-Schwerpunkt
-        _stark_schwach=lambda j: ["Stark: Micron +3,0 %"], _neue_schlagzeilen=lambda j, ohne=(): ["📰 Neu"],
+        _schwerpunkt=lambda j: None, _schwerpunkt_zeilen=lambda j, vor_start: [],   # keine Aktien im Fokus
+        _stark_schwach=lambda j: ["Stark: Micron +3,0 %"], _neue_schlagzeilen=lambda j, ohne=(): ["📰 Neu"], _reddit_zeile=lambda: [],
         zustand={"beobachtet": {"PLTR": {"name": "Palantir", "richtung": "LONG", "fehlt": ["Ausbruch über 190,00 $"]},
                                 "SAP.DE": {"name": "SAP", "richtung": "SHORT", "fehlt": ["a", "b"]}}},
         kalender=lambda j: Kalender([Termin("2026-12-10", "makro", "USA: Inflationsdaten (CPI)",

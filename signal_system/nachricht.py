@@ -11,6 +11,7 @@ import struct
 from dataclasses import KW_ONLY, dataclass, field
 from datetime import datetime, timezone
 from functools import cached_property
+from typing import Collection
 
 import pandas as pd
 
@@ -90,8 +91,10 @@ class Nachricht:
     foto: str = ""   # Bild-Adresse aus dem Artikel
     link: str = ""
     dringend: bool | None = None
-    leise: bool = False      # ohne Ton und Vibration
+    leise: bool = False      # ohne Ton und Vibration, in der eigenen App nur in der Liste
     nur_ntfy: bool = False   # Antwort auf einen Knopf in ntfy: gehört nicht in die eigene App
+    ohne: Collection[str] = ()   # diese Handys haben dazu schon eine eigene Meldung bekommen
+    daten: dict | None = None    # Angaben für die eigene App, etwa Knock-out und Basispreis eines Scheins
     knoepfe: list[Knopf] | None = None   # None = passende sucht die LiveEngine aus
     zeit: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -143,6 +146,8 @@ class Nachricht:
         if self.liste is not None:
             _, stand, werte, indizes = self.liste
             d["b"] = {"u": stand, "w": [[n, round(v, 5)] for n, v in werte], "o": [[n, round(v, 5)] for n, v in indizes]}
+        if self.daten:
+            d["d"] = self.daten
         return d
 
 

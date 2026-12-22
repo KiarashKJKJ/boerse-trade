@@ -488,6 +488,9 @@ def test_app_fragen_und_startseite(buehne):
         def gebraucht(self):
             return bool(self.abos)
 
+        def fokus(self):
+            return {}
+
         def antworten(self, frage, n):
             antworten.append((frage["von"], n))
 

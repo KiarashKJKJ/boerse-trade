@@ -84,7 +84,7 @@ export class Kanal {
   /** Nachricht an das System. Je Fach liegt nur die neueste bereit, bis das System sie liest (höchstens `gueltig` Sekunden). */
   async senden(fach, daten, gueltig = 600) {
     const { ablegen } = await import("./rueckweg.js"); // wird erst hier gebraucht: Die App startet dadurch schneller
-    const inhalt = b64(await einpacken({ t: Math.floor(Date.now() / 1000), ...daten }, this.s.kanal, "eingang"));
+    const inhalt = b64(await einpacken({ t: Date.now() / 1000, ...daten }, this.s.kanal, "eingang")); // auch zwei in derselben Sekunde haben eine Reihenfolge
     await ablegen(this.relays, this.s.rueckweg, fach, inhalt, gueltig);
   }
 }

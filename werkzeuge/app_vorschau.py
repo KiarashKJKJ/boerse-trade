@@ -26,7 +26,7 @@ from signal_system.nachricht import Chart, Nachricht  # noqa: E402
 ENDE = datetime(2026, 12, 22, 18, 40, tzinfo=timezone.utc)  # die Vorschau verschiebt alles auf den Tag, an dem sie geöffnet wird
 MINUTE = int(ENDE.timestamp()) // 60
 BESCHREIBUNG = ("Vorschau einer Handy-App für Börsen-Signale zum Anklicken. Kurse, Meldungen und Trades darin sind ausgedacht. Man sieht Signale mit Kerzen-Chart, "
-                "nimmt Aktien mit dem Stern in den Fokus, trägt mit „Bin Long“ einen eigenen Kauf ein und stellt den Hebel ein. Dunkle, schlichte Oberfläche wie eine iPhone-App.")
+                "nimmt Aktien mit dem Stern in den Fokus und trägt einen eigenen Kauf mit ISIN und Einsatz ein. Dunkle, schlichte Oberfläche wie eine iPhone-App.")
 # Kürzel, Name, Kurs, Tagesänderung, Richtung und was noch fehlt, Beispiel-Schlagzeile
 AKTIEN = [
     ("NVDA", "Nvidia", 141.70, 0.0142, "LONG", "fehlt noch: Ausbruch über 142,40 $", "Beispiel: Großer Kunde bestellt mehr KI-Chips"),

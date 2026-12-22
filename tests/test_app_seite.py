@@ -3,6 +3,7 @@ gleiche Kurs-Nachrichten. Dazu ein paar Prüfungen, ob alle Dateien der App zusa
 import importlib.metadata
 import importlib.util
 import json
+import random
 import re
 import shutil
 import struct
@@ -105,6 +106,28 @@ def test_meldungstext_und_zahlen():
     """)
     assert e["a"] == [["🔴", "JETZT SHORT"], ["🇺🇸", "US-Start"], ["⚠️", "Achtung"], ["", "Ohne"], ["", "1. Schritt"]]
     assert e["p"] == ["+1,2 %", "±0,0 %", "−5,0 %"] and e["z"] == "1.234,50" and e["s"] == [0.5, 0.5, 0]
+
+
+@node
+def test_isin_liest_die_app_genau_wie_das_system():
+    """Sonst sagt die eine „stimmt nicht“, und die andere sucht schon."""
+    from signal_system.scheine import isin_aus
+    texte = ["DE000TEST017", " de000 test 017 ", "DEOOOTESTOI7", "TEST01", "test01 ", "ISIN: DE000TEST017 · WKN: TEST01", "Nvidia Long (DE000TEST017)", "US67066G1040", "us 67066g 1040",
+             "NVIDIA", "DE000TEST018", "DE000TEST01", "DE000TEST0177", "", "   ", "50 €", "123456", "ABCDEF", "ß" * 12, "🚀 DE000TEST017", "x" * 400 + "DE000TEST017"]
+    zufall, zeichen = random.Random(3), "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    texte += ["DE000" + "".join(zufall.choices(zeichen, k=6)) + str(zufall.randrange(10)) for _ in range(300)] + ["".join(zufall.choices(zeichen, k=6)) for _ in range(100)]
+    python = [isin_aus(t) for t in texte]
+    assert js('import { isinAus } from "./schein.js";\ngib(d.texte.map(isinAus));', texte=texte) == python
+    assert python[:8] == ["DE000TEST017"] * 7 + ["US67066G1040"] and python[9:13] == [""] * 4 and 15 < sum(map(bool, python[21:321])) < 60, "darunter sind gültige und ungültige"
+
+
+@node
+def test_getippte_zahlen():
+    """Komma oder Punkt, mit oder ohne Tausender: Aus „1.100“ Euro dürfen nie 1,10 werden, aus „141.705“ Dollar nie 141.705."""
+    faelle = [("50", None, 50), ("50 €", None, 50), ("75,50", None, 75.5), ("75.5", None, 75.5), ("1.100", None, 1100), ("1.100,50", None, 1100.5), ("1,100.50", None, 1100.5),
+              ("12.345.678", None, 12345678), ("1 234,5", None, 1234.5), ("141,705", 142, 141.705), ("141.705", 142, 141.705), ("1.234", 1250, 1234), ("1.234", 1.2, 1.234),
+              ("147.", 150, 147), (",", None, None), ("", None, None), ("abc", None, None)]
+    assert js('import { zahlAus } from "./schein.js";\ngib(d.f.map(([t, u]) => zahlAus(t, u)));', f=[f[:2] for f in faelle]) == [f[2] for f in faelle]
 
 
 @node

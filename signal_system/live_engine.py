@@ -169,10 +169,11 @@ class LiveEngine(Sofort, Bedienung):
         # Nur im Dauerlauf: Live-Kurse, Nachrichten-Ticker, eigene App (siehe sofort.py)
         self.speicher, self.ticker, self.app = speicher, ticker, app
         self._gedaechtnis = NewsGedaechtnis(self.zustand["news_gesendet"])
-        self._spruenge: dict = {}
+        self._spruenge: dict[str, dict] = {}   # Handy (leer: alle) -> Aktie -> (Sprung, seit wann, übliche Schwelle)
         self._news_warten: list[dict] = []
         self._grund_offen: dict = {}
-        self._news_reaktion: dict = {}   # Aktie oder "_MARKT" -> (Zeit, Bewegung): Nachricht, die schon mit Kursreaktion raus ist
+        self._news_reaktion: dict = {}   # Aktie oder "_MARKT" -> (Zeit, Bewegung, ohne diese Handys): Nachricht, die schon mit Kursreaktion raus ist
+        self._rueckblick: dict = {}      # Antworten für den Überblick zu Aktien im Fokus
         self._zahlen_zeit: dict = {}     # Aktie oder "_MARKT" -> wann zuletzt Zahlen gemeldet wurden
         self._zahlen_thema: tuple | None = None  # (Zeitpunkt, „Kerninflation höher als erwartet“) der letzten US-Zahlen
         self._reif: dict = {}
@@ -182,10 +183,15 @@ class LiveEngine(Sofort, Bedienung):
         self.mitleser = None
         self.weckruf = threading.Event()  # gesetzt, sobald jemand getippt hat (in ntfy oder in der App)
         self._tipp_zeit: dict[str, datetime] = {}
-        self._handy = ""  # Kennung des Handys, um dessen eigene Käufe es gerade geht (leer: die gemeinsamen aus ntfy)
-        self._fokus_vorlage: dict | None = None
-        self._jetzt = datetime.now(BERLIN)
-        self._fokus_anwenden(self._jetzt)
+        # Eigener Fokus und eigene Käufe je Handy (ebenfalls bedienung.py)
+        self._handy = ""  # Kennung des Handys, um das es gerade geht (leer: alle gemeinsam)
+        self._auswahl: dict[str, dict | None] = {}   # Handys mit eigenem Fokus
+        self._fokus_takte: list[str] = []            # … und die Aktien darin, zu denen Nachrichten schneller kommen
+        self._ungespeichert = False
+        self._scheine: dict[str, tuple] = {}         # ISIN -> (Zeit, Schein oder warum nicht)
+        self._reddit: tuple | None = None
+        self._schein_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="schein")
+        self._fokus_anwenden(datetime.now(BERLIN))
         self.nachrichten: list[Nachricht] = []
         # Versand im Hintergrund, damit ein langsamer Dienst die Kursprüfung nicht aufhält
         self._sendepool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ntfy")
@@ -209,12 +215,17 @@ class LiveEngine(Sofort, Bedienung):
         if self.mitleser is not None:
             self.zustand["knoepfe"] = self.mitleser.stand()
         self._zustand_pfad.write_text(json.dumps(self.zustand, ensure_ascii=False, indent=1), encoding="utf-8")
+        self._ungespeichert = False
         self.depot.speichern()
         self.claude.speichern()
 
     def senden(self, text: str, art: str = "info", **zubehoer):
-        """Schickt eine Meldung an alle eingerichteten Wege. zubehoer: symbol, chart, liste, foto, link, dringend, knoepfe, leise, nur_ntfy."""
+        """Schickt eine Meldung an alle eingerichteten Wege, innerhalb von _nur_fuer(handy) nur an dieses eine.
+        zubehoer: symbol, chart, liste, foto, link, dringend, knoepfe, leise, nur_ntfy, ohne (Handys)."""
         if not text:
+            return
+        if self._handy:
+            self._an_ein_handy(text, art, **zubehoer)
             return
         if art != "verkauf" and not self._fokus_erlaubt(text):
             self.log(f"(Fokus: nicht gesendet) {text.splitlines()[0]}")
@@ -233,6 +244,17 @@ class LiveEngine(Sofort, Bedienung):
         self._sendungen.append(self._sendepool.submit(self._sicher_senden, lambda x: sende(x, self.cfg), n))
         self._sendungen = [f for f in self._sendungen if not f.done()]
         self._stand_sofort = self._stand_sofort or art in ("kauf", "verkauf")
+
+    def _an_ein_handy(self, text: str, art: str, immer: bool = False, **zubehoer):
+        """Meldung zum eigenen Fokus oder Kauf. Das Protokoll auf GitHub ist öffentlich: Dort steht nur, dass es eine gab.
+        immer: auch dann als Mitteilung, wenn diese Art auf dem Handy abgeschaltet ist."""
+        if self.app is None:
+            return
+        handy, n = self._handy, Nachricht(text, art, **{k: v for k, v in zubehoer.items() if k not in ("knoepfe", "nur_ntfy", "ohne")})
+        self.log(f"--- Nachricht nur an ein Handy ({art}) ---")
+        self._sendungen = [f for f in self._sendungen if not f.done()]
+        self._sendungen.append(self._app_pool.submit(self._sicher_senden, lambda x: self.app.nur_an(handy, x, immer), n))
+        self._ungespeichert = True
 
     def _sicher_senden(self, weg: Callable, n: Nachricht):
         try:
@@ -373,6 +395,8 @@ class LiveEngine(Sofort, Bedienung):
         if self.zustand["datum"] != heute:
             self.zustand.update(datum=heute, gewarnt=[], einstiege={}, beobachtet={}, tagesbericht_fehler=0,
                                 vorgewarnt=[], titel_genannt=[])
+            for merk in self.zustand.get("handys", {}).values():
+                merk["titel_genannt"] = []
         self.zustand["news_sperre"] = {k: v for k, v in self.zustand["news_sperre"].items()
                                        if datetime.fromisoformat(v["bis"]) > jetzt}
 
@@ -430,7 +454,7 @@ class LiveEngine(Sofort, Bedienung):
         self._fokus_anwenden(jetzt)
         self._markt_ik = {}
         schritte = (self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._makro_danach, self._markt_check,
-                    self._tipps, self._us_eroeffnung, self._fokus_zugang, self._boersenstart, self._eilnews if self.ticker is not None else self._news,
+                    self._tipps, self._us_eroeffnung, self._fokus_meldungen, self._eilnews if self.ticker is not None else self._news,
                     self._positionen, self._eigene_positionen, self._einstiege, self._marktupdate, self._abendbilanz, self._knoepfe_erklaeren, self._app_stand)
         if self.fokus_aktiv(jetzt):
             # Fokus: nur die eigenen Werte (jede Minute) und Markt-Schocks – der Rest holt danach auf
@@ -444,12 +468,12 @@ class LiveEngine(Sofort, Bedienung):
         jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
         start = len(self.protokoll)
         self._fokus_anwenden(jetzt)
-        schritte = (self._app_fragen, self._tipps, self._positionen, self._eigene_positionen, self._us_eroeffnung, self._fokus_zugang, self._boersenstart,
+        schritte = (self._app_fragen, self._tipps, self._positionen, self._eigene_positionen, self._us_eroeffnung, self._fokus_meldungen,
                     self._kurssprung, self._eilnews, self._einstiege, self._marktupdate, self._app_stand)
         if self.fokus_aktiv(jetzt):
             schritte = (self._app_fragen, self._tipps, self._positionen, self._eigene_positionen)
         self._ausfuehren(schritte, jetzt)
-        if len(self.protokoll) > start:
+        if len(self.protokoll) > start or self._ungespeichert:
             self.speichern()
         return self.protokoll[start:]
 
@@ -464,7 +488,8 @@ class LiveEngine(Sofort, Bedienung):
             try:
                 schritt(jetzt)
             except Exception as e:  # ein Fehler in einem Schritt soll die anderen nicht aufhalten
-                self.log(f"Fehler in {schritt.__name__}: {type(e).__name__}: {e}\n{traceback.format_exc(limit=4)}")
+                was = type(e).__name__ if self._handy else f"{type(e).__name__}: {e}"  # nichts Privates ins Protokoll
+                self.log(f"Fehler in {schritt.__name__}: {was}\n" + "".join(traceback.format_tb(e.__traceback__, limit=-6)))
             if (dauer := monotonic() - beginn) > 3:
                 self.log(f"Langsam: {schritt.__name__} hat {dauer:.0f} s gebraucht")
 
@@ -635,17 +660,18 @@ class LiveEngine(Sofort, Bedienung):
     # ------------------------------------------------------------ Börsenstart der Schwerpunkt-Werte
     def _start_einstellung(self, jetzt: datetime) -> tuple[dict, dict, float] | None:
         """(Schwerpunkt, Einstellungen, Minuten seit US-Start) – nur an Tagen mit `schwerpunkt.boersenstart`."""
-        sp = schwerpunkt(self.cfg, jetzt.date())
+        sp = self._schwerpunkt(jetzt)
         bs = (sp or {}).get("boersenstart")
         if not sp or not bs or not handelstag("US", jetzt.astimezone(NEW_YORK).date()):
             return None
         return sp, bs, (jetzt - us_eroeffnung_berlin(jetzt)).total_seconds() / 60
 
     def _start_zustand(self, jetzt: datetime) -> dict:
-        z = self.zustand.get("boersenstart") or {}
+        merk = self._merkzettel()
+        z = merk.get("boersenstart") or {}
         if z.get("datum") != jetzt.date().isoformat():
             z = {"datum": jetzt.date().isoformat(), "vorab": False, "takt": -1}
-        self.zustand["boersenstart"] = z
+        merk["boersenstart"] = z
         return z
 
     @staticmethod
@@ -667,7 +693,8 @@ class LiveEngine(Sofort, Bedienung):
         if -float(bs.get("vorher_minuten", 10)) <= minuten < 0:
             if not z["vorab"]:
                 z["vorab"] = True
-                self.senden(self._start_vorab_text(jetzt, auf, sp, takt), art="start", symbol=sp["symbole"][0], **self._fokus_charts(sp["symbole"], jetzt))
+                self.senden(self._start_vorab_text(jetzt, auf, sp, takt), art="start", symbol=sp["symbole"][0], **self._fokus_charts(sp["symbole"], jetzt),
+                            **self._ohne_eigene())
             return
         bis, danach = float(bs.get("bis_minuten", 60)), float(bs.get("danach_minuten") or 0)
         spaeter = minuten >= bis + takt
@@ -681,10 +708,14 @@ class LiveEngine(Sofort, Bedienung):
         if (auf + timedelta(minutes=stufe * takt)).minute == 0 and jetzt.hour in self.cfg["live"].get("marktupdate_stunden", []):
             z["takt"] = stufe  # steht alles im Marktupdate, das im selben Moment kommt
             return
+        mit_kauf = self._mit_kauf() if stufe > 0 else []
+        if self._handy in mit_kauf:
+            z["takt"] = stufe  # steht im Stand zum eigenen Kauf, der genauso oft kommt (_staende_melden): eine Meldung statt zwei
+            return
         text = self._start_text(jetzt, auf, sp, takt, erste=z["takt"] < 0 and stufe == 0, rueckblick=65 if spaeter else 25)
         if text:  # ohne Kurse (Daten kommen ein paar Minuten verzögert) beim nächsten Durchlauf erneut
             z["takt"] = stufe
-            self.senden(text, art="start", symbol=sp["symbole"][0], **self._fokus_charts(sp["symbole"], jetzt))
+            self.senden(text, art="start", symbol=sp["symbole"][0], **self._fokus_charts(sp["symbole"], jetzt), **self._ohne_eigene(*mit_kauf))
 
     def _fokus_charts(self, symbole: list[str], jetzt: datetime) -> dict:
         """Die Charts der Aktien des Tages, bei zweien beide in einem Bild."""
@@ -695,23 +726,28 @@ class LiveEngine(Sofort, Bedienung):
         """Bei ein, zwei Aktien sagen ihre Namen mehr als „Dein Fokus“."""
         return " und ".join(self.namen.get(s, s) for s in sp["symbole"]) if len(sp["symbole"]) <= 2 else sp["name"]
 
-    def _fokus_zugang(self, jetzt: datetime, zusatz: Collection[str] = ()):
+    def _fokus_zugang(self, jetzt: datetime):
         """Eine Aktie kommt mitten am Tag dazu: sofort ihr Stand und die Nachrichten von heute, nicht erst beim nächsten Zwischenstand."""
-        sp, heute = schwerpunkt(self.cfg, jetzt.date()), jetzt.date().isoformat()
+        sp, heute, merk = self._schwerpunkt(jetzt), jetzt.date().isoformat(), self._merkzettel()
         if not sp:
             return
-        alt = self.zustand.get("fokus_aktien") or {
-            "datum": heute, "aktien": sorted({e["symbol"] for e in self.zustand.get("fokus_gezeigt", [])}) or sp["symbole"]}
+        if merk is self.zustand:
+            bekannt = sorted({e["symbol"] for e in merk.get("fokus_gezeigt", [])}) or sp["symbole"]
+        else:  # auf diesem Handy galt bis eben der gemeinsame Fokus
+            bekannt = (schwerpunkt(self.cfg, jetzt.date()) or {"symbole": []})["symbole"]
+        alt = merk.get("fokus_aktien") or {"datum": heute, "aktien": bekannt}
         neu = [s for s in sp["symbole"] if s not in alt["aktien"]] if alt["datum"] == heute else []
         if neu and handelsphase(jetzt) != "zu":
             text = self._fokus_zugang_text(sp, neu, jetzt)
             if not text:
                 return  # noch keine Kurse: beim nächsten Durchlauf
-            self.senden("\n".join([text, *zusatz]), art="start", symbol=neu[0], dringend=True, **self._fokus_charts(neu, jetzt))
+            # Wer den Stern gerade selbst angetippt hat, schaut ohnehin in die App: kein Klingeln
+            selbst = bool(self._handy) and set(neu) <= set(self.app.fokus().get(self._handy, {}).get("dazu", []))
+            self.senden(text, art="start", symbol=neu[0], dringend=True, leise=selbst, **self._fokus_charts(neu, jetzt), **self._ohne_eigene())
             e = self._start_einstellung(jetzt)
             if e and len(neu) == len(sp["symbole"]) and e[2] >= float(e[1].get("start_ab_minuten", 2)):  # Den Stand gab es gerade: weiter im Takt
                 self._start_zustand(jetzt)["takt"] = self._start_stufe(e[1], e[2])
-        self.zustand["fokus_aktien"] = {"datum": heute, "aktien": list(sp["symbole"])}
+        merk["fokus_aktien"] = {"datum": heute, "aktien": list(sp["symbole"])}
 
     def _fokus_zugang_text(self, sp: dict, neu: list[str], jetzt: datetime) -> str | None:
         auf, zeilen = us_eroeffnung_berlin(jetzt), []
@@ -724,10 +760,11 @@ class LiveEngine(Sofort, Bedienung):
             return None
         minuten, bs = (jetzt - auf).total_seconds() / 60, sp.get("boersenstart") or {}
         takt = 0.0 if not bs or minuten < 0 else float(bs.get("takt_minuten", 5) if minuten < float(bs.get("bis_minuten", 60)) else bs.get("danach_minuten") or 0)
+        stand = "der Kurs im Stand zu deinem Kauf, " if self._handy in self._mit_kauf() else f"alle {takt:g} Minuten ein Stand, " if takt else ""
         lage = self._fokus_lage({**sp, "symbole": neu}, jetzt, min(72.0, max(4.0, (jetzt - letzter_us_schluss(jetzt)).total_seconds() / 3600)), 4)
         return "\n".join([f"{sp.get('zeichen', '⭐')} Neu im Fokus: {self._fokus_name({**sp, 'symbole': neu})}", *zeilen,
                           *(["Das Wichtigste seit dem letzten US-Schluss:", *lage] if lage else ["📰 Seit dem letzten US-Schluss nichts Wichtiges."]),
-                          f"Ab jetzt: {f'alle {takt:g} Minuten ein Stand, ' if takt else ''}wichtige Nachrichten und Kurssprünge sofort."])
+                          f"Ab jetzt: {stand}wichtige Nachrichten und Kurssprünge sofort."])
 
     def _start_vorab_text(self, jetzt: datetime, auf: datetime, sp: dict, takt: float) -> str:
         namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
@@ -772,7 +809,7 @@ class LiveEngine(Sofort, Bedienung):
                      "die ersten Minuten sind die wildesten.")
             return "\n".join(z)
         z = [f"📊 Zwischenstand {jetzt:%H:%M} – {self._fokus_name(sp)}"] + zeilen
-        stand = self.zustand.get("boersenstart") or {}
+        stand = self._merkzettel().get("boersenstart") or {}
         if jetzt < ab:
             z.append(f"Kaufsignale frühestens ab {ab:%H:%M}.")
         elif not stand.get("erklaert") and not self._keine_kaeufe_mehr(jetzt):  # einmal am Tag reicht
@@ -819,7 +856,7 @@ class LiveEngine(Sofort, Bedienung):
         kann = self._richtungen(sym, jetzt)
         marken = {"LONG": f"Long über {eur(ik['or_hoch'], symbol=w)}", "SHORT": f"Short unter {eur(ik['or_tief'], symbol=w)}"}
         if not kann:
-            return "heute kommt hier kein Kaufsignal mehr"
+            return "heute kommt hier kein Kaufsignal mehr" if self._nichts_mehr(sym, jetzt) else "gerade kein Kandidat für ein Kaufsignal"
         hoch = ik["kurs"] > ik["or_hoch"]
         durch = "LONG" if hoch else "SHORT" if ik["kurs"] < ik["or_tief"] else ""
         if durch not in kann:
@@ -1145,12 +1182,15 @@ class LiveEngine(Sofort, Bedienung):
     def _richtungen(self, symbol: str, jetzt: datetime) -> set[str]:
         """In welche Richtung zu dieser Aktie heute noch ein Kaufsignal kommen kann. Leer = gar nicht mehr:
         Es gab schon eins, bis Börsenschluss bliebe zu wenig Zeit oder die Aktie ist gesperrt (z. B. vor Quartalszahlen)."""
-        if symbol in self.zustand["einstiege"] or self._keine_kaeufe_mehr(jetzt):
+        if self._nichts_mehr(symbol, jetzt):
             return set()
         if not self.signale(jetzt):
             return {"LONG", "SHORT"}  # noch kein Tagesbericht
         r = {k["_richtung"] for k in self._kandidaten(jetzt) if k["symbol"] == symbol}
         return {"LONG", "SHORT"} if "AUTO" in r else r
+
+    def _nichts_mehr(self, symbol: str, jetzt: datetime) -> bool:
+        return symbol in self.zustand["einstiege"] or self._keine_kaeufe_mehr(jetzt)
 
     def _keine_kaeufe_mehr(self, jetzt: datetime) -> bool:
         """Tages-Trades brauchen Zeit bis zum Verkauf vor Börsenschluss: ab 20:30 kommen keine neuen Kaufsignale mehr."""
@@ -1353,7 +1393,20 @@ class LiveEngine(Sofort, Bedienung):
         if regionen(self.cfg) == {"US"} and schluss and jetzt >= schluss:
             return  # halber Handelstag: nach 19 Uhr passiert nichts mehr
         self.zustand["gewarnt"].append(schluessel)
-        self.senden(self.marktupdate_text(jetzt), art="markt", liste=self._uebersicht(jetzt, "Marktupdate"))
+        self._fuer_jeden(self._marktupdate_senden, jetzt)
+
+    def _marktupdate_senden(self, jetzt: datetime):
+        self.senden(self.marktupdate_text(jetzt), art="markt", liste=self._uebersicht(jetzt, "Marktupdate"), **self._ohne_eigene())
+
+    def _reddit_zeile(self) -> list[str]:
+        try:
+            if self._reddit is None or monotonic() - self._reddit[0] > 600:  # fragt mehrere Foren ab, das reicht einmal je Update
+                self._reddit = (monotonic(), _news.reddit_trends(self.cfg))
+            heiss = self._reddit[1]
+        except Exception as e:  # Reddit ist nur ein Zusatz
+            self.log(f"Reddit: {e}")
+            heiss = []
+        return ["🗣 Reddit spricht über: " + ", ".join(f"{n} ({k}x)" for n, k in heiss[:5]) + " – nur Stimmung, kein Signal"] if heiss else []
 
     def marktupdate_text(self, jetzt: datetime) -> str:
         """„📈 Marktupdate“: Indizes, Gold, Bitcoin, offene Positionen und was kurz vor dem Einstieg steht.
@@ -1368,7 +1421,7 @@ class LiveEngine(Sofort, Bedienung):
                 werte.append(f"{name} {_pm_prozent(ik['veraenderung'])}")
         z = [f"📈 Marktupdate {jetzt:%H:%M}", " · ".join(werte) if werte else "Kurse gerade nicht abrufbar."]
         z += self._schwerpunkt_zeilen(jetzt, vor_start=jetzt < auf)
-        sp = schwerpunkt(self.cfg, jetzt.date())
+        sp = self._schwerpunkt(jetzt)
         z += self._fokus_neu(sp, jetzt, 35) if sp else []  # ersetzt zur vollen Stunde den Zwischenstand
         z += self._stark_schwach(jetzt) + self._neue_schlagzeilen(jetzt, ohne=sp["symbole"] if sp else ())
         offen = self.depot.offene()
@@ -1397,14 +1450,7 @@ class LiveEngine(Sofort, Bedienung):
             z.append("🛒 Heute kommt kein neues Kaufsignal mehr: Bis zum Börsenschluss bliebe zu wenig Zeit.")
         elif not einer and not rest and not offen:
             z.append("Gerade nichts kurz vor einem Einstieg – ich melde mich, sobald sich etwas tut.")
-        try:
-            heiss = _news.reddit_trends(self.cfg)
-        except Exception as e:  # Reddit ist nur ein Zusatz
-            self.log(f"Reddit: {e}")
-            heiss = []
-        if heiss:
-            z.append("🗣 Reddit spricht über: " + ", ".join(f"{n} ({k}x)" for n, k in heiss[:5])
-                     + " – nur Stimmung, kein Signal")
+        z += self._reddit_zeile()
         kal = self.kalender(jetzt)
         bald = [t for t in kal.makro(jetzt.date(), jetzt.date())
                 if t.zeitpunkt and jetzt < t.zeitpunkt <= jetzt + timedelta(hours=3)]
@@ -1459,7 +1505,7 @@ class LiveEngine(Sofort, Bedienung):
     def _schwerpunkt_werte(self, jetzt: datetime, vor_start: bool) -> list[tuple[str, str, float]]:
         """(Symbol, Name, Veränderung) aller Werte des Tages-Schwerpunkts, vom stärksten zum schwächsten –
         vor dem US-Start vor-/nachbörslich seit dem letzten Schluss, danach seit gestern."""
-        sp = schwerpunkt(self.cfg, jetzt.date())
+        sp = self._schwerpunkt(jetzt)
         if not sp:
             return []
         namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
@@ -1478,7 +1524,7 @@ class LiveEngine(Sofort, Bedienung):
     def _schwerpunkt_zeilen(self, jetzt: datetime, vor_start: bool,
                             werte: list[tuple[str, str, float]] | None = None) -> list[str]:
         """„🤖 KI-Chips: Halbleiter-Index +1,2 % · Nvidia +2,0 % · …“ (leer ohne aktiven Schwerpunkt)."""
-        sp = schwerpunkt(self.cfg, jetzt.date())
+        sp = self._schwerpunkt(jetzt)
         werte = self._schwerpunkt_werte(jetzt, vor_start) if werte is None else werte
         if not sp or not werte:
             return []
@@ -1599,7 +1645,9 @@ class LiveEngine(Sofort, Bedienung):
                 z.append(" · ".join(teile))
         chips = self._schwerpunkt_zeilen(jetzt, vor_start=jetzt < auf)
         if chips:
-            z += [""] + chips + ([] if self._keine_kaeufe_mehr(jetzt) else ["   → Hier genügt für ein Kaufsignal schon der bestätigte Ausbruch."])
+            leichter = [s for s in (schwerpunkt(self.cfg, jetzt.date()) or {"symbole": []})["symbole"] if s in self._schwerpunkt(jetzt)["symbole"]]
+            wo = "Hier" if len(leichter) == len(self._schwerpunkt(jetzt)["symbole"]) else "Bei " + " und ".join(self.namen[s] for s in leichter)
+            z += [""] + chips + ([] if self._keine_kaeufe_mehr(jetzt) or not leichter else [f"   → {wo} genügt für ein Kaufsignal schon der bestätigte Ausbruch."])
         if jetzt < auf and self.cfg["markt"].get("update_vorboerse"):
             werte = self._futures_werte(jetzt)
             if werte:
@@ -1682,9 +1730,9 @@ class LiveEngine(Sofort, Bedienung):
             z.append(f"{wort}: alles ruhig (alle {len(bewegt)} Werte unter ±{zahl(grenze * 100, 1)} %)")
         # Schlagzeilen zu den größten Bewegungen – Werte des Schwerpunkts zählen mit
         chips_gross = [w for w in chip_werte if abs(w[2]) >= grenze]
-        ausgeschrieben = set()
+        ausgeschrieben, merk = set(), self._merkzettel()
         for sym, n, _ in sorted(chips_gross + gross, key=lambda b: -abs(b[2]))[:3]:
-            titel, genannt = self._schlagzeile(sym, jetzt), self.zustand.setdefault("titel_genannt", [])
+            titel, genannt = self._schlagzeile(sym, jetzt), merk.setdefault("titel_genannt", [])
             if titel and titel not in genannt:  # nur einmal am Tag, nicht in jedem Update
                 genannt.append(titel)
                 ausgeschrieben.add(sym)
@@ -1697,9 +1745,9 @@ class LiveEngine(Sofort, Bedienung):
                                          if s.get("region") == "US"], jetzt)
         liste = ", ".join(f"{s['name']} {s['_richtung'].title()}" for s in kand[:8])
         genannt = f"{jetzt:%Y-%m-%d}|{liste}"
-        neu = bool(kand) and self.zustand.get("kandidaten_genannt") != genannt  # nur, wenn sich etwas geändert hat
+        neu = bool(kand) and merk.get("kandidaten_genannt") != genannt  # nur, wenn sich etwas geändert hat
         if neu:
-            self.zustand["kandidaten_genannt"] = genannt
+            merk["kandidaten_genannt"] = genannt
             z.append(f"🎯 Kandidaten heute (kaufen frühestens ab {self._kauf_ab(auf):%H:%M}, nur beim JETZT-Signal): {liste}")
         offen = self.depot.offene()
         if offen:
@@ -1708,15 +1756,7 @@ class LiveEngine(Sofort, Bedienung):
         heute = [t for t in self.kalender(jetzt).makro(jetzt.date(), jetzt.date()) if t.zeitpunkt and jetzt < t.zeitpunkt <= bis]
         if heute:
             z.append("⏰ Heute noch: " + ", ".join(f"{t.zeitpunkt.astimezone(BERLIN):%H:%M} {t.titel}" for t in heute[:4]))
-        try:
-            heiss = _news.reddit_trends(self.cfg)
-        except Exception as e:  # Reddit ist nur ein Zusatz
-            self.log(f"Reddit: {e}")
-            heiss = []
-        if heiss:
-            z.append("🗣 Reddit spricht über: " + ", ".join(f"{n} ({k}x)" for n, k in heiss[:5])
-                     + " – nur Stimmung, kein Signal")
-        return "\n".join(z)
+        return "\n".join(z + self._reddit_zeile())
 
     def _plan(self, sig: dict, richtung: str, kandidat: bool, kurs: float, kal: Kalender,
               jetzt: datetime) -> tuple[Position, Risiko | None] | None:

@@ -4,8 +4,9 @@ und ein System, das Meldungen schickt und Fragen beantwortet. Die Kurse sind aus
     python tests/app_umgebung.py [Port] [Daten.json]
     python tests/app_umgebung.py 0 --echt     # echter ntfy-Server, echte Relays und Push-Dienste, mit einmaligem Zufalls-Code
 
-Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "stand" (frische Startseite), "ende".
-Ausgabe: "BEREIT <Adresse> <Code>", danach für jede Push-Mitteilung "PUSH <Inhalt>".
+Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
+passend zum Fokus jedes Handys), "nacht", "feierabend", "ende".
+Ausgabe: "BEREIT <Adresse> <Code>", danach für jede Push-Mitteilung "PUSH <Inhalt>" und "FOKUS <Handy: Aktien>", sobald sich etwas ändert.
 """
 from __future__ import annotations
 
@@ -16,17 +17,27 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+import requests
 
 WURZEL = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(WURZEL), str(WURZEL / "tests"), str(WURZEL / "werkzeuge")]
 CODE = "testcode-1234567890"
 AKTIEN = [("NVDA", "Nvidia", 141.7), ("AAPL", "Apple", 342.9), ("MSFT", "Microsoft", 497.8), ("AVGO", "Broadcom", 349.1), ("META", "Meta", 641.1),
           ("TSLA", "Tesla", 388.4), ("ORCL", "Oracle", 171.2), ("DIS", "Walt Disney", 104.3)]
+
+
+# Ausgedachte Scheine: Aktie, Richtung, Knock-out und Basispreis als Anteil vom Kurs, Herausgeber, Stand der Werte
+SCHEINE = {"DE000TEST017": ("NVDA", "LONG", 0.98, 0.98, "HSBC", None), "DE000TEST025": ("NVDA", "SHORT", 1.02, 1.03, "UBS", date(2026, 11, 20)),
+           "DE000TEST033": ("TSLA", "LONG", 0.97, 0.97, "Société Générale", None)}
 
 
 def ausgeben(text: str) -> None:
@@ -88,6 +99,99 @@ def stand(nr: int = 0) -> dict:
             "g": [82, 0.32, -13.0, 9], "rb": [716, 2493, 0.48, -3.16], "pa": False, "li": True}
 
 
+def nachschlagen(kurse: dict[str, float], isin: str, jetzt: datetime):
+    """Statt der echten Herausgeber."""
+    from signal_system import scheine
+    time.sleep(0.4)
+    if isin == "DE000TEST041":
+        raise scheine.Beendet
+    if isin == "DE000TEST066":
+        raise requests.Timeout
+    if isin not in SCHEINE:
+        raise scheine.NichtGefunden
+    s, r, ko, basis, haus, stand = SCHEINE[isin]
+    basis_isin = next(a["isin"] for a in scheine_cfg()["watchlist"] if a["symbol"] == s)
+    return scheine.Schein(isin, haus, r, round(kurse[s] * basis, 4), round(kurse[s] * ko, 4), basis_isin=basis_isin, verhaeltnis=0.1, waehrung="USD", stand=stand or jetzt.date())
+
+
+def scheine_cfg() -> dict:
+    from signal_system.config import lade_config
+    return lade_config()
+
+
+def system_bauen(kanal, daten: dict | None):
+    """Beantwortet die App mit den echten Regeln für Fokus, eigene Käufe und Scheine (bedienung.py, sofort.py). Ausgedacht sind nur die Kurse,
+    die Scheine und die Texte zu den übrigen Fragen."""
+    from signal_system import scheine
+    from signal_system.bedienung import Bedienung
+    from signal_system.bilder import Linie
+    from signal_system.nachricht import Chart, Nachricht
+    from signal_system.papierdepot import PapierTrade
+    from signal_system.sofort import Sofort
+
+    def chart(aktie: str, minuten: int = 5, anzahl: int = 100) -> Chart:
+        s, name, kurs = next(a for a in AKTIEN if a[0] == aktie)
+        linien = [Linie(round(kurs * 1.006, 2), "Long", "long"), Linie(round(kurs * 0.992, 2), "Short", "short")] if minuten == 5 else []
+        return Chart(kerzen(kurs, minuten, anzahl, minuten=minuten), s, name, "$", linien, minuten=minuten)
+
+    class System(Bedienung, Sofort):
+        def __init__(self):
+            self.app, self.cfg, self.log, self.namen = kanal, scheine_cfg(), lambda t: ausgeben("# " + t), {a[0]: a[1] for a in AKTIEN}
+            self.cfg["live"]["schwerpunkt"] = {"symbole": ["NVDA"], "bis": "2099-12-31"}  # für alle im Fokus, bis es jemand abwählt
+            self.zustand, self._handy, self._auswahl, self._scheine, self._ungespeichert, self._stand_zeit = {}, "", {}, {}, False, 0.0
+            self.ticker, self.speicher, self.nr, self.kurse = None, object(), 0, {a[0]: a[2] for a in AKTIEN}
+            self._app_pool, self._schein_pool = ThreadPoolExecutor(4), ThreadPoolExecutor(2)
+            self.depot = SimpleNamespace(offen_fuer=lambda s: next((
+                SimpleNamespace(richtung=t["r"], einstieg=t["e"], ko=t["ko"], stop=t["st"], ziel=t["z"], hebel=t["h"]) for t in stand()["p"] if t["s"] == s), None))
+            scheine.nachschlagen = lambda isin, jetzt: nachschlagen(self.kurse, isin, jetzt)
+
+        def bericht(self):
+            return {}
+
+        def _tagesbewegung(self, symbol, jetzt):
+            return self.kurse[symbol], 0.004
+
+        def stand_daten(self, jetzt):
+            if daten:
+                return daten["staende"][-1]
+            self.nr += 1
+            d, sp = stand(self.nr), self.cfg["live"]["schwerpunkt"]
+            for w in d["w"]:
+                w["k"] = self.kurse[w["s"]]
+            selbst = [{**self._trade_daten(PapierTrade(**x["trade"]), jetzt), "an": handy[:6]}
+                      for handy, drin in self.zustand.get("drin_app", {}).items() for x in drin.values()]
+            return {**d, "sp": sp["symbole"], "spb": sp["bis"], "dr": selbst}
+
+        def _aktie_nachricht(self, symbol, jetzt, titel="+0,4 %"):
+            return Nachricht(f"🔎 {symbol} {titel}{TEXT}", "antwort", symbol, chart(symbol), rahmen=[chart(symbol, m, 110) for m in (15, 60, 1440)])
+
+        def _minuten_chart(self, symbol):
+            return Nachricht(f"{symbol}: 1-Minuten-Kerzen", "antwort", symbol, chart(symbol, 1))
+
+        def _sicher_senden(self, weg, n):
+            weg(n)
+
+        def _uebersicht(self, jetzt, titel):
+            return next(m.liste for m in meldungen() if m.liste)
+
+        def _chart(self, symbol, jetzt, **_):
+            return None
+
+        def jetzt_text(self, jetzt):
+            return "📍 Stand jetzt 17:05" + TEXT
+
+        def bilanz_text(self, jetzt, woche=False):
+            return "🌙 Bilanz (Papierdepot)" + TEXT
+
+        def news_ueberblick_text(self, jetzt):
+            return "📰 Wichtigste Nachrichten" + TEXT
+
+    return System()
+
+
+TEXT = "\nKurs 141,71 $ (heute)\n🟢 Long über 142,55 $ · 🔴 Short unter 140,57 $\nFehlt noch: Ausbruch über 142,55 $"
+
+
 def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorspann: str = "", rechner: str = "", zertifikat: Path | None = None):
     """Baut die Seite und startet Server und System. Rückgabe: (Adresse, Code, Befehl ausführen, ntfy-Nachbau).
     vorspann: JavaScript, das vor der App läuft (nur im Test, für den Selbstlauf im iPhone-Simulator).
@@ -99,9 +203,8 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
     from ntfy_nachbau import Nachbau, server
     from relay_nachbau import Relay
     from signal_system import app_kanal
-    from signal_system.bilder import Linie
     from signal_system.config import lade_config
-    from signal_system.nachricht import Chart, Nachricht
+    from signal_system.nachricht import Nachricht
     from signal_system.notify import app_relays
 
     seite = ordner / "seite"
@@ -128,31 +231,13 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
         app_kanal.push.push_senden = push_senden
     kanal = app_kanal.AppKanal(code, adresse + "/", ntfy, relays, log=lambda t: ausgeben("# " + t))
     kanal.starten()
-    nr, eigen = [0], {"sp": ["NVDA"], "dr": []}
+    system = system_bauen(kanal, daten)
+
+    def jetzt() -> datetime:
+        return datetime.now(ZoneInfo("Europe/Berlin"))
 
     def senden_stand():
-        nr[0] += 1
-        kanal.stand(daten["staende"][-1] if daten else {**stand(nr[0]), **eigen})
-
-    def getippt(text: str, von: str) -> None:
-        """Fokus und „Bin drin“ wie im echten System (bedienung.py), nur ohne Meldung."""
-        name, aktie, zusatz = (text.split() + [""])[:3]
-        eigen["sp"] = [s for s in eigen["sp"] if s != aktie or name not in ("fokus", "fokus-aus")] + ([aktie] if name == "fokus" else [])
-        alt = next((d for d in eigen["dr"] if d["s"] == aktie), None)
-        if name == "raus":
-            eigen["dr"].remove(alt)
-        elif name in ("drin", "hebel"):
-            w = next(w for w in stand()["w"] if w["s"] == aktie)
-            r, h = zusatz if name == "drin" else alt["r"], int(zusatz) if name == "hebel" else 50
-            vz = 1 if r == "LONG" else -1
-            eigen["dr"] = [d for d in eigen["dr"] if d is not alt] + [
-                {"s": aktie, "n": w["n"], "r": r, "e": w["k"], "st": w["k"] * (1 - vz / h / 2), "z": w["k"] * (1 + vz / h / 2), "ko": w["k"] * (1 - vz / h),
-                 "h": h, "k": w["k"], "p": -0.02, "u": -1.0, "t": int(time.time()), "w": "$", "b": 50.0, "an": von[:6]}]
-
-    def chart(aktie: str, minuten: int = 5, anzahl: int = 100) -> Chart:
-        s, name, kurs = next(a for a in AKTIEN if a[0] == aktie)
-        linien = [Linie(round(kurs * 1.006, 2), "Long", "long"), Linie(round(kurs * 0.992, 2), "Short", "short")] if minuten == 5 else []
-        return Chart(kerzen(kurs, minuten, anzahl, minuten=minuten), s, name, "$", linien, minuten=minuten)
+        kanal.stand(system.stand_daten(jetzt()))
 
     if daten:
         versatz = int(time.time()) - daten["meldungen"][-1]["t"]
@@ -173,31 +258,16 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
     senden_stand()
 
     def fragen():
+        fokus = "{}"
         while True:
             kanal.weckruf.wait(1)
             if kanal.gerade_geoeffnet:
                 senden_stand()
-            for f in kanal.fragen():
-                time.sleep(0.2)
-                if f["name"] == "tipp":
-                    getippt(f["arg"], f["von"])
-                    senden_stand()
-                    continue
-                if f["name"] == "umzug":  # neue Kennung nach dem Einschalten der Mitteilungen
-                    for d in eigen["dr"]:
-                        d["an"] = f["von"][:6] if d["an"] == f["arg"][:6] else d["an"]
-                    senden_stand()
-                    continue
-                if f["name"] == "kerzen":
-                    s = f["arg"].split()[0]
-                    kanal.antworten(f, Nachricht(f"{s}: 1-Minuten-Kerzen", "antwort", s, chart(s, 1)))
-                    continue
-                aktie = f["arg"] if f["name"] == "aktie" else ""
-                titel = {"aktie": f"🔎 {f['arg']} +0,4 %", "jetzt": "📍 Stand jetzt 17:05", "bilanz": "🌙 Bilanz (Papierdepot)", "news": "📰 Wichtigste Nachrichten",
-                         "test": "🔔 Test: So kommen deine Meldungen an."}[f["name"]]
-                kanal.antworten(f, Nachricht(titel + "\nKurs 141,71 $ (heute)\n🟢 Long über 142,55 $ · 🔴 Short unter 140,57 $\nFehlt noch: Ausbruch über 142,55 $", "antwort",
-                                             aktie, chart(aktie) if aktie else None, rahmen=[chart(aktie, m, 110) for m in (15, 60, 1440)] if aktie else [],
-                                             liste=next(m.liste for m in meldungen() if m.liste) if f["name"] == "jetzt" else None))
+            system._app_fragen(jetzt())
+            neu = json.dumps({handy: sp["symbole"] if sp else [] for handy, sp in system._auswahl.items()})
+            if neu != fokus:
+                fokus = neu
+                ausgeben("FOKUS " + neu)
 
     threading.Thread(target=fragen, daemon=True).start()
 
@@ -209,11 +279,17 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             ausgeben(f"GESENDET {kanal.senden(n)} {n.id} {t:.3f} {time.time() - t:.2f}")
         elif wort == "stand":
             senden_stand()
+        elif wort.startswith("kurs "):  # derselbe Kurs, den die Seite im Test von „Yahoo“ bekommt
+            system.kurse[wort.split()[1]] = float(wort.split()[2])
+            senden_stand()
+        elif wort == "getrennt":  # wie _marktupdate im echten System: für alle ohne eigenen Fokus dasselbe, die anderen bekommen ihre eigene Fassung
+            kanal.senden(Nachricht("📈 Marktupdate 18:00\nFür alle", "markt", ohne=frozenset(system._auswahl)))
+            for handy in system._auswahl:
+                kanal.nur_an(handy, Nachricht("📈 Marktupdate 18:00\n⭐ Mit deinem Fokus", "markt"))
         elif wort == "feierabend":
-            kanal.stand({**stand(nr[0]), **eigen, "aus": 1})
+            kanal.stand({**system.stand_daten(jetzt()), "aus": 1})
         elif wort == "nacht":  # zum Feierabend legt das System zu jeder Aktie Stand und Charts in den Verlauf
-            n = Nachricht("🔎 Meta +1,3 %\nKurs 641,10 $ (heute)", "antwort", "META", chart("META"), rahmen=[chart("META", m, 110) for m in (15, 60, 1440)],
-                          zeit=datetime.now(timezone.utc) - timedelta(hours=2))
+            n = replace(system._aktie_nachricht("META", jetzt(), "+1,3 %"), zeit=datetime.now(timezone.utc) - timedelta(hours=2))
             kanal.verlauf([{**n.fuer_app(), "fr": "aktie"}], n.id)
 
     return adresse + "/", code, befehl, nachbau

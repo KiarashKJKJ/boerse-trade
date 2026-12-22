@@ -220,4 +220,4 @@ def test_nachschlagen_ohne_treffer_und_ohne_netz(monkeypatch):
 
 def test_werte_vom_letzten_handelstag_genuegen():
     s = Schein("x", "HSBC", "LONG", 1, 1, stand=date(2026, 12, 11))
-    assert [scheine._von_heute(s, date(2026, 12, t)) for t in (11, 12, 13, 14, 15)] == [True, True, True, True, False]
+    assert [scheine.von_heute(s, date(2026, 12, t)) for t in (11, 12, 13, 14, 15)] == [True, True, True, True, False]

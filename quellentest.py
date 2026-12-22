@@ -596,7 +596,7 @@ def knoepfe_antippen(engine, server: str, thema: str) -> list[float]:
     for d in mit_knopf:
         print(f"  {d.get('title', '')[:60]} → {[a['label'] for a in d['actions']]}")
     adresse = next(a["url"] for d in mit_knopf for a in d["actions"] if a["action"] == "http")
-    for befehl in ("fokus-wahl", "aktie TSLA", "fokus TSLA", "drin TSLA LONG", "hebel TSLA 100", "stand"):
+    for befehl in ("aktie TSLA", "aktie NVDA", "stand"):
         vorher, t0 = len(m._neu), time.monotonic()
         antwort = requests.post(adresse, data=befehl.encode(), timeout=15)
         while len(m._neu) == vorher and time.monotonic() - t0 < 10:
@@ -605,9 +605,6 @@ def knoepfe_antippen(engine, server: str, thema: str) -> list[float]:
         if len(m._neu) > vorher:
             dauer.append(round(time.monotonic() - t0, 2))
     return dauer
-
-
-# Gesetzliche Informationsblätter der Herausgeber (Trade Republic handelt mit diesen vier), je ISIN öffentlich
 
 
 # Öffentliche Beispiele, von jedem Herausgeber ein paar: laufende, beendete und eine Aktie (die ist kein Schein)

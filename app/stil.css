@@ -183,14 +183,33 @@ details .tv-rahmen { margin: .7rem -1rem -.3rem; box-shadow: none; border-radius
 /* Fokus und eigene Käufe */
 .zu { display: flex; align-items: center; gap: .7rem; flex: 1; min-width: 0; }
 .stern { flex: none; width: 2.6rem; height: 2.8rem; margin: 0 -.5rem 0 -.8rem; font-size: 1.4rem; line-height: 1; color: var(--text3); }
+.unter { display: flex; align-items: center; gap: .6rem; margin-top: .3rem; }
+.merker { min-height: 2.3rem; padding: 0 .85rem; border-radius: 2rem; background: var(--karte); color: var(--text2); box-shadow: var(--schatten); font-weight: 650; font-size: .86rem; white-space: nowrap; }
 :is(.stern, .merker)[aria-pressed="true"] { color: var(--gelb-text); }
 .merker[aria-pressed="true"] { background: var(--gelb-zart); }
 .fokus .pille { background: none; padding: 0; min-width: 0; }
 .fokus .pille.hoch { color: var(--hoch-text); } .fokus .pille.runter { color: var(--runter-text); }
 .knopf.hoch { background: var(--hoch-zart); color: var(--hoch-text); } .knopf.runter { background: var(--runter-zart); color: var(--runter-text); }
-.hebel { display: grid; grid-template-columns: repeat(5, 1fr); gap: .4rem; margin-bottom: .6rem; }
-.hebel .knopf { padding: .3rem 0; }
-.hebel .knopf[aria-pressed="true"] { background: var(--akzent); color: var(--akzent-text); }
+
+/* Dein Schein */
+.schein > .leise { margin-top: .35rem; }
+.schein:not(.voll) .mehr { display: none; }
+.felder-paar { display: grid; grid-template-columns: 1fr; gap: 0 .75rem; align-items: end; }
+.voll .felder-paar { grid-template-columns: 1fr 1fr; }
+.feld { min-width: 0; margin-top: .75rem; }
+.feld label { display: block; margin: 0 .1rem .25rem; font-size: .84rem; font-weight: 600; color: var(--text2); }
+.feld input { width: 100%; min-width: 0; min-height: 2.9rem; padding: 0 .85rem; border-radius: .85rem; border: 1.5px solid var(--strich); background: var(--karte2); font-size: max(1rem, 16px); font-weight: 600; font-variant-numeric: tabular-nums; }
+.feld input:focus { outline: 3px solid var(--akzent-zart); border-color: var(--akzent); }
+.feld input::placeholder { font-weight: 400; color: var(--text3); }
+.mit-knopf { display: flex; gap: .5rem; }
+.mit-knopf .knopf { flex: none; padding-inline: .9rem; }
+.ganz .fund .text { margin-top: .6rem; font-size: .95rem; }
+.fund .warten { margin-top: .8rem; }
+.takte.zwei { grid-template-columns: 1fr 1fr; margin: .8rem 0 0; }
+.schein .fehler { min-height: 0; }
+.schein .fehler:empty { display: none; }
+.schein .knopf.haupt { margin: .9rem 0 .2rem; }
+.schein .knopf.breit.leise { margin-top: .35rem; font-size: .92rem; }
 
 /* Trades */
 .marke { font-variant-numeric: tabular-nums; }
@@ -219,7 +238,7 @@ span.marke.runter { background: var(--runter-zart); color: var(--runter-text); }
 .knoepfe { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
 .knopf { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 2.9rem; padding: .3rem 1.1rem; border-radius: .95rem; font-weight: 650; background: var(--akzent-zart); color: var(--akzent); }
 .knoepfe .knopf { flex: 1 1 auto; }
-.knoepfe .knopf:is(.merker, .hoch, .runter) { padding-inline: .5rem; white-space: nowrap; }
+.knoepfe .knopf:is(.hoch, .runter) { padding-inline: .5rem; white-space: nowrap; }
 .knopf.breit { width: 100%; margin: .3rem 0 .75rem; }
 .karte .knopf.breit { margin-bottom: 0; margin-top: .7rem; }
 .knopf.leise { background: none; color: var(--text2); font-size: 1rem; }

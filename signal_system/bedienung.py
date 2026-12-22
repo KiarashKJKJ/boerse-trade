@@ -1,38 +1,44 @@
-"""Was du selbst steuerst: Aktien in den Fokus nehmen, eine eigene Position melden, den Stand abrufen.
+"""Was jeder für sich selbst steuert: Aktien im Fokus und eigene Käufe.
 
-Die Tipps kommen von den Knöpfen unter den ntfy-Meldungen (knoepfe.py) oder aus der eigenen App. In ntfy gilt alles für alle, die das Thema
-abonniert haben. In der App gehören eigene Käufe nur zu dem Handy, auf dem sie eingetragen sind, der Fokus gilt auch dort für alle.
-Alles gilt nur für diesen Handelstag: Danach zählt wieder die Einstellung aus config.yaml.
+Beides kommt aus der eigenen App und gilt nur für das Handy, auf dem es eingestellt ist. Niemand ändert damit etwas für die anderen.
+Unter den ntfy-Meldungen stehen nur Knöpfe zum Nachsehen (knoepfe.py): Dort sehen alle dasselbe, deshalb lässt sich dort nichts umstellen.
+
+Die Regeln für Kaufsignale sind für alle gleich. Ein eigener Fokus bringt mehr Meldungen zu diesen Aktien, keine anderen Signale.
 """
 from __future__ import annotations
 
-import math
+import json
+import time
 from contextlib import contextmanager
-from dataclasses import asdict, replace
-from datetime import datetime, timedelta
+from dataclasses import asdict
+from datetime import date, datetime, timedelta
+from typing import Callable
 
+import requests
+
+from . import eilnews, scheine
 from .bilder import Linie
-from .config import schwerpunkt
-from .eilnews import _CHIPFIRMEN
-from .knoepfe import HOECHSTENS, Knopf, Tipp
-from .live_logik import WOCHENTAG_KURZ, handelstag, us_eroeffnung_berlin, us_schluss_berlin
+from .config import FOKUS_VORGABE, schwerpunkt
+from .kalender import WOCHENTAG_KURZ
+from .knoepfe import HOECHSTENS, Knopf, Tipp, tipp_aus
+from .live_logik import handelstag, us_eroeffnung_berlin, us_schluss_berlin
 from .nachricht import Nachricht
 from .papierdepot import Papierdepot, PapierTrade
 from .report import eur
 from .risk import zock_einstellungen, zock_plan
-from .sofort import handelsphase, pm_eur, pm_prozent
+from .scheine import Schein
+from .sofort import BERLIN, NEW_YORK, handelsphase, pm_eur, pm_prozent
 
-FOKUS_AKTIEN = 3        # mehr Aktien im Fokus wären wieder zu viele Meldungen
-FOKUS_VORGABE = {
-    "name": "Dein Fokus", "zeichen": "⭐", "index": {"Chip-Index": "^SOX"}, "sprung_faktor": 0.6,
-    "nachrichten": {"yahoo_sekunden": 20, "google_sekunden": 120},
-    "boersenstart": {"vorher_minuten": 10, "start_ab_minuten": 2, "takt_minuten": 5, "bis_minuten": 60, "danach_minuten": 30}}
-FRISCH = timedelta(minutes=10)                  # Auf „Stand“ von heute Nacht wartet morgens niemand mehr
-AUCH_SPAETER = ("fokus", "fokus-aus", "raus")   # … das gilt auch noch, wenn der Tipp erst später ankommt
-HEBEL = (30, 50, 75, 100, 150)                  # zur Auswahl bei „Bin drin“
-KO_NAHE = 0.25                                  # Warnung, wenn nur noch ein Viertel des Abstands zum Knock-out übrig ist
+FRISCH = timedelta(minutes=10)         # Auf „Stand“ von heute Nacht wartet morgens niemand mehr
+KO_NAHE = 0.25                         # Warnung, wenn nur noch ein Viertel des Abstands zum Knock-out übrig ist
+LAENGSTENS = timedelta(days=30)        # so lange bleibt ein eigener Kauf stehen, wenn ihn niemand austrägt
+UNBEKANNT = timedelta(days=4)          # … und so lange auf einem Handy, das sich nicht mehr meldet
+SCHEIN_MERKEN_S = 1800                 # Angaben zu einer ISIN ändern sich höchstens einmal am Tag
+NUR_IN_DER_APP = ("fokus", "fokus-aus", "fokus-wahl", "drin", "hebel", "raus", "doch")   # Knöpfe unter ntfy-Meldungen von früher
+# Wählt ein Handy einen eigenen Fokus, startet es mit dem, was bis eben für alle galt: Sonst kämen dieselben Schlagzeilen noch einmal
+MITNEHMEN = ("boersenstart", "fokus_gezeigt", "titel_genannt", "kandidaten_genannt")
 
-STAND, NEWS, WAEHLEN = Knopf("📊 Stand", "stand"), Knopf("📰 News", "news"), Knopf("⭐ Fokus wählen", "fokus-wahl")
+STAND, NEWS = Knopf("📊 Stand", "stand"), Knopf("📰 News", "news")
 
 
 def _prozent(x: float) -> str:
@@ -40,38 +46,76 @@ def _prozent(x: float) -> str:
     return f"{x * 100:.{2 if x < 0.00995 else 1}f}".replace(".", ",") + " %"
 
 
-def _und(namen: list[str]) -> str:
-    return " und ".join([", ".join(namen[:-1]), namen[-1]] if len(namen) > 1 else namen)
+def _seit(zeit: str, jetzt: datetime) -> str:
+    """„16:05“, „gestern 16:05“, „Mo 16:05“ oder „14.12.“"""
+    t = datetime.fromisoformat(zeit).astimezone(BERLIN)
+    tage = (jetzt.date() - t.date()).days
+    return f"{t:%d.%m.}" if tage > 6 else {0: "", 1: "gestern "}.get(tage, f"{WOCHENTAG_KURZ[t.weekday()]} ") + f"{t:%H:%M}"
 
 
-def andere_hebel(hebel: float, anzahl: int = HOECHSTENS) -> list[int]:
-    """Hebel zum Antippen: die nächsten neben dem angenommenen."""
-    rest = sorted((h for h in HEBEL if abs(h / hebel - 1) > 0.12), key=lambda h: abs(math.log(h / hebel)))
-    return sorted(rest[:anzahl])
+def _positiv(d: dict, k: str) -> float | None:
+    v = d.get(k)
+    return float(v) if isinstance(v, (int, float)) and v > 0 else None
 
 
 class Bedienung:
     """Teil der LiveEngine. Nutzt deren cfg, zustand, depot, ticker, namen und senden()."""
 
-    # ------------------------------------------------------------ Tipps annehmen
+    # ------------------------------------------------------------ Für wen gilt das gerade?
+    @contextmanager
+    def _nur_fuer(self, handy: str):
+        """In diesem Abschnitt geht es um ein einzelnes Handy: Fokus, Käufe und senden() betreffen nur dieses. Leer: alle gemeinsam."""
+        vorher, self._handy = self._handy, handy
+        try:
+            yield
+        finally:
+            self._handy = vorher
+
+    def _fuer_jeden(self, schritt: Callable[[datetime], None], jetzt: datetime):
+        """Einmal für alle gemeinsam, dann für jedes Handy mit eigenem Fokus. Ein Fehler bei einem hält die anderen nicht auf."""
+        for handy in ["", *self._auswahl]:
+            with self._nur_fuer(handy):
+                self._ausfuehren((schritt,), jetzt)
+
+    def _ohne_eigene(self, *auch: str) -> dict:
+        """Zubehör für gemeinsame Meldungen zum Fokus: Handys mit eigener Auswahl bekommen stattdessen ihre eigene. auch: weitere, die sie nicht brauchen."""
+        ohne = tuple(dict.fromkeys([*self._auswahl, *auch]))
+        return {"ohne": ohne} if ohne and not self._handy else {}
+
+    def _mit_kauf(self) -> list[str]:
+        """Handys mit einem eigenen Kauf. Sie bekommen alle paar Minuten den Stand dazu, und ihre Aktien im Fokus stehen dort gleich mit drin."""
+        return [h for h, drin in self.zustand.get("drin_app", {}).items() if drin] if self.app is not None else []
+
+    def _merkzettel(self) -> dict:
+        """Was zum Fokus schon gemeldet ist: gemeinsam für alle oder, bei eigener Auswahl, nur für das Handy, um das es gerade geht."""
+        if self._handy not in self._auswahl:
+            return self.zustand
+        handys = self.zustand.setdefault("handys", {})
+        if self._handy not in handys:
+            handys[self._handy] = json.loads(json.dumps({k: self.zustand[k] for k in MITNEHMEN if k in self.zustand}))
+        return handys[self._handy]
+
+    # ------------------------------------------------------------ Knöpfe unter den ntfy-Meldungen: nur nachsehen
+    def _knoepfe_fuer(self, n: Nachricht) -> list[Knopf]:
+        """Bis zu drei Knöpfe. Bei Nachrichten steht davor noch „Artikel lesen“, dann fällt der letzte weg."""
+        if n.art == "start" and (sp := schwerpunkt(self.cfg, self._jetzt.date())):  # Zwischenstand zu den Aktien im Fokus
+            return ([Knopf(f"🔎 {self.namen[s]}", f"aktie {s}") for s in sp["symbole"]] + [STAND])[:HOECHSTENS]
+        return [Knopf("🔎 Details", f"aktie {n.symbol}"), STAND] if n.symbol in self.namen else [STAND, NEWS]
+
     def _tipps(self, jetzt: datetime):
-        """Was in ntfy angetippt wurde. Die Antwort sehen alle: Tippen zwei kurz nacheinander dasselbe, genügt eine."""
+        """Was in ntfy angetippt wurde. Die Antwort sehen alle, aber ohne Ton: Es hat ja nur einer gefragt."""
         if self.mitleser is None:
             return
         for t in self.mitleser.neue():
             if t.aktie and t.aktie not in self.namen:
                 continue
-            zeit, kennung = datetime.fromtimestamp(t.zeit, jetzt.tzinfo), " ".join(x for x in (t.name, t.aktie, t.zusatz) if x)
-            if jetzt - zeit > FRISCH and not (t.name in AUCH_SPAETER and zeit.date() == jetzt.date()):
+            frueher = t.name in NUR_IN_DER_APP
+            zeit, kennung = datetime.fromtimestamp(t.zeit, jetzt.tzinfo), "alter Knopf" if frueher else f"{t.name} {t.aktie}".strip()
+            if jetzt - zeit > FRISCH:
                 self.log(f"Tipp {kennung}: zu alt ({zeit:%d.%m. %H:%M})")
-                if t.name == "drin" and zeit.date() == jetzt.date():  # sonst glaubt man, es wird aufgepasst
-                    self.senden(f"⏳ „Bin drin“ zu {self.namen[t.aktie]} von {zeit:%H:%M} kam erst jetzt an\nNoch drin? Dann tippe noch einmal.",
-                                art="antwort", symbol=t.aktie, nur_ntfy=True)
                 continue
-            if (letzter := self._tipp_zeit.get(kennung)) and abs(zeit - letzter) < timedelta(seconds=20):
-                continue
-            if t.aktie:  # „raus“ und gleich wieder „drin“ sind zwei Wünsche
-                self._tipp_zeit = {k: z for k, z in self._tipp_zeit.items() if k.split()[1:2] != [t.aktie]}
+            if (letzter := self._tipp_zeit.get(kennung)) and abs(zeit - letzter) < timedelta(seconds=3600 if frueher else 20):
+                continue  # Tippen zwei kurz nacheinander dasselbe, genügt eine Antwort
             self._tipp_zeit[kennung] = zeit
             self.log(f"Tipp: {kennung}")
             try:
@@ -79,243 +123,152 @@ class Bedienung:
             except Exception as e:  # ein Tipp darf den Lauf nicht stören
                 self.log(f"Tipp {kennung}: {type(e).__name__}: {e}")
 
-    @contextmanager
-    def _nur_fuer(self, handy: str):
-        """In diesem Abschnitt geht es um die eigenen Käufe auf einem einzelnen Handy (leer: um die gemeinsamen aus ntfy)."""
-        vorher, self._handy = self._handy, handy
-        try:
-            yield
-        finally:
-            self._handy = vorher
-
-    def _tipp_aus_app(self, t: Tipp, handy: str, jetzt: datetime):
-        """Käufe gehören zum Handy, der Fokus gilt für alle. Hebel und „raus“ treffen den eigenen Kauf, sonst den gemeinsamen aus ntfy."""
-        eigene, gemeinsame = self.zustand.get("drin_app", {}).get(handy, {}), self.zustand.get("drin", {})
-        privat = bool(handy) and (t.name == "drin" or (t.name in ("hebel", "raus") and (t.aktie in eigene or t.aktie not in gemeinsame)))
-        self.log("Tipp aus der App: " + ("eigener Kauf" if privat else " ".join(x for x in (t.name, t.aktie, t.zusatz) if x)))
-        with self._nur_fuer(handy if privat else ""):
-            self._tipp_ausfuehren(t, jetzt)
-
-    def _sagen(self, text: str, art: str = "antwort", problem: bool = False, **zubehoer):
-        """Etwas zu eigenen Käufen: an alle, oder nur an das Handy, zu dem sie gehören. Dass ein Tipp geklappt hat, zeigt die App selbst.
-        Dort kommt als Antwort nur an, was nicht geht (problem)."""
-        if not (handy := self._handy):
-            self.senden(text, art=art, **zubehoer)
-            return
-        if self.app is None or (art == "antwort" and not problem):
-            return
-        n = Nachricht(text, art, **{k: v for k, v in zubehoer.items() if k in ("symbol", "chart")})
-        self.log(f"--- Nachricht nur an ein Handy ({art}) ---")  # das Protokoll auf GitHub ist öffentlich
-        weg = (lambda x: self.app.antworten({"von": handy, "name": "tipp", "offen": True}, x)) if art == "antwort" else (lambda x: self.app.nur_an(handy, x))
-        self._sendungen.append(self._app_pool.submit(self._sicher_senden, weg, n))
-
     def _tipp_ausfuehren(self, t: Tipp, jetzt: datetime):
         if t.name == "stand":
-            self.senden(self.jetzt_text(jetzt), art="antwort", liste=self._uebersicht(jetzt, "Stand jetzt"), nur_ntfy=True, knoepfe=[WAEHLEN, NEWS])
+            self.senden(self.jetzt_text(jetzt), art="antwort", liste=self._uebersicht(jetzt, "Stand jetzt"), nur_ntfy=True, leise=True, knoepfe=[NEWS])
         elif t.name == "news":
-            self.senden(self.news_ueberblick_text(jetzt), art="antwort", nur_ntfy=True, knoepfe=[WAEHLEN, STAND])
-        elif t.name == "fokus-wahl":
-            self._fokus_auswahl(jetzt)
-        elif not t.aktie:
-            return
-        elif t.name == "aktie":
-            self.senden(self.aktie_kurz_text(t.aktie, jetzt), art="antwort", symbol=t.aktie, nur_ntfy=True,
+            self.senden(self.news_ueberblick_text(jetzt), art="antwort", nur_ntfy=True, leise=True, knoepfe=[STAND])
+        elif t.name == "aktie" and t.aktie:
+            self.senden(self.aktie_kurz_text(t.aktie, jetzt), art="antwort", symbol=t.aktie, nur_ntfy=True, leise=True, knoepfe=[STAND, NEWS],
                         chart=self._chart(t.aktie, jetzt, linien=self._ausloeser_linien(t.aktie, jetzt)))
-        elif t.name == "fokus":
-            self._fokus_dazu(t.aktie, jetzt)
-        elif t.name == "fokus-aus":
-            self._fokus_weg(t.aktie, jetzt)
-        elif t.name == "drin" and t.zusatz in ("LONG", "SHORT"):
-            self._bin_drin(t.aktie, t.zusatz, jetzt)
-        elif t.name == "hebel" and t.zusatz.isdigit():
-            self._hebel_setzen(t.aktie, int(t.zusatz), jetzt)
-        elif t.name == "raus":
-            self._bin_raus(t.aktie, jetzt)
-        elif t.name == "doch":
-            self._doch_drin(t.aktie, jetzt)
+        elif t.name in NUR_IN_DER_APP:
+            self.senden("⭐ Fokus und „Bin drin“ gibt es jetzt nur noch in der eigenen App\n"
+                        "Dort stellt das jeder für sich ein, und niemand ändert mehr etwas für die anderen. "
+                        "Hier zeigen die Knöpfe Details, Stand und News.", art="antwort", nur_ntfy=True, leise=True)
 
-    # ------------------------------------------------------------ Welche Knöpfe unter welcher Meldung
-    def _knoepfe_fuer(self, n: Nachricht) -> list[Knopf]:
-        """Bis zu drei Knöpfe. Bei Nachrichten steht davor noch „Artikel lesen“, dann fällt der letzte weg."""
-        fokus, sym = self._fokus_heute(self._jetzt), n.symbol if n.symbol in self.namen else ""
-        if n.art == "start" and fokus:  # Zwischenstand zu den Aktien im Fokus
-            return ([Knopf(f"🔎 {self.namen[s]}", f"aktie {s}") for s in fokus] + [WAEHLEN])[:HOECHSTENS]
-        if not sym:
-            return [WAEHLEN, STAND, NEWS]
-        details, raus = Knopf("🔎 Details", f"aktie {sym}"), Knopf("❌ Bin raus", f"raus {sym}")
-        stern = STAND if sym in fokus else Knopf("⭐ Fokus", f"fokus {sym}")
-        if sym in self._drin():
-            return [raus, STAND, details]
-        if n.art == "antwort":
-            return [Knopf("🟢 Bin Long", f"drin {sym} LONG"), Knopf("🔴 Bin Short", f"drin {sym} SHORT"),
-                    Knopf("☆ Fokus aus", f"fokus-aus {sym}") if sym in fokus else stern]
-        if n.art == "kauf" and (t := self.depot.offen_fuer(sym)):
-            return [Knopf("✅ Bin drin", f"drin {sym} {t.richtung}"), details, stern]
-        return [stern, details]
+    def _knoepfe_erklaeren(self, jetzt: datetime):
+        """Einmalig, wenn das System zum ersten Mal läuft."""
+        if self.mitleser is None or not self.mitleser.verbunden or self.zustand.get("knoepfe_erklaert"):
+            return
+        self.zustand["knoepfe_erklaert"] = jetzt.isoformat(timespec="minutes")
+        self.senden("👆 Unter den Meldungen stehen Knöpfe\n"
+                    "🔎 Details: alles zu dieser Aktie.\n📊 Stand: Markt, Kandidaten und offene Signale.\n📰 News: die wichtigsten Schlagzeilen.\n"
+                    "Die Antwort kommt nach ein paar Sekunden als neue Meldung, Mo–Fr 6:30–22:20. "
+                    "Fokus und eigene Käufe stellst du in der eigenen App ein, nur für dich.", art="info", nur_ntfy=True, knoepfe=[STAND, NEWS])
 
-    # ------------------------------------------------------------ Fokus selbst wählen
-    def _fokus_heute(self, jetzt: datetime) -> list[str]:
+    # ------------------------------------------------------------ Fokus: gemeinsam (config.yaml) oder eigener je Handy
+    def _schwerpunkt(self, jetzt: datetime) -> dict | None:
+        """Aktien im Fokus des Handys, um das es gerade geht. Ohne eigene Auswahl gilt der gemeinsame Fokus."""
+        return self._auswahl[self._handy] if self._handy in self._auswahl else schwerpunkt(self.cfg, jetzt.date())
+
+    def _eigene_auswahl(self, jetzt: datetime) -> dict[str, dict | None]:
+        """Handys, deren Fokus vom gemeinsamen abweicht -> ihr eigener, None = dort ist keine Aktie im Fokus."""
+        if self.app is None:
+            return {}
         sp = schwerpunkt(self.cfg, jetzt.date())
-        return list(sp["symbole"]) if sp else []
+        alle, bis = (list(sp["symbole"]), str(sp.get("bis") or "")) if sp else ([], "")
+        auswahl = {}
+        for handy, f in self.app.fokus().items():
+            aktien = [s for s in alle if f["weg"].get(s) != bis] + [s for s in f["dazu"] if s in self.namen and s not in alle]
+            if aktien != alle:
+                auswahl[handy] = self._fokus_fuer(aktien) if aktien else None
+        return auswahl
+
+    def _fokus_fuer(self, aktien: list[str]) -> dict:
+        """Dieselben Einstellungen wie beim gemeinsamen Fokus, nur mit anderen Aktien."""
+        eingestellt = {k: v for k, v in (self.cfg["live"].get("schwerpunkt") or {}).items() if k not in ("name", "zeichen")}
+        sp = {**FOKUS_VORGABE, **eingestellt, "symbole": aktien, "wichtig": aktien}
+        return sp if set(aktien) & set(eilnews._CHIPFIRMEN) else {**sp, "index": {}}  # zu Tesla passt kein Chip-Index
 
     def _fokus_anwenden(self, jetzt: datetime) -> None:
-        """Selbst gewählte Aktien gelten statt der Einstellung aus config.yaml, bis zum Ende dieses Handelstags."""
-        self._jetzt = jetzt
-        live, wahl, vorlage = self.cfg["live"], self.zustand.get("fokus_wahl") or {}, self._fokus_vorlage
-        if wahl.get("bis", "") >= jetzt.date().isoformat():
-            if vorlage is None:
-                vorlage = self._fokus_vorlage = live.get("schwerpunkt") or {}
-            aktien = [s for s in wahl["aktien"] if s in self.namen]
-            neu = {**FOKUS_VORGABE, **vorlage, "symbole": aktien, "wichtig": aktien, "bis": wahl["bis"]}
-            if not set(aktien) & set(_CHIPFIRMEN):
-                neu["index"] = {}  # zu Tesla passt kein Chip-Index
-        elif vorlage is not None:
-            neu, self._fokus_vorlage = vorlage, None
-        else:
-            return
-        if neu != live.get("schwerpunkt"):
-            live["schwerpunkt"] = neu
-            if self.ticker is not None:
-                self.ticker.takte_anpassen(self.cfg)
+        """Vor jedem Durchlauf und nach jeder Änderung in der App: Wer hat welche Aktien im Fokus? Zu allen davon kommen Nachrichten schneller."""
+        self._jetzt, self._auswahl = jetzt, self._eigene_auswahl(jetzt)
+        if self.app is not None and self.zustand.get("handys"):
+            self.zustand["handys"] = {h: z for h, z in self.zustand["handys"].items() if h in self._auswahl}
+        wunsch = sorted({s for sp in self._auswahl.values() if sp for s in sp["symbole"]})
+        if self.ticker is not None and wunsch != self._fokus_takte:
+            self._fokus_takte = wunsch
+            self.ticker.takte_anpassen(self.cfg, wunsch)
 
-    def _fokus_tag(self, jetzt: datetime):
-        """Für diesen Tag gilt ein Tipp: heute, nach dem US-Börsenschluss der nächste Handelstag."""
-        schluss, tag = us_schluss_berlin(jetzt), jetzt.date()
-        if schluss and jetzt < schluss:
-            return tag
-        tag += timedelta(days=1)
-        while not handelstag("US", tag):
-            tag += timedelta(days=1)
-        return tag
+    def _fokus_meldungen(self, jetzt: datetime):
+        self._fuer_jeden(self._fokus_zugang, jetzt)
+        self._fuer_jeden(self._boersenstart, jetzt)
 
-    def _fokus_setzen(self, aktien: list[str], bis: str, jetzt: datetime) -> None:
-        self.zustand["fokus_wahl"] = {"bis": bis, "aktien": aktien}
-        self._fokus_anwenden(jetzt)
-
-    def _fokus_dazu(self, sym: str, jetzt: datetime):
-        name, tag, heute = self.namen[sym], self._fokus_tag(jetzt), jetzt.date()
-        wahl = self.zustand.get("fokus_wahl") or {}
-        aktien = self._fokus_heute(jetzt) if tag == heute or wahl.get("bis") == tag.isoformat() else []
-        if sym in aktien:
-            self.senden(f"⭐ {name} ist schon im Fokus\nDer nächste Stand kommt von allein. „🔎 Details“ zeigt ihn sofort.", art="antwort", symbol=sym,
-                        nur_ntfy=True, knoepfe=[Knopf("🔎 Details", f"aktie {sym}"), Knopf("☆ Fokus aus", f"fokus-aus {sym}")])
-            return
-        weg = aktien[:max(0, len(aktien) + 1 - FOKUS_AKTIEN)]
-        bleibt = aktien[len(weg):]
-        self._fokus_setzen(bleibt + [sym], tag.isoformat(), jetzt)
-        zusatz = [f"Dafür ist {_und([self.namen[s] for s in weg])} raus: Mehr als {FOKUS_AKTIEN} Aktien auf einmal wären zu viele Meldungen."] if weg else []
-        self.zustand["fokus_aktien"] = {"datum": heute.isoformat(), "aktien": bleibt}
-        vorher = len(self.protokoll)
-        if tag == heute:
-            self._fokus_zugang(jetzt, zusatz)
-        if len(self.protokoll) == vorher:  # Börse zu oder noch keine Kurse
-            self.zustand["fokus_aktien"] = {"datum": heute.isoformat(), "aktien": bleibt + [sym]}
-            wann = "heute" if tag == heute else f"am {WOCHENTAG_KURZ[tag.weekday()]} {tag:%d.%m.}"
-            self.senden("\n".join([f"⭐ {name} ist {wann} im Fokus", "Überblick kurz vor dem US-Start, danach regelmäßig ein Stand. "
-                                   "Wichtige Nachrichten und Kurssprünge kommen sofort.", *zusatz]), art="antwort", symbol=sym,
-                        knoepfe=[WAEHLEN, Knopf("☆ Fokus aus", f"fokus-aus {sym}")])
-
-    def _fokus_weg(self, sym: str, jetzt: datetime):
-        aktien, heute = self._fokus_heute(jetzt), jetzt.date().isoformat()
-        rest = [s for s in aktien if s != sym]
-        if sym in aktien:
-            self._fokus_setzen(rest, max(heute, (self.zustand.get("fokus_wahl") or {}).get("bis", "")), jetzt)
-            self.zustand["fokus_aktien"] = {"datum": heute, "aktien": rest}  # kommt sie wieder dazu, meldet sie sich neu
-        self.senden(f"☆ {self.namen[sym]} ist nicht mehr im Fokus\n" + (f"Weiter im Fokus: {_und([self.namen[s] for s in rest])}." if rest else
-                                                                        "Es kommen wieder die normalen Meldungen zu allen Aktien."),
-                    art="antwort", symbol=sym, nur_ntfy=True, knoepfe=[WAEHLEN, Knopf("⭐ Doch wieder", f"fokus {sym}")])
-
-    def _fokus_auswahl(self, jetzt: datetime):
-        """Alle anderen Aktien zum Antippen, drei je Meldung. Die mit der größten Bewegung kommen zuletzt und stehen damit in ntfy ganz oben."""
-        fokus = self._fokus_heute(jetzt)
-        werte = [(s, n, x[1] if (x := self._tagesbewegung(s, jetzt)) else None) for s, n in self.namen.items() if s not in fokus]
-        werte.sort(key=lambda w: -abs(w[2] or 0))
-        gruppen = [werte[i:i + HOECHSTENS] for i in range(0, len(werte), HOECHSTENS)]
-        for i, gruppe in reversed(list(enumerate(gruppen))):
-            zeilen = [" · ".join(n + (f" {pm_prozent(v)}" if v is not None else "") for _, n, v in gruppe)]
-            if i == 0:
-                zeilen += [f"Jetzt im Fokus: {_und([self.namen[s] for s in fokus])}."] if fokus else []
-                zeilen.append("Die anderen Aktien stehen in den Meldungen darunter.")
-            self.senden("\n".join(["⭐ Welche Aktie soll in den Fokus?" if i == 0 else f"⭐ … oder eine von diesen ({i + 1}/{len(gruppen)})", *zeilen]),
-                        art="antwort", nur_ntfy=True, leise=i > 0, knoepfe=[Knopf(f"⭐ {n}", f"fokus {s}") for s, n, _ in gruppe])
-
-    # ------------------------------------------------------------ „Bin drin“: eigene Position
+    # ------------------------------------------------------------ Eigene Käufe eintragen
     def _drin(self) -> dict[str, dict]:
-        """Aktie -> {trade, letzte (Meldung), gemeldet, signal (Ziel und Stop vom Kaufsignal?)}"""
-        if self._handy:
-            return self.zustand.setdefault("drin_app", {}).setdefault(self._handy, {})
-        return self.zustand.setdefault("drin", {})
+        """Aktie -> {trade, letzte (Meldung), gemeldet, signal (Ziel und Stop vom Kaufsignal?), gefragt und gewarnt (an welchem Tag)}"""
+        return self.zustand.setdefault("drin_app", {}).setdefault(self._handy, {})
+
+    def _umziehen(self, alt: str, neu: str) -> None:
+        """Dasselbe Handy mit neuer Kennung (Mitteilungen aus- und wieder eingeschaltet): Seine Käufe ziehen mit."""
+        for topf in ("drin_app", "handys"):
+            alle = self.zustand.get(topf) or {}
+            if x := alle.pop(alt, None):
+                alle[neu] = {**x, **alle.get(neu, {})}
+
+    def _aus_der_app(self, name: str, arg: str, d: dict, jetzt: datetime) -> str:
+        """Eigener Kauf oder Verkauf. Rückgabe: was nicht geht. Dass es geklappt hat, zeigt der frische Stand."""
+        t = tipp_aus(arg if name == "tipp" else f"drin {arg}")
+        self.log("Aus der App: eigener Kauf")  # das Protokoll auf GitHub ist öffentlich
+        if t and t.name == "drin" and t.aktie in self.namen and t.zusatz in ("LONG", "SHORT"):
+            return self._kauf_eintragen(t.aktie, t.zusatz, d, jetzt)
+        if t and t.name == "raus":
+            self._drin().pop(t.aktie, None)
+            return ""
+        return "🔄 Bitte die App neu laden\nSchließe sie einmal ganz und öffne sie wieder: Fokus und Käufe gelten jetzt nur noch auf deinem Handy."
+
+    def _kauf_eintragen(self, sym: str, richtung: str, d: dict, jetzt: datetime) -> str:
+        """„Ich bin drin“, mit eigenen Zahlen oder ohne (dann gilt der Plan vom Kaufsignal). Rückgabe: was nicht stimmt, leer = notiert.
+        d: e Kurs der Aktie beim Kauf, ko Knock-out, b Basispreis, h Hebel, g Einsatz in Euro. Alles darf fehlen."""
+        name, w, x, alt = self.namen[sym], self._waehrung(sym), self._tagesbewegung(sym, jetzt), self._drin().get(sym)
+        e, ko, basis, hebel, einsatz = (_positiv(d, k) for k in ("e", "ko", "b", "h", "g"))
+        lang, vz = richtung == "LONG", 1 if richtung == "LONG" else -1
+        if alt and alt["trade"]["richtung"] != richtung:
+            alt = None  # gedreht: ein neuer Kauf
+        if alt and not (e or ko or basis or hebel):
+            return ""   # noch einmal „Bin drin“ getippt
+        kurs = x[0] if x else e
+        if kurs is None:
+            return f"🤷 Zu {name} habe ich gerade keinen Kurs\nVersuche es in ein, zwei Minuten noch einmal."
+        e, ko = e or kurs, ko or basis
+        if not all(v is None or 0.2 < v / kurs < 5 for v in (e, ko, basis)):
+            return (f"🤔 Das passt nicht zu {name}\nDie Aktie steht gerade bei {eur(kurs, symbol=w)}. Knock-out und Kurs beim Kauf sind Kurse der Aktie "
+                    "in Dollar, nicht der Preis deines Scheins.")
+        if (hebel and not 1 <= hebel <= 1000) or (einsatz and not 1 <= einsatz <= 100_000):
+            return "🤔 Da stimmt eine Zahl nicht\nDer Hebel liegt zwischen 1 und 1.000, der Einsatz zwischen 1 und 100.000 €."
+        if ko and vz * (e - ko) <= 0:
+            return "↔️ Der Knock-out liegt auf der falschen Seite\nBei Long liegt er unter dem Kurs beim Kauf, bei Short darüber."
+        if ko and vz * (kurs - ko) <= 0:
+            return (f"💥 {name} steht bei {eur(kurs, symbol=w)}, also schon {'unter' if lang else 'über'} diesem Knock-out ({eur(ko, symbol=w)})\n"
+                    "Dann ist der Schein wahrscheinlich ausgeknockt. Schau in Trade Republic nach.")
+        if basis and vz * (ko - basis) < 0:
+            basis = None  # beim Long liegt der Basispreis nie über dem Knock-out
+        t, signal = self._eigener_plan(sym, richtung, kurs, e, ko, basis, hebel, jetzt)
+        t.einsatz = einsatz or (alt["trade"]["einsatz"] if alt else t.einsatz)
+        if alt:
+            t.zeit = alt["trade"]["zeit"]
+        # Ist der Kurs beim Eintragen schon über das Ziel hinaus, braucht es dazu keinen Alarm mehr
+        schon = [n for n, da in (("ziel", vz * (kurs - t.ziel) >= 0), ("stop", vz * (kurs - t.stop) <= 0)) if da]
+        self._drin()[sym] = {"trade": asdict(t), "letzte": jetzt.isoformat(), "gemeldet": schon, "signal": signal}
+        return ""
+
+    def _eigener_plan(self, sym: str, richtung: str, kurs: float, e: float, ko: float | None, basis: float | None, hebel: float | None,
+                      jetzt: datetime) -> tuple[PapierTrade, bool]:
+        """(Kauf mit Ziel und Stop, kommen sie vom offenen Kaufsignal?). Eigene Zahlen gehen immer vor."""
+        vz, s = 1 if richtung == "LONG" else -1, self.depot.offen_fuer(sym)
+        if s and (s.richtung != richtung or not s.ko or vz * (kurs - s.stop) <= 0 or vz * (e - s.ko) <= 0):
+            s = None  # anderes Signal, oder der Kurs ist schon am Stop vorbei
+        if ko is None and (s is None or hebel):
+            return self._drin_plan(sym, richtung, e, jetzt, hebel), False
+        ko = ko or s.ko
+        if s and vz * (s.stop - ko) <= 0:
+            s = None  # dein Schein ist vorher ausgeknockt
+        h = hebel or e / abs(e - (basis or ko))
+        halb = 0.5 / h  # so weit läuft die Aktie, bis der Schein 50 % mehr oder weniger wert ist
+        stop = s.stop if s else e * (1 - vz * min(halb, 0.5 * abs(1 - ko / e)))
+        ziel = s.ziel if s else e * (1 + vz * halb)
+        return PapierTrade(id=f"du-{sym}", symbol=sym, name=self.namen[sym], richtung=richtung, region="US", waehrung=self._waehrung(sym),
+                           einstieg=round(e, 4), zeit=jetzt.isoformat(timespec="seconds"), hebel=round(h, 2), ko=round(ko, 4), stop=round(stop, 4),
+                           stop_start=round(stop, 4), ziel=round(ziel, 4), einsatz=float(zock_einstellungen(self.cfg).get("einsatz_eur", 50)),
+                           haltetage=0), s is not None
 
     def _drin_plan(self, sym: str, richtung: str, kurs: float, jetzt: datetime, hebel: float | None = None) -> PapierTrade:
-        """Eigene Position zum Kurs beim Antippen. Ohne eigene Angabe der Hebel, den auch ein Kaufsignal nehmen würde."""
+        """Ohne eigene Angabe der Hebel, den auch ein Kaufsignal nehmen würde."""
         z = zock_einstellungen(self.cfg)
         p = zock_plan(richtung == "LONG", kurs, self._atr(sym, jetzt), {**self.cfg, "live": {**self.cfg["live"], "zock": {**z, "hebel": [hebel]}}} if hebel else self.cfg)
         return PapierTrade(id=f"du-{sym}", symbol=sym, name=self.namen[sym], richtung=richtung, region="US", waehrung=self._waehrung(sym),
                            einstieg=round(kurs, 4), zeit=jetzt.isoformat(timespec="seconds"), hebel=float(p["hebel"]), ko=round(p["ko"], 4),
                            stop=round(p["stop"], 4), stop_start=round(p["stop"], 4), ziel=round(p["ziel"], 4), einsatz=p["einsatz"], haltetage=0)
-
-    def _marken_zeile(self, t: PapierTrade) -> str:
-        return " · ".join(f"{name} {eur(x, symbol=t.waehrung)}" for name, x in (("🎯 Ziel", t.ziel), ("🛑 Stop", t.stop), ("💥 Knock-out etwa", t.ko)) if x)
-
-    def _bin_drin(self, sym: str, richtung: str, jetzt: datetime):
-        name, x, alt = self.namen[sym], self._tagesbewegung(sym, jetzt), self._drin().get(sym)
-        if alt and alt["trade"]["richtung"] == richtung:
-            alt["letzte"] = ""  # noch einmal getippt: gleich den Stand schicken
-            return
-        if handelsphase(jetzt) in ("nach", "zu"):
-            self._sagen(f"🌙 {name}: Die US-Börse ist zu\nIch passe nur bis zum Börsenschluss auf. Bist du morgen noch drin, tippe dann noch einmal.",
-                        art="antwort", problem=True, symbol=sym, nur_ntfy=True, knoepfe=[STAND, NEWS])
-            return
-        if x is None:
-            self._sagen(f"🤷 Zu {name} habe ich gerade keinen Kurs\nTippe in ein, zwei Minuten noch einmal.", art="antwort", problem=True, symbol=sym, nur_ntfy=True)
-            return
-        kurs, signal = x[0], self.depot.offen_fuer(sym)
-        if signal and signal.richtung == richtung and signal.ko and signal.vz * (kurs - signal.ko) > 0:  # Ziel, Stop und Knock-out wie im Kaufsignal
-            t = replace(signal, einstieg=round(kurs, 4), zeit=jetzt.isoformat(timespec="seconds"), hebel=round(kurs / abs(kurs - signal.ko), 1), notizen=[])
-        else:
-            t, signal = self._drin_plan(sym, richtung, kurs, jetzt), None
-        self._drin()[sym] = {"trade": asdict(t), "letzte": jetzt.isoformat(), "gemeldet": [], "signal": signal is not None}
-        auf, takt = us_eroeffnung_berlin(jetzt), self._drin_takt()
-        ab = "Ab jetzt" if jetzt >= auf else f"Ab {auf:%H:%M}"
-        self._sagen("\n".join([
-            f"✅ Notiert: {name} {richtung.title()}", f"Einstieg etwa {eur(kurs, symbol=t.waehrung)} (Kurs beim Antippen) · gerechnet mit {t.hebel:.0f}x Hebel",
-            self._marken_zeile(t), "Hast du einen anderen Hebel? Tippe ihn an, sonst stimmen Gewinn und Warnung nicht.",
-            f"{ab} kommt alle {takt:g} Minuten dein Stand und eine Warnung, bevor es zum Knock-out kommt."]),
-            art="antwort", symbol=sym, chart=self._drin_chart(t, jetzt), knoepfe=[Knopf(f"Hebel {h}x", f"hebel {sym} {h}") for h in andere_hebel(t.hebel)])
-
-    def _hebel_setzen(self, sym: str, hebel: int, jetzt: datetime):
-        d = self._drin().get(sym)
-        if d is None:
-            self._sagen(f"👌 {self.namen[sym]}: Hier läuft gerade kein „Bin drin“", art="antwort", problem=True, symbol=sym, nur_ntfy=True)
-            return
-        if hebel not in HEBEL:
-            return
-        alt = PapierTrade(**d["trade"])
-        t = replace(self._drin_plan(sym, alt.richtung, alt.einstieg, jetzt, hebel), zeit=alt.zeit)
-        d.update(trade=asdict(t), signal=False, letzte=jetzt.isoformat(), gemeldet=[])
-        self._sagen(f"⚙️ {t.name} {t.richtung.title()}: ab jetzt mit {hebel}x Hebel\n{self._marken_zeile(t)}", art="antwort", symbol=sym, chart=self._drin_chart(t, jetzt),
-                    knoepfe=[Knopf(f"Hebel {h}x", f"hebel {sym} {h}") for h in andere_hebel(hebel, 2)] + [Knopf("❌ Bin raus", f"raus {sym}")])
-
-    def _bin_raus(self, sym: str, jetzt: datetime):
-        name, d = self.namen[sym], self._drin().pop(sym, None)
-        if d is None:
-            self._sagen(f"👌 {name}: Hier läuft gerade kein „Bin drin“", art="antwort", problem=True, symbol=sym, nur_ntfy=True)
-            return
-        if not self._handy:
-            self.zustand["drin_zuletzt"] = {sym: d}
-        t, x = PapierTrade(**d["trade"]), self._tagesbewegung(sym, jetzt)
-        z = [f"❌ {name} {t.richtung.title()} beendet"]
-        if x:
-            r = Papierdepot.rendite(t, x[0], jetzt, self.cfg)
-            z.append(f"Seit {datetime.fromisoformat(t.zeit):%H:%M} ca. {pm_prozent(r, 0)}, das sind {pm_eur(t.einsatz * r)} bei {eur(t.einsatz, 0)} Einsatz.")
-        z.append("Dazu kommen keine Stände und keine Warnungen mehr. Ist noch jemand von euch drin? Dann tippe „↩️ Noch drin“.")
-        self._sagen("\n".join(z), art="antwort", symbol=sym, knoepfe=[Knopf("↩️ Noch drin", f"doch {sym}"), STAND])
-
-    def _doch_drin(self, sym: str, jetzt: datetime):
-        d = (self.zustand.get("drin_zuletzt") or {}).get(sym)
-        if d and sym not in self._drin() and d["trade"]["zeit"].startswith(jetzt.date().isoformat()):
-            self._drin()[sym] = {**d, "letzte": ""}
-            self.zustand["drin_zuletzt"] = {}
 
     def _drin_takt(self) -> float:
         return float(self.cfg["live"].get("fokus_intervall_minuten", 5))
@@ -324,28 +277,72 @@ class Bedienung:
         return self._chart(t.symbol, jetzt, linien=[Linie(t.einstieg, "Einstieg", "kauf"), Linie(t.ziel, "Ziel", "ziel"), Linie(t.stop, "Stop", "stop")]
                            + ([Linie(t.ko, "KO", "ko")] if t.ko else []))
 
+    # ------------------------------------------------------------ … und was dazu gemeldet wird
     def _eigene_positionen(self, jetzt: datetime):
-        for handy in ["", *self.zustand.get("drin_app", {})]:
-            with self._nur_fuer(handy):
-                self._positionen_pruefen(jetzt)
-        if self.zustand.get("drin_app"):
-            self.zustand["drin_app"] = {h: drin for h, drin in self.zustand["drin_app"].items() if drin}
+        """Zu jedem eigenen Kauf: Stände und Warnungen, nur an das Handy, auf dem er eingetragen ist."""
+        if self.app is None or not (alle := self.zustand.get("drin_app")):
+            return
+        weg = self.zustand.setdefault("unbekannt", {})
+        for handy in list(alle):
+            if self.app.kennt(handy):
+                weg.pop(handy, None)
+                with self._nur_fuer(handy):
+                    self._ausfuehren((self._positionen_pruefen,), jetzt)
+            elif jetzt - datetime.fromisoformat(weg.setdefault(handy, jetzt.isoformat())) > UNBEKANNT:
+                alle.pop(handy)
+        self.zustand["drin_app"] = alle = {h: drin for h, drin in alle.items() if drin}
+        self.zustand["unbekannt"] = {h: seit for h, seit in weg.items() if h in alle}
 
     def _positionen_pruefen(self, jetzt: datetime):
-        """Zu jeder Aktie mit „Bin drin“: alle paar Minuten der Stand, dazwischen sofort eine Meldung am Ziel, am Stop und nahe am Knock-out."""
-        drin, heute = self._drin(), jetzt.date().isoformat()
-        for sym in [s for s, d in drin.items() if not d["trade"]["zeit"].startswith(heute)]:
-            drin.pop(sym)  # von gestern (so angekündigt: Mit dem Börsenschluss ist Schluss)
-        if not drin or handelsphase(jetzt) != "offen":
-            return
+        drin = self._drin()
+        if handelsphase(jetzt) == "offen":
+            self._staende_melden(drin, jetzt)
+        elif 8 <= jetzt.hour < 22 and handelstag("US", jetzt.astimezone(NEW_YORK).date()):  # dann handelt auch Trade Republic die Scheine
+            for sym in [s for s, d in drin.items() if jetzt - datetime.fromisoformat(d["trade"]["zeit"]) > LAENGSTENS]:
+                drin.pop(sym)
+                self.senden(f"🗂 {self.namen[sym]}: Dein Kauf ist nach {LAENGSTENS.days} Tagen ausgetragen\nHältst du den Schein noch? Dann trage ihn in der App "
+                            "neu ein. Der Knock-out hat sich inzwischen verschoben.", art="info", symbol=sym, immer=True)
+            self._ausser_der_zeit(drin, jetzt)
+
+    def _ausser_der_zeit(self, drin: dict[str, dict], jetzt: datetime):
+        """Vor dem US-Start (und an kurzen Tagen danach): einmal am Tag nachfragen, ob du noch drin bist, und höchstens einmal warnen.
+        Für den Knock-out zählt bei US-Aktien meist nur die Zeit, in der die US-Börse offen hat. Ausgetragen wird hier deshalb nichts."""
+        heute, auf = jetzt.date().isoformat(), us_eroeffnung_berlin(jetzt)
+        wann = f"um {auf:%H:%M}" if jetzt < auf else "am nächsten Handelstag"
+        fragen = []
+        for sym, d in drin.items():
+            t, x = PapierTrade(**d["trade"]), self._ausserboerslich(sym)
+            kurs = x["kurs"] if x and x["frisch"] else None
+            r = Papierdepot.rendite(t, kurs, jetzt, self.cfg) if kurs else 0.0
+            uebrig = t.vz * (kurs - t.ko) / abs(t.einstieg - t.ko) if kurs and t.ko and t.ko != t.einstieg else 1.0
+            marken = f"Kurs {eur(kurs, symbol=t.waehrung)} · Knock-out etwa {eur(t.ko, symbol=t.waehrung)}" if kurs and t.ko else ""
+            if uebrig <= KO_NAHE and d.get("gewarnt") != heute:
+                d["gewarnt"] = d["gefragt"] = heute
+                self.senden(f"⚠️ {t.name} steht schon {'unter' if t.vz > 0 else 'über'} deinem Knock-out\n{marken}\nMeist zählt dafür nur die US-Handelszeit: Steht die Aktie {wann} "
+                            "zum US-Start auch dort, ist der Einsatz weg. Schau in Trade Republic nach, was der Schein noch wert ist." if uebrig <= 0 else
+                            f"⚠️ {t.name}: nur noch {_prozent(abs(kurs / t.ko - 1))} bis zum Knock-out\nca. {pm_prozent(r, 0)} ({pm_eur(t.einsatz * r)}) · {marken}\n"
+                            f"Steht die Aktie {wann} zum US-Start jenseits davon, ist der ganze Einsatz weg.",
+                            art="alarm", symbol=sym, chart=self._drin_chart(t, jetzt), immer=True)
+            elif jetzt < auf and not t.zeit.startswith(heute) and d.get("gefragt") != heute:
+                d["gefragt"] = heute
+                fragen.append((sym, "\n".join([
+                    f"{t.name} {t.richtung.title()} seit {_seit(t.zeit, jetzt)}" + (f": ca. {pm_prozent(r, 0)} ({pm_eur(t.einsatz * r)})" if kurs else ""),
+                    *([f"{marken} (noch {_prozent(abs(kurs / t.ko - 1))})"] if marken else [])])))
+            if d.get("gefragt") == heute:  # neuer Tag: Vor dem Knock-out warne ich wieder
+                d["gemeldet"] = [x for x in d["gemeldet"] if x in ("ziel", "stop") or heute in x]
+        if fragen:
+            self.senden("💼 Noch drin?\n" + "\n\n".join(text for _, text in fragen) + f"\n\nAb {auf:%H:%M} kommt wieder alle {self._drin_takt():g} Minuten dein "
+                        "Stand. Schon verkauft? Dann tippe in der App bei der Aktie auf „❌ Bin raus“.", art="info", symbol=fragen[0][0], immer=True)
+
+    def _staende_melden(self, drin: dict[str, dict], jetzt: datetime):
+        """Während die US-Börse offen hat: alle paar Minuten der Stand, dazwischen sofort eine Meldung am Ziel, am Stop und nahe am Knock-out."""
         faellig, staende = [], {}
-        schluss = us_schluss_berlin(jetzt)
+        schluss, heute = us_schluss_berlin(jetzt), jetzt.date().isoformat()
         for sym, d in list(drin.items()):
-            x = self._tagesbewegung(sym, jetzt)
-            if x is None:
-                continue
-            t, kurs = PapierTrade(**d["trade"]), x[0]
-            if d["signal"] and (s := self.depot.offen_fuer(sym)):
+            if (ik := self._intraday(sym, jetzt)) is None or jetzt < us_eroeffnung_berlin(jetzt) + timedelta(seconds=30):
+                continue  # noch kein sicherer Kurs von heute: Der vorbörsliche zählt für den Knock-out nicht
+            t, kurs = PapierTrade(**d["trade"]), ik["kurs"]
+            if d["signal"] and (s := self.depot.offen_fuer(sym)) and s.richtung == t.richtung:
                 t.stop = s.stop  # wird bei Gewinn nachgezogen
             elif d["signal"]:  # Die Verkaufsmeldung ist raus, aber du bist noch drin: ab hier selbst auf Ziel und Stop achten
                 d["signal"] = False
@@ -353,10 +350,10 @@ class Bedienung:
             if self._drin_alarm(sym, d, t, kurs, jetzt):
                 continue
             staende[sym] = self._drin_stand(t, kurs, jetzt)
-            if schluss and schluss - jetzt <= timedelta(minutes=15) and "schluss" not in d["gemeldet"]:
-                d["gemeldet"].append("schluss")
-                staende[sym].append(f"⏰ Um {schluss:%H:%M} schließt die Börse. Über Nacht kann der Kurs über die Knock-out-Marke springen. "
-                                    "Danach kommen dazu keine Stände mehr.")
+            if schluss and schluss - jetzt <= timedelta(minutes=15) and f"schluss {heute}" not in d["gemeldet"]:
+                d["gemeldet"].append(f"schluss {heute}")
+                staende[sym].append(f"⏰ Um {schluss:%H:%M} schließt die US-Börse. Über Nacht kann der Kurs über den Knock-out springen, ohne dass du noch "
+                                    "verkaufen kannst. Bleibst du drin, melde ich mich am nächsten Handelstag wieder.")
                 faellig.append(sym)
             elif not d["letzte"] or jetzt >= datetime.fromisoformat(d["letzte"]) + timedelta(minutes=self._drin_takt(), seconds=-5):
                 faellig.append(sym)
@@ -365,10 +362,14 @@ class Bedienung:
         for sym in staende:  # Ist eine fällig, kommen alle zusammen: eine Meldung statt zwei
             drin[sym]["letzte"] = jetzt.isoformat()
         reihe = faellig + [s for s in staende if s not in faellig]
-        knoepfe = [Knopf("❌ Bin raus" if len(reihe) == 1 else f"❌ {self.namen[s]} raus", f"raus {s}") for s in reihe] + [STAND]
-        charts = [c for s in reihe[:2] if (c := self._drin_chart(PapierTrade(**drin[s]["trade"]), jetzt))]
-        self._sagen("\n\n".join("\n".join(staende[s]) for s in reihe), art="info", symbol=reihe[0], dringend=False, knoepfe=knoepfe[:HOECHSTENS],
-                    **({"chart": charts[0], "weitere": charts[1:]} if charts else {}))
+        self.senden("\n\n".join(["\n".join(staende[s]) for s in reihe] + self._fokus_kurz(jetzt, ohne=drin)), art="info", symbol=reihe[0],
+                    chart=self._drin_chart(PapierTrade(**drin[reihe[0]]["trade"]), jetzt), immer=True)
+
+    def _fokus_kurz(self, jetzt: datetime, ohne: dict) -> list[str]:
+        """„⭐ Meta 641,10 $ (+1,1 %)“: die übrigen Aktien im Fokus. Einen eigenen Zwischenstand dazu gibt es dann nicht (siehe _boersenstart)."""
+        aktien = [s for s in (self._schwerpunkt(jetzt) or {"symbole": []})["symbole"] if s not in ohne][:3]
+        z = [f"{self.namen.get(s, s)} {eur(x[0], symbol=self._waehrung(s))} ({pm_prozent(x[1])})" for s in aktien if (x := self._tagesbewegung(s, jetzt))]
+        return ["⭐ " + " · ".join(z)] if z else []
 
     def _drin_alarm(self, sym: str, d: dict, t: PapierTrade, kurs: float, jetzt: datetime) -> bool:
         """Was nicht bis zum nächsten Stand warten kann. Ziel und Stop meldet beim Kaufsignal schon die Verkaufsmeldung."""
@@ -378,7 +379,7 @@ class Bedienung:
         if uebrig <= 0:
             self._drin().pop(sym)
             text = (f"💥 {name}: Knock-out-Marke {eur(t.ko, symbol=w)} erreicht\nLiegt deine Schwelle dort, ist der Einsatz weg. "
-                    "Schau in Trade Republic nach: Bist du noch drin, liegt sie weiter weg. Dazu kommen keine Stände mehr.")
+                    "Schau in Trade Republic nach. Bist du noch drin, liegt sie weiter weg: Dann trage den Kauf neu ein, hier ist er jetzt ausgetragen.")
         elif uebrig <= KO_NAHE and "ko" not in d["gemeldet"]:
             d["gemeldet"] += ["ko", "stop"]
             text = (f"⚠️ {name}: nur noch {_prozent(abs(kurs / t.ko - 1))} bis zum Knock-out\n{gewinn[0].upper() + gewinn[1:]} · Kurs {eur(kurs, symbol=w)} · "
@@ -393,13 +394,13 @@ class Bedienung:
         else:
             return False
         d["letzte"] = jetzt.isoformat()
-        self._sagen(text, art="alarm", symbol=sym, chart=self._drin_chart(t, jetzt))
+        self.senden(text, art="alarm", symbol=sym, chart=self._drin_chart(t, jetzt), immer=True)
         return True
 
     def _drin_stand(self, t: PapierTrade, kurs: float, jetzt: datetime) -> list[str]:
         w, r, zum_ziel = t.waehrung, Papierdepot.rendite(t, kurs, jetzt, self.cfg), t.vz * (t.ziel / kurs - 1)
-        z = [f"💼 {t.name} {t.richtung.title()}: ca. {pm_prozent(r, 0)} ({pm_eur(t.einsatz * r)}) seit {datetime.fromisoformat(t.zeit):%H:%M}",
-             f"Kurs {eur(kurs, symbol=w)} · Einstieg etwa {eur(t.einstieg, symbol=w)} · {t.hebel:.0f}x",
+        z = [f"💼 {t.name} {t.richtung.title()}: ca. {pm_prozent(r, 0)} ({pm_eur(t.einsatz * r)}) seit {_seit(t.zeit, jetzt)}",
+             f"Kurs {eur(kurs, symbol=w)} · Einstieg {eur(t.einstieg, symbol=w)} · {t.hebel:.0f}x",
              f"🎯 Ziel {eur(t.ziel, symbol=w)}: " + (f"noch {_prozent(zum_ziel)}" if zum_ziel > 0 else "erreicht")
              + (f" · 💥 Knock-out etwa {eur(t.ko, symbol=w)}: noch {_prozent(abs(kurs / t.ko - 1))}" if t.ko else "")]
         if t.vz * (kurs - t.stop) <= 0:
@@ -410,23 +411,84 @@ class Bedienung:
         return z
 
     def _drin_kurz(self, jetzt: datetime, symbol: str = "") -> list[str]:
-        """„✅ Bei euch: Nvidia Long seit 16:05, ca. +18 % (+9 €)“ für „Stand jetzt“ und die Details zur Aktie. In der App dazu die eigenen Käufe („Bei dir“)."""
-        z, eigene = [], self.zustand.get("drin_app", {}).get(self._handy, {})
-        for wo, sym, d in [("Bei dir", s, d) for s, d in eigene.items()] + [("Bei euch", s, d) for s, d in self.zustand.get("drin", {}).items()]:
+        """„✅ Bei dir: Nvidia Long seit 16:05, ca. +18 % (+9 €)“ für „Stand jetzt“ und die Details zur Aktie, nur auf dem eigenen Handy."""
+        z = []
+        for sym, d in (self.zustand.get("drin_app", {}).get(self._handy, {}) if self._handy else {}).items():
             if (not symbol or sym == symbol) and (x := self._tagesbewegung(sym, jetzt)):
                 t = PapierTrade(**d["trade"])
                 r = Papierdepot.rendite(t, x[0], jetzt, self.cfg)
-                z.append(f"✅ {wo}: {t.name} {t.richtung.title()} seit {datetime.fromisoformat(t.zeit):%H:%M}, ca. {pm_prozent(r, 0)} ({pm_eur(t.einsatz * r)})")
+                z.append(f"✅ Bei dir: {t.name} {t.richtung.title()} seit {_seit(t.zeit, jetzt)}, ca. {pm_prozent(r, 0)} ({pm_eur(t.einsatz * r)})")
         return z
 
-    # ------------------------------------------------------------ Einmalige Erklärung
-    def _knoepfe_erklaeren(self, jetzt: datetime):
-        if self.mitleser is None or not self.mitleser.verbunden or self.zustand.get("knoepfe_erklaert"):
+    # ------------------------------------------------------------ Schein zu einer ISIN
+    def _schein_frage(self, f: dict, jetzt: datetime) -> None:
+        """„NVDA DE000…“ aus der App: Richtung, Knock-out und Basispreis heraussuchen und nur diesem Handy antworten. Das dauert ein paar Sekunden
+        und läuft deshalb nebenher. Die ISIN und Fehlermeldungen, in denen sie steckt, gehören nie ins Protokoll."""
+        sym, _, eingabe = f["arg"].strip().upper().partition(" ")
+        if sym not in self.namen:
             return
-        self.zustand["knoepfe_erklaert"] = jetzt.isoformat(timespec="minutes")
-        self.senden("👆 Neu: Knöpfe unter den Meldungen\n"
-                    "⭐ Fokus: Diese Aktie heute genauer beobachten.\n"
-                    f"✅ Bin drin: steht unter jedem Kaufsignal. Dann kommt alle {self._drin_takt():g} Minuten dein Stand und eine Warnung vor dem Knock-out.\n"
-                    "🔎 Details: alles zu einer Aktie. Dort kannst du auch einen eigenen Kauf eintragen.\n"
-                    "Du findest sie in der ntfy-App unter der Meldung. Die Antwort kommt nach ein paar Sekunden als neue Meldung, Mo–Fr 6:30–22:20. "
-                    "Was einer von euch antippt, gilt für alle.", art="info", nur_ntfy=True, knoepfe=[WAEHLEN, STAND, NEWS])
+        kurse = {s: x[0] for s in self.namen if (x := self._tagesbewegung(s, jetzt))}
+
+        def suchen():
+            try:
+                isin = scheine.isin_aus(eingabe)
+                text, daten = self._schein_text(sym, self._schein_suchen(isin, jetzt) if isin else "ungueltig", kurse, jetzt.date())
+                self.app.antworten(f, Nachricht(text, "antwort", sym, daten={"i": isin, **daten}))
+            except Exception as e:
+                self.log(f"Schein nachschlagen: {type(e).__name__}")
+
+        self._schein_pool.submit(suchen)
+
+    def _schein_suchen(self, isin: str, jetzt: datetime) -> Schein | str:
+        """Der Schein oder warum es nicht geklappt hat. Fragen zwei nach demselben oder tippt einer noch einmal, reicht die erste Antwort."""
+        beginn, alt = time.monotonic(), self._scheine.get(isin)
+        if alt and beginn - alt[0] < (SCHEIN_MERKEN_S if isinstance(alt[1], Schein) else 120):
+            return alt[1]
+        try:
+            gefunden: Schein | str = scheine.nachschlagen(isin, jetzt)
+        except scheine.Beendet:
+            gefunden = "beendet"
+        except scheine.NichtGefunden:
+            gefunden = "unbekannt"
+        except (requests.RequestException, ValueError, KeyError) as e:
+            self.log(f"Schein nachgeschlagen: keine Antwort ({type(e).__name__})")
+            return "stumm"
+        self._scheine[isin] = (beginn, gefunden)
+        da = isinstance(gefunden, Schein)
+        self.log(f"Schein nachgeschlagen: {f'gefunden ({gefunden.haus})' if da else gefunden}, {time.monotonic() - beginn:.0f} s")
+        return gefunden
+
+    def _aktie_zum_schein(self, s: Schein) -> str:
+        """Auf welche der beobachteten Aktien er sich bezieht, leer = auf keine."""
+        if s.basis_isin:
+            return next((a["symbol"] for a in self.cfg["watchlist"] if a.get("isin") == s.basis_isin), "")
+        treffer = [a for a in self.cfg["watchlist"] if eilnews.nennt(s.name, a)]  # Der Herausgeber nennt nur den Namen
+        return treffer[0]["symbol"] if len(treffer) == 1 else ""
+
+    def _schein_text(self, sym: str, s: Schein | str, kurse: dict[str, float], heute: date) -> tuple[str, dict]:
+        """(Antwort in Worten, Zahlen für das Formular). „f“ in den Zahlen heißt: Damit lässt sich kein Kauf ausfüllen."""
+        selbst = "Den Knock-out kannst du auch selbst eintippen, er steht in Trade Republic beim Schein."
+        if isinstance(s, str):
+            return {"ungueltig": "🤔 Das ist keine gültige ISIN\nSie hat 12 Zeichen und steht in Trade Republic auf der Seite des Scheins.",
+                    "beendet": "💥 Diesen Schein gibt es nicht mehr\nEr ist ausgeknockt, abgelaufen oder gekündigt.",
+                    "unbekannt": f"🤷 Zu dieser ISIN finde ich keinen Knock-out-Schein\nPrüfe die Nummer noch einmal. {selbst}",
+                    "stumm": f"⏳ Der Herausgeber antwortet gerade nicht\nVersuche es gleich noch einmal. {selbst}"}[s], {"f": s}
+        aktie = self._aktie_zum_schein(s)
+        if not aktie:
+            return f"🤷 Dieser Schein gehört zu {s.name[:60] or 'einer anderen Aktie'}\nDazu habe ich keine Kurse und kann ihn nicht verfolgen.", {"f": "fremd"}
+        name, w = self.namen[aktie], self._waehrung(aktie)
+        if s.waehrung not in ("", "USD"):
+            return f"🤔 Dieser Schein rechnet in {s.waehrung}\nZu {name} habe ich nur Kurse in Dollar. Deshalb kann ich ihn nicht verfolgen.", {"f": "waehrung"}
+        lang, kurs = s.richtung == "LONG", kurse.get(aktie)
+        if kurs and (kurs <= s.ko if lang else kurs >= s.ko):
+            return (f"💥 Dieser Schein ist wahrscheinlich ausgeknockt\n{name} steht bei {eur(kurs, symbol=w)}, der Knock-out liegt bei {eur(s.ko, symbol=w)}. "
+                    "Schau in Trade Republic nach.", {"f": "weg"})
+        hinweis = [f"Er gehört zu {name}, nicht zu {self.namen[sym]}."] if aktie != sym else []
+        if s.unsicher:
+            hinweis.append("Ich kenne nur den Basispreis. Bei Mini-Futures liegt der Knock-out ein Stück davor: Bitte mit Trade Republic vergleichen.")
+        elif not scheine.von_heute(s, heute):
+            hinweis.append((f"Werte vom {s.stand:%d.%m.}" if s.stand else "Die Werte sind vielleicht nicht von heute")
+                           + (", aus dem Wertpapierregister der EU (ESMA)" if s.register else "")
+                           + ": Der Knock-out verschiebt sich jeden Tag ein wenig. Bitte mit Trade Republic vergleichen.")
+        return "\n".join([f"✅ {name} {s.richtung.title()}" + (f" von {s.haus}" if s.haus else ""), *hinweis]), {
+            "s": aktie, "r": s.richtung, "ko": round(s.ko, 4), "b": round(s.basis, 4), "hs": s.haus}
