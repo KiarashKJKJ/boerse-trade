@@ -1374,7 +1374,8 @@ class LiveEngine(Sofort, Bedienung):
         offen = self.depot.offene()
         if offen:
             z.append("💼 Offen (Papierdepot): " + ", ".join(f"{p.name} {p.richtung.title()} {_pm_prozent(self._rendite_jetzt(p, jetzt), 0)}" for p in offen))
-        beob = self.zustand.get("beobachtet", {})
+        schluss = self._keine_kaeufe_mehr(jetzt)  # dann wartet auch nichts mehr auf einen Einstieg
+        beob = {} if schluss else self.zustand.get("beobachtet", {})
         einer = [b for b in beob.values() if len(b.get("fehlt", [])) == 1 and not gesperrt(b["fehlt"])]
         zu_weit = [b for b in einer if "Rücksetzer" in b["fehlt"][0]]
         knapp = [b for b in einer if b not in zu_weit]
@@ -1392,7 +1393,9 @@ class LiveEngine(Sofort, Bedienung):
             z.append("🔎 Im Blick: " + ", ".join(rest[:10]))
         if zu:
             z.append("🔒 Gesperrt: " + ", ".join(f"{b['name']} {b['richtung'].title()} ({b['fehlt'][0].split(':')[0]})" for b in zu[:5]))
-        if not einer and not rest and not offen:
+        if schluss:
+            z.append("🛒 Heute kommt kein neues Kaufsignal mehr: Bis zum Börsenschluss bliebe zu wenig Zeit.")
+        elif not einer and not rest and not offen:
             z.append("Gerade nichts kurz vor einem Einstieg – ich melde mich, sobald sich etwas tut.")
         try:
             heiss = _news.reddit_trends(self.cfg)

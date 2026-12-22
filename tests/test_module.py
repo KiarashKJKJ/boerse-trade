@@ -1221,7 +1221,7 @@ def test_marktupdate_text():
     e = SimpleNamespace(
         cfg={"markt": {"update": {"DAX": "^GDAXI", "Gold": "GC=F", "Bitcoin": "BTC-USD"}}},
         _intraday=lambda sym, j: {"veraenderung": kurse[sym]} if sym in kurse else None,
-        depot=SimpleNamespace(offene=lambda: []),
+        depot=SimpleNamespace(offene=lambda: []), _keine_kaeufe_mehr=lambda j: j.hour >= 21,
         _schwerpunkt_zeilen=lambda j, vor_start: [],   # kein Tages-Schwerpunkt
         _stark_schwach=lambda j: ["Stark: Micron +3,0 %"], _neue_schlagzeilen=lambda j, ohne=(): ["📰 Neu"],
         zustand={"beobachtet": {"PLTR": {"name": "Palantir", "richtung": "LONG", "fehlt": ["Ausbruch über 190,00 $"]},
@@ -1233,6 +1233,8 @@ def test_marktupdate_text():
     assert "Stark: Micron +3,0 %\n📰 Neu\n" in text
     assert "👀 Fast so weit: Palantir Long (fehlt noch: Ausbruch über 190,00 $)" in text and "🔎 Im Blick: SAP (Short)" in text
     assert "⏰ Gleich: 14:30 USA: Inflationsdaten (CPI)" in text
+    abends = LiveEngine.marktupdate_text(e, jetzt.replace(hour=21))
+    assert "🛒 Heute kommt kein neues Kaufsignal mehr" in abends and "Fast so weit" not in abends and "Im Blick" not in abends
 
 
 def test_makro_nur_gewuenschte_laender():

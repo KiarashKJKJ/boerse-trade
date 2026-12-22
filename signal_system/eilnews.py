@@ -728,7 +728,7 @@ def _nur_am_rand(titel: str, aktie: dict) -> Einordnung | None:
 
 
 # Ratingagenturen bewerten, wie sicher eine Firma ihre Schulden zurückzahlt: „S&P cuts Nvidia outlook to negative“ ist keine Gewinnwarnung
-_AGENTUR = re.compile(r"\bs&p\b(?!\s?(?:\d|(?:mid|small)[- ]?cap|futures|index|dow\b))|\bmoody['’]?s\b|\bfitch\b|\bdbrs\b|\bratingagentur\w*|\bcredit ratings?\b|\bkredit(?:rating|note)\w*|\bkreditwürdigkeit\b|\bbonität\w*", re.IGNORECASE)
+_AGENTUR = re.compile(r"\bs&p\b(?!\s?(?:\d|(?:mid|small)[- ]?cap|futures|index|dow\b))|\bmoody['’]?s\b|\bfitch\b|\bdbrs\b|\bratingagentur\w*|\b(?:credit|debt|bond) ratings?\b|\bcredit (?:down|up)grad\w*|\bkredit(?:rating|note)\w*|\bkreditwürdigkeit\b|\bbonität\w*", re.IGNORECASE)
 _NOTE = re.compile(r"\b(?:credit\w*|\w*ratings?|outlook|downgrad\w*|upgrad\w*|junk|investment[- ]grade|bonität\w*|kreditnote|kreditwürdigkeit|ausblick|stuft|\w+stufung)\b|(?-i:\b(?:AAA|AA|BBB|BB|Aaa|(?:Aa|Baa|Ba)[123])\b)", re.IGNORECASE)
 _NOTE_BLEIBT = re.compile(r"\b(?:re)?(?:affirm\w*|confirm\w*)\b|\b(?:maintains?|keeps?|holds?|bestätigt|belässt)\b", re.IGNORECASE)
 _NOTE_RUNTER = re.compile(r"\b(?:downgrad\w*|cuts?|lower(?:s|ed)?|slash\w*|los(?:es|t)|strip\w*|senkt|gesenkt|verliert|herab\w*|abstufung)\b|\bstuft\b.{0,60}\bab\b", re.IGNORECASE)
@@ -743,6 +743,9 @@ _NOTE_VON = re.compile(r"\b(?i:downgrades?|cuts?|lowers?|upgrades?|raises?|affir
 
 def _kreditnote(titel: str, aktie: dict) -> Einordnung | None:
     """„S&P downgrades Nvidia to 'AA-'; outlook negative“: das Urteil einer Ratingagentur über diese Firma."""
+    kopf = re.split(r"[,;] ", titel, maxsplit=1)[0]
+    if kopf != titel and nennt(kopf, aktie) and (e := _kreditnote(kopf, aktie)) and e.klasse.endswith("gestuft"):
+        return e  # „S&P cuts Nvidia's credit rating, warns of another downgrade“: Das Urteil steht vorn, die Warnung ist Beiwerk
     if not _AGENTUR.search(titel) or not _NOTE.search(titel) or ((x := _NOTE_VON.search(titel)) and not nennt(x[1], aktie)):
         return None
     note_neu = bool(re.search(r"\bdowngrad(?:es?|ed|ing)\b(?! (?:watch|review))|\bupgrad(?:es?|ed|ing)\b|\b\w*rating\b|\b(?:kredit|bonitäts)note\b|\bstuft\b|(?-i:\b(?:AAA|AA|BBB|BB|Aaa|(?:Aa|Baa|Ba)[123])\b)", titel, re.IGNORECASE)) \

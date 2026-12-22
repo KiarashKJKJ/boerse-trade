@@ -503,6 +503,9 @@ def test_richtige_nachrichten_bleiben(symbol, titel, klasse, richtung):
     ("NVDA", "Nvidia risks downgrade at Moody's over governance", "Kreditwürdigkeit in Gefahr"),
     ("NVDA", "S&P says it could cut Nvidia's rating again within two years", "Kreditwürdigkeit in Gefahr"),
     ("NVDA", "Nvidia's credit rating downgraded to AA-", "Kreditwürdigkeit herabgestuft"),
+    ("NVDA", "S&P cuts Nvidia’s credit rating, warns of another downgrade over China risks", "Kreditwürdigkeit herabgestuft"),   # 22.12.2026, 21:10
+    ("NVDA", "Nvidia’s credit downgrade tightens financing risks for neoclouds: analysis", "Kreditwürdigkeit herabgestuft"),     # 22.12.2026, 21:37
+    ("NVDA", "S&P affirms Nvidia at 'AA', cuts outlook to negative", "Kreditwürdigkeit in Gefahr"),
     ("ORCL", "S&P upgrades Oracle to 'BBB+'; outlook stable", "Kreditwürdigkeit hochgestuft"),
     ("ORCL", "Moody's raises Oracle outlook to positive", "Kreditausblick verbessert"),
     ("NVDA", "S&P removes Nvidia from CreditWatch negative", "Kreditausblick verbessert"),
@@ -517,7 +520,9 @@ def test_ratingagentur_nur_einmal_melden():
     g = NewsGedaechtnis([])
     g.merken("S&P downgrades Nvidia to 'AA-'; outlook negative", "NVDA", "Herabgestuft", JETZT)  # so stand es noch im alten Zustand
     for minuten, titel in ((9, "Nvidia Cut to AA- by S&P on China Export Curbs"), (25, "S&P cuts Nvidia outlook to negative after lowering rating"),
-                           (200, "Nvidia shares extend losses after S&P credit downgrade"), (260, "Nvidia's credit rating cut on governance worries")):
+                           (187, "S&P cuts Nvidia’s credit rating, warns of another downgrade over China risks"),
+                           (200, "Nvidia shares extend losses after S&P credit downgrade"),
+                           (214, "Nvidia’s credit downgrade tightens financing risks for neoclouds: analysis"), (260, "Nvidia's credit rating cut on governance worries")):
         e, zeit = einordnen(m(titel, "Reuters"), AKTIEN["NVDA"]), JETZT + timedelta(minutes=minuten)
         assert e.klasse.startswith("Kredit"), (titel, e)
         assert g.bekannt(titel, "NVDA", e.klasse, zeit, e.wirkung) and g.gezeigt(titel, "NVDA", e.klasse, zeit, e.wirkung), titel
