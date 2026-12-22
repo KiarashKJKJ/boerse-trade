@@ -410,6 +410,61 @@ def test_taegliche_listen_sind_keine_nachricht(titel):
     assert not [x for x in einordnungen(m(titel, "Benzinga"), list(AKTIEN.values())) if x[1].wirkung], titel
 
 
+@pytest.mark.parametrize("anbieter, titel", [
+    ("GlobeNewswire", "NVIDIA Corp. (NASDAQ: NVDA) INVESTIGATION ALERT: Portnoy"),
+    ("PR Newswire", "SEC Probe: Investors Who Lost Money on Nvidia Should Contact Robbins Geller"),
+    ("Gwinnett Daily Post", "GOOGL, GOOG, GOOGM, GOOGN Investors Have Opportunity to Lead Alphabet Inc. Securities Lawsuit"),
+    ("Business Wire", "Bronstein, Gewirtz & Grossman Reminds Shareholders of Nvidia Lawsuit"),
+])
+def test_anwaltswerbung_ist_keine_nachricht(anbieter, titel):
+    assert ist_muell(titel, anbieter)
+
+
+def test_echte_ermittlung_wegen_wertpapierbetrug_ist_eine_nachricht():
+    e = einordnen(m("SEC opens securities fraud investigation into Nvidia", "Reuters"), AKTIEN["NVDA"])
+    assert e.klasse == "Kartell, Klage oder Ermittlung" and e.wirkung == 3 and e.stimmung < 0
+
+
+@pytest.mark.parametrize("symbol, anbieter, titel", [
+    ("ORCL", "Reuters", "Introducing Oracle Fusion Claw"),
+    ("ORCL", "Reuters", "Mastek Completes Oracle Fusion Cloud Go-Live Across Eight Dubai Investments Group Entities"),
+    ("AMZN", "Barron's", "This Agent Points Shoppers to Buy Things via Amazon’s Alexa"),
+    ("NFLX", "Reuters", "‘From’ Had Netflix’s Longest No. 1 Streak for an Acquired Show Since ‘Suits’"),
+    ("META", "Reuters", "Project Vellum was Meta's plan to buy and destroy 20 million books, report says"),
+    ("GOOGL", "Reuters", "Dutch prosecutors say ShinyHunters hacking probe suspect ordered murder of Google researcher"),
+    ("NFLX", "Reuters", "City of Austin Sues Texas Comptroller to Keep Netflix Tax Dollars Flowing"),
+    ("AMZN", "Investing.com", "Vistra Energy: BMO Kapital hebt Kursziel nach Atom-Deal mit Amazon auf $201 an"),
+    ("AMZN", "Reuters", "BMO raises price target on Vistra after nuclear deal with Amazon"),
+    ("MU", "Reuters", "Donghui Lu Takes on Expanded Micron Leadership Role in Asia"),
+    ("JPM", "Reuters", "JPMorgan Estimates 2027 Bond Issuance Will Surge to $450 Billion"),
+    ("GOOGL", "Reuters", "Wall St posts fourth day of gains as Alphabet, Meta climb"),
+    ("ORCL", "Reuters", "Oracle Commodity Holding reduces exercise price of warrants"),
+    ("AMZN", "Reuters", "Amazon Kindle Paperwhite Kids sees price cut to $149.99"),
+])
+def test_klingt_nur_wie_eine_nachricht(symbol, anbieter, titel):
+    """Alles echte Schlagzeilen vom 21. und 22.12.2026, die falsch beschriftet durchgekommen wären."""
+    e = next((e for a, e in einordnungen(m(titel, anbieter), list(WATCHLIST.values())) if a and a["symbol"] == symbol), None)
+    assert e is None or e.wirkung == 0, e
+
+
+@pytest.mark.parametrize("symbol, titel, klasse, richtung", [
+    ("NVDA", "Nvidia to buy Hugging Face for $13 billion", "Übernahme oder Beteiligung", 0),
+    ("NVDA", "Nvidia nears deal to buy AI chip startup Enfabrica", "Übernahme oder Beteiligung", 0),
+    ("AMD", "OpenAI to buy $10 billion of AMD chips", "Auftrag oder Partnerschaft", 1),
+    ("NFLX", "Fusion von Netflix und Warner geplatzt", "Übernahme oder Beteiligung", 0),
+    ("AMZN", "Amazon sues Perplexity over AI shopping agent", "Klage gegen andere", 0),
+    ("AAPL", "Musk's xAI sues Apple and OpenAI over App Store rankings", "Kartell, Klage oder Ermittlung", -1),
+    ("MSFT", "Microsoft investigates Teams login issues", "Panne, Rückruf oder Hackerangriff", -1),
+    ("NVDA", "Investigations deepen around Nvidia and Jensen Huang", "Kartell, Klage oder Ermittlung", -1),
+    ("NVDA", "Nvidia's troubles spur shareholder push for boardroom changes", "Druck der Aktionäre", 0),
+    ("MU", "Micron falls as Citi cuts price target", "Kursziel gesenkt", -1),
+    ("AAPL", "Apple announces plan to buy back $100 billion in shares", "Aktienrückkauf, Split oder Dividende", 1),
+])
+def test_richtige_nachrichten_bleiben(symbol, titel, klasse, richtung):
+    e = next(e for a, e in einordnungen(m(titel, "Reuters"), list(WATCHLIST.values())) if a and a["symbol"] == symbol)
+    assert e.klasse == klasse and (e.stimmung > 0.15) - (e.stimmung < -0.15) == richtung, e
+
+
 def test_meinungsartikel_mit_boersenkuerzel_ist_keine_nachricht():
     """Kam am 22.12.2026 als „Micron: Zahlen besser als erwartet“, während die Aktie 5,6 % verlor."""
     assert ist_muell("Micron Fell After A Record Quarter, And That's The Opportunity (NASDAQ:MU)", "Seeking Alpha")

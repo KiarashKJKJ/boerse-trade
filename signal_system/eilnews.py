@@ -57,10 +57,6 @@ _MUELL = re.compile("|".join((
     # Filme, Serien, Freizeitparks (Netflix, Disney)
     r"\b(thriller|sitcom|rom-?com|biopic|docuseries|k-drama|anime|episodes?|season (\d+|finale|premiere)|staffel|binge\w*|trailer|box office)\b",
     r"\b(netflix|disney|disney\+)[- ](serien?|film|show|series|movie|original)\b", r"\b(disneyland|disney world|new (on|to) (netflix|disney\+))\b",
-    # Anwalts-Werbung
-    r"\b(class action|law (firm|group|offices)|shareholder (alert|rights)|investor (alert|deadline|notice)|lead plaintiff)\b",
-    r"\b(securities (fraud|law) (violations?|lawsuit|investigation))\b", r"\b(pomerantz|rosen|levi & korsinsky|bragar|glancy|faruqi|hagens berman|kirby mcinerney)\b",
-    r"\breminds investors\b", r"\bsued for securities\b",
     # Erklär- und Hintergrundstücke: Das Ereignis selbst kam schon vorher („Explainer-How a new US bill aims to …“)
     r"^(?:explainer|factbox|analysis|timeline|breakingviews|column|commentary|instant view|newsmaker|insight|focus|q&a|analyse|hintergrund|"
     r"chronologie|faktencheck|letters?|editorial|op-ed|viewpoint|leserbrief)\s*[-–—:|]", r"^(?:why|how|what|when|who|where|which|was|warum|wieso|weshalb|wie|wann|welche\w*)\b",
@@ -74,13 +70,26 @@ _MUELL = re.compile("|".join((
     # Kursseiten und Sonderangebote
     r"\bstock (?:forecasts?|quote)$", r"\b(?:all-time low|lowest) price\b", r"\blimited-time (?:deal|offer)\b",
     r"\b(?:price (?:cut|drop|slash)|discount(?:ed|s)?|on sale|cheaper)\b.{0,30}\b(?:on|at) amazon\b",
+    r"\bprice (?:cut|drop)s?\b.{0,20}\$\d{1,3}(?:\.\d\d)?(?![\d,.])", r"\bprice(?:s|d)? (?:starts?|starting|in (?:india|nepal|pakistan|bangladesh|nigeria|kenya))\b",
+    # Jahresrückblicke, „1.000 $ in Disney wären heute …“, Texte von Hobby-Autoren, Verbrechen ohne Bezug zur Firma
+    r"\b(?:year|20\d\d) in review\b", r"\b(?:wild|eventful) 20\d\d\b", r"\bjahresrückblick\b", r"^\$[\d,.]+ in \w+", r"^in (?:a|the) (?:year|world|week|month) of\b",
+    r"\bthe author\b", r"\bseeking alpha (?:analyst|author|contributor)\b", r"\b(?:bet on|buy|consider) these\b", r":\s*(?:how|what)\b", r":\s*why (?:the|its|this|shares|stocks?|investors|wall street|analysts|it|you)\b",
+    r"^(?!.*\b(?:ceo|chief|founder|chef)\b).*\b(?:murder\w*|homicide|manslaughter|kidnapp\w*|stabbed|stabbing)\b",
 )), re.IGNORECASE)
+# Anwalts-Werbung: Kanzleien suchen nach jedem Kursrutsch Kläger, am liebsten über Pressedienste. Ermittelt eine Behörde, ist es dagegen eine Nachricht
+_ANWALT = re.compile(r"\b(?:class action|law (?:firm|group|offices)|(?:shareholder|investor|investigation|securities|deadline|lawsuit|stock|loss) (?:alert|deadline|notice|reminder)|shareholder rights|lead plaintiff|"
+                     r"securities (?:(?:fraud|law) )?(?:violations?|lawsuits?|investigation|litigation|claims?)|pomerantz|rosen|levi & korsinsky|bragar|glancy|faruqi|hagens berman|kirby mcinerney|"
+                     r"portnoy|robbins geller|robbins llp|bernstein liebhard|bronstein|kessler topaz|berger montague|schall|howard g\.? smith|kahn swick|frank r\.? cruz|holzer|scott\+scott|block & leviton|"
+                     r"reminds (?:investors|shareholders)|sued for securities|on behalf of (?:investors|shareholders)|(?:investors|shareholders) (?:who|with) (?:lost|suffered|purchased|bought|substantial|large|significant|losses)|"
+                     r"opportunity to (?:lead|join)|secure counsel|encourages? (?:investors|shareholders))\b", re.IGNORECASE)
+_ERMITTLER = re.compile(r"\b(?:sec|doj|ftc|fbi|justice department|u\.?s\.? attorney\w*|(?:federal )?prosecutors?|regulators?|grand jury|judge|court|jury|staatsanwalt\w*|bafin)\b", re.IGNORECASE)
+_PRESSEDIENST = re.compile(r"wire\b|newsfile|presseportal|ots\b", re.IGNORECASE)
 # „Warren Buffett loves this stock“ ist Unterhaltung, „Michael Burry bets against Palantir“ bewegt den Kurs
 _PROMI = re.compile(r"\b(?:warren buffett|cathie wood|jim cramer|cramer|michael burry)\b", re.IGNORECASE)
 _PROMI_HANDELT = re.compile(r"\b(?:discloses?|reveals?|takes?|opens?|builds?|dumps?|exits?)\b.{0,40}\b(?:stake|position|short)\b|\bbets? against\b", re.IGNORECASE)
 _ANBIETER_WEG = re.compile(r"motley fool|zacks|simply wall|24/7 wall|insider monkey|gurufocus|trefis|tikr|stocktwits|tipranks|investorplace|"
                            r"marketbeat|defense world|yahoo finance video|benzinga private|stockstory|barchart|kiplinger|gobankingrates|"
-                           r"moneywise|fool\.com|the ?street|aktiencheck|wallstreet-?online|der aktionär|finanzen\.net|finanznachrichten|"
+                           r"moneywise|fool\.com|pluang|biggo|the ?street|aktiencheck|wallstreet-?online|der aktionär|finanzen\.net|finanznachrichten|"
                            r"boerse-express|sharedeals|börse online|ad hoc news|stock-world|investing cube|tradingview|"
                            r"collider|screen ?rant|\bcbr\b|movieweb|cinemablend|what'?s on netflix|gamesradar", re.IGNORECASE)
 _ANBIETER_GUT = re.compile(r"reuters|bloomberg|cnbc|wall street journal|wsj|barron|marketwatch|mt newswires|associated press|\bap\b|"
@@ -91,7 +100,7 @@ _ANBIETER_GUT = re.compile(r"reuters|bloomberg|cnbc|wall street journal|wsj|barr
 # „JPMorgan hebt Kursziel für Tesla“ ist keine Nachricht über JPMorgan
 _BANK_ALS_ANALYST = re.compile(
     r"\b(?:jp ?morgan|j\.p\. morgan)\b.{0,25}\b(?:upgrad\w+|downgrad\w+|raises?|cuts?|lowers?|lifts?|hikes?|trims?|initiat\w+|starts?|reiterat\w+|"
-    r"maintains?|keeps?|sees?|says?|expects?|analysts?|strategists?|hebt|senkt|belässt|bekräftigt|behält|empfiehlt|sieht|stuft|rät|erhöht|startet|bestätigt)\b|"
+    r"maintains?|keeps?|sees?|says?|expects?|estimates?|projects?|predicts?|analysts?|strategists?|hebt|senkt|belässt|bekräftigt|behält|empfiehlt|sieht|stuft|rät|erhöht|startet|bestätigt)\b|"
     r"\b(?:says?|according to|at|by|laut|von) (?:jp ?morgan|j\.p\. morgan)\b", re.IGNORECASE)
 
 
@@ -123,6 +132,11 @@ _CHEF = r"(?:ceo|cfo|chief executive|chief financial officer|finanzchef\w*|konze
 _ERLAUBT = r"(?:(?:allow|permit|clear|green-?light|restart)(?:s|ted|ed|ing|ting)?|(?:approv|resum|authori[sz])(?:es?|ed|ing))"
 _ABFINDUNG = (r"(?:\b(?:voluntary|employee|staff|worker|retirement) (?:buyout|exit|separation)s?\b|\bbuyouts?\b.{0,60}\b(?:employees|staff|workers|memo|packages?)\b|"
               r"\b(?:employees|staff|workers)\b.{0,60}\bbuyouts?\b)")
+# „Nvidia to buy Hugging Face“ ist eine Übernahme – „helps shoppers to buy things“, „plan to buy 20 million books“ und „to buy $10 billion of AMD chips“ nicht
+_FIRMENWORT = r"(?:maker|designer|startup|start-up|firm|company|unit|business|developer|producer|operator|provider|group|plant)"
+_KAUFT = (r"".join(rf"(?<!\b{w} )" for w in ("shoppers", "users", "customers", "consumers", "people", "investors", "you", "reason", "reasons", "time", "place", "places", "ways", "way", "how", "able", "easier", "not", "stocks", "want", "wants")) +
+          r"\bto buy\b(?!\s+(?:at|back|from|via|and|or|on|in|things?|stuff|gifts?|products?|goods|groceries|tickets?|the dip|now)\b)"
+          rf"(?!(?:(?!\bstake\b).){{0,60}}\b(?:books?|vans?|trucks?|vehicles|cars|planes|(?:chips?|gpus?|processors?|accelerators?|power|electricity|energy|capacity)(?!\s?-?{_FIRMENWORT}))\b)")
 _NICHT_REGEL = rf"(?:(?!\b(?:{_REGEL}|bans|tight\w*|strict\w*|block\w*|halt\w*|stop\w*|prevent\w*)\b).)"
 _SIEHT = r"\b(?:sees?|forecasts?|expects?|projects?|guid(?:es|ed)|predicts?|signals?|flags?)\b"
 _ANALYSTEN = rf"(?:{_ERWARTET}|wall street|street|targets?)"
@@ -171,10 +185,11 @@ KLASSEN = (
                                          rf"{_NICHT_REGEL}{{0,60}}\b(?:imports?|importing|purchases?|buy(?:ing)?|orders?|sales?)\b.{{0,50}}\b(?:chips?|h20|h200|gpus?|semiconductors?)\b|"
                                          rf"^(?=.*\bchina\b).*\b(?:export|ausfuhr|verkauf|lieferung)\w*\b.{{0,60}}\b(?:erlaubt|genehmigt|freigegeben|gelockert)\b"),
     _k("Kartell, Klage oder Ermittlung", 2, -1, r"\bantitrust\b|\b(?:doj|ftc|sec|eu|european commission|justice department|federal reserve(?: board)?|occ|fdic|cfpb|cftc|finra)\b.{0,40}\b(?:sues?|sued|probes?|investigat\w+|examin(?:e|es|ed|ing)|cease[- ]and[- ]desist|charges?|fines?|fined|case|complaint|penalt\w+|scrutin\w+)\b|\bunder .{0,20}(?:safety review|investigation)\b|"
-                                               r"\b(?:sues|sued (?:by|over)|lawsuit|investigat(?:es?|ed|ion)|probe[sd]?|subpoena\w*|indict\w*|fined|raided)\b|kartell\w*|wettbewerbs(?:behörde|hüter)\w*|\bermittel\w+|\bermittlung\w*|\bklagt\b|\bverklagt\b|\bklage\b|razzia|\bbußgeld\b|milliardenstrafe|"
+                                               r"\b(?:sues|sued (?:by|over)|lawsuit|investigat(?:es?|ed|ions?)|probe[sd]?(?! suspect)|(?:tax|vat) (?:crackdown|claims?|demand|evasion|dispute)|subpoena\w*|indict\w*|fined|raided)\b|kartell\w*|wettbewerbs(?:behörde|hüter)\w*|\bermittel\w+|\bermittlung\w*|\bklagt\b|\bverklagt\b|\bklage\b|razzia|\bbußgeld\b|milliardenstrafe|"
                                                r"\bfac(?:es|ed|ing)\b.{0,30}\b(?:review|scrutiny|probe|fine|charges|lawsuits?)\b|\b(?:senators?|lawmakers?|regulators?)\b.{0,50}\b(?:review|scrutini[sz]e|block)\b.{0,50}\b(?:deal|acquisition|purchase|merger)\b|"
                                                r"\b(?:eu|european commission|ftc|doj|cma|regulators?|watchdogs?)\b.{0,20}\b(?:reviews?|reviewing|scrutini[sz]\w+|vets|vetting|looks? into)\b.{0,50}\b(?:deal|acquisition|takeover|purchase|merger|investment|stake)\b"),
     _k("Vorwürfe gegen die Firma", 2, -1, r"\bcompliance (?:shortcuts?|workarounds?|failures?|violations?|lapses?|gaps?)\b|\bwhistle-?blowers?\b"),
+    _k("Druck der Aktionäre", 1, 0, r"\b(?:shareholders?|activist\w*|investors?)\b.{0,30}\b(?:push\w*|demand\w*|calls? for|press\w*|urg\w+|seek\w*)\b.{0,40}\b(?:board\w*|chair\w*|ceo|governance|leadership)\b|\bproxy (?:fight|battle|war|contest)\b"),
     _k("Klage oder Ermittlung vom Tisch", 2, 1, rf"\b(?:dismiss(?:es|ed)|toss(?:es|ed)|throws? out|drops?|dropped|ends?|clos(?:es|ed)|settl(?:es|ed))\s+{_NAMENWORTE}(?:lawsuit|suit|case|probe|investigation)\b|"
                                                 r"\b(?:lawsuit|suit|case|probe|investigation)\b.{0,25}\b(?:dismissed|dropped|tossed|closed|settled|thrown out)\b|"
                                                 r"\b(?:judge|court)\b.{0,40}\b(?:reject\w*|den(?:y|ies|ied)|spare[sd]?)\b.{0,40}\b(?:break-?up|divest\w*|injunction)\b|\bavoids? (?:a )?break-?up\b|"
@@ -182,8 +197,8 @@ KLASSEN = (
                                                 r"\b(?:klage|verfahren|ermittlung\w*)\b.{0,30}\b(?:abgewiesen|eingestellt)\b"),
     _k("Übernahme oder Beteiligung", 3, 0, r"\bin talks (?:to (?:buy|acquire|merge|combine|purchase|invest|take)|over (?:a )?(?:merger|takeover|sale))\b|"
                                               r"\bin talks to sell\b.{0,40}\b(?:stake|unit|business|division|arm|assets|itself|company|studios?|networks?)\b|"
-                                              r"\b(?:to acquire|acquir(?:es|ed|ing)|acquisition|merger|merge with|takeover(?! team)|buyout|agrees? to buy|(?:takes?|buys?) (?:\S+ ){0,4}stake|invests? \$?\d|(?:hostile|takeover|rival|sweetened|improved) (?:bid|offer))\b|"
-                                              r"^(?!.*\b(?:upgrad|downgrad|rat(?:ed|ing)|reiterat|raised|lifted|initiat|analyst)).*\bto buy\b(?! at\b| from\b)|übernimmt(?! (?:(?:die|den|das|als|vorübergehend|kommissarisch) )*(?:leitung|führung|chef\w*|vorsitz\w*|amt|ruder|posten|konzernspitze|geschäfte))|übernahme|fusion|beteiligt sich|steigt (?:bei .{0,30} )?ein"),
+                                              r"\b(?:to acquire|acquir(?:es|ed|ing)(?! (?:shows?|series|titles?|films?|movies?|content|taste|rights)\b)|(?<!customer )(?<!talent )(?<!user )(?<!data )acquisition|merger|merge with|takeover(?! team)|buyout|agrees? to buy|(?:takes?|buys?) (?:\S+ ){0,4}stake|invests? \$?\d|(?:hostile|takeover|rival|sweetened|improved) (?:bid|offer))\b|"
+                                              r"^(?!.*\b(?:upgrad|downgrad|rat(?:ed|ing)|reiterat|raised|lifted|initiat|analyst)).*" + _KAUFT + r"|übernimmt(?! (?:(?:die|den|das|als|vorübergehend|kommissarisch) )*(?:leitung|führung|chef\w*|vorsitz\w*|amt|ruder|posten|konzernspitze|geschäfte))|übernahme|\bfusion(?= (?:mit|von|zwischen|geplant|abgesagt|gescheitert|platzt|genehmigt|perfekt))|\bfusions(?:plän|gespräch|partner|vertrag)\w*|\bfusionier\w*|beteiligt sich|steigt (?:bei .{0,30} )?ein"),
     _k("Großanleger steigt ein", 2, 1, r"\b(?:discloses?|reveals?|unveils?|builds?)\b.{0,30}\bstake in\b"),
     _k("Großanleger steigt aus", 2, -1, r"\b(?:exits?|exited|dumps?|dumped|closes?|liquidates?|sells? (?:entire|all|out of))\s+(?:(?!short\b)[\w'’.&-]+\s+){0,4}(?:stake|position|holdings?)\b"),
     _k("Zulassung", 3, 1, r"\b(?:fda|ema|eu)\b.{0,40}\b(?:approv\w+|clears?|grants?)\b|\bapproved by the fda\b|zulassung (?:für|erhalten|erteilt)|erhält zulassung|\bpositive (?:trial|phase|data)|\bmeets? (?:primary )?endpoint"),
@@ -209,8 +224,8 @@ KLASSEN = (
                                                    r"\b(?:sells?|sold|dumps?|offloads?|exits?)\b.{0,15}(?:\b(?:entire|whole|its)\b|\$[\d.,]+ ?(?:billion|bn)\b).{0,25}\b(?:stake|shares|holding|position)\b"),
     _k("Wette auf fallende Kurse", 2, -1, r"\bshort[- ]sellers?\b|\bshort (?:report|bet|position)\b|\b(?:re)?opens?\s+(?:[\w'’.&-]+\s+){0,4}short\b|\bgoes short\b|\bbet(?:s|ting)? against\b|\bleerverkäufer\w*|\bwette[nt]? (?:auf fallende|gegen)\b"),
     _k("Neue Schulden", 2, -1, r"\b(?:bond|debt) (?:sale|offering|deal)\b|\$[\d.,]+ ?(?:billion|bn)\b.{0,20}\b(?:bonds?|debt|loans?)\b"),
-    _k("Aktienrückkauf, Split oder Dividende", 2, 1, r"\bbuybacks?\b|\bshare repurchase\b|\bstock split\b|aktienrückkauf\w*|aktiensplit|\b(?:raises?|hikes?|initiates?|erhöht|hebt)\b.{0,20}\bdividend\w*"),
-    _k("Auftrag oder Partnerschaft", 2, 1, r"\b(?:win|land|secur|sign|ink|award|clinch|strike)(?:s|es|ed|ing)?\b.{0,60}\b(?:contract|deal|order|agreement|pact)\b|\b(?:multi)?billion[- ]dollar (?:deal|order|contract)\b|\$\d[\d.,]* ?(?:billion|bn|b)\b.{0,30}\b(?:deal|order|contract|agreement)\b|"
+    _k("Aktienrückkauf, Split oder Dividende", 2, 1, r"\bbuybacks?\b|\bbuy(?:s|ing)? back\b.{0,40}\b(?:shares|stock)\b|\bshare repurchase\b|\bstock split\b|aktienrückkauf\w*|aktiensplit|\b(?:raises?|hikes?|initiates?|erhöht|hebt)\b.{0,20}\bdividend\w*"),
+    _k("Auftrag oder Partnerschaft", 2, 1, rf"(?<!\bnot )\bto (?:buy|purchase|order)\b.{{0,50}}\b(?:chips?|gpus?|processors?|accelerators?)\b(?!\s?-?{_FIRMENWORT}\b)|" r"\b(?:win|land|secur|sign|ink|award|clinch|strike)(?:s|es|ed|ing)?\b.{0,60}\b(?:contract|deal|order|agreement|pact)\b|\b(?:multi)?billion[- ]dollar (?:deal|order|contract)\b|\$\d[\d.,]* ?(?:billion|bn|b)\b.{0,30}\b(?:deal|order|contract|agreement)\b|"
                                           r"\bpartner(?:s|ship)?\b.{0,20}\b(?:with|mit)\b|\bteams? up\b|großauftrag|\bauftrag\b.{0,20}\b(?:von|über|für)\b|partnerschaft mit|kooperation mit|liefervertrag|"
                                           r"\bin talks (?:to (?:sell|supply|use|rent|provide|license)|with\b.{0,40}\b(?:to (?:sell|supply|use|buy|build|license)|deal|partnership))\b"),
     _k("Investitionsplan geändert", 2, 0, rf"\b(?:{_HOCH}|{_RUNTER})\b.{{0,25}}\b(?:capex|capital (?:expenditures?|spending))\b|"
@@ -229,7 +244,7 @@ KLASSEN = (
     _k("Stellenabbau", 1, 0, r"\blayoffs?\b|\blay(?:s|ing)? off\b|\bjob cuts?\b|\b(?:cut|shrink|slash|reduc|trim)\w*\b.{0,30}\b(?:jobs|workforce|staff|employees|headcount)\b|stellenabbau|streicht .{0,20}(?:stellen|jobs)|" + _ABFINDUNG),
     _k("Kurs bewegt sich", 1, 1, r"\b(?:stock|shares?|aktie)\b.{0,30}\b(?:surg\w+|soar\w*|jump\w*|rall(?:y|ies)|climb\w*|spring\w*|zieh\w* an|steig\w*|record high|rekordhoch|allzeithoch)\b|(?<!prices )(?<!price )\b(?:surges?|soars?|jumps?|rallies)\b"),
     _k("Kurs bewegt sich", 1, -1, r"\b(?:stock|shares?|aktie)\b.{0,30}\b(?:plung\w+|plummet\w*|tumbl\w+|slump\w*|sink\w*|slid\w*|slip\w*|drop\w*|fall(?:s|en|ing)?|wavers?|bricht ein|rutscht|sackt|fällt|verliert)\b|\b(?:plunges?|plummets?|tumbles?|slumps?)\b"),
-    _k("Neues Produkt", 1, 1, r"\b(?:unveil|launch|introduc|debut|roll)(?:s|es|ed)?\b(?: out)?|\bannounces?\b.{0,40}\b(?:new|next[- ]gen\w*|platform|chip|model)\b|\bstellt\b.{0,40}\bvor\b|"
+    _k("Neues Produkt", 1, 1, r"\b(?:unveil|launch|introduc|(?<!trading )(?<!market )(?<!nasdaq )(?<!nasdaq-100 )(?<!nyse )(?<!stock )debut)(?:s|es|ed)?\b|\broll(?:s|ed)? out\b|\bannounces?\b.{0,40}\b(?:new|next[- ]gen\w*|platform|chip|model)\b|\bstellt\b.{0,40}\bvor\b|"
                                 r"\bkündigt\b(?!.{0,40}\b(?:gegenma|vergeltung|klage|zölle|straf|sanktion|stellen|entlass|rücktritt|rückruf|verbot|widerstand|untersuchung|prüfung)).{0,40}\ban\b"),
 )
 
@@ -276,9 +291,12 @@ def ist_muell(titel: str, anbieter: str = "") -> bool:
     """Werbung, Ratgeber, Rückblicke, Rechenbeispiele, Anwalts-Aufrufe – nichts, worauf man handeln kann."""
     if anbieter and not re.search(r"[A-Za-z]", anbieter):
         return True  # Quellen in anderer Schrift
+    titel = titel.replace("’", "'")
+    if _ANWALT.search(titel) and (_PRESSEDIENST.search(anbieter) or not _ERMITTLER.search(titel)):
+        return True
     if anbieter == "Seeking Alpha" and re.match(r"[^:]{2,40}: ", titel):
         return True  # „Broadcom: Forget Margin Fears“ sind Meinungsartikel. Die Meldungen von dort heißen bei mir „SeekingAlpha“
-    if re.search(r"\((?:nasdaq|nyse|xetra)\s?:\s?[\w.]+\)", titel, re.IGNORECASE) and not re.search(r"wire\b", anbieter, re.IGNORECASE):
+    if re.search(r"\((?:nasdaq|nyse|xetra)\s?:\s?[\w.]+\)", titel, re.IGNORECASE) and not _PRESSEDIENST.search(anbieter):
         return True  # „… And That's The Opportunity (NASDAQ:MU)“: So sehen Meinungsartikel und Automaten-Texte aus, außer in Pressemitteilungen
     if _PROMI.search(titel) and not (_PROMI_HANDELT.search(titel) and serioes(anbieter)):
         return True
@@ -295,6 +313,10 @@ _ANALYST = re.compile(r"\b(?:buy|overweight|outperform|hold|neutral|equal[- ]?we
 _SUBVENTION = re.compile(r"\b(?:subsid\w*|grants?|tax credits?|funding|subvention\w*|förder\w*)\b", re.IGNORECASE)
 
 
+_HACKER_BERICHT = re.compile(r"^(?:microsoft|google|amazon|mandiant)\b(?! (?:hacked|breached|hit)).{0,30}\b(?:links?|warns?|finds?|tracks?|attributes?|uncovers?|disrupts?|address(?:es)?|says|spots?|details?|exposes?)\b"
+                             r"(?!.*\b(?:its (?:own )?(?:systems?|network|servers?|cloud|employees|customers|source code)|outages?)\b).*\b(?:hack\w*|breach\w*|cyber ?attack\w*|ransomware)\b", re.IGNORECASE)
+
+
 def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
     treffer = [k for k in klassen if k.muster.search(titel)]
     if re.search(_ABFINDUNG, titel, re.IGNORECASE):  # „Voluntary Buyout“ meint hier die Mitarbeiter, nicht eine Firma
@@ -303,6 +325,8 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
         treffer = [k for k in treffer if not k.name.startswith("Exportregeln")]  # „$52 billion chip subsidies bill“ ist Geld, kein Verbot
     if _TECHNIK_UPGRADE.search(titel) and not _ANALYST.search(titel):
         treffer = [k for k in treffer if k.name != "Hochgestuft"]
+    if _HACKER_BERICHT.search(titel):
+        treffer = [k for k in treffer if not k.name.startswith("Panne")]
     if not treffer:
         return None
     if re.search(_UEBERSTIMMT, titel, re.IGNORECASE) and any(k.name.startswith("Exportregeln") for k in treffer):
@@ -338,10 +362,11 @@ _ANHAENGSEL = r"-(?:chips?|aktien?|chefs?|chefin|konzern|gründer|rückrufe?|ver
 # Obst, Regenwald, Krypto-Orakel, Flughafen Belgrad: klingt wie die Firma, ist sie aber nicht
 _VERWECHSELT = {s: re.compile(m, re.IGNORECASE) for s, m in {
     "AMD": r"\bamd ?\d[\d.,]* ?(?:million|billion|mln|bln|thousand)\b|\b(?:million|billion|mln|bln|thousand) amd\b",
-    "AAPL": r"(?-i:\bapples?\b)|\bapple (?:growers?|orchards?|harvest\w*|cider|pies?|juice|sauce|farm\w*|crops?|trees?|pruning|producers? association|and (?:kiwi|pear|cherr|peach|orange)\w*)|\b(?:big|candy|fiona) apple\b",
-    "AMZN": r"(?-i:\bamazon\b)|\bamazon (?:rain ?forest|river|basin|jungle|region|fund|tribes?|deforestation|delta|forest)\b|\b(?:in|across|through|from) the amazon(?=\s*(?:$|[,.;:–-]))|\bcaf[eé] amazon\b",
+    "AAPL": r"\bapple hospitality\b|(?-i:\bapples?\b)|\bapple (?:growers?|orchards?|harvest\w*|cider|pies?|juice|sauce|farm\w*|crops?|trees?|pruning|producers? association|and (?:kiwi|pear|cherr|peach|orange)\w*)|\b(?:big|candy|fiona) apple\b",
+    "AMZN": r"\b(?:brazilian|peruvian|colombian|ecuadorian|bolivian) amazon\b|(?-i:\bamazon\b)|\bamazon (?:rain ?forest|river|basin|jungle|region|fund|tribes?|deforestation|delta|forest)\b|\b(?:in|across|through|from) the amazon(?=\s*(?:$|[,.;:–-]))|\bcaf[eé] amazon\b",
     "TSLA": r"\bnikola tesla\b",
-    "ORCL": r"(?-i:\boracles?\b)|\bprice oracles?\b|\boracle of (?:omaha|delphi)\b",
+    "MU": r"\bmicron (?:solutions|industries)\b",
+    "ORCL": r"\boracle (?:commodity|power corp|financial services software|red bull|park|arena)\b|(?-i:\boracles?\b)|\bprice oracles?\b|\boracle of (?:omaha|delphi)\b",
     "META": r"(?-i:\bmeta\b)|\bmeta[- ](?:analys\w+|stud(?:y|ies)|descriptions?|tags?|reviews?)\b",
 }.items()}
 
@@ -355,7 +380,7 @@ def nennt(titel: str, aktie: dict) -> bool:
     # „Revolgy, a Leading Google Cloud Partner, Is Acquired by Sela Cloud“ handelt vom Partner, nicht von Google
     titel = re.sub(rf"\b(?:an?|the) (?:[\w-]+ ){{0,3}}(?:{oder})(?: [\w-]+){{0,2}} (?:partner|reseller|integrator|consultancy)\b", " ", titel, flags=re.IGNORECASE)
     if not _passt(titel, namen) and not re.search(rf"(?<![\w-])(?:{oder}){_ANHAENGSEL}", titel, re.IGNORECASE):
-        if not re.search(rf"\$?\b{re.escape(aktie['symbol'])}\b", titel) or len(aktie["symbol"]) < 3 or (titel.isupper() and " " in titel.strip()):
+        if not re.search(rf"\$?\b{re.escape(aktie['symbol'])}\b(?!-\w)", titel) or len(aktie["symbol"]) < 3 or (titel.isupper() and " " in titel.strip()):
             return False
     return not (aktie["symbol"] == "JPM" and _BANK_ALS_ANALYST.search(titel))
 
@@ -368,6 +393,10 @@ _CHIPREGEL = re.compile(rf"^(?=.*(?:\b(?:chips?|chip ?makers?|semiconductors?|gp
 _MARKTBERICHT = re.compile(r"\b(?:(?:european?|u\.?s\.?|asian?|global|world|japan\w*|chinese|hong kong) (?:shares|stocks|markets|equities)|wall street|"
                            r"(?:stock|nasdaq|s&p 500|dow)(?: \w+)? futures|stoxx|nikkei|hang seng)\b.{0,60}"
                            r"\b(?:up|down|falls?|fell|rises?|rose|slips?|drops?|gains?|mixed|higher|lower|set to|slides?|sinks?|climbs?|opens?|retreats?)\b", re.IGNORECASE)
+
+
+# „Wall St posts fourth day of gains as Alphabet, Meta climb“
+_MARKT_ZUERST = re.compile(r"^(?:u\.?s\.? stocks|stocks|wall st(?:reet)?|(?:the )?(?:dow|nasdaq|s&p 500)(?: jones| composite| 100)?|stock market|(?:european|asian|world|global) (?:stocks|shares|markets))\b(?!['’]s\b)", re.IGNORECASE)
 
 
 def chipregel(titel: str) -> bool:
@@ -413,7 +442,8 @@ def betroffen(titel: str, watchlist: list[dict]) -> list[dict]:
 _KONKURRENZ = re.compile(r"\b(?:tak(?:es?|ing) on|challeng(?:es?|ing)|to rival|rival+ing|compet(?:es?|ing) with|threat to|tak(?:es?|ing) aim at|undercut(?:s|ting)?|"
                          r"alternatives? to|(?:reliance|dependence) on|instead of|replac(?:es?|ing)|overt(?:akes?|aking|ook)|surpass(?:es|ed|ing)?|outs(?:ells?|elling|old)|"
                          r"(?:gain|steal|tak)(?:s|es|ing)?\s+(?:market\s+)?(?:ground|share)\s+(?:on|from)|überholt|greift)\s+"
-                         r"((?:(?!(?:for|with|in|at|by|from|as|after|amid|to|on|over)\b)[\w'’.&-]+,?(?:\s+|$)){1,6})", re.IGNORECASE)
+                         r"((?:(?!(?:for|with|in|at|by|from|as|after|amid|to|on|over|ahead|before|during)\b)[\w'’.&-]+,?(?:\s+|$)){1,6})", re.IGNORECASE)
+_AUFGABE = re.compile(r"\b(?:roles?|jobs?|position|duties|responsibilit\w+|tasks?|projects?|trends?|debt|risks?)\b", re.IGNORECASE)  # „takes on expanded leadership role“
 # „launches iPhone rival“, „$2.2B deal for Zepbound challenger“
 _RIVALE = re.compile(r"\b(?:launch|unveil|introduc|debut|releas|boost|buy|bought|acquir|deal|invest|back|win|won|land|secur|strik|sign|approv|clear)\w*\b(?:[^,;]{0,80}?\s)??"
                      r"((?:[\w'’.&-]+\s+){1,2})(?:challengers?|rivals?|competitors?|killers?|alternatives?)\b", re.IGNORECASE)
@@ -439,7 +469,7 @@ def _verdraengt(titel: str, aktie: dict) -> bool:
 def _gegen(titel: str, aktie: dict) -> bool:
     """„AbbVie takes on Eli Lilly“: Hier greift ein Konkurrent an."""
     stelle = _KONKURRENZ.search(titel) or _RIVALE.search(titel)
-    return bool(stelle) and not _BEHOERDE.search(titel) and not _BOERSENWERT.search(titel) and nennt(stelle[1], aktie) and not nennt(titel[:stelle.start(1)], aktie)
+    return bool(stelle) and not _AUFGABE.search(stelle[0]) and not _BEHOERDE.search(titel) and not _BOERSENWERT.search(titel) and nennt(stelle[1], aktie) and not nennt(titel[:stelle.start(1)], aktie)
 
 
 # Vor Gericht zählt, wer gewonnen hat: „Court sides with Epic Games in Apple App Store fight“ ist für Apple schlecht, „Judge rules against FTC in Meta case“ für Meta gut
@@ -514,7 +544,7 @@ def _handelt(titel: str, aktie: dict, klasse: str) -> bool:
 
 
 # „Tesla shares slide as BYD beats estimates“: zwei Firmen, zwei Aussagen – für Tesla zählt nur die erste
-_TEILER = re.compile(r"[\s,]+(?:even\s+)?(?:as|while|whereas|after|following|amid|despite|because|but|während|nachdem|weil|obwohl|trotz|aber)\s+", re.IGNORECASE)
+_TEILER = re.compile(r"[\s,]+(?:even\s+)?(?:as|while|whereas|after|following|amid|despite|because|but|während|nach|nachdem|weil|obwohl|trotz|aber)\s+", re.IGNORECASE)
 # Hier handelt die Firma selbst („cuts outlook“) …
 _SELBST = {"Gewinnwarnung", "Prognose erhöht", "Ausblick besser als erwartet", "Ausblick schlechter als erwartet", "Zahlen schlechter als erwartet", "Zahlen besser als erwartet", "Zulassung", "Studie oder Zulassung gescheitert",
            "Panne, Rückruf oder Hackerangriff", "Wechsel an der Spitze", "Aktienverkauf oder Kapitalerhöhung", "Neue Schulden", "Aktienrückkauf, Split oder Dividende",
@@ -522,6 +552,7 @@ _SELBST = {"Gewinnwarnung", "Prognose erhöht", "Ausblick besser als erwartet", 
            "Neues Produkt", "Kurs bewegt sich"}
 # … hier urteilt jemand über die Firma, die im selben Satzteil steht („upgrades AMD, cautious on Nvidia“) …
 _URTEIL = {"Hochgestuft", "Herabgestuft", "Kursziel erhöht", "Kursziel gesenkt", "Wette auf fallende Kurse", "Großanleger steigt aus"}
+_URTEIL_ANDERE = re.compile(r"^[^:]{2,40}:\s|(?i:target|rating|kursziel|\bpt)\b.{0,12}\b(?i:on|for|of|für|von)\s+(?!\$|\d)[A-ZÄÖÜ]")  # „Vistra Energy: BMO hebt Kursziel“, „price target on Vistra“
 # … und hier eine Behörde: Das betrifft die Aktie auch, wenn ihr Kurs gerade in die andere Richtung läuft
 _BEHOERDLICH = {"Exportregeln und Verbote", "Exportregeln gelockert", "Kartell, Klage oder Ermittlung", "Klage oder Ermittlung vom Tisch", "Gerichtsurteil"}
 # „as it cuts outlook“, „after Q3 results miss estimates“, „despite raising forecast“ meint noch dieselbe Firma
@@ -574,6 +605,8 @@ def _nur_eigenes(e: Einordnung | None, eigen: str, rest: list[str], titel: str, 
         return Einordnung("Nachricht", 1 if max(abs(wort.stimmung), abs(ganz.stimmung)) >= 0.45 else 0, stimmung, wort.kritisch)
     if mein and mein.klasse == e.klasse:
         return mein
+    if e.klasse in _URTEIL and not _stellen(eigen, e.klasse) and any(_stellen(t, e.klasse) and _URTEIL_ANDERE.search(t) for t in rest):
+        return mein or Einordnung("Nachricht", 0, 0.0, wort.kritisch)  # „hebt Kursziel für Vistra nach Deal mit Amazon“: Das Urteil gilt Vistra
     if mein and mein.stimmung and mein.klasse in _BEHOERDLICH:
         return mein  # „China urges firms to avoid Nvidia chips after US lifts ban“: neu ist, was über die Aktie gesagt wird
     if mein is None and e.klasse == "Auftrag oder Partnerschaft" and any(_andere_firma(t, e.klasse) for t in rest):
@@ -599,6 +632,23 @@ def _nur_kurs(titel: str, klasse: str) -> bool:
     return bool(_PROZENT_BEWEGT.search(titel) or (klasse == "Kurs bewegt sich" and _AKTIENWORT.search(titel)))
 
 
+_VERKLAGT_WEN = re.compile(r"^(?P<wer>.*?)\b(?:sues|is suing|verklagt)\s+(?P<wen>.+?)(?=\s+(?:to|over|for|after|alleg\w+|claim\w+|accus\w+|say\w*|in|as|amid|wegen|auf)\b|[,;:]|$)", re.IGNORECASE)
+_UNTERSUCHT_SELBST = re.compile(r"\b(?:investigat(?:es?|ing)|probes?|probing|looks? into|looking into)\b", re.IGNORECASE)
+_STOERUNG = re.compile(r"\b(?:outages?|issues?|problems?|glitch\w*|sign-in|login|errors?|bugs?|crash\w*|disruptions?|störung\w*)\b", re.IGNORECASE)
+
+
+def _nur_am_rand(titel: str, aktie: dict) -> Einordnung | None:
+    """Klagen und Untersuchungen, die nicht gegen diese Firma gehen."""
+    if (x := _VERKLAGT_WEN.search(titel)) and not nennt(x["wen"], aktie):
+        return Einordnung("Klage gegen andere", 1, 0.0, False) if nennt(x["wer"], aktie) else Einordnung("Nachricht", 0, 0.0, False)
+    if (x := _UNTERSUCHT_SELBST.search(titel)) and nennt(titel[:x.start()], aktie) and not nennt(titel[x.end():], aktie):
+        if _STOERUNG.search(titel):  # „Microsoft investigates Teams login issues“
+            return Einordnung("Panne, Rückruf oder Hackerangriff", 1, -0.45, False)
+        if not _ERMITTLER.search(titel) and not re.search(r"\bunder\b|\bfac(?:es|ing)\b|\bas\b|\bafter\b|\bamid\b", titel[:x.start()], re.IGNORECASE):
+            return Einordnung("Nachricht", 0, 0.0, False)
+    return None
+
+
 def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     """None = uninteressant. aktie None = Meldung zum Gesamtmarkt."""
     if aktie and (serioes(m.quelle) or _SCHNELL_MARKT.search(m.quelle)) and (zahlen := firmenzahlen.lesen(m.titel)) and nennt(firmenzahlen.beginn(m.titel), aktie):
@@ -611,12 +661,16 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     if not nennt(m.titel, aktie) and not (aktie["symbol"] == "NVDA" and (_SCHNELL_MARKT.search(m.quelle) or serioes(m.quelle)) and chipregel(m.titel)):
         b = branche(m.titel) if serioes(m.quelle) and not _VERNEINT.search(m.titel) else None
         return b[1] if b and b[0] == aktie["symbol"] else None
+    if _MARKT_ZUERST.search(m.titel):  # Der Bericht über den ganzen Markt nennt die Aktie nur als Beispiel
+        return Einordnung("Nachricht", 0, 0.0, False)
     if _verdraengt(m.titel, aktie):
         wirkung = 2 if serioes(m.quelle) else 1
         return Einordnung("Konkurrenz", wirkung, -_STAERKE[wirkung], False)
     if _gegen(m.titel, aktie):
         return Einordnung("Konkurrenz", 1, -0.45, False)
     e = _vor_gericht(m.titel, aktie) or _aus_klassen(m.titel, KLASSEN)
+    if e and e.klasse == "Kartell, Klage oder Ermittlung" and (rand := _nur_am_rand(m.titel, aktie)):
+        return rand
     eigen, rest = _eigener_teil(m.titel, aktie)
     if eigen and rest:
         e = _nur_eigenes(e, eigen, rest, m.titel, aktie)
