@@ -212,11 +212,11 @@ live:
   schwerpunkt:
     name: "Dein Fokus"
     zeichen: "⭐"
-    bis: "2026-12-17"
-    symbole: [NVDA, ORCL, META]
-    index: {}
+    bis: "2026-12-22"
+    symbole: [NVDA]
+    index: {Chip-Index: "^SOX"}   # zum Vergleich: Bewegt sich nur die Aktie oder die ganze Branche?
     # Besonders wichtig: Signale auch bei extremer Schwankung (mit Warnung), Auslöse-Kurse im Update
-    wichtig: [NVDA, ORCL, META]
+    wichtig: [NVDA]
     # Rund um den US-Start: 10 Min vorher ein Überblick, zum Start wie sie eröffnen,
     # danach bis 60 Min nach dem Start alle 5 Minuten ein Zwischenstand (jede Minute geprüft)
     boersenstart: {vorher_minuten: 10, start_ab_minuten: 2, takt_minuten: 5, bis_minuten: 60}
