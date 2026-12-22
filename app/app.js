@@ -427,7 +427,13 @@ function ansichtFertig() {
   const kann = "PushManager" in window;
   return el("div", { class: "einrichten" }, logo(), el("h1", null, "Passt!"),
     el("p", null, kann ? "Noch ein Schritt: Erlaube Mitteilungen, damit Signale sofort auf deinem Handy erscheinen – auch wenn die App zu ist." : "Du kannst jetzt alles lesen. Mitteilungen gehen nur, wenn du die App auf dem Handy installierst."),
-    kann && el("button", { class: "knopf haupt", onclick: async (e) => { e.currentTarget.disabled = true; await pushEinschalten(); geheZu("start"); } }, symbol("glocke"), "Mitteilungen erlauben"),
+    kann && el("button", { class: "knopf haupt", onclick: async (e) => {
+      e.currentTarget.replaceChildren(el("span", { class: "dreher" }), "Einen Moment …");
+      e.currentTarget.disabled = true;
+      // Dauert die Anmeldung bei Apple oder Google zu lange, geht es schon mal weiter. Sie läuft im Hintergrund zu Ende.
+      await Promise.race([pushEinschalten(), new Promise((r) => setTimeout(r, 12000))]);
+      if (ort()[0] === "fertig") geheZu("start");
+    } }, symbol("glocke"), "Mitteilungen erlauben"),
     el("button", { class: "knopf breit leise", onclick: () => geheZu("start") }, kann ? "Später" : "Los geht’s"));
 }
 

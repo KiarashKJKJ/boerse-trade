@@ -88,11 +88,13 @@ jobs:
         run: python tests/bilder_protokoll.py bilder
 
   iphone:
-    name: Echtes Safari im iPhone-Simulator
-    runs-on: macos-latest   # auf einen Mac wartet man bei GitHub manchmal lange, deshalb wartet niemand auf diesen Job
-    concurrency:
-      group: app-iphone
-      cancel-in-progress: true
+    name: Echtes Safari im iPhone-Simulator (${{ matrix.mac }})
+    if: github.event_name == 'workflow_dispatch'   # nur auf Knopfdruck: Auf einen Mac wartet man bei GitHub manchmal lange
+    runs-on: ${{ matrix.mac }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-latest, macos-15-intel]   # zwei Sorten: Oft ist nur eine davon frei
     timeout-minutes: 25
     continue-on-error: true
     steps:
@@ -109,7 +111,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: bilder-iphone
+          name: bilder-iphone-${{ matrix.mac }}
           path: bilder
           retention-days: 5
 

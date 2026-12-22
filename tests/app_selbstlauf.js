@@ -2,7 +2,7 @@
 // Echtes Safari lässt sich dort nicht von außen fernsteuern wie Chrome, deshalb steckt die Steuerung in der Seite.
 (() => {
   const warte = (ms) => new Promise((r) => setTimeout(r, ms));
-  const melde = (was, ok = true, info = "") => fetch("/", { method: "POST", body: JSON.stringify({ topic: "bericht", message: JSON.stringify({ was, ok, info: String(info).slice(0, 900) }) }) });
+  const melde = (was, ok = true, info = "") => fetch("/bericht", { method: "POST", body: JSON.stringify({ was, ok, info: String(info).slice(0, 900) }) });
   const fehler = [];
   addEventListener("error", (e) => fehler.push(e.message || "Datei nicht geladen: " + (e.target?.src || e.target?.href)), true);
   addEventListener("unhandledrejection", (e) => fehler.push("Promise: " + (e.reason?.stack || e.reason)));
