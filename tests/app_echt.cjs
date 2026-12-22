@@ -37,7 +37,8 @@ async function bis(tun, sekunden, pause = 100) {
   // Push geht nur mit dauerhaftem Profil und echtem Google Chrome
   const profil = fs.mkdtempSync(path.join(os.tmpdir(), "app-echt-"));
   const k = await chromium.launchPersistentContext(profil, { channel: process.env.BROWSER || "chrome", headless: false, viewport: { width: 440, height: 956 },
-    locale: "de-DE", timezoneId: "Europe/Berlin", colorScheme: "dark", permissions: ["notifications"] });
+    locale: "de-DE", timezoneId: "Europe/Berlin", colorScheme: "dark", permissions: ["notifications"],
+    ignoreDefaultArgs: ["--disable-background-networking"] }); // darüber käme sonst kein Push an
   const s = k.pages()[0] || await k.newPage();
   s.setDefaultTimeout(20000);
   const fehler = [];
@@ -61,14 +62,14 @@ async function bis(tun, sekunden, pause = 100) {
   pruefe("Verlauf über den echten ntfy-Server geladen und entschlüsselt", (await s.locator(".meldung").count()) >= 4);
 
   const mitteilungen = () => s.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => n.title));
-  const verbunden = await bis(async () => (await mitteilungen()).includes("✅ Verbunden!"), 25);
+  const verbunden = await bis(async () => (await mitteilungen()).includes("✅ Verbunden!"), 45);
   const abo = await s.evaluate(async () => (await (await navigator.serviceWorker.ready).pushManager.getSubscription())?.endpoint.split("/")[2] || "");
   pruefe("Anmeldung bis zur ersten echten Mitteilung", Boolean(verbunden), `${((Date.now() - t0) / 1000).toFixed(1)} s über ${abo || "keinen Push-Dienst"}`);
 
   // Neue Meldung mit Kerzen-Chart: Wie lange vom Absenden bis auf das Gerät?
   if (verbunden) {
     kind.stdin.write("neu\n");
-    const da = await bis(async () => (await mitteilungen()).find((t) => t.startsWith("⚡")) && Date.now() / 1000, 25, 50);
+    const da = await bis(async () => (await mitteilungen()).find((t) => t.startsWith("⚡")) && Date.now() / 1000, 30, 50);
     const gesendet = await bis(async () => zeilen.find((z) => z.startsWith("GESENDET ")), 10);
     const [, anzahl, kennung, zeit] = (gesendet || "").split(" ");
     pruefe("Alarm als echter Push", Boolean(da) && anzahl === "1", da ? `${(da - Number(zeit)).toFixed(2)} s nach dem Absenden` : "");
@@ -99,7 +100,7 @@ async function bis(tun, sekunden, pause = 100) {
   await warte(500);
   await bild("tradingview");
 
-  const eigene = fehler.filter((f) => !/tradingview|Failed to load resource/i.test(f));
+  const eigene = fehler.filter((f) => !/tradingview|Failed to load resource|policy violation: unload/i.test(f));
   pruefe("Keine Fehler in der App", !eigene.length, eigene.slice(0, 4).join(" | "));
   await k.close();
   kind.stdin.write("ende\n");

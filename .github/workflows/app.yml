@@ -86,19 +86,19 @@ jobs:
         if: always() && inputs.bilder
         continue-on-error: true
         run: node --version && node werkzeuge/relays_messen.mjs --alle
+      - name: Mitteilungen in Chrome erlauben
+        run: |
+          sudo mkdir -p /etc/opt/chrome/policies/managed
+          echo '{"DefaultNotificationsSetting": 1}' | sudo tee /etc/opt/chrome/policies/managed/mitteilungen.json
       - run: mkdir bilder && xvfb-run -a node tests/app_echt.cjs bilder
       - name: Bilder ins Protokoll
         if: always() && inputs.bilder
         run: python tests/bilder_protokoll.py bilder
 
   iphone:
-    name: Echtes Safari im iPhone-Simulator (${{ matrix.mac }})
-    if: github.event_name == 'workflow_dispatch'   # nur auf Knopfdruck: Auf einen Mac wartet man bei GitHub manchmal lange
-    runs-on: ${{ matrix.mac }}
-    strategy:
-      fail-fast: false
-      matrix:
-        mac: [macos-latest, macos-15-intel]   # zwei Sorten: Oft ist nur eine davon frei
+    name: Echtes Safari im iPhone-Simulator
+    if: github.event_name == 'workflow_dispatch'   # nur auf Knopfdruck, dauert etwa 10 Minuten
+    runs-on: macos-15-intel   # auf macos-latest wartet man oft vergeblich
     timeout-minutes: 25
     continue-on-error: true
     steps:
@@ -115,7 +115,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: bilder-iphone-${{ matrix.mac }}
+          name: bilder-iphone
           path: bilder
           retention-days: 5
 

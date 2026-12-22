@@ -51,6 +51,13 @@ def server(nachbau: Nachbau, port: int = 0) -> ThreadingHTTPServer:
         def log_message(self, *a):
             pass
 
+        def handle_one_request(self):
+            # Safari versucht es zuerst mit https: sofort auflegen, sonst wartet es ewig auf eine Antwort
+            if self.rfile.peek(1)[:1] == b"\x16":
+                self.close_connection = True
+                return
+            super().handle_one_request()
+
         def _kopf(self, code: int, typ: str = "application/json", laenge: int | None = None):
             self.send_response(code)
             self.send_header("Content-Type", typ)

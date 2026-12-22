@@ -13,7 +13,7 @@ import queue
 import threading
 import time
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from typing import Callable, Iterable
 
@@ -27,6 +27,7 @@ from .rueckweg import Rueckweg
 MAX_ABOS = 20
 ABO_GUELTIG_S = 45 * 86400     # ältere Anmeldungen nicht mehr übernehmen (die App erneuert sie bei jedem Öffnen)
 OFFEN_S = 12 * 3600            # so lange nach dem letzten Öffnen die Startseite weiter auffrischen
+NEU_S = 180                    # so lange gilt eine Anmeldung als frisch: Google und Apple kennen sie nicht immer sofort
 FRAGE_GUELTIG_S = 5 * 60       # ältere Fragen nicht mehr beantworten
 FRAGEN_JE_MINUTE = 15          # Schutz vor Dauerfeuer (alle Handys zusammen)
 STAND_GRENZE = 4000            # die Startseite muss in eine einzige ntfy-Nachricht passen
@@ -81,7 +82,7 @@ class AppKanal:
         self.rueckweg = Rueckweg(list(relays), self.s.absender, self._aufnehmen, log)
         self._eingang: queue.Queue[dict] = queue.Queue(maxsize=200)
         self._gesehen: dict[str, bool] = {}
-        self._pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="push")
+        self._pool = ThreadPoolExecutor(max_workers=12, thread_name_prefix="push")
         self._sitzung = requests.Session()
         self.weckruf = threading.Event()  # gesetzt, sobald etwas aus der App ankommt
         self._fragezeiten: deque[float] = deque(maxlen=FRAGEN_JE_MINUTE)
@@ -191,7 +192,7 @@ class AppKanal:
         if alt is None:
             self.log(f"App: Handy angemeldet ({len(self.abos)} insgesamt)")
         if d.get("neu") and frisch:
-            self.an_eines(kennung, Nachricht(
+            self._pool.submit(self.an_eines, kennung, Nachricht(
                 "✅ Verbunden!\nAb jetzt kommen die Meldungen direkt in deine App – mit Kerzen-Chart zum Antippen.", "info"))
 
     # ------------------------------------------------------------ Versand
@@ -201,9 +202,10 @@ class AppKanal:
             ziele = [k for k, a in self.abos.items() if n.art not in a.get("aus", [])]
         inhalt = push_inhalt(n, self.adresse) if ziele else b""
         verlauf = self._pool.submit(self.verlauf, [n.fuer_app()], n.id)
-        ergebnisse = list(self._pool.map(lambda k: self._push(k, inhalt, n), ziele))
-        verlauf.result()
-        return sum(ergebnisse)
+        pushes = [self._pool.submit(self._push, k, inhalt, n) for k in ziele]
+        # Ein Handy mit Störung läuft nebenher weiter und hält die nächste Meldung an alle anderen nicht auf
+        fertig, _ = wait([verlauf, *pushes], timeout=5)
+        return sum(p.result() for p in pushes if p in fertig)
 
     def antworten(self, frage: dict, n: Nachricht) -> bool:
         """Antwort nur für das Handy, das gefragt hat: Ist die App offen, erscheint sie direkt darin, sonst als Push."""
@@ -222,21 +224,25 @@ class AppKanal:
             abo = self.abos.get(kennung)
         if abo is None:
             return False
-        code, grund = 0, ""
-        for versuch in range(3):
+        neu = time.time() - abo["t"] < NEU_S
+        pausen = [1, 3, 8, 15] if neu else [1, 3]
+        while True:
             code, grund = push.push_senden(abo, inhalt, self.s, eilig=True, sitzung=self._sitzung)
-            if code == 413:  # zu groß: ohne Chart noch einmal
-                inhalt = push_inhalt(Nachricht(n.text, n.art, n.symbol, link=n.link, zeit=n.zeit), self.adresse)
+            if 200 <= code < 300:
+                return True
+            if code == 413 and n.chart is not None:  # zu groß: ohne Chart noch einmal
+                n = Nachricht(n.text, n.art, n.symbol, link=n.link, zeit=n.zeit)
+                inhalt = push_inhalt(n, self.adresse)
                 continue
-            if code and code != 429 and code < 500:
+            unbekannt = neu and code in (404, 410)  # das Handy hat sich gerade erst mit dieser Adresse gemeldet
+            if not pausen or not (unbekannt or code in (0, 429) or code >= 500):
                 break
-            if versuch < 2:
-                time.sleep(1 + versuch * 2)
-        if 200 <= code < 300:
-            return True
+            if unbekannt:
+                self.log(f"App: Der Push-Dienst kennt das neue Handy noch nicht ({code} {grund}), gleich noch einmal")
+            time.sleep(pausen.pop(0))
         if code in (404, 410):  # App gelöscht oder Mitteilungen abgeschaltet
             self._entfernen(kennung, time.time())
-            self.log("App: ein Handy hat die Mitteilungen abgeschaltet und wurde entfernt")
+            self.log(f"App: ein Handy hat die Mitteilungen abgeschaltet und wurde entfernt ({code} {grund})")
         else:
             self.log(f"App-Push nicht angenommen: {code or 'keine Verbindung'} {grund}".rstrip())
         return False

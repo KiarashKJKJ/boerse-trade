@@ -4,7 +4,9 @@ from __future__ import annotations
 import base64
 import json
 import struct
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -120,7 +122,19 @@ def aufbau(tmp_path, monkeypatch):
     monkeypatch.setenv("SIGNAL_ARBEITSORDNER", str(tmp_path))
     netz, protokoll = Netz(monkeypatch), []
     k = AppKanal(CODE, ADRESSE, log=protokoll.append)
+    k._pool = Pool(8)
     return SimpleNamespace(k=k, netz=netz, protokoll=protokoll, pfad=tmp_path)
+
+
+class Pool(ThreadPoolExecutor):
+    """Damit die Tests auf alles warten können, was im Hintergrund läuft."""
+    def __init__(self, n):
+        super().__init__(n)
+        self.offen = []
+
+    def submit(self, *a, **k):
+        self.offen.append(super().submit(*a, **k))
+        return self.offen[-1]
 
 
 def eintrag(k: AppKanal, inhalt: dict, kennung: str = "n1", fach: str = "x") -> dict:
@@ -132,7 +146,8 @@ def eintrag(k: AppKanal, inhalt: dict, kennung: str = "n1", fach: str = "x") -> 
 def anmelden(a, handy: Handy, kennung: str = "n1", **k) -> str:
     a.k._aufnehmen(eintrag(a.k, {"typ": "abo", "t": time.time(), "abo": handy.abo, "aus": [], **k}, kennung))
     a.k.fragen()
-    return next(iter(a.k.abos))
+    wait(a.k._pool.offen)
+    return next(iter(a.k.abos), "")
 
 
 def chart_nachricht(text="⚡ Nvidia −1,2 % in 4 Minuten\nKurs 98,80 $") -> Nachricht:
@@ -252,6 +267,28 @@ def test_abgemeldete_handys_und_zu_grosse_nachrichten(aufbau):
     assert [a["endpoint"] for a in aufbau.k.abos.values()] == [da.abo["endpoint"]], "410 = Mitteilungen abgeschaltet"
     letzte = [p for p in aufbau.netz.pushes if p[0] == da.abo["endpoint"]][-1]
     assert "c" not in da.lesen(letzte[2])["notification"]["data"], "beim zweiten Versuch ohne Chart"
+
+
+def test_push_dienst_kennt_das_neue_handy_noch_nicht(aufbau):
+    """Die Anmeldung ist in einer halben Sekunde hier, Google kennt die Adresse aber manchmal erst später."""
+    h = Handy("https://fcm.googleapis.com/fcm/send/neu")
+    aufbau.netz.antworten = {h.abo["endpoint"]: [410, 404, 201]}
+    kennung = anmelden(aufbau, h, neu=True)
+    assert len(aufbau.netz.pushes) == 3 and kennung in aufbau.k.abos, "gerade erst gemeldet: nicht gleich hinauswerfen"
+    aufbau.k.abos[kennung]["t"] -= 3600
+    aufbau.netz.antworten = {h.abo["endpoint"]: [410]}
+    assert aufbau.k.senden(chart_nachricht()) == 0 and len(aufbau.netz.pushes) == 4 and aufbau.k.abos == {}
+
+
+def test_ein_handy_mit_stoerung_haelt_die_anderen_nicht_auf(aufbau, monkeypatch):
+    a, b = Handy("https://web.push.apple.com/haengt"), Handy("https://web.push.apple.com/gut")
+    anmelden(aufbau, a, "a"); anmelden(aufbau, b, "b")
+    frei = threading.Event()
+    monkeypatch.setattr(app_kanal.push, "push_senden", lambda abo, *_, **k: (frei.wait(20) and 201, "") if "haengt" in abo["endpoint"] else (201, ""))
+    monkeypatch.setattr(app_kanal, "wait", lambda f, timeout: wait(f, 0.3))
+    t0 = time.monotonic()
+    assert aufbau.k.senden(chart_nachricht()) == 1 and time.monotonic() - t0 < 5
+    frei.set()
 
 
 def test_kategorien_abschalten_und_kurze_stoerung(aufbau):

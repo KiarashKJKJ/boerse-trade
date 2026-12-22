@@ -181,7 +181,7 @@ def push_senden(abo: dict, inhalt: bytes, s: Schluessel, eilig: bool = True, ttl
     grund = ""
     if r.status_code >= 300:
         try:
-            grund = str(r.json().get("reason") or "")
+            grund = str(r.json().get("reason") or "")          # Apple
         except (ValueError, AttributeError):
-            grund = ""
-    return r.status_code, grund[:60]
+            grund = re.sub(r"<[^>]*>|\s+", " ", r.text).strip()  # Google
+    return r.status_code, grund[:80]
