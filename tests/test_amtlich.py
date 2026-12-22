@@ -137,7 +137,9 @@ def test_nur_was_heute_veroeffentlicht_wurde(monkeypatch):
     gefragt = []
     monkeypatch.setattr(amtlich.requests, "get", lambda url, **k: gefragt.append(url) or _Antwort(200, feed if url == amtlich.BEA else seite))
     pce, bip = amtlich.bea_zahlen(date(2026, 12, 23))
-    assert gefragt == [amtlich.BEA, "https://amt.example/0"], "nur die Seite von heute"
+    assert [g.split("?")[0] for g in gefragt] == [amtlich.BEA, "https://amt.example/0"], "nur die Seite von heute"
+    amtlich.bea_zahlen(date(2026, 12, 23))
+    assert gefragt[1] != gefragt[3], "die Seite kommt nie aus dem Zwischenspeicher"
     assert pce.titel.startswith("US core PCE m/m 0.4%") and bip.titel == "US GDP q/q 4.4%" and pce.quelle == bip.quelle == "US-Statistikamt"
     assert amtlich.bea_zahlen(date(2026, 12, 24)) == []
     monkeypatch.setattr(amtlich.requests, "get", lambda url, **k: _Antwort(200, feed) if url == amtlich.BEA else _Antwort(404))

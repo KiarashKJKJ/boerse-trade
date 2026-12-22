@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import re
+import time
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from functools import partial
@@ -118,8 +119,8 @@ def bea_zahlen(tag: date | None = None) -> list[Meldung]:
             continue
         werte = bea_werte(text)
         if not werte and titel.lower().startswith("personal income and outlays"):  # die Inflation steht nur auf der verlinkten Seite
-            try:
-                werte = bea_werte(seitentext(_hole(link).decode("utf-8", "replace")))
+            try:  # die Seite liegt bis zu 60 Sekunden im Zwischenspeicher, auch ein „gibt es nicht“: Der Zusatz holt sie jedes Mal frisch
+                werte = bea_werte(seitentext(_hole(f"{link}?z={time.time_ns()}").decode("utf-8", "replace")))
             except requests.RequestException:  # noch nicht online: Das BIP soll nicht darauf warten, gleich wird wieder gefragt
                 pass
         if werte:
