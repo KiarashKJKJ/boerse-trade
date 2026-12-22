@@ -129,6 +129,10 @@ jobs:
         if: github.event.schedule == '17 9 * * 0' || inputs.aufgabe == 'backtest'
         run: python run_backtest.py --zeitraum 10y
 
+      - name: Tagestest (die Live-Signale der letzten Wochen nachgerechnet)
+        if: github.event.schedule == '17 9 * * 0' || inputs.aufgabe == 'backtest'
+        run: python run_tagestest.py
+
       - name: Quellentest (echte Schlagzeilen und Probelauf an ein zufälliges Thema)
         if: inputs.aufgabe == 'quellentest'
         run: python quellentest.py --auswahl --probelauf

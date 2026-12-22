@@ -1,0 +1,27 @@
+# Bauplan für XcodeGen: Test, der die App in Safari auf den Home-Bildschirm legt und einrichtet (siehe ../app_iphone.py)
+name: Installieren
+options:
+  bundleIdPrefix: test.signale
+settings:
+  GENERATE_INFOPLIST_FILE: YES
+  SWIFT_VERSION: "5.0"
+  CODE_SIGN_IDENTITY: "-"
+targets:
+  Huelle:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Huelle.swift]
+  InstallierenTests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Installieren.swift]
+    dependencies:
+      - target: Huelle
+schemes:
+  Installieren:
+    build:
+      targets: {Huelle: all, InstallierenTests: [test]}
+    test:
+      targets: [InstallierenTests]

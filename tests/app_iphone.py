@@ -1,4 +1,5 @@
-"""Probiert die App in echtem Safari im iPhone-Simulator aus (läuft auf GitHub, braucht einen Mac mit Xcode).
+"""Probiert die App im iPhone-Simulator aus (läuft auf GitHub, braucht einen Mac mit Xcode und XcodeGen):
+erst ein Durchlauf in echtem Safari (app_selbstlauf.js), dann das Einrichten wie auf dem Handy (iphone/Installieren.swift).
 
     python tests/app_iphone.py [Ordner für Bilder]
     python tests/app_iphone.py --nur-server     # zum Ausprobieren ohne Mac: Adresse im Browser öffnen
@@ -6,14 +7,19 @@
 from __future__ import annotations
 
 import json
+import os
+import plistlib
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_umgebung import aufbauen  # noqa: E402
+
+PROJEKT = Path(__file__).resolve().parent / "iphone"
 
 
 def simctl(*befehl: str, frist: float = 240) -> str:
@@ -33,23 +39,17 @@ def neuestes_iphone() -> tuple[str, str]:
     return f"{name} mit iOS {version[0]}.{version[1]}", kennung
 
 
-def main() -> int:
-    vorspann = (Path(__file__).parent / "app_selbstlauf.js").read_text(encoding="utf-8")
-    adresse, _, _, nachbau = aufbauen(vorspann=vorspann)
-    print(f"Testseite: {adresse}", flush=True)
-    ohne_mac = "--nur-server" in sys.argv
-    bilder = Path(sys.argv[1]) if len(sys.argv) > 1 and not ohne_mac else None
-    if not ohne_mac:
-        t0 = time.monotonic()
-        name, kennung = neuestes_iphone()
-        simctl("boot", kennung)
-        simctl("bootstatus", kennung, "-b", frist=600)
-        print(f"{name} gestartet nach {time.monotonic() - t0:.0f} s", flush=True)
-        simctl("status_bar", kennung, "override", "--time", "17:05", "--batteryState", "charged", "--batteryLevel", "100")
-        simctl("ui", kennung, "appearance", "dark")
-        simctl("openurl", kennung, adresse)
+def deutsch(kennung: str) -> None:
+    """Sprache vor dem ersten Start einstellen, damit alles so heißt wie auf einem deutschen iPhone."""
+    datei = Path.home() / f"Library/Developer/CoreSimulator/Devices/{kennung}/data/Library/Preferences/.GlobalPreferences.plist"
+    datei.parent.mkdir(parents=True, exist_ok=True)
+    alt = plistlib.loads(datei.read_bytes()) if datei.exists() else {}
+    datei.write_bytes(plistlib.dumps({**alt, "AppleLanguages": ["de-DE"], "AppleLocale": "de_DE"}, fmt=plistlib.FMT_BINARY))
 
-    gelesen, gut, ende = 0, True, time.monotonic() + 300
+
+def selbstlauf(nachbau, foto) -> bool:
+    """Die Seite spielt sich selbst durch und meldet, was sie dabei sieht."""
+    gelesen, gut, ende = 0, True, time.monotonic() + 240
     while time.monotonic() < ende:
         with nachbau.neu:
             nachbau.neu.wait(1)
@@ -57,19 +57,61 @@ def main() -> int:
         for n in neue:
             gelesen += 1
             if n["was"] == "ENDE":
-                print("Durchlauf im iPhone-Simulator", "bestanden" if gut else "NICHT bestanden")
-                return 0 if gut else 1
+                return gut
             if n["was"].startswith("FOTO "):
-                if bilder:
-                    simctl("io", kennung, "screenshot", "--type=png", str(bilder / f"{gelesen:02d}_{n['was'][5:]}.png"))
+                foto(f"{gelesen:02d}_{n['was'][5:]}")
                 nachbau.dazu({"topic": "weiter", "message": "gemacht"})
                 continue
             gut = gut and n["ok"]
             print(f"{'✅' if n['ok'] else '❌'} {n['was']}  {n['info']}".rstrip(), flush=True)
     print("❌ Zeit abgelaufen")
-    if bilder:
-        simctl("io", kennung, "screenshot", "--type=png", str(bilder / "99_haengt.png"))
-    return 1
+    foto("19_haengt")
+    return False
+
+
+def einrichten(kennung: str, bau: subprocess.Popen, ablage: str, bilder: Path) -> bool:
+    """Zum Home-Bildschirm hinzufügen, öffnen, Code eingeben, Mitteilungen erlauben."""
+    ausgabe = bau.communicate(timeout=600)[0]
+    if bau.returncode:
+        print("❌ Test lässt sich nicht bauen:\n" + ausgabe[-3000:])
+        return False
+    adresse, code, _, _ = aufbauen()
+    r = subprocess.run(["xcodebuild", "test-without-building", "-project", "Installieren.xcodeproj", "-scheme", "Installieren",
+                        "-destination", f"id={kennung}", "-derivedDataPath", ablage], cwd=PROJEKT, capture_output=True, text=True, timeout=700,
+                       env={**os.environ, "TEST_RUNNER_ADRESSE": adresse, "TEST_RUNNER_CODE": code, "TEST_RUNNER_BILDER": str(bilder.resolve())})
+    # Vom Protokoll nur die Schritte, Fehler und (falls etwas fehlt) das, was gerade zu sehen war
+    zeilen = [z for z in r.stdout.splitlines() if not re.match(r"\s*t =\s", z)]
+    print("\n".join(z[:400] for z in zeilen if "SCHRITT" in z or "error:" in z or "label:" in z or "Test Case" in z)[:30000])
+    if r.returncode and not any("SCHRITT" in z for z in zeilen):
+        print((r.stdout + r.stderr)[-3000:])
+    return r.returncode == 0
+
+
+def main() -> int:
+    vorspann = (Path(__file__).parent / "app_selbstlauf.js").read_text(encoding="utf-8")
+    adresse, _, _, nachbau = aufbauen(vorspann=vorspann)
+    print(f"Testseite: {adresse}", flush=True)
+    if "--nur-server" in sys.argv:
+        return 0 if selbstlauf(nachbau, lambda name: None) else 1
+    bilder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tempfile.mkdtemp())
+    t0 = time.monotonic()
+    name, kennung = neuestes_iphone()
+    deutsch(kennung)
+    ablage = tempfile.mkdtemp(prefix="xcode-")
+    bau = subprocess.Popen(f"xcodegen generate --quiet && xcodebuild build-for-testing -quiet -project Installieren.xcodeproj -scheme Installieren "
+                           f"-destination id={kennung} -derivedDataPath {ablage}", shell=True, cwd=PROJEKT, text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    simctl("boot", kennung)
+    simctl("bootstatus", kennung, "-b", frist=600)
+    print(f"{name} gestartet nach {time.monotonic() - t0:.0f} s", flush=True)
+    simctl("status_bar", kennung, "override", "--time", "17:05", "--batteryState", "charged", "--batteryLevel", "100")
+    simctl("ui", kennung, "appearance", "dark")
+    simctl("openurl", kennung, adresse)
+    gut = selbstlauf(nachbau, lambda name: simctl("io", kennung, "screenshot", "--type=png", str(bilder / f"{name}.png")))
+    print("Durchlauf in Safari", "bestanden" if gut else "NICHT bestanden", f"({time.monotonic() - t0:.0f} s)", flush=True)
+    fertig = einrichten(kennung, bau, ablage, bilder)
+    print("Einrichten auf dem Home-Bildschirm", "bestanden" if fertig else "NICHT bestanden", f"({time.monotonic() - t0:.0f} s)")
+    return 0 if gut and fertig else 1
 
 
 if __name__ == "__main__":

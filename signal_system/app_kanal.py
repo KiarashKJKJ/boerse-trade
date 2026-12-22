@@ -225,7 +225,7 @@ class AppKanal:
         if abo is None:
             return False
         neu = time.time() - abo["t"] < NEU_S
-        pausen = [1, 3, 8, 15] if neu else [1, 3]
+        pausen = [1, 3, 8, 15, 30] if neu else [1, 3]  # gemessen: Google braucht bis zu 12 Sekunden
         while True:
             code, grund = push.push_senden(abo, inhalt, self.s, eilig=True, sitzung=self._sitzung)
             if 200 <= code < 300:

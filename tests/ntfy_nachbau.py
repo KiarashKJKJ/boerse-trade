@@ -53,10 +53,12 @@ def server(nachbau: Nachbau, port: int = 0) -> ThreadingHTTPServer:
 
         def handle_one_request(self):
             # Safari versucht es zuerst mit https: sofort auflegen, sonst wartet es ewig auf eine Antwort
-            if self.rfile.peek(1)[:1] == b"\x16":
-                self.close_connection = True
-                return
-            super().handle_one_request()
+            try:
+                if self.rfile.peek(1)[:1] != b"\x16":
+                    return super().handle_one_request()
+            except ConnectionResetError:
+                pass
+            self.close_connection = True
 
         def _kopf(self, code: int, typ: str = "application/json", laenge: int | None = None):
             self.send_response(code)
@@ -92,7 +94,9 @@ def server(nachbau: Nachbau, port: int = 0) -> ThreadingHTTPServer:
                     return self._antwort(b'{"code":41301}', code=413)
                 return self._antwort(json.dumps(nachbau.dazu(d)).encode())
             text = lambda name: str(make_header(decode_header(self.headers.get(name) or ""))).replace("\\n", "\n")  # noqa: E731
-            d = {"topic": pfad, "message": text("Message"), "title": text("Title"), "priority": int(self.headers.get("Priority") or frage.get("priority", ["3"])[0])}
+            stufe = self.headers.get("Priority", "")   # Safari schickt hier seine eigene Angabe mit („u=3, i“)
+            d = {"topic": pfad, "message": text("Message"), "title": text("Title"),
+                 "priority": int(stufe if stufe.isdigit() else frage.get("priority", ["3"])[0])}
             if self.headers.get("Actions"):
                 d["actions"] = json.loads(self.headers["Actions"])
             if self.headers.get("Filename"):

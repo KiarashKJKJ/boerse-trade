@@ -97,9 +97,9 @@ jobs:
 
   iphone:
     name: Echtes Safari im iPhone-Simulator
-    if: github.event_name == 'workflow_dispatch'   # nur auf Knopfdruck, dauert etwa 10 Minuten
+    if: github.event_name == 'workflow_dispatch'   # nur auf Knopfdruck, dauert etwa 15 Minuten
     runs-on: macos-15-intel   # auf macos-latest wartet man oft vergeblich
-    timeout-minutes: 25
+    timeout-minutes: 35
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
@@ -108,6 +108,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+      - run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet xcodegen
       - run: mkdir bilder && python -u tests/app_iphone.py bilder
       - name: Bilder ins Protokoll
         if: always() && inputs.bilder

@@ -143,6 +143,15 @@ historischen Daten gibt. Getestet wird der Chart-Teil. **Ist der Backtest schlec
 nach den Signalen.** Vorsicht beim Nachjustieren: Wer so lange dreht, bis die Vergangenheit gut
 aussieht, baut ein System, das nur die Vergangenheit kann.
 
+Die Live-Signale („JETZT LONG/SHORT KAUFEN“) rechnet ein zweiter Test nach, mit echten 5-Minuten-Kursen der letzten
+60 Tage und 1-Minuten-Kursen der letzten 4 Wochen (mehr gibt es kostenlos nicht):
+```
+python run_tagestest.py
+```
+Er nimmt genau deine Live-Regeln (50 €, 30x–150x, Stop, Ziel, Kosten) und zeigt, was andere Einstellungen gebracht hätten.
+Die Spalte „sicher“ sagt, ob ein Ergebnis mehr ist als Glück: Zwischen −2 und +2 kann es reiner Zufall sein.
+Beide Tests laufen jeden Sonntag von selbst.
+
 ## 3. Der Tagesbericht
 
 ```bash
@@ -325,7 +334,12 @@ Symbol „Signale“ öffnen, den Code eingeben und Mitteilungen erlauben. Der *
 deines ntfy-Themas** (Secret `NTFY_THEMA`). Auf Android genauso, in Chrome mit „App installieren“.
 
 - *Sicherheit:* Die Seite ist öffentlich, ihr Inhalt nicht. Alles ist mit einem Schlüssel aus deinem Code
-  verschlüsselt (AES-256), auch auf dem Weg über ntfy. Die Adresse allein nützt niemandem etwas.
+  verschlüsselt (AES-256), auch unterwegs. Die Adresse allein nützt niemandem etwas.
+- *Wege:* Mitteilungen gehen vom System direkt an Apple bzw. Google, der Verlauf liegt 12 Stunden bei ntfy.sh.
+  Deine Anmeldung und deine Fragen nehmen einen anderen Weg, weil ntfy.sh fremde Webseiten nicht schreiben lässt:
+  über mehrere öffentliche Nostr-Relays gleichzeitig (`benachrichtigung → app_relays`). Dort liegt die Anmeldung
+  wochenlang bereit, du kannst dich also auch nachts oder am Wochenende anmelden. Fällt ein Relay aus, genügt ein
+  anderes. `node werkzeuge/relays_messen.mjs --alle` zeigt, welche gerade taugen.
 - *Bilder:* In der Mitteilung selbst zeigt das iPhone bei Web-Apps nur Text. Der Chart ist da, sobald du sie
   antippst. In der ntfy-App siehst du das Bild schon in der Mitteilung.
 - *Beides zusammen* geht auch, dann kommt aber alles doppelt. In der App lässt sich unter „Mehr“ jede Art von
