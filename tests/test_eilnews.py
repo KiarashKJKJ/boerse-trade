@@ -138,6 +138,42 @@ def test_weitere_klassen(symbol, titel, klasse, vorzeichen):
     assert e.klasse.startswith(klasse) and (e.stimmung > 0.15) - (e.stimmung < -0.15) == vorzeichen, e
 
 
+@pytest.mark.parametrize("vorzeichen, symbol, titel", [
+    # Wer hat vor Gericht gewonnen? Falsch herum wäre das ein teurer Fehlalarm
+    (1, "META", "Judge rules in favor of Meta in FTC case"), (-1, "GOOGL", "Judge rules against Google in search case"),
+    (1, "META", "Judge rules against FTC in Meta case"), (-1, "AAPL", "Court sides with Epic Games in Apple App Store fight"),
+    (1, "GOOGL", "Google wins appeal against EU fine"), (-1, "AAPL", "Epic Games wins court battle against Apple"),
+    (1, "META", "FTC loses case against Meta"), (-1, "AAPL", "Apple loses appeal in App Store case"),
+    (1, "META", "Meta wins antitrust case as judge rejects FTC claims"), (1, "MSFT", "Judge rejects FTC bid to block Microsoft deal"),
+    (-1, "AAPL", "Supreme Court rejects Apple appeal in Epic case"), (-1, "META", "Supreme Court declines to hear Meta appeal"),
+    (1, "GOOGL", "EU court scraps 1.5 billion euro fine against Google"), (-1, "GOOGL", "EU court upholds 4.1 billion euro Google fine"),
+    (1, "TSLA", "Appeals court overturns verdict against Tesla"), (-1, "AAPL", "Appeals court overturns verdict in favor of Apple"),
+    (-1, "AAPL", "Apple shares fall after judge rules against it"), (1, "META", "Meta shares rise after judge rules in its favor"),
+    (-1, "GOOGL", "Judge orders Google to sell ad exchange"), (1, "GOOGL", "Judge won't order Google to sell Chrome"),
+    (1, "META", "Judge refuses to block Meta deal"), (1, "META", "Judge rules Meta is not a monopoly"),
+    (-1, "GOOGL", "Google must share search data with rivals, judge rules"), (1, "TSLA", "Jury clears Tesla in Autopilot death trial"),
+    (1, "TSLA", "Musk wins appeal as Delaware court restores Tesla pay package"), (-1, "AAPL", "Gericht gibt Epic im Streit mit Apple recht"),
+    (1, "TSLA", "Gericht weist Klage gegen Tesla ab"), (-1, "META", "Landgericht München: Meta verliert gegen GEMA"), (1, "GOOGL", "EuGH kippt Strafe gegen Google"),
+    # Noch nichts entschieden, oder es geht um jemand anderen: Der Kurs muss die Richtung zeigen
+    (0, "NVDA", "Nvidia asks judge to throw out lawsuit"), (0, "GOOGL", "Google to appeal ruling in ad tech case"),
+    (-1, "GOOGL", "DOJ asks judge to force Google to sell Chrome"), (0, "AAPL", "Trump wins court ruling on tariffs, Apple gains"),
+    (0, "MSFT", "Court gives green light to Microsoft deal"), (0, "NVDA", "US judge blocks Trump order on AI chips, Nvidia in focus"),
+])
+def test_gerichtsurteile(vorzeichen, symbol, titel):
+    e = einordnen(m(titel), next(a for a in lade_config()["watchlist"] if a["symbol"] == symbol))
+    assert (e.stimmung > 0.15) - (e.stimmung < -0.15) == vorzeichen, e
+
+
+def test_kleine_strafen_und_grossbuchstaben():
+    aktien = {a["symbol"]: a for a in lade_config()["watchlist"]}
+    assert einordnen(m("Disney ordered to pay $10 million over children's data"), aktien["DIS"]).wirkung == 1, "bewegt keinen Weltkonzern"
+    assert einordnen(m("Disney ordered to pay $10 billion over children's data"), aktien["DIS"]).wirkung == 2
+    titel = _schreibweise("$META WINS FTC ANTITRUST CASE")
+    assert titel == "$META wins FTC antitrust case" and einordnen(m(titel), aktien["META"]).stimmung > 0.5
+    assert einordnen(m(_schreibweise("$TSLA SHARES HALTED, NEWS PENDING")), aktien["TSLA"]).klasse == "Handel ausgesetzt"
+    assert einordnen(m("Nvidia CEO says China sales resume"), aktien["NVDA"]).stimmung > 0.5
+
+
 def test_promis_und_gesamtmarkt():
     aktien = lade_config()["watchlist"]
     assert ist_muell("Michael Burry says Palantir is overpriced", "CNBC") and not ist_muell("Michael Burry bets against Palantir", "Reuters")

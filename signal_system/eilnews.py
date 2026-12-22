@@ -131,14 +131,15 @@ KLASSEN = (
                                          rf"\b(?:threat|promis|vow|plan)\w*\b.{{0,15}}\bveto\b|"
                                          rf"^(?=.*\b(?:exports?|chips?|china)\b).*\b{_ERLAUBT}\b{_NICHT_REGEL}{{0,60}}\b(?:exports?|sales|sell\w*|ship(?:s|ping|ments?)?|purchases?|licen[cs]es?)\b(?!\W+(?:\w+\W+)?{_REGEL}\b)|"
                                          rf"^(?!.*(?:streng|verschärf|schärfer)).*\b(?:locker[nt]\w*|erlaub\w+|genehmig\w+)\b.{{0,60}}(?:export|ausfuhr|chips?\b)|"
+                                         r"\bchina\b.{0,20}\b(?:sales|shipments|exports)\b.{0,20}\b(?:resum\w+|restart\w*)\b|"
                                          rf"^(?=.*\bchina\b).*\b(?:export|ausfuhr|verkauf|lieferung)\w*\b.{{0,60}}\b(?:erlaubt|genehmigt|freigegeben|gelockert)\b"),
     _k("Kartell, Klage oder Ermittlung", 2, -1, r"\bantitrust\b|\b(?:doj|ftc|sec|eu|european commission|justice department)\b.{0,40}\b(?:sues?|sued|probes?|investigat\w+|charges?|fines?|fined|case|complaint|penalt\w+|scrutin\w+)\b|\bunder .{0,20}(?:safety review|investigation)\b|"
-                                               r"\b(?:sues|sued by|lawsuit|investigat(?:es?|ed|ion)|probe[sd]?|subpoena\w*|indict\w*|fined|raided)\b|kartell\w*|wettbewerbs(?:behörde|hüter)\w*|\bermittel\w+|\bermittlung\w*|\bklagt\b|\bverklagt\b|\bklage\b|razzia|\bbußgeld\b|milliardenstrafe|"
+                                               r"\b(?:sues|sued (?:by|over)|lawsuit|investigat(?:es?|ed|ion)|probe[sd]?|subpoena\w*|indict\w*|fined|raided)\b|kartell\w*|wettbewerbs(?:behörde|hüter)\w*|\bermittel\w+|\bermittlung\w*|\bklagt\b|\bverklagt\b|\bklage\b|razzia|\bbußgeld\b|milliardenstrafe|"
                                                r"\bfac(?:es|ed|ing)\b.{0,30}\b(?:review|scrutiny|probe|fine|charges|lawsuits?)\b|\b(?:senators?|lawmakers?|regulators?)\b.{0,50}\b(?:review|scrutini[sz]e|block)\b.{0,50}\b(?:deal|acquisition|purchase|merger)\b"),
     _k("Klage oder Ermittlung vom Tisch", 2, 1, rf"\b(?:dismiss(?:es|ed)|toss(?:es|ed)|throws? out|drops?|dropped|ends?|clos(?:es|ed)|settl(?:es|ed))\s+{_NAMENWORTE}(?:lawsuit|suit|case|probe|investigation)\b|"
                                                 r"\b(?:lawsuit|suit|case|probe|investigation)\b.{0,25}\b(?:dismissed|dropped|tossed|closed|settled|thrown out)\b|"
-                                                r"^(?!.*\b(?:ftc|doj|sec|eu|regulators?|plaintiffs?|prosecutors?|department)\b.{0,12}\bw[io]ns?\b).*\bw[io]ns?\b.{0,45}\b(?:antitrust|lawsuit|court|patent) ?(?:case|battle|fight|trial|appeal|ruling)?\b|"
                                                 r"\b(?:judge|court)\b.{0,40}\b(?:reject\w*|den(?:y|ies|ied)|spare[sd]?)\b.{0,40}\b(?:break-?up|divest\w*|injunction)\b|\bavoids? (?:a )?break-?up\b|"
+                                                r"\b(?:judge|court)\b.{0,40}\b(?:declin\w+|refus\w+|won['’]t|stops? short of)\b.{0,20}\b(?:break(?:ing)?[- ]?up|order\w*|forc\w+|ban\w*|block\w*)\b|"
                                                 r"\b(?:klage|verfahren|ermittlung\w*)\b.{0,30}\b(?:abgewiesen|eingestellt)\b"),
     _k("Übernahme oder Beteiligung", 3, 0, r"\bin talks (?:to (?:buy|acquire|merge|combine|purchase|invest|take)|over (?:a )?(?:merger|takeover|sale))\b|"
                                               r"\bin talks to sell\b.{0,40}\b(?:stake|unit|business|division|arm|assets|itself|company|studios?|networks?)\b|"
@@ -147,6 +148,7 @@ KLASSEN = (
     _k("Großanleger steigt ein", 2, 1, r"\b(?:discloses?|reveals?|unveils?|builds?)\b.{0,30}\bstake in\b"),
     _k("Zulassung", 3, 1, r"\b(?:fda|ema|eu)\b.{0,40}\b(?:approv\w+|clears?|grants?)\b|\bapproved by the fda\b|zulassung (?:für|erhalten|erteilt)|erhält zulassung|\bpositive (?:trial|phase|data)|\bmeets? (?:primary )?endpoint"),
     _k("Studie oder Zulassung gescheitert", 3, -1, r"\b(?:trial|study|drug|studie)\b.{0,40}\b(?:fail(?:s|ed)?|halt(?:s|ed)?|disappoint\w*|gescheitert|abgebrochen)\b|\b(?:fda|ema)\b.{0,40}\b(?:reject\w*|declin\w+|warn\w*)"),
+    _k("Handel ausgesetzt", 3, 0, r"\b(?:shares?|stock|trading|aktie)\b.{0,20}\b(?:halted|suspended|paused|ausgesetzt)\b|\btrading halt\b"),
     _k("Panne, Rückruf oder Hackerangriff", 2, -1, r"\brecall(?:s|ed|ing)?\b|rückruf\w*|\boutages?\b|\bservice disruption\b|\b(?:goes|go|went) down\b|\bhacked\b|\bhackers? (?:breach|st[eo]al|stole|attack|access|hit|leak)\w*|\bdata breach\b|\bcyber ?attack\b|datenleck|großstörung|\bhalts? production\b|\bproduction (?:halt|delay|cut)\w*|produktionsstopp|\bdelay(?:s|ed)?\b.{0,30}\b(?:launch|chip|product|shipment|rollout)\b"),
     _k("Wechsel an der Spitze", 2, -1, r"\b(?:ceo|cfo|chief executive|chief financial|chairman|finanzchef\w*|konzernchef\w*|vorstandschef\w*|(?<=-)chef(?:in)?)\b.{0,60}\b(?:steps? down|stepping down|resign\w*|quits?|to leave|leaves?|leaving|ousted|fired|depart\w*|retir\w+|tritt zurück|verlässt|rücktritt|abgelöst)\b"),
     _k("Aktienverkauf oder Kapitalerhöhung", 2, -1, r"\b(?:share|stock|secondary|equity) (?:sale|offering)\b|kapitalerhöhung|\bconvertible (?:notes?|bonds?)\b|"
@@ -219,7 +221,7 @@ _ZUERST = (("Klage oder Ermittlung vom Tisch", ("Kartell, Klage oder Ermittlung"
            ("Investitionsplan geändert", ("Prognose erhöht", "Gewinnwarnung")))  # „hebt Ausgaben-Prognose“ ist keine bessere Geschäftsprognose
 _VERKLAGT = re.compile(r"\b(?:sue[sd]?|lawsuit|fine[sd]?|charge[sd]?|antitrust|verklagt|klage)\b", re.IGNORECASE)
 # „Senat lehnt Exportgesetz ab“: Widerstand gegen eine strengere Regel ist nicht schlecht
-_GEGEN_REGEL = re.compile(rf"\b(?:block|reject|oppos|refus|fail|stall|criticiz|slam)\w*\s+{_NAMENWORTE}{_REGEL}\b", re.IGNORECASE)
+_GEGEN_REGEL = re.compile(rf"\b(?:block|reject|oppos|refus|fail|stall|criticiz|slam)\w*\s+{_NAMENWORTE}(?:{_REGEL}|(?:executive|trump(?:['’]s)?) order)\b", re.IGNORECASE)
 _WIDERSTAND = re.compile(r"\b(?:block\w*|reject\w*|oppos\w*|refus\w*|against|fail\w*|unless)\b", re.IGNORECASE)
 _VERNEINT = re.compile(r"\b(?:not|no|never|denies|denied|unlikely to|rules out|without|kein\w*|nicht|dementiert)\b", re.IGNORECASE)
 
@@ -270,7 +272,7 @@ def nennt(titel: str, aktie: dict) -> bool:
     """Geht es in der Schlagzeile wirklich um diese Aktie?"""
     namen = aktie["suche"] + aktie.get("auch", []) + [aktie["name"]]
     if not _passt(titel, namen) and not re.search(rf"(?<![\w-])(?:{'|'.join(map(re.escape, namen))}){_ANHAENGSEL}", titel, re.IGNORECASE):
-        if not re.search(rf"\$?\b{re.escape(aktie['symbol'])}\b", titel) or len(aktie["symbol"]) < 3 or titel.isupper():
+        if not re.search(rf"\$?\b{re.escape(aktie['symbol'])}\b", titel) or len(aktie["symbol"]) < 3 or (titel.isupper() and " " in titel.strip()):
             return False
     return not (aktie["symbol"] == "JPM" and _BANK_ALS_ANALYST.search(titel))
 
@@ -290,15 +292,83 @@ def betroffen(titel: str, watchlist: list[dict]) -> list[dict]:
 
 
 _KONKURRENZ = re.compile(r"\b(?:tak(?:es?|ing) on|challeng(?:es?|ing)|to rival|rival+ing|compet(?:es?|ing) with|threat to|tak(?:es?|ing) aim at|undercut(?:s|ting)?|"
-                         r"alternatives? to|(?:reliance|dependence) on|instead of|replac(?:es?|ing))\s+"
+                         r"alternatives? to|(?:reliance|dependence) on|instead of|replac(?:es?|ing)|overt(?:akes?|aking|ook)|surpass(?:es|ed|ing)?|outs(?:ells?|elling|old)|"
+                         r"(?:gain|steal|tak)(?:s|es|ing)?\s+(?:market\s+)?(?:ground|share)\s+(?:on|from)|überholt|greift)\s+"
                          r"((?:(?!(?:for|with|in|at|by|from|as|after|amid|to|on|over)\b)[\w'’.&-]+,?(?:\s+|$)){1,6})", re.IGNORECASE)
 _BEHOERDE = re.compile(r"\b(?:court|judge|eu|ftc|doj|sec|regulators?|commission)\b", re.IGNORECASE)
+_BEHOERDE_KLAGT = re.compile(r"\b(?:doj|ftc|sec|eu|cfpb|justice department|states?|government|regulators?|prosecutors?|\w*behörde|kommission)\b", re.IGNORECASE)
+_BOERSENWERT = re.compile(r"\bvaluable\b|market (?:cap|value)|wertvollste|börsenwert", re.IGNORECASE)  # „Nvidia overtakes Apple as most valuable company“ ist kein Angriff
 
 
 def _gegen(titel: str, aktie: dict) -> bool:
     """„AbbVie takes on Eli Lilly“: Hier greift ein Konkurrent an."""
     stelle = _KONKURRENZ.search(titel)
-    return bool(stelle) and not _BEHOERDE.search(titel) and nennt(stelle[1], aktie) and not nennt(titel[:stelle.start()], aktie)
+    return bool(stelle) and not _BEHOERDE.search(titel) and not _BOERSENWERT.search(titel) and nennt(stelle[1], aktie) and not nennt(titel[:stelle.start()], aktie)
+
+
+# Vor Gericht zählt, wer gewonnen hat: „Court sides with Epic Games in Apple App Store fight“ ist für Apple schlecht, „Judge rules against FTC in Meta case“ für Meta gut
+_WER = (r"(?P<wer>(?:(?!(?:for|with|in|at|by|from|as|after|amid|to|on|over|against|of|im|gegen|bei|mit|vor|liable|guilty|must|is|was|are|did|does|has|not|can|cannot|may|\w+n['’]t)\b)"
+        r"[\w'’.&$-]+(?:\s+|$|(?=[,;:]))){1,5})")
+_RICHTER = r"\b(?:judges?|\w*courts?|jury|jurors?|tribunal|\w*gericht\w*|richter\w*|eugh|bgh)\b[^,;]{0,30}?\s"
+_STRAFE = r"(?:fines?|penalt\w+|verdict|judge?ment|ruling|injunction|strafe|urteil|bußgeld)"
+_KIPPT = r"(?:overturn|annul|scrap|void|quash|revers|toss|throws? out|slash|reduc|cancel|kippt|reduzier)\w*"
+_PROZESS = r"(?:(?!\b(?:contract|order|deal|as|after|while|auftrag)\b)[^,;]){0,50}\b(?:appeals?|(?<!worst )(?<!best )(?<!bear )(?<!bull )case|court|lawsuit|trial|legal|antitrust|ruling|verdict|patent|dismissal|gericht\w*|prozess|klage|rechtsstreit|berufung)\b"
+_URTEILT = r"(?:orders?|ordered|forces?|finds?|found|says?|rules?|ruled|holds?|blocks?|bars?|verurteilt|verpflichtet|zwingt)\s+(?:that\s+)?"
+_URTEILE = tuple((re.compile(m, re.IGNORECASE), wo, genannt, sonst) for m, wo, genannt, sonst in (
+    # (Muster, wo die Firma steht, Folge für die genannte Firma, Folge für die Gegenseite)
+    (r"\brul\w+ in (?:its|their|his) favou?r\b", "egal", 1, 1),
+    (rf"\b{_KIPPT}\b[^,;]{{0,50}}\bin favou?r of\s+{_WER}", "wer", -1, 1),
+    (rf"{_RICHTER}{_KIPPT}\b[^,;]{{0,45}}?\b{_STRAFE}\b(?:\s+(?:against|gegen)\s+{_WER})?", "wer", 1, -1),
+    (rf"\b{_STRAFE}\b(?:\s+(?:against|gegen)\s+{_WER})?[^,;]{{0,30}}?\b(?:overturned|annulled|scrapped|reversed|tossed|thrown out|gekippt|aufgehoben)\b", "wer", 1, -1),
+    (rf"{_RICHTER}(?:reject\w*|den(?:y|ies|ied)|declin\w+ to hear|turns? (?:down|away)|refus\w+(?: to hear)?)\s+(?P<wer>(?:[\w'’.&-]+\s+){{1,4}}?)"
+     r"(?:bid|appeal|request|motion|challenge|attempt|effort|plea|petition)\b", "wer", -1, 1),
+    (rf"\b(?:sid(?:es?|ed|ing) with|in favou?r of)\s+{_WER}", "wer", 1, -1),
+    (rf"{_RICHTER}(?:backs?|backed|favou?rs?)\s+{_WER}", "wer", 1, -1),
+    (rf"\b(?:uphold|confirm|affirm|bestätig)\w*\b[^,;]{{0,45}}?\b{_STRAFE}\b(?:\s+(?:against|gegen)\s+{_WER})?", "wer", -1, 1),
+    (rf"\b(?:rul(?:es?|ed|ing)|finds?|found|decid(?:es?|ed)|verdict|judge?ment|injunction|urteil)\s+(?:against|gegen)\s+{_WER}", "wer", -1, 1),
+    (rf"\bgibt\s+{_WER}[^,;]{{0,50}}\brecht\b", "wer", 1, -1),
+    (rf"{_RICHTER}weist\b[^,;]{{0,40}}\bklagen?\b[^,;]{{0,20}}\bgegen\s+{_WER}", "wer", 1, 0),
+    (rf"\b(?:\w*gericht\w*|eugh|bgh)\b[^,;]{{0,25}}?\s{_WER}(?:gewinnt|siegt)\b", "wer", 1, -1),
+    (rf"\b(?:\w*gericht\w*|eugh|bgh)\b[^,;]{{0,25}}?\s{_WER}(?:verliert|unterliegt|scheitert)\b", "wer", -1, 1),
+    (rf"\b(?:wins?|won|prevails?|gewinnt|siegt)\b{_PROZESS}", "davor", 1, -1),
+    (rf"\b(?:loses?|lost|verliert|unterliegt|scheitert)\b{_PROZESS}", "davor", -1, 1),
+    (rf"{_RICHTER}clears?\s+{_WER}", "wer", 1, 0),
+    (r"\bcleared (?:of|in|by)\b", "davor", 1, 0),
+    (rf"{_RICHTER}(?:declin\w+ to|refus\w+ to|won['’]t|will not|does not|doesn['’]t|did not|didn['’]t)\s+(?:order|force|block|ban|bar|halt|stop|hold|fine|punish|require|make|break up)\s+{_WER}", "wer", 1, 0),
+    (rf"{_RICHTER}{_URTEILT}{_WER}(?:(?:is|was|are|did|does|has)\s+not|\w+n['’]t|not|can|may)\b(?!['’])", "wer", 1, 0),
+    (rf"{_RICHTER}{_URTEILT}{_WER}", "wer", -1, 0),
+    (r"\b(?:ordered|forced|required) to\b|\bmust\b|\bfound (?:\w+ )?(?:liable|guilty)\b|\bfound to have\b|\b(?:violated|infring\w+|misled)\b|\bin contempt\b|\bverurteilt\b|\bmuss\b", "davor", -1, 0),
+))
+_VOR_GERICHT = re.compile(r"\b(?:ordered to pay|legal (?:victory|win|battle|fight|defeat|setback|blow)|judges?|\w*courts?|jury|jurors?|tribunal|appeals?|verdict|(?:law)?suits?|antitrust|trial|ruling|case|\w*gericht\w*|richter\w*|eugh|bgh|prozess|rechtsstreit)\b", re.IGNORECASE)
+# „Nvidia asks judge to throw out lawsuit“, „Google to appeal ruling“: Entschieden ist noch nichts
+_ANTRAG = re.compile(r"\b(?:asks?|asked|urges?|seeks?|wants?|petitions?|bittet|beantragt)\b[^,;]{0,25}\b(?:judge|court|\w*gericht)\b|"
+                     r"\b(?:to|will|may|plans? to|vows? to) appeal\b|\bappeals\s+(?!court|panel|judge)(?:\S+\s+){0,4}(?:ruling|verdict|decision|fine|judge?ment)\b|\blegt\b[^,;]{0,25}\bberufung\b", re.IGNORECASE)
+_MILLIONEN, _MILLIARDEN = re.compile(r"\b(?:million|mln|mio|millionen\w*)\b", re.IGNORECASE), re.compile(r"\b(?:billion|bn|mrd|milliarden\w*)\b", re.IGNORECASE)
+_SIE_SELBST = re.compile(r"(?:it|its|them|(?:the )?(?:company|firm|konzern)|[\w-]+ (?:giant|maker))\b", re.IGNORECASE)
+
+
+def _vor_gericht(titel: str, aktie: dict) -> Einordnung | None:
+    """Gerichtsurteil: gut oder schlecht für diese Aktie? None = kein Urteil."""
+    def partei(teil: str) -> bool:
+        return nennt(teil, aktie) or bool(_SIE_SELBST.match(teil)) or (aktie["symbol"] == "TSLA" and "musk" in teil.lower())
+
+    if not _VOR_GERICHT.search(titel):
+        return None
+    if s := _ANTRAG.search(titel):
+        if partei(titel[:s.start()]):
+            return Einordnung("Nachricht", 0, 0.0, False)
+        return Einordnung("Kartell, Klage oder Ermittlung", 2 if _BEHOERDE_KLAGT.search(titel[:s.start()]) else 1, -0.7, False)
+    for muster, wo, genannt, sonst in _URTEILE:
+        if not (s := muster.search(titel)):
+            continue
+        teil = _satzteil(titel, s)
+        if wo == "egal" or partei(titel[:s.start()] if wo == "davor" else s["wer"] or teil):
+            folge = genannt
+        else:
+            folge = sonst if nennt(teil, aktie) else 0
+        if folge or sonst:   # Gewinnt jemand ganz anderes („Trump wins court ruling on tariffs, Apple gains“), entscheidet der Kurs
+            return Einordnung("Gerichtsurteil", 2, 0.7 * folge, False) if folge else Einordnung("Nachricht", 1, 0.0, False)
+    return None
 
 
 def _handelt(titel: str, aktie: dict, klasse: str) -> bool:
@@ -317,7 +387,7 @@ _SELBST = {"Gewinnwarnung", "Prognose erhöht", "Zahlen schlechter als erwartet"
 # … hier urteilt jemand über die Firma, die im selben Satzteil steht („upgrades AMD, cautious on Nvidia“) …
 _URTEIL = {"Hochgestuft", "Herabgestuft", "Kursziel erhöht", "Kursziel gesenkt", "Wette auf fallende Kurse"}
 # … und hier eine Behörde: Das betrifft die Aktie auch, wenn ihr Kurs gerade in die andere Richtung läuft
-_BEHOERDLICH = {"Exportregeln und Verbote", "Exportregeln gelockert", "Kartell, Klage oder Ermittlung", "Klage oder Ermittlung vom Tisch"}
+_BEHOERDLICH = {"Exportregeln und Verbote", "Exportregeln gelockert", "Kartell, Klage oder Ermittlung", "Klage oder Ermittlung vom Tisch", "Gerichtsurteil"}
 # „as it cuts outlook“, „after Q3 results miss estimates“, „despite raising forecast“ meint noch dieselbe Firma
 _DIESELBE = re.compile(r"(?:its?|they|their|the|this|a|an|company|firm|[\w-]*maker|giant|q[1-4]|[$\d]\S*|first|second|third|fourth|quarter\w*|results?|earnings|eps|profits?|"
                        r"revenues?|sales|demand|outlook|guidance|forecasts?|shares?|stock|deliver\w+|margins?|orders?|strong\w*|weak\w*|solid|record|new|ai|cloud|data|ads?|"
@@ -358,9 +428,9 @@ def _eigener_teil(titel: str, aktie: dict) -> tuple[str, list[str]]:
     return " – ".join(eigen), [t for t in teile if t not in eigen]
 
 
-def _nur_eigenes(e: Einordnung | None, eigen: str, rest: list[str], titel: str) -> Einordnung | None:
+def _nur_eigenes(e: Einordnung | None, eigen: str, rest: list[str], titel: str, aktie: dict) -> Einordnung | None:
     """Was über eine andere Firma gesagt wird, zählt nicht für diese Aktie. Reagiert ihr Kurs aber darauf, ist es eine Nachricht wert."""
-    mein, wort = _aus_klassen(eigen, KLASSEN), bewerte_titel(eigen)
+    mein, wort = _vor_gericht(eigen, aktie) or _aus_klassen(eigen, KLASSEN), bewerte_titel(eigen)
     richtung = (mein.stimmung if mein else 0.0) or wort.stimmung
     if e is None:
         ganz = bewerte_titel(titel)
@@ -385,10 +455,10 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
         return None
     if _gegen(m.titel, aktie):
         return Einordnung("Konkurrenz", 1, -0.45, False)
-    e = _aus_klassen(m.titel, KLASSEN)
+    e = _vor_gericht(m.titel, aktie) or _aus_klassen(m.titel, KLASSEN)
     eigen, rest = _eigener_teil(m.titel, aktie)
     if eigen and rest:
-        e = _nur_eigenes(e, eigen, rest, m.titel)
+        e = _nur_eigenes(e, eigen, rest, m.titel, aktie)
     if e and e.klasse in ("Kurs bewegt sich", "Neues Produkt") and not _handelt(m.titel, aktie, e.klasse):
         return Einordnung("Nachricht", 0, 0.0, e.kritisch)
     if e and _nicht_gemeint(m.titel, aktie, e.klasse):
@@ -399,6 +469,8 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     if e.klasse in _OFFEN and e.stimmung:  # Die Richtung kommt hier nur aus den Wörtern: Es zählen die über diese Aktie
         eigen = " ".join(t for t in re.split(r"[,;]", eigen or m.titel) if nennt(t, aktie))
         e.stimmung = max(-0.5, min(0.5, bewerte_titel(eigen).stimmung)) if eigen else 0.0
+    if e.klasse in ("Kartell, Klage oder Ermittlung", "Gerichtsurteil") and _MILLIONEN.search(m.titel) and not _MILLIARDEN.search(m.titel):
+        e.wirkung = min(e.wirkung, 1)  # 10 Millionen Strafe bewegen keinen Weltkonzern
     if e.wirkung >= 2 and not serioes(m.quelle):
         e.wirkung = max(1, e.wirkung - 1)  # unbekannte Quelle: Der Kurs muss es bestätigen
     if e.kritisch:
@@ -539,7 +611,7 @@ def _schreibweise(titel: str) -> str:
     worte = []
     for nr, w in enumerate(titel.split(" ")):
         kern = w.strip(".,:;()!?\"'")
-        neu = kern if kern in gross or any(c.isdigit() for c in kern) else eigen.get(kern, kern.lower())
+        neu = kern if kern in gross or kern.startswith("$") or any(c.isdigit() for c in kern) else eigen.get(kern, kern.lower())
         if nr == 0 and neu:
             neu = neu[0].upper() + neu[1:]
         worte.append(w.replace(kern, neu, 1) if kern else w)
