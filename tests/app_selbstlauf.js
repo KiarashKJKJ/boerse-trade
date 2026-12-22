@@ -23,7 +23,7 @@
   let fotos = 0;
   /** Bildschirmfoto anfordern und warten, bis es gemacht ist. */
   async function foto(name) {
-    await warte(500);
+    await warte(2500);   // der Simulator zeichnet hinterher
     fotos += 1;
     await melde("FOTO " + name);
     for (let i = 0; i < 150; i++) {
@@ -56,6 +56,7 @@
     await tippe(".meldung", "KAUFEN");
     await bis(() => document.querySelector(".ganz .chart svg"), "großer Chart");
     await foto("signal");
+    await melde("Geöffnete Meldung beginnt oben", scrollY < 5, `${Math.round(scrollY)} px`);
     await tippe("button", "Zurück");
     await tippe("button.schnell", "Stand jetzt");
     const t1 = performance.now();
@@ -73,6 +74,7 @@
     await foto("tradingview");
     await tippe("#leiste a", "Trades");
     await foto("trades");
+    await melde("Neuer Bereich beginnt oben", scrollY < 5, `${Math.round(scrollY)} px`);
     await tippe("#leiste a", "Mehr");
     await foto("mehr");
     await melde("Nichts ragt seitlich heraus", document.documentElement.scrollWidth <= innerWidth, `${document.documentElement.scrollWidth} von ${innerWidth}`);

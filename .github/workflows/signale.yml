@@ -46,6 +46,7 @@ permissions:
 
 env:
   NTFY_THEMA: ${{ secrets.NTFY_THEMA }}   # optional, sonst gilt das Thema aus config.yaml
+  NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}   # optional: eigenes (kostenloses) ntfy-Konto, siehe README
   TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
   TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
   ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

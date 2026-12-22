@@ -53,8 +53,11 @@ final class Installieren: XCTestCase {
             foto("menue")
         }
         guard tippe("Teilen", "ShareButton", "Share", in: safari, schritt: "Teilen") else { return XCTFail("Teilen") }
-        Thread.sleep(forTimeInterval: 3)
-        foto("teilen")
+        // Das Teilen-Menü lädt im Simulator sehr lange. Fragt man vorher nach, bricht der Test ab („main thread busy“).
+        for i in 1...4 {
+            Thread.sleep(forTimeInterval: 20)
+            if i == 1 || i == 4 { foto("teilen") }
+        }
         if finde("Zum Home-Bildschirm", in: safari, frist: 3) == nil {
             safari.swipeUp()
             Thread.sleep(forTimeInterval: 1.5)
@@ -66,16 +69,16 @@ final class Installieren: XCTestCase {
             foto("teilen_mehr")
         }
         guard tippe("Zum Home-Bildschirm", "Add to Home Screen", in: safari, schritt: "Zum Home-Bildschirm") else { return XCTFail("Zum Home-Bildschirm") }
-        Thread.sleep(forTimeInterval: 3)
+        Thread.sleep(forTimeInterval: 25)
         foto("hinzufuegen")
         guard tippe("Hinzufügen", "Add", in: safari, schritt: "Hinzufügen") else { return XCTFail("Hinzufügen") }
-        Thread.sleep(forTimeInterval: 4)
+        Thread.sleep(forTimeInterval: 15)
         foto("home")
 
         let symbol = system.icons["Signale"]
         XCTAssertTrue(symbol.waitForExistence(timeout: 15), "Symbol fehlt")
         symbol.tap()
-        Thread.sleep(forTimeInterval: 6)
+        Thread.sleep(forTimeInterval: 20)
         foto("app_geoeffnet")
         let app = XCUIApplication(bundleIdentifier: "com.apple.webapp")
         if finde("Passt!", "Willkommen!", in: app, frist: 90)?.label == "Passt!" {

@@ -364,6 +364,10 @@ Ausstiege und Alarme kommen mit hoher Priorität. Das Thema wirkt wie ein Passwo
 mitlesen. Also einen langen, zufälligen Namen wählen (Buchstaben, Ziffern, `-` und `_`, höchstens
 64 Zeichen) und **nie in ein öffentliches Repository schreiben**.
 
+Optional: ntfy.sh begrenzt, wie viel ohne Konto je Internet-Adresse gesendet werden darf, und auf GitHub teilst du dir
+die Adresse mit anderen. Mit einem kostenlosen ntfy-Konto zählt nur, was du selbst sendest: auf ntfy.sh unter *Account →
+Access tokens* einen Schlüssel erzeugen und auf GitHub als Secret `NTFY_TOKEN` speichern.
+
 ### Telegram: zusätzlich mit Befehlen
 
 Telegram ist optional. Es bietet zusätzlich Befehle wie `/status` oder `/bericht` und den Bericht

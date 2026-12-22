@@ -405,7 +405,7 @@ function ansichtInstallieren() {
       el("button", { class: "knopf haupt", onclick: () => z.installieren.prompt() }, "App installieren"), weiter);
   }
   const schritte = APPLE ? [
-    ["teilen", "Tippe auf „Teilen“. Je nach iPhone ist das Zeichen direkt zu sehen oder steckt hinter den drei Punkten •••."],
+    ["teilen", "Tippe unten rechts auf ••• und dann auf „Teilen“. Siehst du unten schon dieses Zeichen, tippe direkt darauf."],
     ["dazu", "Wähle „Zum Home-Bildschirm“. Nicht zu sehen? Dann nach unten scrollen oder auf „Mehr“ tippen."],
     ["haken", "Tippe oben auf „Hinzufügen“. „Als Web-App öffnen“ muss an sein."],
     ["glocke", "Öffne ab jetzt immer das neue Symbol „Signale“ auf deinem Home-Bildschirm."],
@@ -779,6 +779,7 @@ async function linkUebernehmen(veraltet) {
 async function los() {
   if (LINKCODE) codeInsSymbol(LINKCODE);
   if (LINKCODE && (!APPLE || INSTALLIERT)) history.replaceState(null, "", new URL("./", location.href)); // sonst bliebe er in der Adresse stehen
+  history.scrollRestoration = "manual"; // wohin gescrollt wird, merkt sich die App selbst (wechsel)
   addEventListener("hashchange", wechsel);
   addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();

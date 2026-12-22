@@ -25,9 +25,10 @@ on:
         type: boolean
         default: false
       iphone:
-        description: "Auch im iPhone-Simulator prüfen (dauert etwa 20 Minuten)?"
-        type: boolean
-        default: false
+        description: "Auch im iPhone-Simulator prüfen (dauert bis zu 45 Minuten)? Auf welchem Mac?"
+        type: choice
+        options: [nein, macos-15-intel, macos-26, macos-15]   # -intel ist langsam, dafür fast immer frei
+        default: nein
 
 permissions:
   contents: read
@@ -105,9 +106,9 @@ jobs:
 
   iphone:
     name: Echtes Safari im iPhone-Simulator
-    if: inputs.iphone   # nur auf Wunsch, dauert etwa 20 Minuten
-    runs-on: macos-15-intel   # auf macos-latest wartet man oft vergeblich
-    timeout-minutes: 35
+    if: inputs.iphone && inputs.iphone != 'nein'
+    runs-on: ${{ inputs.iphone || 'macos-15-intel' }}
+    timeout-minutes: 60
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7

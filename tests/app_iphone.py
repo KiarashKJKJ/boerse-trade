@@ -49,7 +49,7 @@ def deutsch(kennung: str) -> None:
 
 def selbstlauf(nachbau, foto) -> bool:
     """Die Seite spielt sich selbst durch und meldet, was sie dabei sieht."""
-    gelesen, gut, ende = 0, True, time.monotonic() + 420
+    gelesen, gut, ende = 0, True, time.monotonic() + 480
     while time.monotonic() < ende:
         with nachbau.neu:
             nachbau.neu.wait(1)
@@ -73,7 +73,7 @@ def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
     """Link mit Code öffnen, zum Home-Bildschirm hinzufügen, von dort starten, Mitteilungen erlauben."""
     adresse, code, _, _ = aufbauen()
     r = subprocess.run(["xcodebuild", "test-without-building", "-project", "Installieren.xcodeproj", "-scheme", "Installieren",
-                        "-destination", f"id={kennung}", "-derivedDataPath", ablage], cwd=PROJEKT, capture_output=True, text=True, timeout=900,
+                        "-destination", f"id={kennung}", "-derivedDataPath", ablage], cwd=PROJEKT, capture_output=True, text=True, timeout=1500,
                        env={**os.environ, "TEST_RUNNER_ADRESSE": f"{adresse}#code={code}", "TEST_RUNNER_CODE": code, "TEST_RUNNER_BILDER": str(bilder.resolve())})
     # Vom Protokoll nur die Schritte, Fehler und (falls etwas fehlt) das, was gerade zu sehen war
     zeilen = [z for z in r.stdout.splitlines() if not re.match(r"\s*t =\s", z)]
