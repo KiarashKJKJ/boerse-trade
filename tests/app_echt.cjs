@@ -105,6 +105,30 @@ async function bis(tun, sekunden, pause = 100) {
   pruefe("Eigener Kerzen-Chart läuft mit echten Kursen live mit", Boolean(laeuft), (await zeile.innerText().catch(() => "kein Chart")).replace(/\s+/g, " "));
   await bild("aktie");
 
+  // Ein echter Schein: ISIN eintippen, das System fragt beim Herausgeber nach. Öffentliche Beispiele zu Nvidia, falls eines inzwischen beendet ist
+  const feld = (name) => s.getByLabel(name, { exact: true }), knopf = (name) => s.locator("#inhalt").getByRole("button", { name, exact: true });
+  let antwort = "", dauer = "", isin = "";
+  for (isin of ["DE000HS4ZUK6", "DE000VM4S9K1"]) {
+    const t2 = Date.now();
+    await feld("ISIN aus Trade Republic").fill(isin);
+    antwort = await s.locator(".schein .fund .text").waitFor({ timeout: 30000 }).then(() => s.locator(".schein .fund .text").innerText(), () => "");
+    dauer = `${((Date.now() - t2) / 1000).toFixed(1)} s`;
+    if (antwort.startsWith("✅")) break;
+  }
+  pruefe("Zu einer echten ISIN kommt eine Antwort", Boolean(antwort) && !/⏳|📡/.test(antwort), `${dauer}, ${antwort.split("\n")[0] || "keine"}`);
+  if (antwort.startsWith("✅")) {
+    const zahl = async (name) => Number((await feld(name).inputValue()).replace(/\./g, "").replace(",", "."));
+    const [ko, kurs, hebel] = [await zahl("Knock-out ($)"), await zahl("Aktienkurs beim Kauf ($)"), await zahl("Hebel (ungefähr)")];
+    pruefe("Knock-out, Kurs und Hebel stehen von selbst im Formular", ko > 0 && kurs > ko && Math.abs(hebel * (kurs - ko) / kurs - 1) < 0.1, `${ko} · ${kurs} · ${hebel}x`);
+    await feld("Einsatz (€)").fill("20");
+    await knopf("✅ Ich bin drin").click();
+    const drin = await knopf("❌ Bin raus").waitFor().then(() => s.locator("#inhalt").innerText(), () => "");
+    pruefe("Eigener Kauf mit dem echten Schein eingetragen", drin.includes("20 €") && drin.includes(isin));
+    await bild("schein");
+    await knopf("❌ Bin raus").click().catch(() => {});
+    pruefe("… und wieder ausgetragen", await s.getByRole("heading", { name: "Dein Schein" }).waitFor().then(() => true, () => false));
+  }
+
   // TradingView, zugeklappt unter dem eigenen Chart
   await s.locator("summary", { hasText: "TradingView" }).click();
   const rahmen = await bis(async () => s.frames().find((f) => f.url().includes("tradingview")), 15, 300);

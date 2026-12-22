@@ -412,12 +412,22 @@ function attrappen({ standalone, push }) {
     await s.getByRole("heading", { name: "Dein Schein" }).waitFor();
     // Auch auf kleinen Handys passt alles nebeneinander
     await knopf("Ohne ISIN: Knock-out selbst eintippen").click();
-    for (const breite of [320, 375]) {
+    for (const [breite, schrift] of [[320, 17], [375, 17], [375, 21]]) { // zuletzt mit größerer Schrift (iPhone: Textgröße)
       await s.setViewportSize({ width: breite, height: 667 });
+      await s.evaluate((px) => { document.documentElement.style.fontSize = px + "px"; }, schrift);
       const eng = await s.evaluate(() => [document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll(".schein *, .aktie *")].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== "inline").map((e) => e.className || e.tagName)]);
-      pruefe(`Formular passt auf ein Handy mit ${breite} Punkten Breite`, eng[0] <= 0 && eng.length === 1, eng.join(" "));
-      await bild(s, "schein_schmal_" + breite);
+      pruefe(`Formular passt auf ein Handy mit ${breite} Punkten Breite, Schrift ${schrift}`, eng[0] <= 0 && eng.length === 1, eng.join(" "));
+      await bild(s, `schein_schmal_${breite}_${schrift}`);
     }
+    const zuBreit = [];
+    for (const ziel of ["start", "aktien", "trades", "mehr"]) {
+      await s.evaluate((x) => { location.hash = "#" + x; }, ziel);
+      await s.locator(`#leiste a[href="#${ziel}"][aria-current=page]`).waitFor();
+      if (await s.evaluate(() => document.documentElement.scrollWidth > innerWidth)) zuBreit.push(ziel);
+      await bild(s, "schmal_" + ziel);
+    }
+    pruefe("Auch mit großer Schrift ragt auf keiner Seite etwas heraus", !zuBreit.length, zuBreit.join(" "));
+    await s.evaluate(() => { document.documentElement.style.fontSize = ""; });
     await s.setViewportSize({ width: 440, height: 956 });
   }
   if (!daten) { // Fokus: Jedes Handy hat seinen eigenen

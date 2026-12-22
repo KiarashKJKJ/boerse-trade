@@ -40,7 +40,7 @@ a { color: inherit; text-decoration: none; }
 .zustand.an { color: #d6f5ee; }
 .zustand.an::before { background: #2fd0b2; }
 .marktzeile { flex-wrap: wrap; gap: .3rem .75rem; margin-top: .15rem; font-size: .84rem; color: #c3cde6; }
-.werte { display: flex; gap: .9rem; font-weight: 600; color: #f3f6ff; white-space: nowrap; }
+.werte { display: flex; flex-wrap: wrap; gap: .1rem .9rem; font-weight: 600; color: #f3f6ff; white-space: nowrap; }
 #kopf .pille { background: none; padding: 0; min-width: 0; color: #c3cde6; }
 #kopf .pille.hoch { color: #57d3c5; }
 #kopf .pille.runter { color: #ff9f9c; }
@@ -183,8 +183,9 @@ details .tv-rahmen { margin: .7rem -1rem -.3rem; box-shadow: none; border-radius
 /* Fokus und eigene Käufe */
 .zu { display: flex; align-items: center; gap: .7rem; flex: 1; min-width: 0; }
 .stern { flex: none; width: 2.6rem; height: 2.8rem; margin: 0 -.5rem 0 -.8rem; font-size: 1.4rem; line-height: 1; color: var(--text3); }
-.unter { display: flex; align-items: center; gap: .6rem; margin-top: .3rem; }
-.merker { min-height: 2.3rem; padding: 0 .85rem; border-radius: 2rem; background: var(--karte); color: var(--text2); box-shadow: var(--schatten); font-weight: 650; font-size: .86rem; white-space: nowrap; }
+.aktie > div:first-child { min-width: 0; }
+.unter { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; margin-top: .3rem; }
+.merker { min-height: 2.3rem; padding: .2rem .85rem; border-radius: 2rem; background: var(--karte); color: var(--text2); box-shadow: var(--schatten); font-weight: 650; font-size: .86rem; line-height: 1.2; }
 :is(.stern, .merker)[aria-pressed="true"] { color: var(--gelb-text); }
 .merker[aria-pressed="true"] { background: var(--gelb-zart); }
 .fokus .pille { background: none; padding: 0; min-width: 0; }
@@ -201,8 +202,9 @@ details .tv-rahmen { margin: .7rem -1rem -.3rem; box-shadow: none; border-radius
 .feld input { width: 100%; min-width: 0; min-height: 2.9rem; padding: 0 .85rem; border-radius: .85rem; border: 1.5px solid var(--strich); background: var(--karte2); font-size: max(1rem, 16px); font-weight: 600; font-variant-numeric: tabular-nums; }
 .feld input:focus { outline: 3px solid var(--akzent-zart); border-color: var(--akzent); }
 .feld input::placeholder { font-weight: 400; color: var(--text3); }
-.mit-knopf { display: flex; gap: .5rem; }
-.mit-knopf .knopf { flex: none; padding-inline: .9rem; }
+.mit-knopf { display: flex; flex-wrap: wrap; gap: .5rem; } /* passt die ISIN nicht mehr daneben, rutscht der Knopf darunter */
+.mit-knopf input { flex: 999 1 10.5rem; }
+.mit-knopf .knopf { flex: 1 0 auto; padding-inline: .9rem; }
 .ganz .fund .text { margin-top: .6rem; font-size: .95rem; }
 .fund .warten { margin-top: .8rem; }
 .takte.zwei { grid-template-columns: 1fr 1fr; margin: .8rem 0 0; }
@@ -228,9 +230,10 @@ span.marke.runter { background: var(--runter-zart); color: var(--runter-text); }
 .felder span { font-size: .78rem; color: var(--text2); }
 
 /* Bedienung */
-.schnellreihe { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-bottom: .75rem; }
+.schnellreihe { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-bottom: .75rem; container-type: inline-size; }
 .schnell { display: flex; align-items: center; justify-content: center; gap: .4rem; min-height: 2.9rem; border-radius: .95rem; background: var(--karte); box-shadow: var(--schatten); font-weight: 650; font-size: .88rem; }
 .schnell .symbol { color: var(--akzent); }
+@container (max-width: 16rem) { .schnell .symbol { display: none; } } /* große Schrift auf schmalem Handy */
 .filter { display: flex; gap: .4rem; overflow-x: auto; margin: 0 -.9rem .3rem; padding: .1rem .9rem .4rem; scrollbar-width: none; }
 .filter::-webkit-scrollbar { display: none; }
 .filter :is(button, a) { flex: none; display: inline-flex; align-items: center; gap: .35rem; min-height: 2.3rem; padding: 0 .9rem; border-radius: 2rem; background: var(--karte); color: var(--text2); font-weight: 600; font-size: .88rem; box-shadow: var(--schatten); }

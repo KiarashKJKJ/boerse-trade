@@ -2,7 +2,7 @@
 und ein System, das Meldungen schickt und Fragen beantwortet. Die Kurse sind ausgedacht (Zufallszahlen).
 
     python tests/app_umgebung.py [Port] [Daten.json]
-    python tests/app_umgebung.py 0 --echt     # echter ntfy-Server, echte Relays und Push-Dienste, mit einmaligem Zufalls-Code
+    python tests/app_umgebung.py 0 --echt     # echter ntfy-Server, echte Relays, Push-Dienste und Herausgeber der Scheine, mit einmaligem Zufalls-Code
 
 Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
 passend zum Fokus jedes Handys), "nacht", "feierabend", "ende".
@@ -119,9 +119,9 @@ def scheine_cfg() -> dict:
     return lade_config()
 
 
-def system_bauen(kanal, daten: dict | None):
+def system_bauen(kanal, daten: dict | None, echt: bool = False):
     """Beantwortet die App mit den echten Regeln für Fokus, eigene Käufe und Scheine (bedienung.py, sofort.py). Ausgedacht sind nur die Kurse,
-    die Scheine und die Texte zu den übrigen Fragen."""
+    die Scheine und die Texte zu den übrigen Fragen. echt: Zu einer ISIN fragt es wirklich beim Herausgeber nach."""
     from signal_system import scheine
     from signal_system.bedienung import Bedienung
     from signal_system.bilder import Linie
@@ -143,13 +143,14 @@ def system_bauen(kanal, daten: dict | None):
             self._app_pool, self._schein_pool = ThreadPoolExecutor(4), ThreadPoolExecutor(2)
             self.depot = SimpleNamespace(offen_fuer=lambda s: next((
                 SimpleNamespace(richtung=t["r"], einstieg=t["e"], ko=t["ko"], stop=t["st"], ziel=t["z"], hebel=t["h"]) for t in stand()["p"] if t["s"] == s), None))
-            scheine.nachschlagen = lambda isin, jetzt: nachschlagen(self.kurse, isin, jetzt)
+            if not echt:
+                scheine.nachschlagen = lambda isin, jetzt: nachschlagen(self.kurse, isin, jetzt)
 
         def bericht(self):
             return {}
 
         def _tagesbewegung(self, symbol, jetzt):
-            return self.kurse[symbol], 0.004
+            return None if echt else (self.kurse[symbol], 0.004)  # zu echten Scheinen passen keine ausgedachten Kurse, die App bekommt den echten
 
         def stand_daten(self, jetzt):
             if daten:
@@ -231,7 +232,7 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
         app_kanal.push.push_senden = push_senden
     kanal = app_kanal.AppKanal(code, adresse + "/", ntfy, relays, log=lambda t: ausgeben("# " + t))
     kanal.starten()
-    system = system_bauen(kanal, daten)
+    system = system_bauen(kanal, daten, echt)
 
     def jetzt() -> datetime:
         return datetime.now(ZoneInfo("Europe/Berlin"))

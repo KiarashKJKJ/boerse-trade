@@ -217,7 +217,7 @@ function trade(p) {
     el("span", { class: `marke ${p.r === "SHORT" ? "runter" : "hoch"}` }, p.r === "SHORT" ? "SHORT" : "LONG"));
   const ergebnis = live(el("p", { class: "ergebnis" }), p.s, (e, k) => {
     const r = rendite(p, k?.kurs ?? p.k);
-    e.replaceChildren(el("b", { class: richtung(r) }, euro(r * (p.b || 50))), el("span", { class: "leise" }, ` ${prozent(r, 0)} · Kurs ${zahl(k?.kurs ?? p.k)} ${p.w}`));
+    e.replaceChildren(el("b", { class: richtung(r) }, euro(r * (p.b || 50))), el("span", { class: "leise" }, ` ${prozent(r, 0)} · Kurs ${zahl(k?.kurs ?? p.k)}\u00a0${p.w}`));
   });
   const zeiger = live(el("i"), p.s, (e, k) => { e.style.left = `${100 * anteil(k?.kurs ?? p.k, p.st, p.z)}%`; });
   const kauf = el("em");
