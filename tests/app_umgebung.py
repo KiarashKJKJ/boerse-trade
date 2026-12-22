@@ -29,12 +29,14 @@ AKTIEN = [("NVDA", "Nvidia", 141.7), ("AAPL", "Apple", 342.9), ("MSFT", "Microso
           ("TSLA", "Tesla", 388.4), ("ORCL", "Oracle", 171.2), ("DIS", "Walt Disney", 104.3)]
 
 
-def kerzen(start: float, saat: int, anzahl: int = 78, ende: datetime | None = None) -> pd.DataFrame:
+def kerzen(kurs: float, saat: int, anzahl: int = 78, ende: datetime | None = None) -> pd.DataFrame:
+    """Ausgedachte 5-Minuten-Kerzen, die beim angegebenen Kurs enden. So passen Chart, Text und Liste zusammen."""
     zufall = np.random.default_rng(saat)
     ende = (ende or datetime.now(timezone.utc)).replace(second=0, microsecond=0)
     zeiten = pd.date_range(end=ende - timedelta(minutes=ende.minute % 5), periods=anzahl, freq="5min")
-    schluss = start * np.exp(np.cumsum(zufall.normal(0, 0.0016, anzahl)))
-    auf = np.r_[start, schluss[:-1]]
+    schluss = np.exp(np.cumsum(zufall.normal(0, 0.0016, anzahl)))
+    schluss *= kurs / schluss[-1]
+    auf = np.r_[schluss[0], schluss[:-1]]
     weit = np.abs(zufall.normal(0, 0.0011, (2, anzahl)))
     return pd.DataFrame({"open": auf, "high": np.maximum(auf, schluss) * (1 + weit[0]), "low": np.minimum(auf, schluss) * (1 - weit[1]),
                          "close": schluss, "volume": zufall.integers(1000, 9000, anzahl).astype(float)}, index=zeiten)
@@ -44,7 +46,7 @@ def meldungen():
     from signal_system.bilder import Linie, Marke
     from signal_system.nachricht import Chart, Nachricht
     jetzt = datetime.now(timezone.utc)
-    d = kerzen(353.0, 4)
+    d = kerzen(349.1, 4)
     kurs = float(d["close"].iloc[-1])
     linien = [Linie(kurs, "Kauf", "kauf"), Linie(kurs * 0.9933, "Ziel", "ziel"), Linie(kurs * 1.0067, "Stop", "stop"), Linie(kurs * 1.0133, "KO", "ko")]
     signal = Nachricht(
@@ -53,7 +55,7 @@ def meldungen():
         "3. Für 50 € kaufen\n4. Sofort Stop-Loss-Order bei der Hälfte deines Kaufpreises (−25 €)\n\n"
         "Warum: Ausbruch unter 350,00 $ · Trend abwärts\n⚠️ Der Knock-out liegt nur 1,3 % entfernt: Die 50 € können in Minuten ganz weg sein.",
         "kauf", "AVGO", Chart(d, "AVGO", "Broadcom", "$", linien, [Marke(d.index[-1].to_pydatetime(), "Kauf 349,10", kurs)]), zeit=jetzt - timedelta(minutes=4))
-    n = kerzen(141.0, 5)
+    n = kerzen(141.71, 5)
     news = Nachricht(
         "📰 Nvidia: Exportregeln und Verbote – eher schlecht 📉\n„Testmeldung: Congress passes AI chip export restrictions“\nReuters, vor 2 Min\n"
         "Kurs 141,71 $ · seit der Meldung −0,5 %", "news", "NVDA", Chart(n, "NVDA", "Nvidia", "$", marken=[Marke(n.index[-3].to_pydatetime(), "Nachricht")]),
@@ -69,7 +71,7 @@ def stand(nr: int = 0) -> dict:
     werte = []
     for i, (s, name, kurs) in enumerate(AKTIEN):
         d = kerzen(kurs, 10 + i, 20)["close"].round(2)
-        werte.append({"s": s, "n": name, "k": float(d.iloc[-1]) + nr * 0.1, "v": round((i - 3) * 0.0074, 4), "m": [float(x) for x in d],
+        werte.append({"s": s, "n": name, "k": float(d.iloc[-1]) + nr * 0.1, "v": round(float(d.iloc[-1] / d.iloc[0] - 1), 4), "m": [float(x) for x in d],
                       "l": round(kurs * 1.006, 2), "h": round(kurs * 0.992, 2), "x": 100})
     werte[1] |= {"r": "LONG", "f": "fehlt noch: Ausbruch über 345,00 $", "z": 1}
     k = werte[3]["k"]
