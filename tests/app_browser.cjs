@@ -239,7 +239,8 @@ function attrappen({ standalone, push }) {
   const wieder = await s.evaluate(() => scrollY);
   pruefe("Meldung beginnt oben, „Zurück“ führt an dieselbe Stelle", stelle > 200 && oben < 3 && Math.abs(wieder - stelle) < 3, `${stelle} → ${oben} → ${wieder} px`);
 
-  // 5. Frage stellen
+  // 5. Frage stellen (vorher nach oben wischen: Sonst scrollt die App nach „Zurück“ noch an die alte Stelle, während der Test schon tippt)
+  await rolle(s, 0);
   await s.getByRole("button", { name: "Stand jetzt" }).click();
   const t0 = Date.now();
   await s.getByText("Stand jetzt 17:05").first().waitFor();
@@ -305,6 +306,7 @@ function attrappen({ standalone, push }) {
     const reihe = await s.locator(".knoepfe .knopf").evaluateAll((l) => l.map((x) => Math.round(x.getBoundingClientRect().top)));
     pruefe("Fokus, Long und Short stehen in einer Reihe", reihe.length === 3 && new Set(reihe).size === 1, reihe.join(" "));
     await s.locator("#leiste a", { hasText: "Signale" }).click(); // auch direkt am Kaufsignal
+    await rolle(s, 0);
     await s.locator(".meldung.runter").first().click();
     await knopf("✅ Bin drin").click();
     await s.locator("#hinweis a").click();
