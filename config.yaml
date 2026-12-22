@@ -94,6 +94,9 @@ news:
     - {name: US-Notenbank, amt: fed, nur_bei: Zinsentscheid, sekunden: 3}
     - {name: US-Statistikamt BEA, amt: bea, nur_bei: "PCE|Bruttoinlandsprodukt", sekunden: 4}
     - {name: US-Statistikamt Census, amt: census, nur_bei: "Einzelhandelsumsatz|Durable Goods", sekunden: 4}
+    - {name: US-Arbeitsministerium CPI, amt: inflation, nur_bei: CPI, sekunden: 11}            # höchstens 25 Abfragen am Tag erlaubt
+    - {name: US-Arbeitsministerium Jobs, amt: jobs, nur_bei: Arbeitsmarktbericht, sekunden: 11}
+    - {name: US-Arbeitsministerium PPI, amt: erzeugerpreise, nur_bei: Erzeugerpreise, sekunden: 11}
   allgemeine_feeds:
     - name: tagesschau Wirtschaft
       url: https://www.tagesschau.de/wirtschaft/index~rss2.xml

@@ -76,7 +76,7 @@ _KEIN_ZITAT = _r(r"\b(?:next|new|for|as|pick|nominee|candidates?|court|judges?) 
 
 _RICHTUNG = _r(r"\b(?:(?P<runter>cuts?|lowers?|reduces?|slashes|trims?|senkt)|(?P<hoch>hikes?|raises?|increases?|erhöht|hebt)|(?P<gleich>holds?|leaves?|keeps?|maintains?|unchanged|belässt|lässt))\b")
 _SCHRITT = _r(r"\b(?P<bp>\d{2,3}) ?(?:bps?|basis points|basispunkte)\b|\b(?P<punkte>[01]\.\d\d) percentage points?\b|\b(?P<wort>quarter|half)[- ](?:of )?(?:a[- ])?(?:percentage[- ])?point\b")
-_SPANNE = _r(r"\b(\d\.\d\d) ?%? ?(?:-|–|to|bis) ?(\d\.\d\d) ?(?:%|percent|pct)")
+_SPANNE = _r(r"\b(\d(?:\.\d{1,2})?) ?%? ?(?:-|–|to|bis) ?(\d(?:\.\d{1,2})?) ?(?:%|percent|pct)")
 _AKTUELL = _r(r"\bactual (?P<ist>\d\.\d+)%.*\bprevious (?P<vorher>\d\.\d+)%")
 
 
@@ -85,12 +85,18 @@ def _dezimal(titel: str) -> str:
     return re.sub(r"\b(?:(\d)-)?([1-7])/([248])\b", lambda m: f"{int(m[1] or 0) + int(m[2]) / int(m[3]):.2f}", titel)
 
 
+def _spanne(titel: str) -> tuple[float, float] | None:
+    """„4 to 4.25 percent“. Die Fed nennt immer eine Viertelpunkt-Spanne: „by 0.25% to 3.75%“ ist keine."""
+    paare = ((float(m[1]), float(m[2])) for m in _SPANNE.finditer(_dezimal(titel)))
+    return next((p for p in paare if 0 < p[1] - p[0] <= 0.5), None)
+
+
 def zins_oben(titel: str) -> float | None:
     """Das obere Ende der neuen Zinsspanne. Darauf bezieht sich die Prognose im Kalender."""
     if a := _AKTUELL.search(titel):
         return float(a["ist"])
-    spanne = _SPANNE.search(_dezimal(titel))
-    return float(spanne[2]) if spanne else None
+    spanne = _spanne(titel)
+    return spanne[1] if spanne else None
 
 
 def zinsentscheid(titel: str) -> str:
@@ -107,8 +113,8 @@ def zinsentscheid(titel: str) -> str:
             {"quarter": "0,25", "half": "0,50"}[s["wort"].lower()]
     else:
         return "Fed-Zinsentscheid"
-    spanne = _SPANNE.search(titel)
-    werte = f" {'bei' if richtung == 'gleich' else 'auf'} {spanne[1]} bis {spanne[2]} %".replace(".", ",") if spanne else ""
+    spanne = _spanne(titel)
+    werte = f" {'bei' if richtung == 'gleich' else 'auf'} {spanne[0]:.2f} bis {spanne[1]:.2f} %".replace(".", ",") if spanne else ""
     text = "Fed lässt die Zinsen unverändert" if richtung == "gleich" else \
         f"Fed {'erhöht' if richtung == 'hoch' else 'senkt'} die Zinsen" + (f" um {schritt} Punkte" if schritt else "")
     erwartet = ", wie erwartet" if re.search(r"\b(?:as (?:widely )?(?:expected|anticipated|forecast)|in line with)\b", titel, re.IGNORECASE) else \

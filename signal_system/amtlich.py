@@ -1,8 +1,8 @@
 """Zinsentscheide und Konjunkturzahlen direkt von den US-Behörden: kostenlos und offiziell.
 
 Nachrichtendienste schreiben dort ab. Zu den großen Terminen fragt das System deshalb auch selbst nach, aber nur in den
-ersten Minuten danach (`Quelle.nur_bei` in eilnews.py). Inflation (CPI) und Jobs fehlen hier: Das Arbeitsministerium lässt
-automatische Abfragen ohne Kontaktadresse nicht zu.
+ersten Minuten danach (`Quelle.nur_bei` in eilnews.py). Jeder Zugang gibt Schlagzeilen zurück, wie sie auch eine
+Nachrichtenquelle schreiben würde („US core PCE m/m 0.2%“); gelesen werden sie von konjunktur.py und marktnews.py.
 """
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import html
 import re
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
+from functools import partial
 from zoneinfo import ZoneInfo
 
 import requests
@@ -21,6 +22,17 @@ NEW_YORK = ZoneInfo("America/New_York")
 FED = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{tag:%Y%m%d}a.htm"
 BEA = "https://apps.bea.gov/rss/rss.xml"
 CENSUS = "https://www.census.gov/economic-indicators/indicator.xml"
+BLS = "https://api.bls.gov/publicAPI/v1/timeseries/data/"  # offene Schnittstelle, 25 Abfragen am Tag
+
+
+def _heute() -> date:
+    return datetime.now(NEW_YORK).date()
+
+
+def _hole(adresse: str) -> bytes:
+    r = requests.get(adresse, headers={"User-Agent": USER_AGENT}, timeout=6)
+    r.raise_for_status()
+    return r.content
 
 
 def seitentext(seite: str) -> str:
@@ -42,14 +54,13 @@ def fed_beschluss(seite: str) -> str:
 
 def fed_entscheid(tag: date | None = None) -> list[Meldung]:
     """Der Zinsentscheid dieses Tages (New Yorker Datum). Vor der Veröffentlichung gibt es die Seite noch nicht: leere Liste."""
-    jetzt = datetime.now(timezone.utc)
-    adresse = FED.format(tag=tag or jetzt.astimezone(NEW_YORK).date())
+    adresse = FED.format(tag=tag or _heute())
     r = requests.get(adresse, headers={"User-Agent": USER_AGENT}, timeout=6)
     if r.status_code == 404:
         return []
     r.raise_for_status()
     satz = fed_beschluss(r.content.decode("utf-8", "replace"))
-    return [Meldung(satz, adresse, "US-Notenbank", jetzt)] if satz else []
+    return [Meldung(satz, adresse, "US-Notenbank", datetime.now(timezone.utc))] if satz else []
 
 
 def veroeffentlichungen(feed: bytes) -> list[tuple[date | None, str, str, str]]:
@@ -96,24 +107,66 @@ def census_werte(titel: str, text: str) -> str:
     return f"US {was} m/m {m[1]}%" if was and (m := _MONATSWERT.search(text)) else ""
 
 
-def _heute(adresse: str, lesen, tag: date | None) -> list[Meldung]:
-    jetzt = datetime.now(timezone.utc)
-    r = requests.get(adresse, headers={"User-Agent": USER_AGENT}, timeout=6)
-    r.raise_for_status()
-    tag = tag or jetzt.astimezone(NEW_YORK).date()
-    return [Meldung(werte, link or adresse, "US-Statistikamt", jetzt) for wann, titel, text, link in veroeffentlichungen(r.content)
-            if wann == tag and (werte := lesen(titel, text))]
-
-
 def bea_zahlen(tag: date | None = None) -> list[Meldung]:
     """Was das Bureau of Economic Analysis heute veröffentlicht hat: PCE-Inflation und BIP."""
-    return _heute(BEA, lambda titel, text: bea_werte(text), tag)
+    ergebnis = []
+    for wann, titel, text, link in veroeffentlichungen(_hole(BEA)):
+        if wann != (tag or _heute()):
+            continue
+        werte = bea_werte(text)
+        if not werte and titel.lower().startswith("personal income and outlays"):  # die Inflation steht nur auf der verlinkten Seite
+            werte = bea_werte(seitentext(_hole(link).decode("utf-8", "replace")))
+        if werte:
+            ergebnis.append(Meldung(werte, link, "US-Statistikamt", datetime.now(timezone.utc)))
+    return ergebnis
 
 
 def census_zahlen(tag: date | None = None) -> list[Meldung]:
     """Was das Census Bureau heute veröffentlicht hat: Einzelhandel und langlebige Güter."""
-    return _heute(CENSUS, census_werte, tag)
+    return [Meldung(werte, link, "US-Statistikamt", datetime.now(timezone.utc)) for wann, titel, text, link in veroeffentlichungen(_hole(CENSUS))
+            if wann == (tag or _heute()) and (werte := census_werte(titel, text))]
+
+
+# Thema → (Datenreihe, Name in der Schlagzeile, Rechnung): Die Schnittstelle des Arbeitsministeriums liefert nur Indexstände
+_REIHEN = {
+    "inflation": (("CUSR0000SA0L1E", "core CPI m/m", "vormonat"), ("CUSR0000SA0", "CPI m/m", "vormonat"),
+                  ("CUUR0000SA0L1E", "core CPI y/y", "vorjahr"), ("CUUR0000SA0", "CPI y/y", "vorjahr")),
+    "jobs": (("CES0000000001", "nonfarm payrolls", "unterschied"), ("LNS14000000", "unemployment rate", "wert"),
+             ("CES0500000003", "average hourly earnings m/m", "vormonat"), ("CES0500000003", "average hourly earnings y/y", "vorjahr")),
+    "erzeugerpreise": (("WPSFD49104", "core PPI m/m", "vormonat"), ("WPSFD4", "PPI m/m", "vormonat")),
+}
+
+
+def bls_werte(antwort: dict, thema: str, monat: tuple[int, int]) -> str:
+    """Die gewohnten Zahlen für diesen Monat aus den Datenreihen, leer, solange der Monat darin fehlt."""
+    reihen: dict[str, dict[tuple[int, int], float]] = {}
+    for reihe in (antwort.get("Results") or {}).get("series") or []:
+        reihen[reihe["seriesID"]] = {(int(d["year"]), int(d["period"][1:])): float(d["value"]) for d in reihe["data"]
+                                     if re.fullmatch(r"M(?:0\d|1[0-2])", d["period"]) and re.fullmatch(r"[\d.]+", d["value"])}
+    jahr, m = monat
+    vormonat, vorjahr = (jahr, m - 1) if m > 1 else (jahr - 1, 12), (jahr - 1, m)
+    werte = []
+    for kennung, name, rechnung in _REIHEN[thema]:
+        neu, alt = (reihen.get(kennung, {}).get(x) for x in (monat, vorjahr if rechnung == "vorjahr" else vormonat))
+        if neu is None or (alt is None and rechnung != "wert"):
+            continue
+        werte.append(f"US {name} " + (f"{neu:.1f}%" if rechnung == "wert" else f"{neu - alt:.0f}K" if rechnung == "unterschied" else f"{round((neu / alt - 1) * 100, 1) + 0:.1f}%"))
+    return "; ".join(werte)
+
+
+def bls_zahlen(thema: str, tag: date | None = None) -> list[Meldung]:
+    """Inflation, Erzeugerpreise oder Arbeitsmarkt vom Arbeitsministerium (BLS), veröffentlicht wird immer der Monat davor."""
+    tag = tag or _heute()
+    monat = (tag.year, tag.month - 1) if tag.month > 1 else (tag.year - 1, 12)
+    r = requests.post(BLS, json={"seriesid": sorted({x[0] for x in _REIHEN[thema]}), "startyear": str(monat[0] - 1), "endyear": str(tag.year)},
+                      headers={"User-Agent": USER_AGENT}, timeout=8)
+    r.raise_for_status()
+    antwort = r.json()
+    if antwort.get("status") != "REQUEST_SUCCEEDED":  # etwa das Tageslimit
+        raise requests.HTTPError("; ".join(antwort.get("message") or [])[:200], response=r)
+    werte = bls_werte(antwort, thema, monat)
+    return [Meldung(werte, "https://www.bls.gov/", "US-Arbeitsministerium", datetime.now(timezone.utc))] if werte else []
 
 
 # Zugänge, die in config.yaml als `amt: …` stehen können
-QUELLEN = {"fed": fed_entscheid, "bea": bea_zahlen, "census": census_zahlen}
+QUELLEN = {"fed": fed_entscheid, "bea": bea_zahlen, "census": census_zahlen} | {thema: partial(bls_zahlen, thema) for thema in _REIHEN}

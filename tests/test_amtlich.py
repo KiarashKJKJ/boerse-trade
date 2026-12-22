@@ -107,18 +107,52 @@ def test_inflation_steht_im_feed_des_statistikamts(alles, kern, soll):
 
 
 def test_nur_was_heute_veroeffentlicht_wurde(monkeypatch):
-    feed = _feed(("Personal Income and Outlays, November 2026", "Wed, 23 Dec 2026 08:30:00 -0500", PCE.format(alles="increased 0.3 percent", kern="increased 0.4 percent")),
+    """Im echten Feed steht zum Einkommen nur der erste Absatz. Die Inflation steht auf der verlinkten Seite."""
+    feed = _feed(("Personal Income and Outlays, November 2026", "Wed, 23 Dec 2026 08:30:00 EST", "<p>Personal income increased $201.8 billion (0.7 percent at a monthly rate) in November, according to "
+                  "estimates released today.</p>"),
                  ("GDP (Updated Estimate), 3rd Quarter 2026", "Wed, 23 Dec 2026 08:30:00 -0500", "<p>Real gross domestic product (GDP) increased at an annual rate of 4.4 percent in the third quarter.</p>"),
                  ("GDP by State, 2nd Quarter 2026", "Wed, 23 Dec 2026 10:00:00 -0500", "<p>Real gross domestic product (GDP) increased in 47 states, with the percent change ranging from 7.9 percent in Texas.</p>"),
                  ("Personal Income and Outlays, October 2026", "Wed, 25 Nov 2026 08:30:00 -0500", PCE.format(alles="increased 0.1 percent", kern="increased 0.1 percent")))
-    monkeypatch.setattr(amtlich.requests, "get", lambda url, **k: _Antwort(200, feed))
+    seite = f"<html><head><title>x</title></head><body>{PCE.format(alles='increased 0.3 percent', kern='increased 0.4 percent')}</body></html>"
+    gefragt = []
+    monkeypatch.setattr(amtlich.requests, "get", lambda url, **k: gefragt.append(url) or _Antwort(200, feed if url == amtlich.BEA else seite))
     pce, bip = amtlich.bea_zahlen(date(2026, 12, 23))
+    assert gefragt == [amtlich.BEA, "https://amt.example/0"], "nur die Seite von heute"
     assert pce.titel.startswith("US core PCE m/m 0.4%") and bip.titel == "US GDP q/q 4.4%" and pce.quelle == bip.quelle == "US-Statistikamt"
     assert amtlich.bea_zahlen(date(2026, 12, 24)) == []
     prognosen = {"Kerninflation (PCE) zum Vormonat": ("0.2%", "0.3%"), "Wirtschaftswachstum (BIP, aufs Jahr gerechnet)": ("4.3%", "4.3%")}
     assert [z.text for m in (pce, bip) for z in konjunktur.lesen(m.titel, prognosen)] == [
         "Kerninflation (PCE) zum Vormonat: 0,4 %, erwartet 0,2 %, zuletzt 0,3 % → höher als erwartet",
         "Wirtschaftswachstum (BIP, aufs Jahr gerechnet): 4,4 %, erwartet 4,3 %, zuletzt 4,3 % → höher als erwartet"]
+
+
+def _reihe(kennung: str, werte: dict) -> dict:
+    return {"seriesID": kennung, "data": [{"year": str(jahr), "period": monat, "value": wert} for (jahr, monat), wert in werte.items()]}
+
+
+REIHEN = [_reihe("CUSR0000SA0", {(2026, "M12"): "338.012", (2026, "M11"): "337.196"}), _reihe("CUUR0000SA0", {(2026, "M12"): "336.0", (2025, "M12"): "327.1", (2025, "M13"): "322.1"}),
+          _reihe("CUSR0000SA0L1E", {(2026, "M12"): "340.4", (2026, "M11"): "340.5"}), _reihe("CUUR0000SA0L1E", {(2026, "M12"): "341.2", (2025, "M12"): "-"}),
+          _reihe("CES0000000001", {(2026, "M12"): "159700", (2026, "M11"): "159805"}), _reihe("LNS14000000", {(2026, "M12"): "4.6"}),
+          _reihe("CES0500000003", {(2026, "M12"): "38.11", (2026, "M11"): "38.02", (2025, "M12"): "36.9"})]
+
+
+def test_inflation_und_jobs_vom_arbeitsministerium(monkeypatch):
+    """Die Schnittstelle liefert nur Indexstände, gerechnet wird hier: zum Vormonat, zum Vorjahr, neue Stellen."""
+    anfragen = []
+    antwort = _Antwort(200)
+    antwort.json = lambda: {"status": "REQUEST_SUCCEEDED", "Results": {"series": REIHEN}}
+    monkeypatch.setattr(amtlich.requests, "post", lambda url, **k: anfragen.append(k["json"]) or antwort)
+    m, = amtlich.QUELLEN["inflation"](date(2027, 1, 13))
+    assert m.titel == "US core CPI m/m 0.0%; US CPI m/m 0.2%; US CPI y/y 2.7%" and m.quelle == "US-Arbeitsministerium", "die Lücke im Vorjahr fällt weg"
+    assert anfragen[0] == {"seriesid": ["CUSR0000SA0", "CUSR0000SA0L1E", "CUUR0000SA0", "CUUR0000SA0L1E"], "startyear": "2025", "endyear": "2027"}
+    m, = amtlich.QUELLEN["jobs"](date(2027, 1, 8))
+    assert m.titel == "US nonfarm payrolls -105K; US unemployment rate 4.6%; US average hourly earnings m/m 0.2%; US average hourly earnings y/y 3.3%"
+    assert [z.text for z in konjunktur.lesen(m.titel, {"Neue Jobs": ("60K", "64K"), "Arbeitslosenquote": ("4.5%", "4.6%")})] == [
+        "Neue Jobs: −105 Tsd., erwartet 60 Tsd., zuletzt 64 Tsd. → weniger als erwartet", "Arbeitslosenquote: 4,6 %, erwartet 4,5 %, zuletzt 4,6 % → höher als erwartet"]
+    assert amtlich.QUELLEN["jobs"](date(2027, 2, 5)) == [], "der neue Monat fehlt noch"
+    antwort.json = lambda: {"status": "REQUEST_NOT_PROCESSED", "message": ["daily threshold reached"]}
+    with pytest.raises(amtlich.requests.HTTPError, match="threshold"):
+        amtlich.QUELLEN["jobs"](date(2027, 1, 8))
 
 
 def test_einzelhandel_steht_im_feed_des_statistikamts(monkeypatch):

@@ -169,39 +169,43 @@ def teste_nachrichten(cfg: dict, minuten: float) -> None:
 def teste_amtlich() -> None:
     """Zahlen direkt vom Amt: Kommt der Zugang durch, und liest das System die letzten echten Veröffentlichungen richtig?"""
     from signal_system import amtlich, marktnews
-    print("\n== Direkt vom Amt")
+    print("\n== Direkt vom Amt: die letzten echten Veröffentlichungen")
 
-    def hole(name: str, url: str) -> bytes:
+    def lies(name: str, holen, zeigen=lambda titel: titel) -> None:
+        start = time.monotonic()
         try:
-            r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=10)
-            print(f"--- {name}: {r.status_code}, {len(r.content)} Bytes, {r.elapsed.total_seconds():.1f} s")
-            return r.content if r.ok else b""
+            meldungen = holen()
+            print(f"{name}: {time.monotonic() - start:.1f} s · " + ("; ".join(zeigen(m.titel) for m in meldungen) or "NICHTS GELESEN"))
         except requests.RequestException as e:
-            print(f"--- {name}: {type(e).__name__}")
-            return b""
+            print(f"{name}: {type(e).__name__} {str(e)[:160]}")
 
-    for name, url, lesen in (("BEA (PCE-Inflation, BIP)", amtlich.BEA, lambda titel, text: amtlich.bea_werte(text)),
-                             ("Census (Einzelhandel, langlebige Güter)", amtlich.CENSUS, amtlich.census_werte)):
-        gezeigt = 0
-        for tag, titel, text, link in amtlich.veroeffentlichungen(hole(name, url)):
-            werte = lesen(titel, text)
-            if werte or re.search(r"^personal income and outlays|^gdp|^gross domestic product \(|durable goods|retail and food", titel, re.IGNORECASE):
-                gezeigt += 1
-                print(f"  {tag} {titel[:90]}\n     gelesen: {werte or 'NICHTS'}")
-                if gezeigt <= 3:
-                    print(f"     Text: {text[:1800]}\n     {link}")
-    for x in re.findall(rb"<item[ >].*?</item>", hole("BEA im Original", amtlich.BEA), flags=re.S):
-        if b"Personal Income and Outlays" in x:
-            print("  " + re.sub(r"\s+", " ", x.decode("utf-8", "replace"))[-900:])
-            break
-    entscheide = [m[1] for m in re.finditer(r"monetary(\d{8})a\.htm\]\]></link>(?:(?!</item>).)*FOMC statement", hole("Fed Geldpolitik", FED_GELDPOLITIK).decode("utf-8", "replace"), flags=re.S)]
-    for tag in entscheide[:3]:
+    def eintraege(url: str) -> list[tuple]:
         try:
-            gelesen = amtlich.fed_entscheid(datetime.strptime(tag, "%Y%m%d").date())
-            print(f"  Entscheid {tag}: " + (f"{gelesen[0].titel}\n     = {marktnews.zinsentscheid(gelesen[0].titel)}" if gelesen else "NICHTS GELESEN"))
+            return amtlich.veroeffentlichungen(requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=10).content)
         except requests.RequestException as e:
-            print(f"  Entscheid {tag}: {type(e).__name__}")
-    print("  " + hole("BLS-Schnittstelle (CPI, Jobs)", "https://api.bls.gov/publicAPI/v1/timeseries/data/CUSR0000SA0").decode("utf-8", "replace")[:500])
+            print(f"{url}: {type(e).__name__}")
+            return []
+
+    bea = [e for e in eintraege(amtlich.BEA) if re.match(r"personal income and outlays|gdp \(|gdp,", e[1], re.IGNORECASE)]
+    for tag in sorted({e[0] for e in bea}, reverse=True)[:4]:
+        lies(f"BEA {tag}", lambda: amtlich.bea_zahlen(tag))
+    if link := next((e[3] for e in bea if e[1].lower().startswith("personal")), ""):  # der Wortlaut, falls er sich einmal ändert
+        try:
+            seite = amtlich.seitentext(requests.get(link, headers={"User-Agent": USER_AGENT}, timeout=10).text)
+            print(f"  {link}: " + " … ".join(m[0] for m in re.finditer(r".{0,120}PCE price index.{0,160}", seite))[:1500])
+        except requests.RequestException as e:
+            print(f"  {link}: {type(e).__name__}")
+    census = eintraege(amtlich.CENSUS)
+    for tag in sorted({e[0] for e in census if e[0]}, reverse=True):
+        if werte := "; ".join(m.titel for m in amtlich.census_zahlen(tag)):
+            print(f"Census {tag}: {werte}")
+    print("  Themen: " + " | ".join(e[1] for e in census))
+    heute = datetime.now(timezone.utc).date()
+    for thema in ("inflation", "jobs", "erzeugerpreise"):
+        lies(f"Arbeitsministerium, {thema}", lambda: amtlich.bls_zahlen(thema, heute))
+    tage = [m[1] for e in eintraege(FED_GELDPOLITIK) if "FOMC statement" in e[1] and (m := re.search(r"monetary(\d{8})a\.htm", e[3]))]
+    for tag in tage[:3]:
+        lies(f"Fed {tag}", lambda: amtlich.fed_entscheid(datetime.strptime(tag, "%Y%m%d").date()), marktnews.zinsentscheid)
 
 
 def teste_abstand(adresse: str, abstaende: tuple[int, ...] = (45, 60, 60, 75, 75, 90, 90)) -> str:

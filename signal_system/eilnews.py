@@ -199,7 +199,7 @@ KLASSEN = (
 
 _MARKT_WORTE = re.compile(r"\b(?:trump|white house|fed|powell|treasury|tariffs?|china|beijing|taiwan|iran|israel|russia|ukraine|opec|crude|missiles?|strikes?|war|"
                           r"nasdaq|s&p|futures?|wall street|yields?|inflation|cpi|payrolls|nvidia|openai|deepseek|ai|chips?|semiconductors?|shutdown|supreme court)\b", re.IGNORECASE)
-_SCHNELL_MARKT = re.compile(r"financialjuice|marketfeed|investinglive|notenbank|statistikamt|cnbc|reuters|bloomberg|trump|marketwatch", re.IGNORECASE)
+_SCHNELL_MARKT = re.compile(r"financialjuice|marketfeed|investinglive|notenbank|statistikamt|arbeitsministerium|cnbc|reuters|bloomberg|trump|marketwatch", re.IGNORECASE)
 
 
 @dataclass

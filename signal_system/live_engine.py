@@ -563,7 +563,7 @@ class LiveEngine(Sofort):
         for zp, termine in self._makro_termine(jetzt).items():
             sekunden, schluessel = (zp - jetzt).total_seconds(), f"makro|{zp.isoformat()}"
             if self.ticker is not None and -240 < sekunden <= 200:
-                self.ticker.termin(sekunden, " ".join(t.titel for t in termine))
+                self.ticker.termin(sekunden, " ".join(t.titel for t in termine if t.land == "USD"))
             if not 0 < sekunden <= vorlauf * 60 or schluessel in self.zustand["gewarnt"]:
                 continue
             self.zustand["gewarnt"].append(schluessel)

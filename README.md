@@ -489,11 +489,11 @@ FinancialJuice 1,5 Min, SeekingAlpha 1 bis 3 Min, PR Newswire 1 bis 3 Min. Finan
 einmal pro Minute, deshalb hebt sich das System die Abfrage für den Moment auf, in dem US-Zahlen kommen. Der
 Telegram-Kanal von FinancialJuice ist die Reserve: Er bringt nur eine Auswahl, und die einige Minuten später.
 
-**Direkt vom Amt** (`signal_system/amtlich.py`): Zinsentscheide liest das System zusätzlich selbst bei der US-Notenbank,
-Inflation (PCE) und Wirtschaftswachstum beim Statistikamt BEA, den Einzelhandel beim Census Bureau. Gefragt wird nur in den
-ersten vier Minuten nach dem Termin, dafür alle 3 bis 4 Sekunden. Fällt ein Nachrichtendienst aus, kommen diese Zahlen
-trotzdem. Inflation (CPI) und Arbeitsmarkt gibt es dort nicht: Das Arbeitsministerium sperrt automatische Abfragen.
-Nennt eine Schlagzeile nur den neuen Wert, kommen Prognose und letzter Wert aus dem Wirtschaftskalender.
+**Direkt vom Amt** (`signal_system/amtlich.py`): Die wichtigsten US-Zahlen liest das System zusätzlich selbst an der Quelle:
+Zinsentscheide bei der US-Notenbank, Inflation (PCE) und Wirtschaftswachstum beim Statistikamt BEA, Einzelhandel und
+langlebige Güter beim Census Bureau, Inflation (CPI), Erzeugerpreise und Arbeitsmarkt beim Arbeitsministerium. Gefragt wird
+nur in den ersten vier Minuten nach dem Termin, dafür alle 3 bis 11 Sekunden. Fällt ein Nachrichtendienst aus, kommen diese
+Zahlen trotzdem. Nennt eine Schlagzeile nur den neuen Wert, kommen Prognose und letzter Wert aus dem Wirtschaftskalender.
 
 investingLive brachte Neues erst nach Stunden und wird nur nebenbei gefragt. Die allgemeine Google-News-Suche hinkt 3 bis 16 Stunden hinterher und dient
 nur noch für den Tagesbericht. Welche Quelle wie schnell ist, misst **Run workflow → quellentest**.
@@ -668,7 +668,7 @@ python -m pytest                                 # alles in Python, dazu die App
 node tests/app_browser.cjs chromium bilder/      # die App im Browser durchspielen, mit Bildschirmfotos
 ```
 
-Über 1.000 Prüfungen, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,
+Rund 900 Tests, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,
 Verschlüsselung (auch gegen das Beispiel aus dem Web-Push-Standard), ntfy (es geht nie eine echte Nachricht
 raus) und ein komplett simulierter Handelstag. Bei jeder Änderung prüft der Workflow `app.yml` das alles auf
 GitHub, dazu die App in Chromium, im Kern von Safari und im iPhone-Simulator sowie einen echten Push.
