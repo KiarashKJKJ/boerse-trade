@@ -82,6 +82,10 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: npm install --no-save --no-package-lock "playwright@$PLAYWRIGHT" && npx playwright install --with-deps chrome
+      - name: Relays für den Rückweg der App messen
+        if: always() && inputs.bilder
+        continue-on-error: true
+        run: node --version && node werkzeuge/relays_messen.mjs --alle
       - run: mkdir bilder && xvfb-run -a node tests/app_echt.cjs bilder
       - name: Bilder ins Protokoll
         if: always() && inputs.bilder
