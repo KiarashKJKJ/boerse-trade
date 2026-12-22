@@ -122,7 +122,7 @@ def test_handelstag_einstieg_stop_bilanz(umgebung):
     assert len(msgs) == 1, msgs
     assert msgs[0].startswith("🟢 JETZT LONG KAUFEN: Nvidia (NVDA)")
     assert "🎰 Zock-Variante" in msgs[0] and "heute noch schließen" in msgs[0], "Spielgeld-Variante mit hohem Hebel"
-    assert "Ausbruch über die Eröffnungsspanne" in msgs[0] and "Knock-out Long" in msgs[0]
+    assert "✓ Ausbruch über " in msgs[0] and "Knock-out Long" in msgs[0]
     assert "Risiko" in msgs[0] and "Knock-out-Wahrscheinlichkeit" in msgs[0]
     offen = e.depot.offene()
     assert len(offen) == 1 and offen[0].symbol == "NVDA" and offen[0].hebel >= 2
@@ -230,7 +230,7 @@ def test_ausstieg_sagt_klar_verkaufen(umgebung):
                     ziel=54.0, einsatz=50.0, haltetage=10)
     t.ausstieg, t.rendite, t.ergebnis_eur = 54.0, 0.2, 10.0
     text = umgebung.engine._ausstieg_text(t, "ziel", "Ziel erreicht")
-    assert "JETZT in Trade Republic verkaufen" in text and "09.12. 16:05" in text
+    assert "JETZT in Trade Republic verkaufen" in text and "um 16:05" in text
 
 
 def test_fokus_nur_eigene_werte(umgebung, monkeypatch):
@@ -345,14 +345,15 @@ def test_handelstag_hebel_stil_50_euro(umgebung):
 
     # 16:21 – Ausbruch bestätigt: JETZT LONG KAUFEN mit 50 € und hohem Hebel
     kauf = next(m for m in e.tick(_um(16, 21)) if m.startswith("🟢 JETZT LONG KAUFEN: Nvidia (NVDA)"))
-    assert "🎰 Dein Trade: 50 € in Knock-out Long auf Nvidia, Hebel ca. " in kauf
-    assert "Stop-Loss-Order setzen: bei der Hälfte deines Kaufpreises (−50 % = −25 €)" in kauf
-    assert "Gewinn mitnehmen bei ca. +50 % (+25 €)" in kauf and "Spätestens um 21:15 verkaufen" in kauf
-    assert "🔎 Bestes Produkt finden" in kauf and "Zock-Variante" not in kauf and "Risiko " not in kauf
+    assert "In Trade Republic:\n1. Nvidia → Derivate → Knock-out → Long\n2. KO-Schwelle zwischen " in kauf
+    assert "3. Für 50 € kaufen\n4. Sofort Stop-Loss-Order bei der Hälfte deines Kaufpreises (−25 €)\n5. Bei ca. +50 % (+25 €) verkaufen" in kauf
+    assert "Spätestens um 21:15 raus, nicht über Nacht." in kauf and "\nWarum: Ausbruch über " in kauf
+    assert "Zock-Variante" not in kauf and "Risiko " not in kauf and "können in Minuten ganz weg sein" in kauf
+    assert len(kauf.encode()) < 1500, "kurz genug für Sperrbildschirm und eine ntfy-Nachricht mit Bild"
     t = e.depot.offene()[0]
     assert t.einsatz == 50 and t.haltetage == 0 and t.hebel in (150, 125, 100, 75, 50, 40, 30)
     assert t.ko == pytest.approx(t.einstieg * (1 - 1 / t.hebel), rel=1e-4)
-    assert f"Hebel ca. {t.hebel:g}x" in kauf
+    assert f"· ca. {t.hebel:g}x ·" in kauf and f"–{t.hebel:g}x)" in kauf
 
     # Kurs steigt weiter: Zertifikat +50 % -> Gewinn mitnehmen
     msgs = e.tick(_um(17, 5))
@@ -372,23 +373,22 @@ def test_hebel_trade_laufende_kerze_und_tagesende(umgebung):
     pos, _ = zock_position("LONG", p0, 2.0, u.cfg)                 # 2 % am Tag -> 150x, Stop bei −0,33 %
     assert pos.hebel == 150
     t = e.depot.eroeffnen(sig, p0, pos, _um(16, 30))
-    assert e.tages_trades_offen()
     vortag = tagesbalken(VORTAG, "09:30", 78, [p0] * 78, volumen=1000)
     heute = tagesbalken(TAG, "09:30", 78, [p0] * 78, volumen=1000)
     heute[14] = (heute[14][0], p0, p0, p0 * 0.995, p0 * 0.996, 1000)  # Kerze 16:40–16:45 fällt unter den Stop
     schreibe_intraday(u.pfad, "NVDA", vortag + heute, vortag=p0)
-    assert e.schnellcheck(_um(16, 37)) == [] and t.status == "offen"
+    assert e.puls(_um(16, 37)) == [] and t.status == "offen"
     # 16:42: Kerze läuft noch – der Stop ist trotzdem schon gerissen, also sofort melden
-    msgs = e.schnellcheck(_um(16, 42))
+    msgs = e.puls(_um(16, 42))
     assert len(msgs) == 1 and msgs[0].startswith("🔴 JETZT LONG VERKAUFEN (Stop erreicht): Nvidia"), msgs
     assert "Stop-Loss-Order nicht schon ausgelöst" in msgs[0]
     assert t.grund == "stop" and t.ergebnis_eur == pytest.approx(-50 * (0.5 + 0.015) - 2, abs=0.05)
-    assert not e.tages_trades_offen() and e.schnellcheck(_um(16, 45)) == []
+    assert not e.depot.offene() and e.puls(_um(16, 45)) == []
 
     # Zweiter Trade am Abend: spätestens 21:15 raus, nicht über Nacht
     t2 = e.depot.eroeffnen(sig, p0, zock_position("LONG", p0, 2.0, u.cfg)[0], _um(20, 0))
-    assert e.schnellcheck(_um(21, 10)) == []
-    msgs = e.schnellcheck(_um(21, 16))
+    assert e.puls(_um(21, 10)) == []
+    msgs = e.puls(_um(21, 16))
     assert len(msgs) == 1 and msgs[0].startswith("⏱ JETZT LONG VERKAUFEN (Tagesende): Nvidia"), msgs
     assert "nicht über Nacht" in msgs[0] and "Stop-Loss-Order löschen" in msgs[0]
     assert t2.grund == "zeit" and t2.ergebnis_eur == pytest.approx(-50 * 0.015 - 2, abs=0.05)
@@ -411,6 +411,25 @@ def test_hebel_stil_keine_kaeufe_kurz_vor_schluss(umgebung, monkeypatch):
     offen = e.depot.offene()
     assert len(offen) == 1 and offen[0].einsatz == 50 and offen[0].hebel == 150
     assert umgebung.gesendet[-1].startswith("🟢 JETZT LONG KAUFEN: Nvidia (NVDA)")
+
+
+def test_hoechstens_zwei_gleiche_signale_in_zehn_minuten(umgebung, monkeypatch):
+    """Rutscht der ganze Markt, wären fünf Shorts auf einmal fünfmal dieselbe Wette."""
+    u, e = umgebung, umgebung.engine
+    _hebel_stil(u.cfg)
+    sigs = [{"symbol": s, "name": s, "region": "US", "waehrung": "$", "aktion": "SHORT", "score": -0.6, "konfidenz": 0.6,
+             "atr": 2.0, "kurs": 100.0, "position": {"hebel": 3}, "warnungen": []} for s in ("A", "B", "C", "D")]
+    monkeypatch.setattr(e, "signale", lambda j: sigs)
+    monkeypatch.setattr(e, "_intraday", lambda s, j: {"kurs": 100.0})
+    monkeypatch.setattr(live_engine, "pruefe_einstieg", lambda *a, **k: (True, ["Ausbruch unter 101,00 $"], []))
+    e._markt_ik = {}
+    e._einstiege(_um(16, 30))
+    assert [t.symbol for t in e.depot.offene()] == ["A", "B"]
+    assert e.zustand["beobachtet"]["C"]["fehlt"] == ["schon 2 Short-Signale in 10 Minuten"]
+    e._einstiege(_um(16, 35))
+    assert len(e.depot.offene()) == 2
+    e._einstiege(_um(16, 41))
+    assert [t.symbol for t in e.depot.offene()] == ["A", "B", "C", "D"]
 
 
 def test_papierdepot_hebel_trade_kosten():
@@ -582,8 +601,8 @@ def test_schwerpunkt_chips_richtung_aus_dem_kursverlauf(umgebung, monkeypatch):
     e._einstiege(jetzt)
     kauf = u.gesendet[-1]
     assert kauf.startswith("🔴 JETZT SHORT KAUFEN: Nvidia (NVDA)"), u.gesendet
-    assert "Ausbruch unter die Eröffnungsspanne" in kauf and "🤖 KI-Chips: Das Tagessignal war nicht eindeutig" in kauf
-    assert "🎰 Dein Trade: 50 € in Knock-out Short auf Nvidia" in kauf
+    assert "Warum: Ausbruch unter " in kauf and "🤖 KI-Chips: Das Tagessignal war nicht eindeutig" in kauf
+    assert "1. Nvidia → Derivate → Knock-out → Short\n" in kauf
     t = e.depot.offene()[0]
     assert (t.symbol, t.richtung, t.einsatz, t.haltetage) == ("NVDA", "SHORT", 50, 0)
 
@@ -670,8 +689,6 @@ def test_schwerpunkt_boersenstart_vorher_zum_start_und_danach(umgebung):
     u.cfg["live"]["schwerpunkt"] = {"name": "Dein Fokus", "zeichen": "⭐", "bis": "2026-12-09", "symbole": ["NVDA"],
                                     "wichtig": ["NVDA"], "index": {},
                                     "boersenstart": {"vorher_minuten": 10, "takt_minuten": 5, "bis_minuten": 60}}
-    assert not e.startphase(_um(15, 19)) and e.startphase(_um(15, 20)) and e.startphase(_um(16, 30))
-    assert not e.startphase(_um(16, 31))
     vortag = tagesbalken(VORTAG, "09:30", 78, [100.0] * 78)
     vor = tagesbalken(TAG, "04:00", 13, [101.0 + 1.5 * i / 12 for i in range(13)])     # vorbörslich bis 102,50 $
     schreibe_intraday(u.pfad, "NVDA", vortag + vor, vortag=100.0)
@@ -695,7 +712,7 @@ def test_schwerpunkt_boersenstart_vorher_zum_start_und_danach(umgebung):
     assert len(u.gesendet) == n, "erste Minute: offiziellen Eröffnungskurs abwarten"
     e._boersenstart(_um(15, 32))
     start = u.gesendet[-1]
-    assert start.startswith("🔔 US-Start 15:32 – so starten Dein Fokus:\n• Nvidia eröffnet bei 101,00 $ (+1,0 % zu gestern)")
+    assert start.startswith("🔔 US-Start 15:32 · Dein Fokus:\n• Nvidia eröffnet bei 101,00 $ (+1,0 % zu gestern)")
     assert "Nächster Zwischenstand um 15:35" in start and "Bis 16:00 keine Käufe" in start
     for m in (33, 34):
         e._boersenstart(_um(15, m))
@@ -712,4 +729,4 @@ def test_schwerpunkt_boersenstart_vorher_zum_start_und_danach(umgebung):
     assert len(u.gesendet) == n, "nach 60 Minuten Schluss"
     # minütliche Prüfung zwischen den Durchläufen übernimmt das auch ohne offene Trades
     e.zustand["boersenstart"]["takt"] = 5
-    assert e.schnellcheck(_um(16, 30)) and u.gesendet[-1].startswith("📊 Zwischenstand 16:30")
+    assert e.puls(_um(16, 30)) and u.gesendet[-1].startswith("📊 Zwischenstand 16:30")

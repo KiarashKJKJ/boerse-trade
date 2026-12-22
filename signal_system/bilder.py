@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import math
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -14,6 +15,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import requests
 from PIL import Image, ImageDraw, ImageFont
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -105,6 +107,31 @@ def _schritte(tief: float, hoch: float, anzahl: int = 5) -> tuple[list[float], i
     stellen = max(0, -math.floor(math.log10(schritt) + 1e-9)) + (1 if round(schritt / basis, 2) == 2.5 else 0)
     start = math.ceil(tief / schritt) * schritt
     return [start + i * schritt for i in range(int((hoch - start) / schritt) + 1)], min(4, max(stellen, 0))
+
+
+def foto_laden(adresse: str, breite: int = 1200, sekunden: float = 8) -> bytes | None:
+    """Artikelbild holen und fürs Handy verkleinern (JPEG). None, wenn es nicht schnell und sauber klappt."""
+    if not adresse.startswith("https://"):
+        return None
+    ende, roh = time.monotonic() + sekunden, bytearray()
+    try:
+        with requests.get(adresse, headers={"User-Agent": "Mozilla/5.0"}, timeout=(4, 5), stream=True) as r:
+            r.raise_for_status()
+            for stueck in r.iter_content(65536):
+                roh += stueck
+                if len(roh) > 8_000_000 or time.monotonic() > ende:
+                    return None
+        bild = Image.open(io.BytesIO(bytes(roh)))
+        if bild.width * bild.height > 40_000_000 or min(bild.size) < 200:
+            return None  # riesig oder nur ein Logo
+        bild = bild.convert("RGB")
+        bild.thumbnail((breite, breite))
+        aus = io.BytesIO()
+        bild.save(aus, "JPEG", quality=82, optimize=True)
+        return aus.getvalue()
+    except Exception as e:  # fremde Bilder können auf viele Arten kaputt sein – dann eben ohne
+        print(f"Artikelbild nicht nutzbar: {type(e).__name__}")
+        return None
 
 
 def _png(bild: Image.Image) -> bytes:

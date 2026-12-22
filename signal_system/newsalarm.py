@@ -12,7 +12,7 @@ from .config import ordner
 from .news import Meldung, sammle_nachrichten
 from .sentiment import bewerte_titel
 
-MARKT = {"symbol": "_MARKT", "name": "Gesamtmarkt (DAX / S&P 500)"}
+MARKT = {"symbol": "_MARKT", "name": "Gesamtmarkt"}
 
 
 def _gesehen_pfad():
@@ -72,6 +72,8 @@ def pruefe_news(cfg: dict, claude: ClaudeAnalyse | None, signale: dict[str, str]
         b = bewerte_neue(aktien[sym], neue, claude)
         if not (b["kritisch"] or abs(b["stimmung"]) >= cfg["news"]["alarm_schwelle"]):
             continue
+        # die Schlagzeile zuerst, die den Alarm ausgelöst hat
+        neue = sorted(neue, key=lambda m: -abs(bewerte_titel(m.titel).stimmung))
         b["schlagzeilen"] = [m.titel for m in neue[:3]]
         b["zeit"] = jetzt.isoformat()
         bewertungen[sym] = b

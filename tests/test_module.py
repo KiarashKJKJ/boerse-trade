@@ -1032,18 +1032,36 @@ def test_zock_variante_hebel_passt_zur_schwankung():
 
 def test_vorwarnung_gleich_interessant():
     from signal_system.live_engine import LiveEngine
-    gesendet = []
-    e = SimpleNamespace(zustand={"vorgewarnt": []}, senden=gesendet.append)
-    sig = {"symbol": "AVGO", "name": "Broadcom", "waehrung": "$"}
+    gesendet, marken = [], []
+    e = SimpleNamespace(zustand={"vorgewarnt": []}, _bald_seit=None, senden=lambda text, **k: gesendet.append(text),
+                        _chart=lambda symbol, jetzt, linien: marken.extend((x.name, x.preis) for x in linien))
+    fast = lambda sig, richtung, ik, fehlt: LiveEngine._fast_so_weit(e, sig, richtung, ik, fehlt)  # noqa: E731
+    jetzt = datetime(2026, 12, 10, 16, 30, tzinfo=BERLIN)
+    sig = {"symbol": "AVGO", "name": "Broadcom", "waehrung": "$", "atr": 12.0}
     ik = {"kurs": 345.0, "or_hoch": 347.0, "or_tief": 340.0}
-    LiveEngine._vorwarnung(e, sig, "LONG", ik, ["kein Ausbruch aus der Eröffnungsspanne"])
-    LiveEngine._vorwarnung(e, sig, "LONG", ik, ["kein Ausbruch aus der Eröffnungsspanne"])  # nur einmal am Tag
-    assert len(gesendet) == 1 and gesendet[0].startswith("👀 GLEICH INTERESSANT: Broadcom (AVGO) Long")
-    assert "über 347,00 $ (noch 0,6 %)" in gesendet[0]
+    LiveEngine._vorwarnen(e, [fast(sig, "LONG", ik, ["Ausbruch über 347,00 $"])], jetzt)
+    assert gesendet == [], "kurz sammeln, ob noch andere dazukommen"
+    LiveEngine._vorwarnen(e, [fast(sig, "LONG", ik, ["Ausbruch über 347,00 $"])], jetzt + timedelta(seconds=50))
+    assert fast(sig, "LONG", ik, ["Ausbruch über 347,00 $"]) is None, "nur einmal am Tag"
+    assert gesendet[0].startswith("👀 GLEICH INTERESSANT: Broadcom (AVGO) Long\nKurs 345,00 $, Auslöser über 347,00 $ (noch 0,6 %)")
+    assert "Noch NICHT kaufen. Erst wenn „🟢 JETZT LONG KAUFEN“ kommt." in gesendet[0] and marken == [("Long ab", 347.0)]
     weit = {"kurs": 330.0, "or_hoch": 347.0, "or_tief": 320.0}
-    LiveEngine._vorwarnung(e, {**sig, "symbol": "X"}, "LONG", weit, ["kein Ausbruch aus der Eröffnungsspanne"])
-    LiveEngine._vorwarnung(e, {**sig, "symbol": "Y"}, "LONG", ik, ["a", "b"])  # fehlt noch zu viel
-    assert len(gesendet) == 1
+    assert fast({**sig, "symbol": "X"}, "LONG", weit, ["Ausbruch über 347,00 $"]) is None, "noch zu weit weg"
+    assert fast({**sig, "symbol": "X"}, "LONG", ik, ["Ausbruch über 347,00 $", "mehr Volumen"]) is None, "fehlt noch zu viel"
+    assert fast({**sig, "symbol": "X"}, "LONG", ik, ["Quartalszahlen morgen"]) is None, "gesperrt"
+    # Mehrere im selben Moment: eine gemeinsame Meldung, die nächste zuerst
+    werte = [fast({**sig, "symbol": "TSLA", "name": "Tesla"}, "SHORT", {"kurs": 341.0, "or_hoch": 347.0, "or_tief": 340.0}, ["Ausbruch unter 340,00 $"]),
+             fast({**sig, "symbol": "AMD", "name": "AMD"}, "LONG", {"kurs": 347.5, "or_hoch": 347.0, "or_tief": 340.0}, ["Trend aufwärts"])]
+    LiveEngine._vorwarnen(e, werte, jetzt + timedelta(minutes=5))
+    LiveEngine._vorwarnen(e, werte, jetzt + timedelta(minutes=9))
+    assert len(gesendet) == 1, "höchstens alle 10 Minuten eine Vorwarnung"
+    LiveEngine._vorwarnen(e, werte, jetzt + timedelta(minutes=11))
+    assert len(gesendet) == 2 and gesendet[1].splitlines()[:3] == [
+        "👀 GLEICH INTERESSANT: 2 Aktien kurz vor dem Kaufsignal",
+        "🟢 AMD Long: Kurs 347,50 $, es fehlt nur noch ein klarer Trend nach oben",
+        "🔴 Tesla Short: Kurs 341,00 $, Auslöser unter 340,00 $ (noch 0,3 %)"]
+    LiveEngine._vorwarnen(e, [], jetzt)
+    assert len(gesendet) == 2 and sorted(e.zustand["vorgewarnt"]) == ["AMD", "AVGO", "TSLA"]
 
 
 def test_us_eroeffnung_in_deutscher_zeit():
@@ -1055,8 +1073,8 @@ def test_us_eroeffnung_in_deutscher_zeit():
 
 def test_dauerlauf_fuer_github(tmp_path, monkeypatch):
     import live
-    ticks, gespeichert = [], []
-    engine = SimpleNamespace(zustand={"begruesst": "x"}, tick=lambda: ticks.append(1),
+    ticks, pulse, gespeichert = [], [], []
+    engine = SimpleNamespace(zustand={"begruesst": "x"}, tick=lambda: ticks.append(1), puls=lambda: pulse.append(1),
                              speichern=lambda: gespeichert.append(1), senden=lambda t: None)
     monkeypatch.setattr(live, "verarbeite", lambda e, warten_s=0: 0)
     monkeypatch.setattr(live, "empfaenger", lambda cfg: "x")
@@ -1068,44 +1086,46 @@ def test_dauerlauf_fuer_github(tmp_path, monkeypatch):
     ausgang = tmp_path / "out"
     monkeypatch.setenv("GITHUB_OUTPUT", str(ausgang))
     # Abends: läuft bis 22:20, dann Feierabend (kein Anschlusslauf)
-    assert live.dauerlauf({}, engine, 120, 180, uhr=lambda: zeit[0], schlafen=schlafen) == 0
-    assert len(ticks) == 10 and gespeichert and ausgang.read_text().strip() == "weiter=false"
+    assert live.dauerlauf({}, engine, 120, 60, uhr=lambda: zeit[0], schlafen=schlafen) == 0
+    assert len(ticks) == 30 and gespeichert and ausgang.read_text().strip() == "weiter=false"
+    # dazwischen alle 4 Sekunden, was eilt (Ausstiege, Einstiege, Kurssprünge, Eilmeldungen)
+    assert len(pulse) == 30 * 14
     # Tagsüber: Zeitlimit erreicht -> nächster Lauf soll anschließen
     ticks.clear(); ausgang.write_text("")
     zeit[0] = datetime(2026, 12, 10, 10, 0, tzinfo=BERLIN)
-    monkeypatch.setattr(live.time, "monotonic", lambda: (zeit[0] - datetime(2026, 12, 10, tzinfo=BERLIN)).total_seconds())
-    live.dauerlauf({}, engine, 30, 180, uhr=lambda: zeit[0], schlafen=schlafen)
-    assert 9 <= len(ticks) <= 11 and ausgang.read_text().strip() == "weiter=true"
+    live.dauerlauf({}, engine, 30, 60, uhr=lambda: zeit[0], schlafen=schlafen)
+    assert len(ticks) == 30 and ausgang.read_text().strip() == "weiter=true"
     # Wochenende: nichts tun
     ticks.clear(); ausgang.write_text("")
     zeit[0] = datetime(2026, 12, 12, 10, 0, tzinfo=BERLIN)
-    live.dauerlauf({}, engine, 30, 180, uhr=lambda: zeit[0], schlafen=schlafen)
+    live.dauerlauf({}, engine, 30, 60, uhr=lambda: zeit[0], schlafen=schlafen)
     assert ticks == [] and ausgang.read_text().strip() == "weiter=false"
 
 
-def test_dauerlauf_prueft_hebel_trades_jede_minute(tmp_path, monkeypatch):
-    """Offene Tages-Trades mit hohem Hebel: zwischen den 3-Minuten-Durchläufen jede Minute die Ausstiege prüfen."""
+def test_dauerlauf_wechselt_nicht_rund_um_den_us_start(tmp_path, monkeypatch):
+    """Zwischen zwei Läufen ist fast eine Minute Pause. Die darf nicht in die wichtigste Zeit fallen."""
     import live
-    ticks, checks = [], []
-    engine = SimpleNamespace(zustand={"begruesst": "x"}, tick=lambda: ticks.append(1), speichern=lambda: None,
-                             senden=lambda t: None, fokus_aktiv=lambda: False, tages_trades_offen=lambda: True,
-                             schnellcheck=lambda: checks.append(1))
+    engine = SimpleNamespace(zustand={"begruesst": "x"}, tick=lambda: None, puls=lambda: None, speichern=lambda: None,
+                             senden=lambda t: None)
     monkeypatch.setattr(live, "verarbeite", lambda e, warten_s=0: 0)
     monkeypatch.setattr(live, "empfaenger", lambda cfg: "x")
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
-    zeit = [datetime(2026, 12, 10, 21, 50, tzinfo=BERLIN)]
+    zeit = [None]
 
-    def schlafen(s):
-        zeit[0] += timedelta(seconds=s)
+    def ende(h, m, dauer=115):
+        zeit[0] = datetime(2026, 12, 10, h, m, tzinfo=BERLIN)
+        live.dauerlauf({}, engine, dauer, 60, uhr=lambda: zeit[0], schlafen=lambda s: zeit.__setitem__(0, zeit[0] + timedelta(seconds=s)))
+        return f"{zeit[0]:%H:%M}"
 
-    live.dauerlauf({}, engine, 120, 180, uhr=lambda: zeit[0], schlafen=schlafen)
-    assert len(ticks) == 10 and len(checks) == 20, "gleicher 3-Minuten-Takt, dazwischen 2 Schnellprüfungen"
+    assert ende(11, 0) == "12:55", "vormittags wie immer nach 115 Minuten"
+    assert ende(13, 49) == "17:45", "wäre 15:44 zu Ende, mitten im US-Start: läuft weiter"
+    assert ende(12, 30) == "17:30", "nach 5 Stunden ist Schluss, sonst beendet GitHub den Lauf"
 
 
 def test_dauerlauf_stand_jetzt_auf_wunsch(tmp_path, monkeypatch):
     import live
     ablauf = []
-    engine = SimpleNamespace(zustand={"begruesst": "x"}, tick=lambda: ablauf.append("tick"), speichern=lambda: None,
+    engine = SimpleNamespace(zustand={"begruesst": "x"}, tick=lambda: ablauf.append("tick"), puls=lambda: None, speichern=lambda: None,
                              senden=lambda t: None, ueberblick_senden=lambda: ablauf.append("jetzt"))
     monkeypatch.setattr(live, "verarbeite", lambda e, warten_s=0: 0)
     monkeypatch.setattr(live, "empfaenger", lambda cfg: "x")
@@ -1115,12 +1135,12 @@ def test_dauerlauf_stand_jetzt_auf_wunsch(tmp_path, monkeypatch):
     def schlafen(s):
         zeit[0] += timedelta(seconds=s)
 
-    live.dauerlauf({}, engine, 120, 180, uhr=lambda: zeit[0], schlafen=schlafen, sofort=True)
+    live.dauerlauf({}, engine, 120, 60, uhr=lambda: zeit[0], schlafen=schlafen, sofort=True)
     assert ablauf[:3] == ["tick", "jetzt", "tick"] and ablauf.count("jetzt") == 1
     # Abends nach Handelsschluss: trotzdem sofort schicken
     ablauf.clear()
     zeit[0] = datetime(2026, 12, 10, 23, 0, tzinfo=BERLIN)
-    live.dauerlauf({}, engine, 120, 180, uhr=lambda: zeit[0], schlafen=schlafen, sofort=True)
+    live.dauerlauf({}, engine, 120, 60, uhr=lambda: zeit[0], schlafen=schlafen, sofort=True)
     assert ablauf == ["jetzt"]
 
 
@@ -1133,13 +1153,15 @@ def test_marktupdate_text():
         _intraday=lambda sym, j: {"veraenderung": kurse[sym]} if sym in kurse else None,
         depot=SimpleNamespace(offene=lambda: []),
         _schwerpunkt_zeilen=lambda j, vor_start: [],   # kein Tages-Schwerpunkt
-        zustand={"beobachtet": {"PLTR": {"name": "Palantir", "richtung": "LONG", "fehlt": ["kein Ausbruch"]},
+        _stark_schwach=lambda j: ["Stark: Micron +3,0 %"], _neue_schlagzeilen=lambda j: ["📰 Neu"],
+        zustand={"beobachtet": {"PLTR": {"name": "Palantir", "richtung": "LONG", "fehlt": ["Ausbruch über 190,00 $"]},
                                 "SAP.DE": {"name": "SAP", "richtung": "SHORT", "fehlt": ["a", "b"]}}},
         kalender=lambda j: Kalender([Termin("2026-12-10", "makro", "USA: Inflationsdaten (CPI)",
                                             zeit="2026-12-10T14:30:00+01:00")], ""))
     text = LiveEngine.marktupdate_text(e, jetzt)
     assert text.startswith("📈 Marktupdate 14:05\nDAX +0,4 % · Gold −1,2 %")
-    assert "👀 Fast so weit: Palantir Long (fehlt: kein Ausbruch)" in text and "🔎 Im Blick: SAP (Short)" in text
+    assert "Stark: Micron +3,0 %\n📰 Neu\n" in text
+    assert "👀 Fast so weit: Palantir Long (fehlt noch: Ausbruch über 190,00 $)" in text and "🔎 Im Blick: SAP (Short)" in text
     assert "⏰ Gleich: 14:30 USA: Inflationsdaten (CPI)" in text
 
 

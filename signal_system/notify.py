@@ -6,6 +6,9 @@ ntfy: kostenlos, ohne Konto, ohne Token.
      abonnieren. Fertig: Jede Meldung kommt als Push-Nachricht.
   Wer das Thema kennt, kann mitlesen. Deshalb ist es ein zufälliger Name, den du wie ein
   Passwort behandelst. Statt in config.yaml geht auch die Umgebungsvariable NTFY_THEMA.
+  Kerzen-Charts und Übersichten hängen als Bild an der Nachricht (ntfy hebt sie 3 Stunden auf).
+
+Eigene App (app/, siehe app_kanal.py): bekommt dieselben Meldungen direkt als Push, ohne Umweg über ntfy.
 
 Telegram (optional, zusätzlich mit Befehlen wie /status):
   python telegram_einrichten.py, oder TELEGRAM_BOT_TOKEN und TELEGRAM_CHAT_ID setzen
@@ -13,6 +16,8 @@ Telegram (optional, zusätzlich mit Befehlen wie /status):
 """
 from __future__ import annotations
 
+import base64
+import json
 import os
 import re
 import time
@@ -20,9 +25,13 @@ from pathlib import Path
 
 import requests
 
+from .bilder import foto_laden
+from .nachricht import Nachricht, als_nachricht
+
 API = "https://api.telegram.org/bot{token}/{methode}"
 NTFY_SERVER = "https://ntfy.sh"
 NTFY_GRENZE = 3800  # ntfy nimmt bis 4096 Bytes je Nachricht; etwas Luft lassen
+MIT_BILD_GRENZE = 2400  # mit Bild steht der Text in den Kopfzeilen der Anfrage, da passt weniger hinein
 THEMA_MUSTER = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # Diese Meldungen sollen auffallen: ntfy-Priorität 4 („hoch“) = langes Vibrieren und Pop-up
 DRINGEND = ("JETZT", "KNOCK-OUT", "GEWINN MITNEHMEN", "VOR DEN ZAHLEN", "Markt-Schock")
@@ -50,6 +59,19 @@ def ntfy_server(cfg: dict) -> str:
 
 def ntfy_aktiv(cfg: dict) -> bool:
     return bool(ntfy_thema(cfg))
+
+
+def app_adresse(cfg: dict, umgebung=None) -> str:
+    """Adresse der eigenen App. Auf GitHub ergibt sie sich aus dem Namen des Repositorys (GitHub Pages),
+    sonst steht sie in config.yaml (benachrichtigung → app_adresse). Leer = keine App."""
+    umgebung = os.environ if umgebung is None else umgebung
+    eintrag = str((cfg.get("benachrichtigung") or {}).get("app_adresse") or "").strip()
+    if eintrag.lower() in ("aus", "off", "-"):
+        return ""
+    if not eintrag and "/" in (repo := umgebung.get("GITHUB_REPOSITORY", "")):
+        besitzer, name = repo.split("/", 1)
+        eintrag = f"https://{besitzer.lower()}.github.io/{name}"
+    return eintrag.rstrip("/") + "/" if eintrag.startswith("https://") else ""
 
 
 def _bytes(text: str) -> int:
@@ -97,9 +119,11 @@ def _titel_und_rest(text: str) -> tuple[str, str]:
     return kopf.strip(), rest.strip("\n")
 
 
-def _prioritaet(text: str) -> int:
-    kopf = text.strip().split("\n", 1)[0]
-    return 4 if any(w in kopf for w in DRINGEND) or "🚨" in text else 3
+def _prioritaet(n: Nachricht) -> int:
+    if n.art != "info" or n.dringend is not None:
+        return 4 if n.eilig else 3
+    kopf = n.text.strip().split("\n", 1)[0]
+    return 4 if any(w in kopf for w in DRINGEND) or "🚨" in n.text else 3
 
 
 def _ntfy_kopf(umgebung=None) -> dict:
@@ -109,7 +133,7 @@ def _ntfy_kopf(umgebung=None) -> dict:
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
-def _ntfy_post(server: str, daten: dict, versuche: int = 2) -> bool:
+def _ntfy_post(server: str, daten: dict, versuche: int = 4) -> bool:
     fehler = ""
     for versuch in range(versuche):
         try:
@@ -123,23 +147,55 @@ def _ntfy_post(server: str, daten: dict, versuche: int = 2) -> bool:
             if r.status_code not in (429, 500, 502, 503, 504):
                 break
         if versuch + 1 < versuche:
-            time.sleep(3)
+            time.sleep((2, 5, 12)[min(versuch, 2)])
     _warnen(f"ntfy: Senden fehlgeschlagen ({fehler}).")
     return False
 
 
-def sende_ntfy(text: str, cfg: dict) -> bool:
-    thema = ntfy_thema(cfg)
-    if not thema or not text.strip():
+def _kopfzeile(text: str) -> str:
+    """Umlaute, Emojis und Zeilenumbrüche für eine HTTP-Kopfzeile verpacken (RFC 2047)."""
+    return "=?UTF-8?B?" + base64.b64encode(text.replace("\n", "\\n").encode()).decode() + "?="
+
+
+def _ntfy_mit_bild(server: str, daten: dict, bild: bytes) -> bool:
+    """Nachricht samt Bild. Ein Versuch – klappt es nicht, geht der Text danach ohne Bild raus."""
+    kopf = {**_ntfy_kopf(), "Filename": "chart.png" if bild.startswith(b"\x89PNG") else "bild.jpg",
+            "Message": _kopfzeile(daten["message"]), "Priority": str(daten["priority"])}
+    if daten.get("title"):
+        kopf["Title"] = _kopfzeile(daten["title"])
+    if daten.get("actions"):
+        kopf["Actions"] = json.dumps(daten["actions"])
+    try:
+        r = requests.post(f"{server}/{daten['topic']}", data=bild, headers=kopf, timeout=(8, 20))
+    except requests.RequestException as e:
+        grund = type(e).__name__
+    else:
+        if r.ok:
+            return True
+        grund = f"HTTP {r.status_code}"
+    print(f"ntfy: Bild nicht angenommen ({grund}), sende ohne Bild.")
+    return False
+
+
+def sende_ntfy(x: Nachricht | str, cfg: dict) -> bool:
+    n, thema = als_nachricht(x), ntfy_thema(cfg)
+    if not thema or not n.text.strip():
         return False
-    titel, rest = _titel_und_rest(text)
+    titel, rest = _titel_und_rest(n.text)
+    bild = n.bild or (foto_laden(n.foto) if n.foto else None)
     stuecke = _stuecke_bytes(rest)
-    prio = _prioritaet(text)
+    if bild and _bytes(stuecke[0]) > MIT_BILD_GRENZE:
+        erstes = _stuecke_bytes(rest, MIT_BILD_GRENZE)[0]
+        stuecke = [erstes] + _stuecke_bytes(rest[len(erstes):].strip("\n"))
     ok = True
     for i, stueck in enumerate(stuecke, 1):
-        daten = {"topic": thema, "message": stueck, "priority": prio}
+        daten = {"topic": thema, "message": stueck, "priority": _prioritaet(n) if i == 1 else 3}
         if titel:
             daten["title"] = titel if len(stuecke) == 1 else f"{titel} ({i}/{len(stuecke)})"
+        if i == 1 and n.link.startswith(("https://", "http://")):
+            daten["actions"] = [{"action": "view", "label": "Artikel lesen", "url": n.link}]
+        if i == 1 and bild and _ntfy_mit_bild(ntfy_server(cfg), daten, bild):
+            continue
         ok = _ntfy_post(ntfy_server(cfg), daten) and ok
     return ok
 
@@ -177,12 +233,12 @@ def _stuecke(text: str, laenge: int = 4000) -> list[str]:
     return stuecke
 
 
-def sende_telegram(text: str, cfg: dict) -> bool:
+def sende_telegram(x: Nachricht | str, cfg: dict) -> bool:
     if not telegram_aktiv(cfg):
         return False
     chat = os.environ["TELEGRAM_CHAT_ID"]
     ok = True
-    for stueck in _stuecke(text):
+    for stueck in _stuecke(als_nachricht(x).text):
         antwort = telegram_api("sendMessage", json={"chat_id": chat, "text": stueck,
                                                     "disable_web_page_preview": True})
         ok = ok and antwort is not None
@@ -220,9 +276,9 @@ def empfaenger(cfg: dict) -> str:
     return "|".join(teile)
 
 
-def sende(text: str, cfg: dict) -> bool:
+def sende(x: Nachricht | str, cfg: dict) -> bool:
     """Schickt eine Meldung über alle eingerichteten Wege (ntfy und/oder Telegram).
     True, wenn mindestens ein Weg eingerichtet ist und alle geklappt haben."""
-    ergebnisse = [senden(text, cfg) for an, senden in ((ntfy_aktiv(cfg), sende_ntfy),
+    ergebnisse = [senden(x, cfg) for an, senden in ((ntfy_aktiv(cfg), sende_ntfy),
                                                        (telegram_aktiv(cfg), sende_telegram)) if an]
     return bool(ergebnisse) and all(ergebnisse)

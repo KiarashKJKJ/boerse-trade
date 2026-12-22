@@ -1,0 +1,309 @@
+"""Sofort-Alarme: Kurssprünge, Eilmeldungen mit Kursreaktion, Live-Prüfung offener Trades (alles künstlich, kein Netz)."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pandas as pd
+import pytest
+
+from hilfen import BERLIN, NEW_YORK, vorsichtig
+from signal_system import live_engine
+from signal_system.alarme import bestaetigt, finde_sprung, reaktion, sprung_schwelle
+from signal_system.config import lade_config
+from signal_system.eilnews import NewsTicker
+from signal_system.kalender import Kalender
+from signal_system.kurse import Kursspeicher
+from signal_system.news import Meldung
+from signal_system.sofort import handelsphase, speicher_aktivieren
+
+AKTIEN = {"NVDA": "Nvidia", "AAPL": "Apple", "TSLA": "Tesla", "META": "Meta", "MSFT": "Microsoft"}
+
+
+def um(h: int, m: int, s: int = 0, tag: int = 9) -> datetime:
+    return datetime(2026, 12, tag, h, m, s, tzinfo=BERLIN)
+
+
+def kerzen(bis: datetime, preis: float = 100.0, tage: int = 3, volumen: float = 1000.0) -> pd.DataFrame:
+    """Flache 5-Minuten-Kerzen von 4 bis 20 Uhr New York, bis zum Zeitpunkt `bis`."""
+    ende = bis.astimezone(NEW_YORK)
+    zeiten = []
+    for tag in pd.bdate_range(end=ende.date(), periods=tage):
+        zeiten += list(pd.date_range(f"{tag:%Y-%m-%d} 04:00", f"{tag:%Y-%m-%d} 19:55", freq="5min", tz=NEW_YORK))
+    index = pd.DatetimeIndex([z for z in zeiten if z <= ende])
+    return pd.DataFrame({"open": preis, "high": preis, "low": preis, "close": preis, "volume": volumen}, index=index)
+
+
+class Buehne:
+    """LiveEngine mit Kursspeicher, Nachrichten-Ticker und einer Uhr zum Vorstellen."""
+
+    def __init__(self, tmp_path, start: datetime):
+        self.zeit = start
+        self.cfg = vorsichtig(lade_config())
+        self.cfg["ki"]["modus"] = "aus"
+        self.cfg["watchlist"] = [{"symbol": s, "name": n, "region": "US", "suche": [n]} for s, n in AKTIEN.items()]
+        self.cfg["live"]["zock"]["haupt"] = True
+        uhr = lambda: self.zeit.astimezone(timezone.utc)  # noqa: E731
+        self.speicher = Kursspeicher([*AKTIEN, "NQ=F", "^GSPC", "^VIX"], log=lambda t: None, strom=False, uhr=uhr,
+                                     laden=lambda symbole: {s: kerzen(self.zeit) for s in symbole})
+        self.speicher.aktualisieren()
+        self.ticker = NewsTicker([], log=lambda t: None, uhr=uhr)
+        self.texte: list[str] = []
+        self.protokoll: list[str] = []
+        self.engine = live_engine.LiveEngine(self.cfg, senden=self.texte.append, kalender=Kalender([], ""),
+                                             log=self.protokoll.append, ticker=self.ticker)
+        speicher_aktivieren(self.engine, self.speicher)
+
+    def weiter(self, sekunden: float, takt: float = 4, **preise: float) -> list[str]:
+        """Lässt die Zeit laufen: Kurse wandern gleichmäßig zum Ziel, alle 4 Sekunden ein Puls."""
+        start = {s: (self.speicher.kurs(s) or (100.0, None))[0] for s in preise}
+        vorher, schritte = len(self.texte), max(1, round(sekunden / takt))
+        for i in range(1, schritte + 1):
+            self.zeit += timedelta(seconds=takt)
+            for s, ziel in preise.items():
+                self.speicher.neuer_kurs(s.replace("_F", "=F"), start[s] + (ziel - start[s]) * i / schritte, self.zeit)
+            self.engine.puls(self.zeit)
+        fehler = [z for z in self.protokoll if z.startswith("Fehler in")]
+        assert not fehler, fehler[0]
+        return self.texte[vorher:]
+
+    def meldung(self, titel: str, vor_sekunden: float = 30, quelle: str = "Reuters", **k) -> None:
+        self.ticker.aufnehmen([Meldung(titel, k.pop("link", "https://example.com/a"), quelle,
+                                       self.zeit.astimezone(timezone.utc) - timedelta(seconds=vor_sekunden), **k)])
+
+
+@pytest.fixture
+def buehne(tmp_path, monkeypatch):
+    monkeypatch.setenv("SIGNAL_ARBEITSORDNER", str(tmp_path))
+    return lambda start=um(17, 1): Buehne(tmp_path, start)
+
+
+# ---------------------------------------------------------------- Rechenregeln
+def test_sprung_braucht_mehr_als_einen_ausreisser():
+    t0 = um(17, 0)
+    flach = [(t0 + timedelta(seconds=10 * i), 100.0) for i in range(20)]
+    assert finde_sprung(flach, 0.008) is None
+    assert finde_sprung(flach + [(t0 + timedelta(seconds=201), 97.0)], 0.008) is None, "ein einzelner Kurs zählt nicht"
+    fall = flach + [(t0 + timedelta(seconds=200 + 10 * i), 100 - 0.4 * i) for i in range(1, 6)]
+    s = finde_sprung(fall, 0.008)
+    assert s and s.bewegung == pytest.approx(-0.016) and s.kurs == pytest.approx(98.4)
+    assert finde_sprung(fall[:5], 0.001) is None, "zu wenige Kurse"
+    assert sprung_schwelle(0.015) == pytest.approx(0.008) and sprung_schwelle(0.04) == pytest.approx(0.014)
+
+
+def test_kursreaktion_seit_der_meldung():
+    df = kerzen(um(17, 14))
+    df.iloc[-2:, df.columns.get_loc("close")] = [101.0, 102.0]          # Kerzen 17:05 und 17:10
+    assert reaktion(df, um(17, 6)) == pytest.approx(0.02)               # letzter Schluss davor: Kerze 17:00
+    assert reaktion(df, um(17, 16)) is None, "seit der Meldung wurde noch nicht gehandelt"
+    assert reaktion(df[:-40], um(17, 6)) is None, "der letzte Kurs davor ist zu alt"
+    assert bestaetigt(0.004, 2, 0.02) and not bestaetigt(0.004, 1, 0.02) and not bestaetigt(None, 3, 0.02)
+
+
+def test_handelsphasen():
+    assert [handelsphase(um(h, m)) for h, m in ((9, 59), (10, 0), (15, 29), (15, 30), (21, 59), (22, 0))] == \
+        ["zu", "vor", "vor", "offen", "offen", "nach"]
+    assert handelsphase(um(18, 59, tag=24)) == "offen" and handelsphase(um(19, 0, tag=24)) == "nach", "Heiligabend bis 19 Uhr"
+    assert handelsphase(um(17, 0, tag=25)) == "zu", "Weihnachten"
+
+
+# ---------------------------------------------------------------- Kurssprünge
+def test_kurssprung_kommt_sofort_mit_grund_und_chart(buehne):
+    b = buehne()
+    assert b.weiter(240, NVDA=100.0) == []
+    b.meldung("Nvidia hit with new U.S. export curbs on AI chips to China", quelle="FinancialJuice")
+    b.engine._gedaechtnis.merken("Nvidia hit with new U.S. export curbs on AI chips to China", "NVDA", "Exportregeln und Verbote", b.zeit)
+    texte = b.weiter(80, NVDA=98.4)
+    assert len(texte) == 1, texte
+    zeilen = texte[0].splitlines()
+    assert zeilen[0].startswith("⚡ Nvidia −1,") and "Minute" in zeilen[0]
+    assert zeilen[1].startswith("Kurs 98,") and "heute −1," in zeilen[1]
+    assert "Möglicher Grund: „Nvidia hit with new U.S. export curbs on AI chips to China“ (FinancialJuice, " in texte[0]
+    n = b.engine.nachrichten[-1]
+    assert n.art == "alarm" and n.eilig and n.symbol == "NVDA" and n.chart.png().startswith(b"\x89PNG")
+    assert b.weiter(120, NVDA=97.0) == [], "gleiche Richtung höchstens alle 30 Minuten"
+
+
+def test_kurssprung_ohne_grund_wird_nachgereicht(buehne):
+    b = buehne()
+    b.weiter(240, TSLA=100.0)
+    texte = b.weiter(80, TSLA=102.0)
+    assert texte[0].startswith("⚡ Tesla +") and "ich suche weiter" in texte[0]
+    b.meldung("Tesla to partner with Uber on robotaxi network", vor_sekunden=200)
+    texte = b.weiter(8, TSLA=102.0)
+    assert len(texte) == 1 and "Tesla to partner with Uber" in texte[0]
+
+
+def test_viele_spruenge_ergeben_eine_meldung(buehne):
+    b = buehne()
+    b.weiter(240, NVDA=100.0, AAPL=100.0, META=100.0, MSFT=100.0, NQ_F=100.0)
+    texte = b.weiter(80, NVDA=98.0, AAPL=98.4, META=98.2, MSFT=98.3, NQ_F=98.9)
+    assert len(texte) == 1 and texte[0].startswith("⚡ Der Markt fällt: Nasdaq −"), texte
+    assert "Am stärksten: Nvidia −" in texte[0] and "Meta −" in texte[0]
+
+
+def test_nach_der_marktmeldung_keine_flut_von_einzelnen(buehne):
+    b = buehne()
+    b.weiter(240, NVDA=100.0, AAPL=100.0, META=100.0, MSFT=100.0, TSLA=100.0, NQ_F=100.0)
+    b.meldung("Fed's Powell says economy faces new risks", quelle="FinancialJuice", vor_sekunden=60)
+    texte = b.weiter(80, NQ_F=98.9, NVDA=99.4)
+    assert len(texte) == 1 and texte[0].startswith("⚡ Der Markt fällt: Nasdaq −"), texte
+    assert "📰 " in texte[0] and "Powell says economy faces new risks" in texte[0], "was kurz davor gemeldet wurde"
+    # Aktien ziehen nach: keine Einzelmeldungen – außer eine bricht viel stärker ein als der Markt
+    assert b.weiter(80, NVDA=98.2, AAPL=98.6, META=98.7) == []
+    texte = b.weiter(60, TSLA=96.5)
+    assert len(texte) == 1 and texte[0].startswith("⚡ Tesla −"), texte
+
+
+def test_sprung_in_deine_richtung_bleibt_still(buehne):
+    b = buehne()
+    b.weiter(240, NVDA=100.0)
+    t = _long(b, stop=90.0, ziel=120.0)
+    t.ko = 80.0
+    assert b.weiter(80, NVDA=102.0) == [], "läuft für dich – Ziel und Stop melden sich selbst"
+    texte = b.weiter(80, NVDA=99.5)
+    assert len(texte) == 1 and "Gegen dein Signal" in texte[0], texte
+
+
+def test_eroeffnung_loest_keinen_sprung_aus(buehne):
+    b = buehne(um(15, 28))
+    b.weiter(100, NVDA=100.0)
+    assert not [t for t in b.weiter(120, NVDA=98.5) if t.startswith("⚡")], "erste Minuten: normale Eröffnungsbewegung"
+
+
+# ---------------------------------------------------------------- Eilmeldungen
+def test_grosse_nachricht_kommt_sofort_und_nur_einmal(buehne):
+    b = buehne()
+    b.weiter(20, META=100.0)
+    b.meldung("Meta raises full-year revenue guidance", link="https://example.com/meta", bild="https://example.com/m.jpg")
+    texte = b.weiter(8, META=100.0)
+    assert len(texte) == 1 and texte[0].startswith("📰 Meta: Prognose erhöht – eher gut 📈\n„Meta raises full-year revenue guidance“")
+    assert "Reuters, vor 1 Min" in texte[0] or "Reuters, gerade eben" in texte[0]
+    n = b.engine.nachrichten[-1]
+    assert n.link == "https://example.com/meta" and n.foto == "https://example.com/m.jpg" and n.chart.marken[0].name.startswith("Nachricht ")
+    b.meldung("Meta lifts full-year guidance after strong ad sales", quelle="Bloomberg", link="https://example.com/b")
+    assert b.weiter(8, META=100.0) == [], "dieselbe Geschichte aus einer zweiten Quelle"
+
+
+def test_mittlere_nachricht_erst_wenn_der_kurs_reagiert(buehne):
+    b = buehne()
+    b.weiter(20, AAPL=100.0)
+    b.meldung("Apple upgraded to buy at Goldman Sachs")
+    assert b.weiter(120, AAPL=100.0) == [], "noch keine Reaktion"
+    texte = b.weiter(60, AAPL=100.5)
+    assert len(texte) == 1 and texte[0].startswith("📰 Apple: Hochgestuft – eher gut 📈") and "seit der Meldung +0," in texte[0]
+    b.meldung("Microsoft wins $2 billion cloud contract")
+    assert b.weiter(800, takt=20, MSFT=100.0) == [], "ohne Reaktion verfällt die Meldung nach 12 Minuten"
+
+
+def test_kurs_laeuft_gegen_die_nachricht(buehne):
+    b = buehne()
+    b.weiter(20, AAPL=100.0)
+    b.meldung("Apple upgraded to buy at Goldman Sachs")
+    texte = b.weiter(60, AAPL=99.4)
+    assert "genau andersherum" in texte[0]
+    assert b.engine._news_dagegen("AAPL", "LONG") and not b.engine._news_dagegen("AAPL", "SHORT"), "der Kurs entscheidet"
+
+
+def test_konjunkturdaten_werden_gebuendelt(buehne):
+    b = buehne(um(14, 30, 20))
+    for t in ("US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)", "US Core CPI MoM Actual 0.4% (Forecast 0.2%, Previous 0.2%)"):
+        b.meldung(t, vor_sekunden=10, quelle="FinancialJuice", link=f"https://example.com/{len(t)}")
+    texte = b.weiter(60, takt=5, NQ_F=100.0)
+    assert len(texte) == 1 and texte[0].startswith("🌍 Markt: US-Konjunkturdaten – eher schlecht 📉\n"), texte
+    assert "• Inflation (Verbraucherpreise) zum Vorjahr: 3,1 %, erwartet 2,9 %, zuletzt 2,8 % → höher als erwartet" in texte[0]
+    assert "• Inflation ohne Energie und Essen zum Vormonat: 0,4 %, erwartet 0,2 %" in texte[0]
+
+
+# ---------------------------------------------------------------- Offene Trades mit Live-Kursen
+def _long(b: Buehne, stop=99.5, ziel=101.0):
+    from signal_system.risk import zock_position
+    sig = {"symbol": "NVDA", "name": "Nvidia", "region": "US", "waehrung": "$"}
+    t = b.engine.depot.eroeffnen(sig, 100.0, zock_position("LONG", 100.0, 2.0, b.cfg)[0], b.zeit)
+    t.stop = t.stop_start = stop
+    t.ziel, t.ko = ziel, 99.0
+    return t
+
+
+def test_stop_zaehlt_auch_in_der_kerze_des_kaufs(buehne):
+    b = buehne(um(17, 1, 30))
+    b.weiter(8, NVDA=100.0)
+    t = _long(b)
+    texte = b.weiter(20, NVDA=99.4)   # noch in derselben 5-Minuten-Kerze
+    assert t.status == "geschlossen" and t.grund == "stop" and texte[0].startswith("🔴 JETZT LONG VERKAUFEN (Stop erreicht): Nvidia")
+    n = b.engine.nachrichten[-1]
+    assert n.art == "verkauf" and n.eilig and [m.name for m in n.chart.marken] == ["Kauf", "Verkauf"]
+
+
+def test_kurse_vor_dem_kauf_zaehlen_nicht(buehne):
+    b = buehne(um(17, 1))
+    b.weiter(40, NVDA=99.4)           # Tief der Kerze liegt unter dem späteren Stop …
+    b.weiter(40, NVDA=100.0)
+    t = _long(b)
+    assert b.weiter(300, NVDA=100.1) == [] and t.status == "offen", "… war aber vor dem Kauf"
+
+
+def test_neuer_stop_gilt_erst_ab_jetzt(buehne):
+    b = buehne(um(17, 1))
+    b.weiter(8, NVDA=100.0)
+    t = _long(b)
+    b.weiter(12, NVDA=99.9)
+    texte = b.weiter(40, NVDA=100.6)  # +1R: Stop auf den Kaufpreis
+    assert len(texte) == 1 and texte[0].startswith("🔒 Nvidia Long") and t.einstand and t.stop == 100.0
+    assert b.weiter(60, NVDA=100.5) == [] and t.status == "offen", "das Tief von vorhin löst den neuen Stop nicht aus"
+    texte = b.weiter(20, NVDA=99.95)
+    assert t.grund == "stop" and texte[0].startswith("🔒 JETZT LONG VERKAUFEN (Stop auf Einstand")
+
+
+def test_ohne_live_strom_zaehlt_der_aktuelle_kurs(buehne):
+    b = buehne(um(17, 1))
+    t = _long(b)
+    tief = kerzen(um(17, 2)); tief.iloc[-1, :4] = [100.0, 100.0, 98.9, 99.3]
+    b.zeit = um(17, 3)
+    b.speicher._kerzen["NVDA"] = tief
+    b.engine.puls(b.zeit)
+    assert t.grund == "stop", "auch ohne Strom: Kurs unter dem Stop wird erkannt"
+
+
+def test_kaufsignal_muss_kurz_halten(buehne):
+    b = buehne()
+    b.weiter(8, NVDA=100.0)
+    e = b.engine
+    assert not e._gereift("NVDA", "LONG", b.zeit)
+    assert not e._gereift("NVDA", "LONG", b.zeit + timedelta(seconds=12))
+    assert e._gereift("NVDA", "LONG", b.zeit + timedelta(seconds=21))
+    assert not e._gereift("NVDA", "SHORT", b.zeit + timedelta(seconds=22)), "Richtung gedreht: von vorn"
+    b.speicher._letzter_tick = 0.0
+    assert e._gereift("AAPL", "LONG", b.zeit), "ohne Live-Strom gelten die Regeln wie früher"
+
+
+# ---------------------------------------------------------------- Fragen aus der App und Startseite
+def test_app_fragen_und_startseite(buehne):
+    b = buehne(um(17, 1))
+    antworten, staende = [], []
+
+    class App:
+        abos = {"handy1": {}}
+        liste = [{"von": "handy1", "name": "aktie", "arg": "nvda"}, {"von": "handy1", "name": "jetzt", "arg": ""},
+                 {"von": "handy1", "name": "bilanz", "arg": ""}, {"von": "handy1", "name": "test", "arg": ""},
+                 {"von": "handy1", "name": "unsinn", "arg": "rm -rf"}]
+
+        def fragen(self):
+            offen, self.liste = self.liste, []
+            return offen
+
+        def an_eines(self, kennung, n):
+            antworten.append((kennung, n))
+
+        def stand(self, daten):
+            staende.append(daten)
+
+    b.engine.app = App()
+    b.weiter(8, NVDA=100.5)
+    assert [k for k, _ in antworten] == ["handy1"] * 4
+    assert antworten[0][1].text.startswith("🔎 Nvidia +0,")
+    assert antworten[0][1].chart is not None and antworten[1][1].text.startswith("📍 Stand jetzt")
+    b.engine._app_pool.shutdown(wait=True)
+    assert len(staende) == 1, "nur alle paar Minuten"
+    s = staende[0]
+    assert s["ph"] == "offen" and s["l"] == "US-Börse offen bis 22:00" and [w["s"] for w in s["w"]] == list(AKTIEN)
+    assert len(s["w"][0]["m"]) == 20 and s["li"] is True

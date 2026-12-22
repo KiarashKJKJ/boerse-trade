@@ -79,9 +79,10 @@ def nur_regulaer(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
 class Kursspeicher:
     """Hält die Kerzen aller Werte aktuell. `hole` liefert dasselbe Format wie intraday.lade_intraday."""
 
-    def __init__(self, symbole: list[str], log: Callable[[str], None] = print, laden=lade_alle, strom: bool = True):
+    def __init__(self, symbole: list[str], log: Callable[[str], None] = print, laden=lade_alle, strom: bool = True,
+                 uhr=lambda: datetime.now(timezone.utc)):
         self.symbole = list(dict.fromkeys(symbole))
-        self.log = log
+        self.log, self._uhr = log, uhr
         self._laden = laden
         self._mit_strom = strom
         self._sperre = threading.RLock()
@@ -94,9 +95,14 @@ class Kursspeicher:
         self._vortag: dict[str, tuple] = {}     # (Datum, offizieller Schlusskurs am Tag davor)
         self._letzter_tick = 0.0
         self._ende = threading.Event()
-        self._faden: threading.Thread | None = None
+        self._faeden: list[threading.Thread] = []
 
     # ------------------------------------------------------------ Sammelabfrage
+    @property
+    def bereit(self) -> bool:
+        """Hat eine Sammelabfrage in den letzten 10 Minuten geklappt?"""
+        return bool(self._geladen) and time.monotonic() - self._geladen < 600
+
     def aktualisieren(self, hoechstens_alt: float = 30.0) -> bool:
         """Lädt alle Kerzen neu, wenn die letzte Abfrage älter ist als `hoechstens_alt` Sekunden."""
         jetzt = time.monotonic()
@@ -125,10 +131,23 @@ class Kursspeicher:
         return True
 
     # ------------------------------------------------------------ Live-Strom
-    def starten(self) -> None:
-        if self._mit_strom and self._faden is None:
-            self._faden = threading.Thread(target=self._strom, name="kursstrom", daemon=True)
-            self._faden.start()
+    def starten(self, takt: float = 20.0) -> None:
+        """Hält die Kurse im Hintergrund aktuell: Sammelabfrage alle `takt` Sekunden, dazwischen der Strom."""
+        if self._faeden:
+            return
+        self.aktualisieren()
+        aufgaben = [("kursabfrage", lambda: self._nachladen(takt))]
+        if self._mit_strom:
+            aufgaben.append(("kursstrom", self._strom))
+        for name, ziel in aufgaben:
+            faden = threading.Thread(target=ziel, name=name, daemon=True)
+            faden.start()
+            self._faeden.append(faden)
+
+    def _nachladen(self, takt: float) -> None:
+        while not self._ende.wait(1.0):
+            # Läuft der Strom, reichen seltenere Abfragen (für Volumen und vollständige Kerzen)
+            self.aktualisieren(takt * 1.5 if self.live else takt)
 
     def beenden(self) -> None:
         self._ende.set()
@@ -177,7 +196,7 @@ class Kursspeicher:
         if symbol not in self.symbole or not kurs or kurs <= 0:
             return
         zeit = zeit.astimezone(_zone(symbol))
-        if abs((datetime.now(timezone.utc) - zeit).total_seconds()) > 300:
+        if abs((self._uhr() - zeit).total_seconds()) > 300:
             return  # alte Meldung (z. B. der letzte Kurs von gestern direkt nach dem Verbinden)
         beginn = zeit.replace(minute=zeit.minute - zeit.minute % 5, second=0, microsecond=0)
         with self._sperre:
@@ -202,7 +221,7 @@ class Kursspeicher:
         """(Kerzen, Angaben) wie lade_intraday – oder None, wenn es (noch) keine frischen Daten gibt."""
         with self._sperre:
             df = self._kerzen.get(symbol)
-            if df is None or not self._geladen or time.monotonic() - self._geladen > 600:
+            if df is None or not self.bereit:
                 return None
             live = {z: list(k) for z, k in self._live.get(symbol, {}).items()}
             vortag = self._vortag.get(symbol)
@@ -246,10 +265,10 @@ class Kursspeicher:
             if not q:
                 return None
             zeit, kurs = q[-1]
-        return (kurs, zeit) if datetime.now(timezone.utc) - zeit < timedelta(minutes=2) else None
+        return (kurs, zeit) if self._uhr() - zeit < timedelta(minutes=2) else None
 
     def verlauf(self, symbol: str, minuten: float) -> list[tuple[datetime, float]]:
         """Alle Live-Kurse der letzten Minuten (für den Sprung-Alarm)."""
-        grenze = datetime.now(timezone.utc) - timedelta(minutes=minuten)
+        grenze = self._uhr() - timedelta(minutes=minuten)
         with self._sperre:
             return [(z, k) for z, k in self._ticks.get(symbol, ()) if z >= grenze]

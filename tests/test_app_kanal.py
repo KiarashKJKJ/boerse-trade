@@ -1,0 +1,303 @@
+"""Verbindung zur eigenen App: Verschlüsselung, Push, Datenkanal, Anmeldung – mit gefälschtem ntfy und Push-Dienst."""
+from __future__ import annotations
+
+import base64
+import json
+import struct
+import time
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from hilfen import BERLIN, FakeAntwort
+from signal_system import app_kanal, push
+from signal_system.app_kanal import AppKanal, push_inhalt
+from signal_system.bilder import Linie, Marke
+from signal_system.nachricht import Chart, Nachricht
+from test_sofort import kerzen, um
+
+CODE = "test-code-nur-fuer-tests"
+ADRESSE = "https://beispiel.github.io/app/"
+
+
+# ---------------------------------------------------------------- Verschlüsselung
+def test_beispiel_aus_dem_standard():
+    """RFC 8291, Abschnitt 5: exakt dasselbe Ergebnis wie im Standard."""
+    absender = ec.derive_private_key(int.from_bytes(push.unb64("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"), "big"), push.KURVE)
+    paket = push.verschluesseln(b"When I grow up, I want to be a watermelon",
+                                "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+                                "BTBZMqHH6r4Tts7J_aSIgg", absender, push.unb64("DGv6ra1nlYgDCS1FRnbzlw"))
+    assert push.b64(paket) == (
+        "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN")
+
+
+def test_schluessel_haengen_nur_am_code():
+    a, b = push.schluessel_aus_code(CODE), push.schluessel_aus_code("ein anderer Code")
+    push.schluessel_aus_code.cache_clear()
+    c = push.schluessel_aus_code(CODE)
+    assert (a.kanal, a.thema_daten, a.vapid_oeffentlich, a.pruefwert) == (c.kanal, c.thema_daten, c.vapid_oeffentlich, c.pruefwert)
+    assert len({a.kanal, a.speicher, b.kanal}) == 3 and a.thema_daten != a.thema_eingang != b.thema_eingang
+    assert CODE not in a.thema_daten + a.thema_eingang + a.pruefwert + a.vapid_oeffentlich
+    assert len(a.thema_daten) <= 64 and len(push.unb64(a.vapid_oeffentlich)) == 65
+
+
+def test_datenkanal_hin_und_zurueck():
+    s = push.schluessel_aus_code(CODE)
+    daten = {"text": "🟢 Größe €", "n": [1, 2.5, None]}
+    paket = push.einpacken(daten, s.kanal, "daten")
+    assert push.auspacken(paket, s.kanal, "daten") == daten
+    assert push.auspacken(paket, s.kanal, "eingang") is None, "gilt nur für seinen Zweck"
+    assert push.auspacken(paket[:-1] + bytes([paket[-1] ^ 1]), s.kanal, "daten") is None, "verändert"
+    assert push.auspacken(paket, s.speicher, "daten") is None and push.auspacken(b"kurz", s.kanal, "daten") is None
+    assert push.auspacken(push.einpacken("x" * 50_000, s.kanal, "daten"), s.kanal, "daten", grenze=1000) is None, "Bombe"
+    teile = push.in_teile(bytes(range(256)) * 40, "abc123")
+    assert len(teile) == 4 and all(len(t.encode()) < 4096 for t in teile)
+    assert push.unb64("".join(t.split(".", 3)[3] for t in teile)) == bytes(range(256)) * 40 and teile[0].startswith("abc123.1.4.")
+
+
+def test_absender_ausweis():
+    s = push.schluessel_aus_code(CODE)
+    kopf = push.vapid_kopf("https://web.push.apple.com/abc", s, jetzt=1_000_000)
+    token = kopf.split("t=")[1].split(",")[0]
+    inhalt = json.loads(push.unb64(token.split(".")[1]))
+    assert inhalt == {"aud": "https://web.push.apple.com", "exp": 1_000_000 + 12 * 3600, "sub": "mailto:noreply@example.com"}
+    roh = push.unb64(token.split(".")[2])
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+    signatur = encode_dss_signature(int.from_bytes(roh[:32], "big"), int.from_bytes(roh[32:], "big"))
+    s.vapid.public_key().verify(signatur, token.rsplit(".", 1)[0].encode(), ec.ECDSA(hashes.SHA256()))
+    assert push.vapid_kopf("https://web.push.apple.com/xyz", s, jetzt=1_000_000 + 3600) == kopf, "stundenlang derselbe Ausweis"
+    assert push.vapid_kopf("https://web.push.apple.com/xyz", s, jetzt=1_000_000 + 12 * 3600) != kopf
+
+
+# ---------------------------------------------------------------- Handy-Nachbau
+class Handy:
+    """Ein Browser, der sich anmeldet und Push-Nachrichten entschlüsselt."""
+
+    def __init__(self, adresse="https://web.push.apple.com/QGeraet1"):
+        self.k = ec.generate_private_key(push.KURVE)
+        self.auth = b"0123456789abcdef"
+        self.abo = {"endpoint": adresse, "p256dh": push.b64(push._punkt(self.k.public_key())), "auth": push.b64(self.auth)}
+
+    def lesen(self, paket: bytes) -> dict:
+        salz, laenge = paket[:16], paket[20]
+        absender = paket[21:21 + laenge]
+        geheim = self.k.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(push.KURVE, absender))
+        eigener = push._punkt(self.k.public_key())
+        ikm = push._expand(push._hmac(self.auth, geheim), b"WebPush: info\0" + eigener + absender, 32)
+        prk = push._hmac(salz, ikm)
+        klar = AESGCM(push._expand(prk, b"Content-Encoding: aes128gcm\0", 16)).decrypt(
+            push._expand(prk, b"Content-Encoding: nonce\0", 12), paket[21 + laenge:], None)
+        return json.loads(klar.rstrip(b"\0")[:-1])
+
+
+class Netz:
+    """Fängt alles ab: ntfy (Datenkanal) und Push-Dienste."""
+
+    def __init__(self, monkeypatch):
+        self.kanal: list[dict] = []
+        self.pushes: list[tuple[str, dict, bytes]] = []
+        self.antworten: dict[str, list[int]] = {}
+        monkeypatch.setattr(app_kanal.requests, "post", self.ntfy)
+        monkeypatch.setattr(app_kanal.requests.Session, "post", self.push)
+        monkeypatch.setattr(app_kanal.time, "sleep", lambda s: None)
+
+    def ntfy(self, url, json=None, headers=None, timeout=None):
+        self.kanal.append({**json, "kopf": headers})
+        return FakeAntwort(200, {"id": "x"})
+
+    def push(self, url, data=None, headers=None, timeout=None):
+        self.pushes.append((url, headers, data))
+        folge = self.antworten.get(url) or [201]
+        return FakeAntwort(folge.pop(0) if len(folge) > 1 else folge[0], {"reason": "Test"})
+
+
+@pytest.fixture
+def aufbau(tmp_path, monkeypatch):
+    monkeypatch.setenv("SIGNAL_ARBEITSORDNER", str(tmp_path))
+    netz, protokoll = Netz(monkeypatch), []
+    k = AppKanal(CODE, ADRESSE, "https://ntfy.sh", log=protokoll.append)
+    return SimpleNamespace(k=k, netz=netz, protokoll=protokoll, pfad=tmp_path)
+
+
+def zeile(k: AppKanal, inhalt: dict, kennung: str = "n1") -> str:
+    return json.dumps({"id": kennung, "event": "message", "message": push.b64(push.einpacken(inhalt, k.s.kanal, "eingang"))})
+
+
+def anmelden(a, handy: Handy, kennung: str = "n1", **k) -> str:
+    a.k._aufnehmen(zeile(a.k, {"typ": "abo", "t": time.time(), "abo": handy.abo, "aus": [], **k}, kennung))
+    a.k.fragen()
+    return next(iter(a.k.abos))
+
+
+def chart_nachricht(text="⚡ Nvidia −1,2 % in 4 Minuten\nKurs 98,80 $") -> Nachricht:
+    df = kerzen(um(17, 1))
+    df["close"] = [100 + (i % 7) * 0.31 for i in range(len(df))]
+    df["high"], df["low"] = df["close"] + 0.4, df["close"] - 0.35
+    return Nachricht(text, "alarm", "NVDA", Chart(df, "NVDA", "Nvidia", linien=[Linie(101.0, "Ziel", "ziel")],
+                                                  marken=[Marke(um(16, 31), "Nachricht 16:31")], veraenderung=-0.012), link="https://example.com/a")
+
+
+# ---------------------------------------------------------------- Anmeldung
+def test_anmelden_bestaetigen_und_verschluesselt_merken(aufbau):
+    h = Handy()
+    kennung = anmelden(aufbau, h, neu=True)
+    assert len(aufbau.netz.pushes) == 1
+    url, kopf, paket = aufbau.netz.pushes[0]
+    assert url == h.abo["endpoint"] and kopf["TTL"] == "14400" and kopf["Urgency"] == "high" and kopf["Content-Encoding"] == "aes128gcm"
+    d = h.lesen(paket)
+    assert d["web_push"] == 8030 and d["mutable"] is True and d["notification"]["title"] == "✅ Verbunden!"
+    assert d["notification"]["navigate"].startswith(ADRESSE + "#m=")
+    datei = (aufbau.pfad / "data" / "app_abos.json").read_text(encoding="utf-8")
+    assert "apple.com" not in datei and h.abo["p256dh"] not in datei, "steht nur verschlüsselt auf der Platte"
+    neu = AppKanal(CODE, ADRESSE, log=lambda t: None)
+    assert neu.abos[kennung]["endpoint"] == h.abo["endpoint"], "nach einem Neustart noch da"
+    assert AppKanal("falscher code", ADRESSE, log=lambda t: None).abos == {}
+
+
+def test_fremde_und_kaputte_nachrichten_fallen_weg(aufbau):
+    k = aufbau.k
+    for text in ("kein json", "[]", json.dumps({"event": "open"}), json.dumps({"id": "1", "event": "message", "message": "Hallo"}),
+                 json.dumps({"id": "2", "event": "message", "message": push.b64(push.einpacken({"typ": "frage"}, b"x" * 32, "eingang"))})):
+        k._aufnehmen(text)
+    assert k.fragen() == []
+    boese = Handy("https://boese.example.com/push")          # nur echte Push-Dienste
+    k._aufnehmen(zeile(k, {"typ": "abo", "t": time.time(), "abo": boese.abo}))
+    alt = Handy()
+    k._aufnehmen(zeile(k, {"typ": "abo", "t": time.time() - 13 * 3600, "abo": alt.abo}, "n2"))
+    assert k.fragen() == [] and k.abos == {} and aufbau.netz.pushes == []
+
+
+def test_fragen_aus_der_app(aufbau):
+    k = aufbau.k
+    k._aufnehmen(zeile(k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "aktie", "arg": "NVDA"}, "a"))
+    k._aufnehmen(zeile(k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "aktie", "arg": "NVDA"}, "a"))   # doppelt geliefert
+    k._aufnehmen(zeile(k, {"typ": "frage", "t": time.time() - 3600, "id": "h1", "name": "news"}, "b"))              # zu alt
+    assert k.weckruf.is_set()
+    assert k.fragen() == [{"von": "h1", "name": "aktie", "arg": "NVDA"}] and not k.weckruf.is_set() and k.fragen() == []
+
+
+def test_abmelden(aufbau):
+    kennung = anmelden(aufbau, Handy())
+    aufbau.k._aufnehmen(zeile(aufbau.k, {"typ": "ab", "id": kennung}, "z"))
+    aufbau.k.fragen()
+    assert aufbau.k.abos == {}
+
+
+# ---------------------------------------------------------------- Versand
+def test_push_mit_chart_und_verlauf(aufbau):
+    h = Handy()
+    anmelden(aufbau, h)
+    aufbau.netz.pushes.clear(); aufbau.netz.kanal.clear()
+    n = chart_nachricht()
+    assert aufbau.k.senden(n) == 1
+    d = h.lesen(aufbau.netz.pushes[0][2])
+    meldung = d["notification"]
+    assert meldung["title"] == "⚡ Nvidia −1,2 % in 4 Minuten" and meldung["body"] == "Kurs 98,80 $" and meldung["tag"] == n.id
+    c = meldung["data"]["c"]
+    assert c["n"] == "Nvidia" and c["l"] == [["ziel", "Ziel", 101.0]] and c["p"][0][1] == "Nachricht 16:31" and meldung["data"]["l"] == "https://example.com/a"
+    # Kerzen lassen sich wieder auspacken
+    roh = base64.b64decode(c["k"])
+    letzte = struct.unpack(">BHHHHB", roh[-10:])
+    preis = c["u"] + letzte[4] / 65535 * (c["o"] - c["u"])
+    assert len(roh) == 720 and preis == pytest.approx(float(n.chart.kerzen["close"].iloc[-1]), abs=0.001)
+    # Derselbe Inhalt verschlüsselt im Datenkanal, ohne dass die ntfy-App davon etwas merkt
+    v = aufbau.netz.kanal[0]
+    assert v["topic"] == aufbau.k.s.thema_daten and v["kopf"]["Firebase"] == "no" and "Nvidia" not in v["message"]
+    kennung, nr, anzahl, rest = v["message"].split(".", 3)
+    assert (kennung, nr, anzahl) == (n.id, "1", "1")
+    assert push.auspacken(push.unb64(rest), aufbau.k.s.kanal, "daten")[0]["h"] == meldung["title"]
+
+
+@pytest.mark.parametrize("laenge", [10, 1500, 6000])
+def test_push_passt_immer_in_4_kb(laenge):
+    n = chart_nachricht("📊 Überschrift mit Umlauten äöü\n" + "Zeile mit € und 🟢 Emojis\n" * (laenge // 25))
+    roh = push_inhalt(n, ADRESSE)
+    d = json.loads(roh)
+    assert len(roh) <= push.PUSH_GRENZE and d["notification"]["title"].startswith("📊 Überschrift")
+    assert d["notification"]["data"].get("k", 0) == (1 if laenge > 1500 else 0) or laenge == 1500
+    assert "h" not in d["notification"]["data"] and "x" not in d["notification"]["data"], "Text nicht doppelt"
+
+
+def test_abgemeldete_handys_und_zu_grosse_nachrichten(aufbau):
+    weg, da = Handy("https://web.push.apple.com/weg"), Handy("https://fcm.googleapis.com/fcm/send/da")
+    anmelden(aufbau, weg, "a"); anmelden(aufbau, da, "b")
+    aufbau.netz.pushes.clear()
+    aufbau.netz.antworten = {weg.abo["endpoint"]: [410], da.abo["endpoint"]: [413, 201]}
+    assert aufbau.k.senden(chart_nachricht()) == 1
+    assert [a["endpoint"] for a in aufbau.k.abos.values()] == [da.abo["endpoint"]], "410 = Mitteilungen abgeschaltet"
+    letzte = [p for p in aufbau.netz.pushes if p[0] == da.abo["endpoint"]][-1]
+    assert "c" not in da.lesen(letzte[2])["notification"]["data"], "beim zweiten Versuch ohne Chart"
+
+
+def test_kategorien_abschalten_und_kurze_stoerung(aufbau):
+    h = Handy()
+    anmelden(aufbau, h, aus=["markt", "gibt-es-nicht"])
+    aufbau.netz.pushes.clear()
+    assert aufbau.k.senden(Nachricht("📈 Marktupdate 16:00\nNasdaq +0,1 %", "markt")) == 0 and aufbau.netz.pushes == []
+    aufbau.netz.antworten = {h.abo["endpoint"]: [503, 503, 201]}
+    assert aufbau.k.senden(Nachricht("🟢 JETZT LONG KAUFEN: Nvidia (NVDA)\nx", "kauf")) == 1 and len(aufbau.netz.pushes) == 3
+
+
+def test_startseite_nur_im_datenkanal(aufbau):
+    aufbau.k.stand({"l": "US-Börse offen bis 22:00"})
+    v = aufbau.netz.kanal[-1]
+    assert v["message"].startswith("stand") and aufbau.netz.pushes == []
+    d = push.auspacken(push.unb64(v["message"].split(".", 3)[3]), aufbau.k.s.kanal, "daten")[0]
+    assert d["a"] == "stand" and d["l"].startswith("US-Börse") and abs(d["t"] - time.time()) < 5
+
+
+# ---------------------------------------------------------------- ntfy mit Bild
+def test_ntfy_schickt_den_chart_als_bild(monkeypatch):
+    from signal_system import notify
+    monkeypatch.setenv("NTFY_THEMA", "boersen-test")
+    monkeypatch.setattr(notify.time, "sleep", lambda s: None)
+    posts, status = [], [200]
+
+    def post(url, json=None, data=None, headers=None, timeout=None):
+        posts.append(SimpleNamespace(url=url, json=json, data=data, kopf=headers))
+        return FakeAntwort(status[0] if data else 200, {"id": "x"})
+
+    monkeypatch.setattr(notify.requests, "post", post)
+
+    def klar(kopfzeile):
+        assert kopfzeile.isascii() and kopfzeile.startswith("=?UTF-8?B?") and kopfzeile.endswith("?=")
+        return base64.b64decode(kopfzeile[10:-2]).decode().replace("\\n", "\n")
+
+    n = chart_nachricht("⚡ Nvidia −1,2 % in 4 Minuten\nKurs 98,80 $\nheute −1,4 %")
+    assert notify.sende(n, {}) and len(posts) == 1
+    p = posts[0]
+    assert p.url == "https://ntfy.sh/boersen-test" and p.data.startswith(b"\x89PNG") and p.kopf["Filename"] == "chart.png"
+    assert klar(p.kopf["Title"]) == "⚡ Nvidia −1,2 % in 4 Minuten" and klar(p.kopf["Message"]) == "Kurs 98,80 $\nheute −1,4 %"
+    assert p.kopf["Priority"] == "4" and json.loads(p.kopf["Actions"])[0]["url"] == "https://example.com/a"
+
+    posts.clear(); status[0] = 413  # Bild abgelehnt: Text kommt trotzdem
+    assert notify.sende(n, {}) and len(posts) == 2 and posts[1].json["message"].startswith("Kurs 98,80 $") and posts[1].json["priority"] == 4
+
+    posts.clear(); status[0] = 200  # langer Text: erster Teil am Bild, Rest danach, nichts geht verloren
+    lang = "\n\n".join(f"Absatz {i}: " + "ä" * 300 for i in range(12))
+    assert notify.sende(chart_nachricht("📊 Bericht\n" + lang), {}) and len(posts) > 2
+    erster = klar(posts[0].kopf["Message"])
+    assert len(erster.encode()) <= notify.MIT_BILD_GRENZE and max(len(v) for v in posts[0].kopf.values()) < 8000
+    assert "\n\n".join([erster] + [x.json["message"] for x in posts[1:]]) == lang
+    assert all(x.json["priority"] == 3 for x in posts[1:])
+
+
+def test_uebersicht_als_bild_und_kaputtes_bild(monkeypatch, capsys):
+    werte = [("Nvidia", 0.021), ("Apple", -0.004), ("Tesla", 0.0), ("Meta", -0.013)]
+    n = Nachricht("📈 Marktupdate\nx", "markt", liste=("Marktupdate", "22.12. 16:00 · heute", werte, [("Nasdaq", 0.003)]))
+    assert n.bild.startswith(b"\x89PNG") and not n.eilig
+    assert n.fuer_app()["b"]["w"][0] == ["Nvidia", 0.021]
+    kaputt = Nachricht("x\ny", "alarm", chart=SimpleNamespace(png=lambda: 1 / 0))
+    assert kaputt.bild is None and "Bild nicht möglich" in capsys.readouterr().out
+
+
+def test_app_adresse_aus_dem_repository():
+    from signal_system.notify import app_adresse
+    assert app_adresse({}, {"GITHUB_REPOSITORY": "MaxMuster/boerse"}) == "https://maxmuster.github.io/boerse/"
+    assert app_adresse({}, {}) == "" and app_adresse({"benachrichtigung": {"app_adresse": "aus"}}, {"GITHUB_REPOSITORY": "a/b"}) == ""
+    assert app_adresse({"benachrichtigung": {"app_adresse": "https://app.example.com"}}, {}) == "https://app.example.com/"
+    assert datetime.now(timezone.utc).tzinfo and BERLIN

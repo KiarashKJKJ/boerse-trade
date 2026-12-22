@@ -15,7 +15,7 @@ import re
 import threading
 import time
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable
@@ -41,6 +41,7 @@ _MUELL = re.compile("|".join((
     r"\b(vs\.?|versus)\b", r"\bstock market today\b", r"\b(market|morning|evening|week(ly)?|daily) (recap|wrap|brief(ing)?|preview|bid)\b",
     r"\bwinners and losers\b", r"\bmost active\b", r"\b(podcast|video|webinar|quiz|gift guide|deals? of the day|black friday)\b",
     r"\bfive charts\b", r"\bin charts\b", r"\?\s*$", r"\bbuy or goodbye\b", r"\bnext nvidia\b", r"\bmade .{0,20}\brich\b",
+    r"^form \d", r"\bform 4\b", r"\b\d+ ?% off\b", r"\brelease notes\b", r"\bexercises options\b",
     r"\bfrom \$[\d,.]+ to\b", r"\$[\d,.]+ (investment|invested)\b", r"\bunderperforms? market\b", r"\boutperforms? (competitors|market)\b",
     r"\b(insider|institutional) (buying|selling|holdings)\b", r"\b(shares|stake) (sold|bought|acquired|purchased) by\b", r"\bposition in\b",
     # Deutsch: Ratgeber, Rechenbeispiele, Automaten-Texte
@@ -65,7 +66,7 @@ _ANBIETER_GUT = re.compile(r"reuters|bloomberg|cnbc|wall street journal|wsj|barr
 # „JPMorgan hebt Kursziel für Tesla“ ist keine Nachricht über JPMorgan
 _BANK_ALS_ANALYST = re.compile(
     r"\b(?:jp ?morgan|j\.p\. morgan)\b.{0,25}\b(?:upgrad\w+|downgrad\w+|raises?|cuts?|lowers?|lifts?|hikes?|trims?|initiat\w+|starts?|reiterat\w+|"
-    r"maintains?|keeps?|sees?|says?|expects?|analysts?|strategists?|hebt|senkt|belässt|empfiehlt|sieht|stuft|rät|erhöht|startet|bestätigt)\b|"
+    r"maintains?|keeps?|sees?|says?|expects?|analysts?|strategists?|hebt|senkt|belässt|bekräftigt|behält|empfiehlt|sieht|stuft|rät|erhöht|startet|bestätigt)\b|"
     r"\b(?:says?|according to|at|by|laut|von) (?:jp ?morgan|j\.p\. morgan)\b", re.IGNORECASE)
 
 
@@ -90,28 +91,37 @@ KLASSEN = (
     _k("Gewinnwarnung", 3, -1, rf"profit warning|gewinnwarnung|{_RUNTER}\b.{{0,40}}{_PROGNOSE}|{_PROGNOSE}.{{0,25}}\b(?:cut|lowered|below|disappoint\w*|unter)\b|"
                               rf"\bweak(?:er)? {_PROGNOSE}"),
     _k("Prognose erhöht", 3, 1, rf"{_HOCH}\b.{{0,40}}{_PROGNOSE}|{_PROGNOSE}.{{0,25}}\b(?:raised|above|tops?|beats?|über)\b|\bstrong {_PROGNOSE}"),
-    _k("Kursziel erhöht", 2, 1, rf"{_HOCH}\b.{{0,60}}{_ZIEL}|{_ZIEL}\b.{{0,25}}\b(?:raised|hiked|lifted|upped|erhöht|angehoben|hoch)"),
-    _k("Kursziel gesenkt", 2, -1, rf"{_RUNTER}\b.{{0,60}}{_ZIEL}|{_ZIEL}\b.{{0,25}}\b(?:cut|lowered|trimmed|gesenkt|runter)"),
+    _k("Kursziel erhöht", 1, 1, rf"{_HOCH}\b.{{0,60}}{_ZIEL}|{_ZIEL}\b.{{0,25}}\b(?:raised|hiked|lifted|upped|erhöht|angehoben|hoch)"),
+    _k("Kursziel gesenkt", 1, -1, rf"{_RUNTER}\b.{{0,60}}{_ZIEL}|{_ZIEL}\b.{{0,25}}\b(?:cut|lowered|trimmed|gesenkt|runter)"),
     _k("Hochgestuft", 2, 1, r"\bupgrad(?:e[sd]?|ing)\b|hochgestuft|hochstufung|aufgestuft|\binitiat\w+\b.{0,50}\b(?:buy|overweight|outperform)\b"),
     _k("Herabgestuft", 2, -1, r"\bdowngrad(?:e[sd]?|ing)\b|(?:her)?abgestuft|abstufung|\binitiat\w+\b.{0,50}\b(?:sell|underweight|underperform)\b"),
     _k("Zahlen schlechter als erwartet", 3, -1, rf"\bmiss(?:es|ed)?\b.{{0,50}}{_ERWARTET}|(?:earnings|results|revenue|sales|profit|eps|q[1-4]).{{0,30}}\b(?:miss(?:es|ed)?|fell short|disappoint\w*)\b|"
                                                rf"\bfalls? short of\b|\bworse[- ]than[- ]expected\b|verfehl\w+.{{0,40}}{_ERWARTET}|unter (?:den )?erwartungen|schlechter als erwartet"),
     _k("Zahlen besser als erwartet", 3, 1, rf"\b(?:beat|top|exceed|surpass|crush|smash)(?:s|es|ed|ped|ing)?\b.{{0,50}}{_ERWARTET}|(?:earnings|results|revenue|sales|profit|eps|q[1-4]).{{0,30}}\bbeats?\b|"
                                            rf"\bbetter[- ]than[- ]expected\b|übertr\w+.{{0,40}}{_ERWARTET}|über (?:den )?erwartungen|besser als erwartet|\brecord (?:revenue|profit|quarter|sales)\b|rekordgewinn|rekordumsatz"),
-    _k("Exportregeln und Verbote", 3, -1, r"\bexport\w*.{0,25}\b(?:controls?|curbs?|restrict\w+|ban(?:s|ned)?|licen[cs]\w+|rules?|limits?)\b|\b(?:ban(?:s|ned)?|bar(?:s|red)|block(?:s|ed)?)\b.{0,40}\b(?:chips?|sales?|exports?|imports?|app|iphones?|purchases?|deal)\b|"
-                                          r"\bblacklist\w*|\bsanction\w*|exportverbot\w*|exportkontroll\w*|exportbeschränk\w*|\bverbietet\b"),
-    _k("Exportregeln gelockert", 3, 1, r"\b(?:eas(?:es?|ed|ing)|lift(?:s|ed)?|allow(?:s|ed)?|approv(?:es?|ed)|permit(?:s|ted)?|clear(?:s|ed)?|resum(?:es?|ed))\b.{0,50}\b(?:export|curbs?|restrictions?|ban|chip sales|sales to china|shipments?)\b"),
-    _k("Kartell, Klage oder Ermittlung", 2, -1, r"\bantitrust\b|\b(?:doj|ftc|sec|eu|european commission|justice department)\b.{0,40}\b(?:sues?|sued|probes?|investigat\w+|charges?|fines?|fined|case|complaint)\b|"
+    _k("Exportregeln und Verbote", 3, -1, r"\bexport\w*.{0,25}\b(?:controls?|curbs?|restrict\w+|ban(?:s|ned)?|licen[cs]\w+|rules?|limits?)\b|\bchip (?:curbs?|controls?|restrictions?|ban)\b|\b(?:ban(?:s|ned)?|bar(?:s|red)|block(?:s|ed)?)\b.{0,40}\b(?:chips?|sales?|exports?|imports?|app|iphones?|purchases?|deal)\b|"
+                                          r"\bblacklist\w*|\bsanction\w*|exportverbot\w*|exportkontroll\w*|exportbeschränk\w*|\bverbietet\b|"
+                                          r"\brequir\w+\b.{0,30}\blicen[cs]\w+|\blicen[cs]\w+ (?:requirements?|rules?)\b|"
+                                          r"\b(?:new|tight\w+|strict\w+|weigh\w*|mull\w*|consider\w*|plan\w*|propos\w+)\b.{0,40}\b(?:curbs?|restrictions?|limits?|controls?|ban)\b.{0,40}\b(?:chips?|sales|exports?|china|ai)\b|"
+                                          r"\bchina\w*\b.{0,40}\b(?:bans?|blocks?|halts?|bars?|discourag\w+|urges?|tells?|orders?)\b.{0,50}\b(?:chips?|purchas\w+|buying|h20|gpus?|iphones?)\b"),
+    _k("Exportregeln gelockert", 3, 1, r"\b(?:eas(?:es?|ed|ing)|lift(?:s|ed)?|allow(?:s|ed)?|approv(?:es?|ed)|permit(?:s|ted)?|clear(?:s|ed)?|resum(?:es?|ed))\b.{0,50}\b(?:export|curbs?|restrictions?|ban|chip sales|sales to china|shipments?)\b|"
+                                         r"\b(?:allow|approv|permit|clear|green-?light)\w*\b.{0,60}\b(?:sell|sales?|export|ship)\w*\b.{0,60}\bchina\b"),
+    _k("Kartell, Klage oder Ermittlung", 2, -1, r"\bantitrust\b|\b(?:doj|ftc|sec|eu|european commission|justice department)\b.{0,40}\b(?:sues?|sued|probes?|investigat\w+|charges?|fines?|fined|case|complaint|penalt\w+|scrutin\w+)\b|\bunder .{0,20}(?:safety review|investigation)\b|"
                                                r"\b(?:sues|sued by|lawsuit|investigat(?:es?|ed|ion)|probe[sd]?|subpoena\w*|indict\w*|fined|raided)\b|kartell\w*|\bermittel\w+|\bermittlung\w*|\bklagt\b|\bverklagt\b|\bklage\b|razzia|\bbußgeld\b|milliardenstrafe"),
-    _k("Übernahme oder Beteiligung", 3, 0, r"\b(?:to acquire|acquir(?:es|ed|ing)|acquisition|merger|merge with|takeover|buyout|to buy|agrees? to buy|in talks to|takes? stake|buys? stake|invests? \$?\d)\b|übernimmt|übernahme|fusion|beteiligt sich|steigt (?:bei .{0,30} )?ein"),
+    _k("Übernahme oder Beteiligung", 3, 0, r"\b(?:to acquire|acquir(?:es|ed|ing)|acquisition|merger|merge with|takeover|buyout|agrees? to buy|in talks to|takes? stake|buys? stake|invests? \$?\d|(?:hostile|takeover|rival|sweetened|improved) (?:bid|offer))\b|"
+                                              r"^(?!.*\b(?:upgrad|downgrad|rat(?:ed|ing)|reiterat|raised|lifted|initiat|analyst)).*\bto buy\b(?! at\b| from\b)|übernimmt|übernahme|fusion|beteiligt sich|steigt (?:bei .{0,30} )?ein"),
     _k("Zulassung", 3, 1, r"\b(?:fda|ema|eu)\b.{0,40}\b(?:approv\w+|clears?|grants?)\b|\bapproved by the fda\b|zulassung (?:für|erhalten|erteilt)|erhält zulassung|\bpositive (?:trial|phase|data)|\bmeets? (?:primary )?endpoint"),
     _k("Studie oder Zulassung gescheitert", 3, -1, r"\b(?:trial|study|drug|studie)\b.{0,40}\b(?:fail(?:s|ed)?|halt(?:s|ed)?|disappoint\w*|gescheitert|abgebrochen)\b|\b(?:fda|ema)\b.{0,40}\b(?:reject\w*|declin\w+|warn\w*)"),
-    _k("Panne, Rückruf oder Hackerangriff", 2, -1, r"\brecall(?:s|ed|ing)?\b|rückruf\w*|\boutage\b|\bhack(?:ed|ers?)?\b|\bdata breach\b|\bcyber ?attack\b|datenleck|großstörung|\bhalts? production\b|\bproduction (?:halt|delay|cut)\w*|produktionsstopp|\bdelay(?:s|ed)?\b.{0,30}\b(?:launch|chip|product|shipment|rollout)\b"),
+    _k("Panne, Rückruf oder Hackerangriff", 2, -1, r"\brecall(?:s|ed|ing)?\b|rückruf\w*|\boutages?\b|\bservice disruption\b|\b(?:goes|go|went) down\b|\bhacked\b|\bhackers? (?:breach|st[eo]al|stole|attack|access|hit|leak)\w*|\bdata breach\b|\bcyber ?attack\b|datenleck|großstörung|\bhalts? production\b|\bproduction (?:halt|delay|cut)\w*|produktionsstopp|\bdelay(?:s|ed)?\b.{0,30}\b(?:launch|chip|product|shipment|rollout)\b"),
     _k("Wechsel an der Spitze", 2, -1, r"\b(?:ceo|cfo|chief executive|chief financial|chairman|finanzchef\w*|konzernchef\w*|vorstandschef\w*)\b.{0,60}\b(?:steps? down|stepping down|resign\w*|quits?|to leave|leaves?|leaving|ousted|fired|depart\w*|retir\w+|tritt zurück|verlässt|rücktritt|abgelöst)\b"),
     _k("Aktienverkauf oder Kapitalerhöhung", 2, -1, r"\b(?:share|stock|secondary|equity) (?:sale|offering)\b|kapitalerhöhung|\bconvertible (?:notes?|bonds?)\b|\bshort[- ]seller\b|\bshort report\b"),
     _k("Aktienrückkauf, Split oder Dividende", 2, 1, r"\bbuybacks?\b|\bshare repurchase\b|\bstock split\b|aktienrückkauf\w*|aktiensplit|\b(?:raises?|hikes?|initiates?|erhöht)\b.{0,20}\bdividend\w*"),
     _k("Auftrag oder Partnerschaft", 2, 1, r"\b(?:win|land|secur|sign|ink|award|clinch)(?:s|es|ed|ing)?\b.{0,60}\b(?:contract|deal|order|agreement|pact)\b|\b(?:multi)?billion[- ]dollar (?:deal|order|contract)\b|\$\d[\d.,]* ?(?:billion|bn|b)\b.{0,30}\b(?:deal|order|contract|agreement)\b|"
                                           r"\bpartner(?:s|ship)?\b.{0,20}\b(?:with|mit)\b|\bteams? up\b|großauftrag|\bauftrag\b.{0,20}\b(?:von|über|für)\b|partnerschaft mit|kooperation mit|liefervertrag"),
+    _k("Genehmigung", 2, 1, r"\b(?:win|get|receiv|secur|grant|gain|obtain)\w*\b.{0,30}\b(?:approval|clearance|permit|go-ahead|green light)\b|genehmigung (?:für|erhalten|erteilt)|erhält genehmigung"),
+    _k("Weniger Aufträge, Absatz oder Produktion", 2, -1, rf"\b(?:cut(?:s|ting)?|lower(?:s|ed)?|slash(?:es|ed)?|trim(?:s|med)?|reduc(?:es?|ed)|scal(?:es?|ed) back|halv(?:es?|ed)|cancel(?:s|led)?)\b.{{0,45}}\b(?:production|orders?|output|shipments?|sales (?:targets?|quotas?|goals?)|deliver(?:y|ies) targets?)\b|"
+                                                          r"\b(?:weak|slowing|sluggish|falling|softer|poor) (?:demand|sales|orders)\b|\b(?:drosselt|kürzt|streicht)\b.{0,30}\b(?:produktion|aufträge|bestellungen)\b|\bschwache nachfrage\b"),
+    _k("Abgang im Management", 1, -1, r"\b(?:chief|head of|president|co-?founder|executive|top engineer|manager)\b.{0,60}\b(?:steps? down|step down|stepping down|resign\w*|quits?|to leave|leaves?|leaving|depart\w*|retir\w+)\b"),
     _k("Stellenabbau", 1, 0, r"\blayoffs?\b|\blay(?:s|ing)? off\b|\bjob cuts?\b|\b(?:cut|shrink|slash|reduc|trim)\w*\b.{0,30}\b(?:jobs|workforce|staff|employees|headcount)\b|stellenabbau|streicht .{0,20}(?:stellen|jobs)"),
     _k("Kurs bewegt sich", 1, 1, r"\b(?:stock|shares?|aktie)\b.{0,30}\b(?:surg\w+|soar\w*|jump\w*|rall(?:y|ies)|climb\w*|spring\w*|zieh\w* an|steig\w*|record high|rekordhoch|allzeithoch)\b|\b(?:surges?|soars?|jumps?|rallies)\b"),
     _k("Kurs bewegt sich", 1, -1, r"\b(?:stock|shares?|aktie)\b.{0,30}\b(?:plung\w+|plummet\w*|tumbl\w+|slump\w*|sink\w*|slid\w*|slip\w*|drop\w*|fall(?:s|en|ing)?|wavers?|bricht ein|rutscht|sackt|fällt|verliert)\b|\b(?:plunges?|plummets?|tumbles?|slumps?)\b"),
@@ -121,15 +131,22 @@ KLASSEN = (
 # Meldungen, die den ganzen Markt bewegen (nur aus den schnellen, seriösen Quellen)
 _ZAHL = r"[-+]?\d+(?:[.,]\d+)?"
 MARKT_KLASSEN = (
-    _k("Zinsentscheid", 3, 0, r"\b(?:fed|fomc|federal reserve)\b.{0,40}\b(?:cuts?|hikes?|raises?|lowers?|holds?|leaves?|keeps?|unchanged|maintains?)\b.{0,40}\b(?:rates?|bps|basis points|%)|\bemergency rate\b|\bfed senkt\b|\bfed erhöht\b|\bfed lässt\b"),
+    _k("Zinsentscheid", 3, 0, r"^(?!.*\b(?:expect\w*|seen|likely|may|might|could|should|traders?|bets?|pric\w+|odds|probab\w+|calls? (?:for|on)|urges?|wants?|says?|economists?|analysts?)\b).*\b(?:fed|fomc|federal reserve)\b(?!['’]s| chair| gov).{0,40}\b(?:cuts?|hikes?|raises?|lowers?|holds?|leaves?|keeps?|unchanged|maintains?)\b.{0,40}\b(?:rates?|bps|basis points|%)|\bemergency rate\b|\bfed senkt\b|\bfed erhöht\b|\bfed lässt\b"),
+    _k("Aussage der Notenbank", 2, 0, r"\b(?:powell|fed chair\w*|fed['’]s \w+|fomc minutes)\b.{0,90}\b(?:rates?|inflation|cuts?|hikes?|easing|policy|labor market|tariffs?)\b"),
     _k("US-Konjunkturdaten", 3, 0, rf"\b(?:us|u\.s\.|american)\b.{{0,40}}\b(?:cpi|core pce|pce|ppi|nonfarm|non-farm|payrolls|unemployment rate|jobless claims|initial claims|gdp|retail sales|ism|consumer confidence|jolts)\b.{{0,60}}(?:actual|{_ZAHL} ?%?.{{0,20}}\b(?:vs|est|exp|forecast|fcst|previous|prev))"),
-    _k("Zölle", 3, -1, rf"\btariffs?\b.{{0,60}}(?:{_ZAHL} ?%|\b(?:impos\w+|announc\w+|rais\w+|doubl\w+|threat\w+|effective|new|on all)\b)|\b(?:impos\w+|announc\w+|threat\w+)\b.{{0,40}}\btariffs?\b|\bstrafzölle\b|\bneue zölle\b"),
+    _k("Zölle", 3, -1, rf"^(?!.*\b(?:court|judges?)\b).*?(?:\btariffs?\b.{{0,60}}(?:{_ZAHL} ?%|\b(?:impos\w+|announc\w+|rais\w+|doubl\w+|threat\w+|effective|new|on all|start\w*|begin\w*|take effect|go into effect|kick in)\b)|"
+                      rf"(?:{_ZAHL} ?%|\b(?:new|additional|higher|sweeping|reciprocal|retaliatory|impos\w+|announc\w+|threat\w+|sign\w*|slap\w*|hit\w*|rais\w+|doubl\w+)\b).{{0,40}}\btariffs?\b|\bstrafzölle\b|\bneue zölle\b)"),
+    _k("Gerichtsurteil zu Zöllen", 2, 0, r"\b(?:court|judges?)\b.{0,80}\btariffs?\b|\btariffs?\b.{0,80}\b(?:court|judges?)\b"),
     _k("Zölle gelockert", 3, 1, r"\b(?:paus\w+|delay\w*|suspend\w*|scrap\w*|lift\w*|lower\w*|remov\w*|exempt\w*|roll\w* back)\b.{0,40}\btariffs?\b|\btariffs?\b.{0,40}\b(?:paus\w+|delay\w*|suspend\w*|cut|cuts|lower\w*|remov\w*|exempt\w*|struck down|lifted|rollback)\b|\btrade deal\b.{0,30}\b(?:reached|signed|agreed|done)\b|\bzölle\b.{0,30}\b(?:ausgesetzt|gesenkt|gestoppt)\b"),
+    _k("Streit zwischen USA und China", 2, -1, r"\b(?:china|beijing)\b.{0,60}\b(?:retaliat\w+|rare earths?|countermeasures?|export (?:ban|controls?|curbs?))\b|\btrade war\b.{0,40}\b(?:escalat\w+|widen\w*|new)\b"),
+    _k("Entspannung zwischen USA und China", 2, 1, r"\b(?:china|beijing)\b.{0,60}\b(?:suspend\w*|paus\w+|lift\w*|eas\w+|remov\w+|resum\w+)\b.{0,50}\b(?:export|controls?|curbs?|rare earths?|tariffs?|purchases?|buying)\b"),
     _k("Krieg und Angriffe", 3, -1, r"\b(?:launch\w*|carr(?:y|ies|ied) out|begins?)\b.{0,30}\b(?:strikes?|attack|invasion|airstrikes?|missiles?)\b|\bdeclares? war\b|\binva(?:des?|sion)\b.{0,20}\b(?:taiwan|begins?)\b|\bnuclear (?:strike|attack|test)\b|\bblockade\b"),
     _k("Waffenruhe", 2, 1, r"\bceasefire\b.{0,30}\b(?:agreed|reached|signed|begins?|announced|deal)\b|\bpeace (?:deal|agreement)\b.{0,30}\b(?:signed|reached|agreed)\b|\bwaffenruhe\b"),
     _k("Regierung und Banken", 3, -1, r"\bgovernment shutdown\b.{0,30}\b(?:begins?|starts?|looms|imminent)\b|\b(?:bank|lender)\b.{0,30}\b(?:collaps\w+|fails|seized|run on)\b|\bdowngrades? (?:the )?(?:us|u\.s\.|united states)\b|\bdefault(?:s|ed)? on\b.{0,20}\bdebt\b"),
     _k("Handel ausgesetzt", 3, -1, r"\bcircuit breaker\b|\btrading halt(?:ed)?\b.{0,40}\b(?:nyse|nasdaq|all|market)\b|\bmarket-wide\b"),
 )
+_MARKT_WORTE = re.compile(r"\b(?:trump|white house|fed|powell|treasury|tariffs?|china|beijing|taiwan|iran|israel|russia|ukraine|opec|crude|missiles?|strikes?|war|"
+                          r"nasdaq|s&p|futures?|wall street|yields?|inflation|cpi|payrolls|nvidia|openai|deepseek|ai|chips?|semiconductors?|shutdown|supreme court)\b", re.IGNORECASE)
 _SCHNELL_MARKT = re.compile(r"financialjuice|marketfeed|notenbank|cnbc|reuters|bloomberg|trump|marketwatch", re.IGNORECASE)
 
 
@@ -146,18 +163,31 @@ class Einordnung:
 
 
 _STAERKE = {0: 0.0, 1: 0.45, 2: 0.7, 3: 0.9}
+# „USA lockern Exportregeln“ enthält auch die Wörter der strengeren Meldung – die genauere gewinnt
+_GENAUER = {"Exportregeln und Verbote": "Exportregeln gelockert", "Zölle": "Zölle gelockert",
+            "Streit zwischen USA und China": "Entspannung zwischen USA und China"}
+_WIDERSTAND = re.compile(r"\b(?:block\w*|reject\w*|oppos\w*|refus\w*|against|fail\w*|unless)\b", re.IGNORECASE)
 _VERNEINT = re.compile(r"\b(?:not|no|never|denies|denied|unlikely to|rules out|without|kein\w*|nicht|dementiert)\b", re.IGNORECASE)
 
 
 def ist_muell(titel: str, anbieter: str = "") -> bool:
     """Werbung, Ratgeber, Rückblicke, Rechenbeispiele, Anwalts-Aufrufe – nichts, worauf man handeln kann."""
+    if anbieter and not re.search(r"[A-Za-z]", anbieter):
+        return True  # Quellen in anderer Schrift
     return len(titel) < 15 or bool(_ANBIETER_WEG.search(anbieter)) or bool(_MUELL.search(titel))
+
+
+def serioes(anbieter: str) -> bool:
+    return bool(_ANBIETER_GUT.search(anbieter))
 
 
 def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
     treffer = [k for k in klassen if k.muster.search(titel)]
     if not treffer:
         return None
+    if not _WIDERSTAND.search(titel):
+        namen = {k.name for k in treffer}
+        treffer = [k for k in treffer if _GENAUER.get(k.name) not in namen]
     k = max(treffer, key=lambda x: x.wirkung)  # bei Gleichstand zählt die Reihenfolge oben
     richtung, wirkung = k.richtung, k.wirkung
     # „hebt Prognose, verfehlt aber Erwartungen“ oder „bestreitet Rückruf“: Richtung nicht raten
@@ -190,11 +220,58 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     if e is None:
         b = bewerte_titel(m.titel)
         return Einordnung("Nachricht", 1 if abs(b.stimmung) >= 0.45 else 0, max(-0.5, min(0.5, b.stimmung)), b.kritisch)
-    if e.wirkung >= 2 and not _ANBIETER_GUT.search(m.quelle):
+    if e.wirkung >= 2 and not serioes(m.quelle):
         e.wirkung = max(1, e.wirkung - 1)  # unbekannte Quelle: Der Kurs muss es bestätigen
     if e.kritisch:
         e.wirkung = 3
     return e
+
+
+_DATEN = re.compile(rf"^(?:US|U\.S\.) (.+?) Actual:? ({_ZAHL} ?[%KMBT]?)\W+(?:Forecast|Fcst|Exp\w*|Est\w*):? ({_ZAHL} ?[%KMBT]?)"
+                    rf"(?:\W+(?:Previous|Prev|Prior):? ({_ZAHL} ?[%KMBT]?))?", re.IGNORECASE)
+_DATEN_NAMEN = (  # (Muster, deutscher Name, mehr als erwartet ist für Aktien eher: −1 schlecht, 0 offen)
+    (r"core pce", "Inflation (PCE) ohne Energie und Essen", -1), (r"\bpce\b", "Inflation (PCE)", -1),
+    (r"core cpi", "Inflation ohne Energie und Essen", -1), (r"\bcpi\b", "Inflation (Verbraucherpreise)", -1),
+    (r"\bppi\b", "Erzeugerpreise", -1), (r"average hourly earnings", "Stundenlöhne", -1),
+    (r"non-?farm|payrolls", "Neue Jobs", 0), (r"unemployment rate", "Arbeitslosenquote", 0),
+    (r"continuing (?:jobless )?claims", "Arbeitslose mit laufender Hilfe", 0), (r"(?:initial|jobless) (?:jobless )?claims", "Neue Anträge auf Arbeitslosenhilfe", 0),
+    (r"\bgdp\b", "Wirtschaftswachstum (BIP)", 0), (r"retail sales", "Einzelhandelsumsätze", 0),
+    (r"ism (?:manufacturing|mfg)", "Stimmung der Industrie (ISM)", 0), (r"ism (?:services|non)", "Stimmung der Dienstleister (ISM)", 0),
+    (r"consumer confidence", "Verbrauchervertrauen", 0), (r"jolts", "Offene Stellen (JOLTS)", 0), (r"durable goods", "Bestellungen langlebiger Güter", 0),
+)
+
+
+def konjunktur_deutsch(titel: str) -> tuple[str, int] | None:
+    """„US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)“ -> („Inflation (Verbraucherpreise): 3,1 %, erwartet
+    2,9 %, zuletzt 2,8 % → höher als erwartet“, −1). Die Zahl: eher gut (+1), schlecht (−1) oder offen (0) für Aktien."""
+    m = _DATEN.search(titel)
+    name = next(((n, r) for muster, n, r in _DATEN_NAMEN if m and re.search(muster, m[1], re.IGNORECASE)), None)
+    if not m or not name:
+        return None
+
+    def zahl(t: str) -> float:
+        faktor = {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}.get(t.strip()[-1:].upper(), 1)
+        return float(re.sub(r"[^\d.\-+]", "", t.replace(",", ""))) * faktor
+
+    def deutsch(t: str) -> str:  # „1,923.5K“ -> „1.923,5 Tsd.“
+        wert, einheit = re.fullmatch(r"\s*([-+\d.,]+)\s*([%KMBT]?)\s*", t, re.IGNORECASE).groups()
+        wert = wert.replace(",", "\0").replace(".", ",").replace("\0", ".").replace("-", "−")
+        return wert + {"%": " %", "K": " Tsd.", "M": " Mio.", "B": " Mrd.", "T": " Bio."}.get(einheit.upper(), "")
+
+    try:
+        abweichung = zahl(m[2]) - zahl(m[3])
+    except ValueError:
+        return None
+    takt = {"yoy": " zum Vorjahr", "mom": " zum Vormonat", "qoq": " zum Vorquartal"}.get(next(iter(re.findall(r"\b(yoy|mom|qoq)\b", m[1].lower())), ""), "")
+    lage = "höher als erwartet" if abweichung > 0 else "niedriger als erwartet" if abweichung < 0 else "wie erwartet"
+    return (f"{name[0]}{takt}: {deutsch(m[2])}, erwartet {deutsch(m[3])}" + (f", zuletzt {deutsch(m[4])}" if m[4] else "") + f" → {lage}",
+            name[1] * (1 if abweichung > 0 else -1 if abweichung < 0 else 0))
+
+
+def marktrelevant(m: Meldung) -> bool:
+    """Meldung einer schnellen Marktquelle, die den ganzen Markt betreffen könnte (für „kurz davor gemeldet“)."""
+    return bool(re.search(r"financialjuice|marketfeed|notenbank", m.quelle, re.IGNORECASE)) and not ist_muell(m.titel, m.quelle) \
+        and bool(_MARKT_WORTE.search(m.titel))
 
 
 # ---------------------------------------------------------------- 2. Doppelte Geschichten
@@ -250,6 +327,14 @@ def lies_telegram(text: str, name: str) -> list[Meldung]:
             ergebnis.append(Meldung(_schreibweise(zeile), f"https://t.me/{post.group(1)}" if post else "", name,
                                     datetime.fromisoformat(zeit.group(1)).astimezone(timezone.utc)))
     return ergebnis
+
+
+_ANHANG = re.compile(r"\s+(?:By|von) Investing\.com$|\s*\.\.\.$|\s+\$[A-Z]{1,5}(?=\s|$)")
+
+
+def saeubern(titel: str) -> str:
+    """„… By Investing.com“ und angehängte Kürzel wie „$META“ weglassen."""
+    return re.sub(r"\s+", " ", _ANHANG.sub("", titel)).strip()
 
 
 def _schreibweise(titel: str) -> str:
@@ -339,11 +424,41 @@ def quellen_aus_config(cfg: dict) -> list[Quelle]:
     return ergebnis
 
 
+def aktuelle_lage(quellen: list[Quelle], watchlist: list[dict], stunden: float = 12, je_aktie: int = 2, budget: float = 20,
+                  jetzt: datetime | None = None) -> list[tuple[str, Meldung, Einordnung]]:
+    """Alle schnellen Quellen einmal abfragen: (Symbol oder "_MARKT", Meldung, Einordnung), das Wichtigste zuerst.
+    Dieselbe Geschichte steht nur einmal darin, je Aktie höchstens `je_aktie` Meldungen."""
+    jetzt = jetzt or datetime.now(timezone.utc)
+    pool = ThreadPoolExecutor(max_workers=12)
+    laufend = [pool.submit(q.holen) for q in quellen]
+    wait(laufend, timeout=budget)
+    pool.shutdown(wait=False, cancel_futures=True)
+    meldungen = [m for f in laufend if f.done() and not f.cancelled() and not f.exception() for m in f.result()
+                 if -0.2 <= m.alter_stunden(jetzt) <= stunden]
+    treffer = []
+    for m in meldungen:
+        m.titel = saeubern(m.titel)
+        aktien = [a for a in watchlist if nennt(m.titel, a)]
+        for a in aktien[:3] if len(aktien) <= 3 else []:
+            if (e := einordnen(m, a)) is not None and (e.wirkung or serioes(m.quelle)):
+                treffer.append((a["symbol"], m, e))
+        if not aktien and (e := einordnen(m, None)) is not None:
+            treffer.append(("_MARKT", m, e))
+    treffer.sort(key=lambda x: (x[2].wirkung, x[1].zeit), reverse=True)
+    ergebnis: list[tuple[str, Meldung, Einordnung]] = []
+    for symbol, m, e in treffer:
+        if sum(s == symbol for s, _, _ in ergebnis) < je_aktie and not any(aehnlich(m.titel, x.titel) for _, x, _ in ergebnis):
+            ergebnis.append((symbol, m, e))
+    return ergebnis
+
+
 class NewsTicker:
     """Fragt alle Quellen im Hintergrund ab, jede in ihrem Takt. Eine hängende Quelle hält nichts auf."""
 
-    def __init__(self, quellen: list[Quelle], log: Callable[[str], None] = print, uhr=lambda: datetime.now(timezone.utc)):
+    def __init__(self, quellen: list[Quelle], log: Callable[[str], None] = print, uhr=lambda: datetime.now(timezone.utc),
+                 max_alter_minuten: float = 45):
         self.quellen, self.log, self._uhr = quellen, log, uhr
+        self._max_alter = timedelta(minutes=max_alter_minuten)
         self._sperre = threading.Lock()
         self._gesehen: dict[str, float] = {}
         self._neu: deque[Meldung] = deque(maxlen=500)
@@ -382,6 +497,17 @@ class NewsTicker:
                     laufend.pop(name)
                 self._ende.wait(1.0)
 
+    def sofort(self, symbol: str, warten: float = 1.5) -> None:
+        """Die Quellen zu einer Aktie jetzt gleich abfragen (nach einem Kurssprung), höchstens kurz darauf warten."""
+        quellen = [q for q in self.quellen if q.name.split()[1:2] == [symbol]]
+        if not quellen:
+            return
+        pool = ThreadPoolExecutor(max_workers=len(quellen))
+        try:
+            wait([pool.submit(self.abfragen, q) for q in quellen], timeout=warten)
+        finally:
+            pool.shutdown(wait=False)
+
     def alle_abfragen(self) -> None:
         """Ein Durchgang ohne Hintergrund-Faden (für einzelne Läufe)."""
         with ThreadPoolExecutor(max_workers=10) as pool:
@@ -400,14 +526,14 @@ class NewsTicker:
             return 0
         return self.aufnehmen(meldungen)
 
-    def aufnehmen(self, meldungen: list[Meldung], hoechstens_alt: timedelta = timedelta(minutes=60)) -> int:
+    def aufnehmen(self, meldungen: list[Meldung]) -> int:
         jetzt, n = self._uhr(), 0
         with self._sperre:
             for m in meldungen:
                 if m.id in self._gesehen:
                     continue
                 self._gesehen[m.id] = time.time()
-                if m.zeit > jetzt + timedelta(minutes=10) or jetzt - m.zeit > hoechstens_alt:
+                if m.zeit > jetzt + timedelta(minutes=10) or jetzt - m.zeit > self._max_alter:
                     continue  # alte Meldung, die erst jetzt auftaucht: kein Alarm mehr
                 self._neu.append(m)
                 self._letzte.append(m)

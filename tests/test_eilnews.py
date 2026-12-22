@@ -1,0 +1,190 @@
+"""Nachrichten-Filter und Ticker: echte und typische Schlagzeilen, kein Netz."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from signal_system.eilnews import (NewsGedaechtnis, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, ist_muell,
+                                   konjunktur_deutsch, lies_telegram, marktrelevant, nennt, quellen_aus_config, saeubern)
+from signal_system.news import Meldung
+
+JETZT = datetime(2026, 12, 21, 15, 0, tzinfo=timezone.utc)
+AKTIEN = {
+    "NVDA": {"symbol": "NVDA", "name": "Nvidia", "region": "US", "suche": ["Nvidia"]},
+    "AAPL": {"symbol": "AAPL", "name": "Apple", "region": "US", "suche": ["Apple"]},
+    "META": {"symbol": "META", "name": "Meta", "region": "US", "suche": ["Meta Platforms", "Facebook"]},
+    "TSLA": {"symbol": "TSLA", "name": "Tesla", "region": "US", "suche": ["Tesla"]},
+    "MSFT": {"symbol": "MSFT", "name": "Microsoft", "region": "US", "suche": ["Microsoft"]},
+    "JPM": {"symbol": "JPM", "name": "JPMorgan", "region": "US", "suche": ["JPMorgan", "JP Morgan"]},
+    "DIS": {"symbol": "DIS", "name": "Disney", "region": "US", "suche": ["Disney"]},
+}
+
+
+def m(titel: str, quelle: str = "Reuters", alter_min: float = 2, link: str = "") -> Meldung:
+    return Meldung(titel, link or f"https://example.com/{abs(hash((titel, quelle)))}", quelle, JETZT - timedelta(minutes=alter_min))
+
+
+@pytest.mark.parametrize("symbol, titel, klasse, vorzeichen", [
+    ("NVDA", "House passes AI export control bills, sending them to Trump amid Nvidia scandal fallout", "Exportregeln und Verbote", -1),
+    ("NVDA", "AI chip curbs passed by U.S. Congress in wake of Nvidia scandal", "Exportregeln und Verbote", -1),
+    ("NVDA", "U.S. eases export curbs, allows Nvidia chip sales to China", "Exportregeln gelockert", 1),
+    ("META", "Meta raises full-year revenue guidance", "Prognose erhöht", 1),
+    ("META", "Meta faces fifth service disruption this year as Facebook, Instagram, WhatsApp go down", "Panne, Rückruf oder Hackerangriff", -1),
+    ("AAPL", "Apple upgraded to buy at Goldman Sachs", "Hochgestuft", 1),
+    ("AAPL", "Apple cut to sell from hold, downgraded by Jefferies", "Herabgestuft", -1),
+    ("AAPL", "Apple to buy AI startup for $3 billion", "Übernahme oder Beteiligung", 0),
+    ("AAPL", "Apple senkt Prognose für das Weihnachtsquartal", "Gewinnwarnung", -1),
+    ("TSLA", "Tesla deliveries miss estimates in fourth quarter", "Zahlen schlechter als erwartet", -1),
+    ("TSLA", "Tesla recalls 120,000 vehicles over door latch issue", "Panne, Rückruf oder Hackerangriff", -1),
+    ("MSFT", "Microsoft beats expectations as cloud revenue soars", "Zahlen besser als erwartet", 1),
+    ("MSFT", "Microsoft wins $2 billion Pentagon cloud contract", "Auftrag oder Partnerschaft", 1),
+    ("NVDA", "Trump allows Nvidia to sell H200 chips to China in exchange for 25% cut", "Exportregeln gelockert", 1),
+    ("NVDA", "Nvidia gets approval to sell AI chips to Saudi Arabia", "Genehmigung", 1),
+    ("TSLA", "Tesla wins approval for robotaxi service in California", "Genehmigung", 1),
+    ("AAPL", "Apple cuts iPhone production orders for the first quarter, Nikkei reports", "Weniger Aufträge, Absatz oder Produktion", -1),
+    ("MSFT", "Microsoft lowers AI software sales quotas as customers resist newer products", "Weniger Aufträge, Absatz oder Produktion", -1),
+    ("AAPL", "Apple AI chief John Giannandrea to step down", "Abgang im Management", -1),
+    ("DIS", "Disney launches hostile bid for Warner Bros", "Übernahme oder Beteiligung", 0),
+    ("DIS", "Disney CFO to step down in March, company says: chief financial officer steps down", "Wechsel an der Spitze", -1),
+])
+def test_wichtige_schlagzeilen_richtig_eingeordnet(symbol, titel, klasse, vorzeichen):
+    e = einordnen(m(titel), AKTIEN[symbol])
+    assert e is not None and e.klasse == klasse, e
+    assert (e.stimmung > 0) - (e.stimmung < 0) == vorzeichen or vorzeichen == 0, e
+
+
+@pytest.mark.parametrize("symbol, titel, quelle", [
+    ("NVDA", "Should you buy Nvidia stock before 2027?", "Nasdaq"), ("NVDA", "Nvidia vs. AMD: Which is the better buy?", "Reuters"),
+    ("NVDA", "Here's why Nvidia could hit $300", "Reuters"), ("NVDA", "3 reasons to buy Nvidia stock now", "Forbes"),
+    ("NVDA", "Nvidia announces results", "The Motley Fool"), ("AAPL", "If you had invested $1,000 in Apple ten years ago", "CNBC"),
+    ("AAPL", "Apple-Aktie: So viel Gewinn hätte ein Investment von 2010 eingebracht", "finanzen.net"),
+    ("META", "Rosen Law Firm reminds investors: Meta class action deadline", "PR Newswire"),
+    ("DIS", "Form 4 Walt Disney: Dana Walden (President&Chief Creative Ofcr) For: 18 December", "Investing.com"),
+    ("JPM", "Pro Medicus Limited : JPMorgan bekräftigt seine Kaufempfehlung", "MarketScreener"),
+    ("JPM", "Tesla downgraded to underweight, says JPMorgan", "Reuters"), ("TSLA", "Tesla: 15% off accessories for the holidays", "Electrek"),
+])
+def test_werbung_und_meinung_fallen_weg(symbol, titel, quelle):
+    assert einordnen(m(titel, quelle), AKTIEN[symbol]) is None
+
+
+def test_richtung_wird_nicht_geraten():
+    e = einordnen(m("Tesla denies report of recall"), AKTIEN["TSLA"])
+    assert e.klasse.startswith("Panne") and e.stimmung == 0
+    e = einordnen(m("Microsoft beats expectations but cuts full-year guidance"), AKTIEN["MSFT"])
+    assert e.wirkung == 3 and e.stimmung == 0, "gute Zahlen, schlechte Prognose: offen lassen"
+
+
+    e = einordnen(m("Senate rejects bill to ease chip export curbs, Nvidia falls"), AKTIEN["NVDA"])
+    assert e.stimmung == 0, "abgelehnte Lockerung ist keine gute Nachricht"
+
+
+def test_unbekannte_quelle_braucht_den_kurs_als_bestaetigung():
+    assert einordnen(m("Apple raises outlook for holiday quarter", "Reuters"), AKTIEN["AAPL"]).wirkung == 3
+    assert einordnen(m("Apple raises outlook for holiday quarter", "Irgendein Blog"), AKTIEN["AAPL"]).wirkung == 2
+
+
+@pytest.mark.parametrize("titel, klasse, vorzeichen", [
+    ("Trump announces 25% tariffs on imported semiconductors", "Zölle", -1),
+    ("Trump pauses tariffs on Mexico for 30 days", "Zölle gelockert", 1),
+    ("Fed cuts rates by 25 basis points", "Zinsentscheid", 0),
+    ("Fed's Powell: No rush to cut rates again", "Aussage der Notenbank", 0),
+    ("Trump says new 25% tariffs on imported semiconductors will start in January", "Zölle", -1),
+    ("US Supreme Court rules against Trump's reciprocal tariffs", "Gerichtsurteil zu Zöllen", 0),
+    ("China to suspend rare earth export controls for one year", "Entspannung zwischen USA und China", 1),
+    ("China retaliates with new export curbs on rare earths", "Streit zwischen USA und China", -1),
+    ("US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)", "US-Konjunkturdaten", 0),
+])
+def test_marktnachrichten(titel, klasse, vorzeichen):
+    e = einordnen(m(titel, "FinancialJuice"), None)
+    assert e.klasse == klasse and (vorzeichen == 0 or e.stimmung * vorzeichen > 0)
+    assert einordnen(m(titel, "Irgendein Blog"), None) is None, "Marktnachrichten nur aus schnellen, bekannten Quellen"
+
+
+@pytest.mark.parametrize("titel, text, wirkung", [
+    ("US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)",
+     "Inflation (Verbraucherpreise) zum Vorjahr: 3,1 %, erwartet 2,9 %, zuletzt 2,8 % → höher als erwartet", -1),
+    ("US Core CPI MoM Actual 0.2% (Forecast 0.3%, Previous 0.2%)",
+     "Inflation ohne Energie und Essen zum Vormonat: 0,2 %, erwartet 0,3 %, zuletzt 0,2 % → niedriger als erwartet", 1),
+    ("US Non-Farm Payrolls Actual 64K (Forecast 50K, Previous -105K)",
+     "Neue Jobs: 64 Tsd., erwartet 50 Tsd., zuletzt −105 Tsd. → höher als erwartet", 0),
+    ("US Continuing Jobless Claims Actual 1,923K (Forecast 1,923K)",
+     "Arbeitslose mit laufender Hilfe: 1.923 Tsd., erwartet 1.923 Tsd. → wie erwartet", 0),
+    ("US GDP growth surprises economists", None, 0), ("German CPI Actual 2.0% (Forecast 2.1%)", None, 0),
+])
+def test_konjunkturdaten_auf_deutsch(titel, text, wirkung):
+    assert konjunktur_deutsch(titel) == ((text, wirkung) if text else None)
+
+
+def test_marktrelevant_nur_schnelle_quellen():
+    assert marktrelevant(m("Fed's Williams: Policy is modestly restrictive", "FinancialJuice"))
+    assert not marktrelevant(m("Fed's Williams: Policy is modestly restrictive", "Irgendein Blog"))
+
+
+def test_firmennamen_und_saeubern():
+    assert nennt("$NVDA halted", AKTIEN["NVDA"]) and nennt("Facebook owner sued", AKTIEN["META"])
+    assert not nennt("Pineapple prices rise", AKTIEN["AAPL"])
+    assert saeubern("Meta launches Muse Network for agents. $META") == "Meta launches Muse Network for agents."
+    assert saeubern("Oracle slides on capex By Investing.com") == "Oracle slides on capex"
+    assert _schreibweise("NVIDIA CEO SAYS US EXPORT CURBS HURT Q4 SALES") == "Nvidia CEO says US export curbs hurt Q4 sales"
+    assert ist_muell("Kurz") and ist_muell("엔비디아 주가 상승 소식 전해드립니다", "한국경제")
+
+
+def test_dieselbe_geschichte_nur_einmal():
+    assert aehnlich("House passes AI chip export control bills", "AI chip export control bills passed by House")
+    assert not aehnlich("Apple raises outlook", "Tesla recalls cars")
+    g = NewsGedaechtnis([])
+    g.merken("Meta raises full-year guidance", "META", "Prognose erhöht", JETZT)
+    assert g.bekannt("Meta lifts its outlook for 2027", "META", "Prognose erhöht", JETZT + timedelta(minutes=20), 3)
+    assert not g.bekannt("Meta lifts its outlook for 2027", "META", "Prognose erhöht", JETZT + timedelta(hours=3), 3)
+    assert not g.bekannt("Meta sued by FTC over acquisitions", "META", "Kartell, Klage oder Ermittlung", JETZT + timedelta(minutes=5), 2)
+    g.merken("Neu", "X", "y", JETZT + timedelta(hours=19))
+    assert len(g.eintraege) == 1, "Altes wird vergessen"
+
+
+def test_ticker_nimmt_nur_neues_und_frisches():
+    abfragen = []
+    quelle = Quelle("Reuters", 30, lambda: abfragen.append(1) or [m("Apple raises outlook", alter_min=3), m("Alte Meldung über Apple", alter_min=300)])
+    kaputt = Quelle("Kaputt", 30, lambda: 1 / 0)
+    protokoll = []
+    t = NewsTicker([quelle, kaputt], log=protokoll.append, uhr=lambda: JETZT)
+    t.alle_abfragen()
+    t.alle_abfragen()
+    assert [x.titel for x in t.neue()] == ["Apple raises outlook"] and t.neue() == [] and len(t.letzte(30)) == 1
+    assert protokoll == ["News Kaputt: ZeroDivisionError (Versuch 1)"] and kaputt.faellig > quelle.faellig, "Pause nach Fehlern"
+    t2 = NewsTicker([quelle], log=protokoll.append, uhr=lambda: JETZT)
+    t2.merke_gesehen(t.kennungen())
+    t2.alle_abfragen()
+    assert t2.neue() == [], "nach dem Neustart kommt nichts doppelt"
+
+
+def test_sofort_fragt_nur_die_quellen_der_aktie():
+    gefragt = []
+    quellen = [Quelle(n, 60, lambda n=n: gefragt.append(n) or []) for n in ("CNBC", "Yahoo NVDA", "Google NVDA de", "Yahoo AAPL")]
+    NewsTicker(quellen, uhr=lambda: JETZT).sofort("NVDA")
+    assert sorted(gefragt) == ["Google NVDA de", "Yahoo NVDA"]
+
+
+def test_ueberblick_wichtigstes_zuerst():
+    quellen = [Quelle("a", 60, lambda: [m("Apple launches new iPad app", alter_min=5), m("Nvidia hit with new U.S. export curbs on AI chips", alter_min=200),
+                                        m("Tesla to partner with Uber on robotaxis", alter_min=2000)]),
+               Quelle("b", 60, lambda: [m("Nvidia hit by new export curbs on AI chips, U.S. says", "CNBC", 190)]),
+               Quelle("kaputt", 60, lambda: 1 / 0)]
+    lage = aktuelle_lage(quellen, list(AKTIEN.values()), jetzt=JETZT)
+    assert [s for s, _, _ in lage] == ["NVDA", "AAPL"], "wichtigste zuerst, Doppeltes und Altes weg"
+
+
+def test_telegram_vorschau():
+    seite = ('<div class="tgme_widget_message_wrap"><div data-post="marketfeed/77"><div class="tgme_widget_message_text js">*NVIDIA HALTS H20 '
+             'PRODUCTION &amp; TELLS SUPPLIERS<br/>second line</div><time datetime="2026-12-21T14:59:30+00:00"></time></div>')
+    x, = lies_telegram(seite, "marketfeed")
+    assert x.titel == "Nvidia halts H20 production & tells suppliers" and x.link == "https://t.me/marketfeed/77"
+    assert x.zeit == datetime(2026, 12, 21, 14, 59, 30, tzinfo=timezone.utc)
+
+
+def test_quellen_aus_der_config():
+    from signal_system.config import lade_config
+    cfg = lade_config()
+    cfg["watchlist"] = [AKTIEN["NVDA"]]
+    namen = [q.name for q in quellen_aus_config(cfg)]
+    assert "marketfeed" in namen and namen[-3:] == ["Yahoo NVDA", "Google NVDA de", "Google NVDA en"]

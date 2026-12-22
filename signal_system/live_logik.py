@@ -140,29 +140,48 @@ def pruefe_einstieg(richtung: str, ik: dict, atr_tag: float, markt_ik: dict | No
     def pruefe(bedingung: bool, text_ok: str, text_fehlt: str):
         (ok if bedingung else fehlt).append(text_ok if bedingung else text_fehlt)
 
-    pruefe(ik["or_fertig"], "Eröffnungsphase vorbei", "Eröffnungsphase läuft noch")
+    seite, trend = ("über", "aufwärts") if vz == 1 else ("unter", "abwärts")
+    pruefe(ik["or_fertig"], "Eröffnungsphase vorbei", "Ende der Eröffnungsphase")
     grenze = ik["or_hoch"] if vz == 1 else ik["or_tief"]
-    pruefe(vz * (ik["kurs"] - grenze) > 0,
-           f"Ausbruch {'über' if vz == 1 else 'unter'} die Eröffnungsspanne ({_z(grenze)} {waehrung})",
-           "kein Ausbruch aus der Eröffnungsspanne")
-    pruefe(vz * (ik["kurs"] - ik["vwap"]) > 0, f"{'über' if vz == 1 else 'unter'} dem Tagesdurchschnitt (VWAP)",
-           "falsche Seite des VWAP")
-    pruefe(vz * (ik["ema9"] - ik["ema21"]) > 0, f"5-Min-Trend {'aufwärts' if vz == 1 else 'abwärts'}",
-           "5-Min-Trend passt nicht")
+    pruefe(vz * (ik["kurs"] - grenze) > 0, f"Ausbruch {seite} {_z(grenze)} {waehrung}", f"Ausbruch {seite} {_z(grenze)} {waehrung}")
+    pruefe(vz * (ik["kurs"] - ik["vwap"]) > 0, f"{seite} dem Tagesdurchschnitt", f"Kurs {seite} dem Tagesdurchschnitt")
+    pruefe(vz * (ik["ema9"] - ik["ema21"]) > 0, f"Trend {trend}", f"Trend {trend}")
     abstand = abs(ik["kurs"] - ik["vwap"]) / atr_tag if atr_tag > 0 else 0.0
-    pruefe(abstand <= lc["max_abstand_vwap_atr"], "nicht überdehnt",
-           f"schon {_z(abstand, 1)} ATR vom VWAP entfernt – nicht hinterherlaufen")
+    pruefe(abstand <= lc["max_abstand_vwap_atr"], "nicht überdehnt", "ein Rücksetzer – schon zu weit gelaufen")
     if markt_ik is not None:
         grenze_markt = lc["markt_filter_prozent"] / 100
         pruefe(vz * markt_ik["veraenderung"] > -grenze_markt, "Gesamtmarkt spielt mit",
-               f"Gesamtmarkt dagegen ({_z(markt_ik['veraenderung'] * 100, 1)} %)")
+               f"Rückenwind vom Gesamtmarkt ({_z(markt_ik['veraenderung'] * 100, 1)} %)")
     if kandidat:
         rv = ik.get("rel_vol")
         pruefe(rv is not None and rv >= lc["kandidat_min_relvolumen"],
-               f"Volumen {_z(rv or 0, 1)}x normal", "Volumen nicht erhöht (nur Kandidat)")
+               f"Volumen {_z(rv or 0, 1)}x normal", "mehr Volumen")
     elif ik.get("rel_vol"):
         ok.append(f"Volumen {_z(ik['rel_vol'], 1)}x normal")
     return not fehlt, ok, fehlt
+
+
+_SELBSTVERSTAENDLICH = {"Eröffnungsphase vorbei", "nicht überdehnt"}
+_SPERREN = ("Nachricht dagegen", "Quartalszahlen", "US-Markt dagegen", "Risiko zu hoch", "schon ")
+
+
+def gesperrt(fehlt: list[str]) -> bool:
+    """Kein Warten auf den Kurs, sondern ein Verbot (schlechte Nachricht, Quartalszahlen …)."""
+    return bool(fehlt) and fehlt[0].startswith(_SPERREN)
+
+
+def gruende_kurz(erfuellt: list[str]) -> str:
+    """„Ausbruch über 501,09 $ · Trend aufwärts · …“ – ohne das, was ohnehin immer gilt."""
+    return " · ".join(e for e in erfuellt if e not in _SELBSTVERSTAENDLICH)
+
+
+def fehlt_kurz(fehlt: list[str], anzahl: int = 2) -> str:
+    """„fehlt noch: Ausbruch über 112,46 $; Trend aufwärts“ bzw. „gesperrt: Quartalszahlen …“."""
+    if not fehlt:
+        return ""
+    if gesperrt(fehlt):
+        return f"gesperrt: {fehlt[0]}"
+    return "fehlt noch: " + "; ".join(fehlt[:anzahl])
 
 
 def pruefe_position(t, balken: pd.DataFrame, jetzt: datetime, kalender=None,

@@ -3,15 +3,17 @@
 
     python quellentest.py                # ein Durchgang, etwa 2 Minuten
     python quellentest.py --minuten 10   # zusätzlich messen, wie spät neue Meldungen auftauchen
+    python quellentest.py --probelauf    # der ganze Dauerlauf für ein paar Minuten, Meldungen an ein zufälliges Thema
 
 Auf GitHub: Actions → Börsen-Signale → Run workflow → Aufgabe „quellentest“.
-Verschickt nichts und gibt keine Geheimnisse aus, nur Statuscodes, Anzahlen und Zeiten.
+An dich verschickt das nichts, und es gibt keine Geheimnisse aus, nur Statuscodes, Anzahlen und Zeiten.
 """
 from __future__ import annotations
 
 import argparse
 import base64
 import json
+import os
 import re
 import statistics
 import time
@@ -19,6 +21,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -26,6 +29,7 @@ from signal_system import konsole_utf8
 from signal_system.config import lade_config
 from signal_system.data import USER_AGENT
 
+BERLIN = ZoneInfo("Europe/Berlin")
 ATOM = "{http://www.w3.org/2005/Atom}"
 STROM_URL = "wss://streamer.finance.yahoo.com/?version=2"
 FUTURES = ["NQ=F", "ES=F", "BTC-USD"]
@@ -355,8 +359,94 @@ def zeige_auswahl(cfg: dict, stunden: float = 60) -> None:
         print(z)
 
 
+def probelauf(cfg: dict, minuten: float = 2.5) -> int:
+    """Der ganze Dauerlauf mit echten Kursen und Nachrichten. Alle Meldungen gehen an ein zufälliges,
+    einmaliges ntfy-Thema (nicht an dich). Danach wird nachgelesen, was wirklich angekommen ist."""
+    import secrets
+    import tempfile
+    from live import dienste_beenden, live_dienste
+    from signal_system import push
+    from signal_system.live_engine import LiveEngine
+    from signal_system.notify import ntfy_server
+
+    thema = "probe-" + secrets.token_urlsafe(18)
+    os.environ.update(NTFY_THEMA=thema, SIGNAL_ARBEITSORDNER=tempfile.mkdtemp(prefix="probe-"))
+    for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+        os.environ.pop(name, None)
+    print(f"\n=== PROBELAUF ({minuten:g} Minuten, zufälliges Thema) ===")
+    engine = LiveEngine(cfg)
+    t0 = time.monotonic()
+    live_dienste(cfg, engine)
+    print(f"Dienste gestartet nach {time.monotonic() - t0:.1f} s · Kerzen da: {engine.speicher.bereit}")
+    engine.tick()
+    print(f"erster Durchlauf fertig nach {time.monotonic() - t0:.1f} s")
+    jetzt = datetime.now(BERLIN)
+    engine.ueberblick_senden()
+    engine.senden("🔔 Probe mit Kerzen-Chart: Nvidia\nUmlaute äöüß, Emojis 🟢🔴 und\nmehrere Zeilen.", art="alarm", symbol="NVDA",
+                  chart=engine._chart("NVDA", jetzt, linien=engine._ausloeser_linien("NVDA", jetzt)))
+
+    # Eine Frage „aus der App“: Wie schnell ist sie hier?
+    app, dauer = engine.app, []
+    if app is not None:
+        time.sleep(3)
+        for _ in range(3):
+            frage = push.b64(push.einpacken({"typ": "frage", "t": time.time(), "id": "probe", "name": "jetzt"}, app.s.kanal, "eingang"))
+            app.weckruf.clear()
+            t1 = time.monotonic()
+            requests.post(ntfy_server(cfg), json={"topic": app.s.thema_eingang, "message": frage, "priority": 1}, timeout=15)
+            dauer.append(round(time.monotonic() - t1, 2) if app.weckruf.wait(20) else None)
+            app.fragen()
+        app.stand(engine.stand_daten(jetzt))
+
+    pulse, kurse = [], {}
+    while time.monotonic() - t0 < minuten * 60:
+        t1 = time.perf_counter()
+        engine.puls()
+        pulse.append(time.perf_counter() - t1)
+        for s in [a["symbol"] for a in cfg["watchlist"]] + ["NQ=F", "ES=F"]:
+            v = engine.speicher.verlauf(s, 10)
+            kurse[s] = len(v)
+        time.sleep(4)
+    print(f"Live-Strom an: {engine.speicher.live} · Kurse je Wert in 10 Min: {kurse}")
+    print(f"{len(pulse)} Pulse, im Mittel {1000 * sum(pulse) / len(pulse):.0f} ms, längster {1000 * max(pulse):.0f} ms")
+    meldungen = engine.ticker.letzte(24 * 60)
+    print(f"Nachrichten im Ticker: {len(meldungen)} aus {len({m.quelle for m in meldungen})} Quellen")
+    print(f"Frage aus der App kam an nach (s): {dauer}")
+    dienste_beenden(engine)
+
+    # Nachlesen, was angekommen ist
+    fehler = 0
+    for name, t in [("Meldungen", thema)] + ([("App-Verlauf", app.s.thema_daten)] if app else []):
+        zeilen = requests.get(f"{ntfy_server(cfg)}/{t}/json", params={"poll": "1", "since": "all"}, timeout=20).text.splitlines()
+        nachrichten = [d for d in map(json.loads, zeilen) if d.get("event") == "message"]
+        print(f"\n--- {name}: {len(nachrichten)} angekommen")
+        for d in nachrichten:
+            if name != "Meldungen":
+                print(f"  {d['message'].split('.')[:3]} {len(d['message'])} Zeichen")
+                continue
+            bild = d.get("attachment") or {}
+            print(f"  Priorität {d.get('priority', 3)} · {d.get('title', '(ohne Titel)')} · {len(d.get('message', ''))} Zeichen: {d.get('message', '')[:90]!r}")
+            if bild:
+                inhalt = requests.get(bild["url"], timeout=20)
+                gut = inhalt.ok and inhalt.content[:4] in (b"\x89PNG", b"\xff\xd8\xff\xe0", b"\xff\xd8\xff\xe1", b"\xff\xd8\xff\xdb")
+                fehler += not gut
+                print(f"     Bild {bild.get('name')} {bild.get('type')} {bild.get('size', 0) // 1024} KB, lesbar: {gut}")
+        if app and name != "Meldungen":
+            teile: dict[str, dict] = {}
+            for d in nachrichten:
+                kennung, nr, anzahl, rest = d["message"].split(".", 3)
+                teile.setdefault(kennung, {"n": int(anzahl)})[int(nr)] = rest
+            for kennung, x in teile.items():
+                inhalt = push.auspacken(push.unb64("".join(x[i] for i in range(1, x["n"] + 1))), app.s.kanal, "daten")
+                fehler += inhalt is None
+                print(f"  {kennung}: entschlüsselt {inhalt is not None}, {[(i.get('a'), i.get('h', '')[:40]) for i in inhalt or []]}")
+    print(f"\nProbelauf {'OK' if not fehler else 'mit ' + str(fehler) + ' Fehlern'}")
+    return 1 if fehler else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Kurs- und Nachrichtenquellen prüfen")
+    ap.add_argument("--probelauf", action="store_true", help="ganzer Dauerlauf für ein paar Minuten, Meldungen an ein zufälliges Thema")
     ap.add_argument("--minuten", type=float, default=0, help="so lange auf neue Meldungen warten und den Verzug messen")
     ap.add_argument("--strom-sekunden", type=float, default=45)
     ap.add_argument("--auswahl", action="store_true", help="nur zeigen, welche echten Schlagzeilen durchkämen")
@@ -368,6 +458,9 @@ def main() -> int:
     print(f"Quellentest {datetime.now(timezone.utc):%d.%m.%Y %H:%M} UTC")
     if args.auswahl:
         zeige_auswahl(cfg)
+    if args.probelauf:
+        return probelauf(cfg)
+    if args.auswahl:
         return 0
     teste_versand()
     teste_kurse(symbole)

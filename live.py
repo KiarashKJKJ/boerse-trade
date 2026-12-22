@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Live-Modus: beobachtet Kurse, Nachrichten und Termine und meldet sich per Push-Nachricht
-(App ntfy) und/oder Telegram – „🟢 JETZT LONG KAUFEN …“, „🔴 JETZT LONG VERKAUFEN …“,
-„⏰ In 30 Min: US-Inflationsdaten“ usw. Erstellt morgens automatisch den Tagesbericht, abends
-die Bilanz, und beantwortet Befehle aus Telegram (/status, /signale, /analyse NVDA, /pause …).
+(eigene App, ntfy und/oder Telegram) – „🟢 JETZT LONG KAUFEN …“, „🔴 JETZT LONG VERKAUFEN …“,
+„⚡ Nvidia −1,2 % in 4 Minuten“ usw. Erstellt morgens automatisch den Tagesbericht, abends
+die Bilanz, und beantwortet Fragen aus der App und Befehle aus Telegram.
 
     python live.py             # Dauerbetrieb (PC, Raspberry Pi, kleiner Server)
-    python live.py --einmal    # ein Durchlauf (für GitHub Actions oder Cron)
+    python live.py --einmal    # ein Durchlauf (für Cron)
     python live.py --bericht   # Tagesbericht sofort erstellen
 """
 from __future__ import annotations
@@ -14,15 +14,18 @@ import argparse
 import os
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from signal_system import konsole_utf8
 from signal_system.config import kostenlos, lade_config
 from signal_system.live_engine import LiveEngine
-from signal_system.notify import empfaenger, kanaele, telegram_aktiv
+from signal_system.notify import app_adresse, empfaenger, kanaele, ntfy_server, ntfy_thema, telegram_aktiv
 from signal_system.quellen import finnhub_aktiv, x_aktiv
 from signal_system.telegram_bot import verarbeite
+
+BERLIN = ZoneInfo("Europe/Berlin")
+LAENGSTENS = timedelta(hours=5)  # GitHub beendet jeden Lauf nach spätestens 6 Stunden
 
 
 def status_zeile(cfg: dict, engine: LiveEngine) -> str:
@@ -48,15 +51,15 @@ def begruessen(cfg: dict, engine: LiveEngine) -> None:
     befehle = telegram_aktiv(cfg)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         zeilen = ["✅ Verbunden!",
-                  "Ich laufe jetzt auf GitHub: Mo–Fr etwa alle 3 Minuten von 6:30 bis 22 Uhr.",
+                  "Ich laufe jetzt auf GitHub: Mo–Fr von 6:30 bis 22 Uhr, Kurse und Nachrichten im Sekundentakt.",
                   "• Werktags morgens: der Tagesbericht – welche Aktien LONG oder SHORT, mit Hebel, Einsatz, "
                   "Stop und Ziel.",
                   "• Tagsüber: „🟢 JETZT LONG KAUFEN“ bzw. „🔴 JETZT SHORT KAUFEN“, sobald ein Einstieg passt, dazu Ausstiege, "
-                  "wichtige News und Termine.",
+                  "Kurssprünge, wichtige News und Termine – mit Kerzen-Chart.",
                   "• Abends: die Bilanz des Papierdepots."]
         if befehle:
-            zeilen.append("Befehle wie /status oder /bericht beantworte ich beim nächsten Durchlauf, also mit bis "
-                          "zu 30 Minuten Verzögerung. /hilfe zeigt alle Befehle.")
+            zeilen.append("Befehle wie /status oder /bericht beantworte ich beim nächsten Durchlauf. "
+                          "/hilfe zeigt alle Befehle.")
     else:
         zeilen = ["✅ Verbunden!", "Ich melde mich bei Einstiegen, Ausstiegen, wichtigen News und Terminen."
                   + (" /hilfe zeigt alle Befehle." if befehle else "")]
@@ -70,37 +73,76 @@ def handelszeit(jetzt: datetime) -> bool:
     return jetzt.weekday() < 5 and (6, 30) <= (jetzt.hour, jetzt.minute) < (22, 20)
 
 
+def uebergabe_moeglich(jetzt: datetime) -> bool:
+    """Beim Wechsel zum nächsten Lauf ist knapp eine Minute Pause – nie rund um den US-Start."""
+    return not (14, 20) <= (jetzt.hour, jetzt.minute) < (17, 45)
+
+
+def live_dienste(cfg: dict, engine: LiveEngine) -> None:
+    """Startet, was im Hintergrund mitläuft: Live-Kurse, Nachrichten-Ticker und die Verbindung zur eigenen App."""
+    from signal_system import eilnews
+    from signal_system.kurse import Kursspeicher
+    from signal_system.sofort import speicher_aktivieren
+
+    m = cfg["markt"]
+    symbole = [a["symbol"] for a in cfg["watchlist"]] + [*(m.get("update") or {}).values(), *(m.get("update_vorboerse") or {}).values(),
+                                                         m.get("nasdaq"), m.get("vix"), m.get("us_future")]
+    speicher = Kursspeicher([s for s in symbole if s], log=engine.log)
+    speicher.starten(float(cfg["live"].get("kurse_sekunden", 20)))
+    speicher_aktivieren(engine, speicher)
+
+    ticker = eilnews.NewsTicker(eilnews.quellen_aus_config(cfg), log=engine.log,
+                                max_alter_minuten=float(cfg["news"].get("eil_max_alter_minuten", 45)))
+    ticker.merke_gesehen(engine.zustand.get("news_gesehen") or [])
+    ticker.starten()
+    engine.ticker = ticker
+
+    if (code := ntfy_thema(cfg)) and (adresse := app_adresse(cfg)):
+        from signal_system.app_kanal import AppKanal
+        engine.app = AppKanal(code, adresse, ntfy_server(cfg), log=engine.log)
+        engine.app.starten()
+
+
+def dienste_beenden(engine: LiveEngine) -> None:
+    versand = getattr(engine, "versand_abwarten", None)
+    if versand:
+        versand()
+    if ticker := getattr(engine, "ticker", None):
+        engine.zustand["news_gesehen"] = ticker.kennungen()
+        ticker.beenden()
+    if speicher := getattr(engine, "speicher", None):
+        speicher.beenden()
+    if app := getattr(engine, "app", None):
+        app.beenden()
+
+
 def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: float,
-              uhr=lambda: datetime.now(ZoneInfo("Europe/Berlin")), schlafen=time.sleep, sofort: bool = False) -> int:
-    """Für GitHub: prüft alle `intervall` Sekunden, solange Handelszeit ist, höchstens `dauer_minuten`.
+              uhr=lambda: datetime.now(BERLIN), schlafen=time.sleep, sofort: bool = False, takt: float = 4) -> int:
+    """Für GitHub: läuft während der Handelszeit, höchstens `dauer_minuten` (rund um den US-Start länger).
+    Alle `takt` Sekunden, was eilt (puls), alle `intervall` Sekunden der ganze Durchlauf (tick).
     Danach weiter=true, wenn der nächste Lauf direkt anschließen soll (noch Handelszeit).
     sofort=True: nach dem ersten Durchlauf „📍 Stand jetzt“ und die neuesten Nachrichten schicken."""
     begruessen(cfg, engine)
-    ueberblick = getattr(engine, "ueberblick_senden", lambda: None)
     if sofort and not handelszeit(uhr()):
-        ueberblick()
+        engine.ueberblick_senden()
         sofort = False
-    ende = time.monotonic() + dauer_minuten * 60
-    while handelszeit(uhr()) and time.monotonic() + intervall < ende:
-        verarbeite(engine, warten_s=0)
-        engine.tick()
-        if sofort:
-            ueberblick()
-            sofort = False
-        if getattr(engine, "fokus_aktiv", lambda: False)():
-            schlafen(60)  # Fokus: jede Minute prüfen
-            continue
-        # Offene Tages-Trades mit hohem Hebel: zwischen den Durchläufen jede Minute die Ausstiege prüfen
-        geschlafen = 0
-        while geschlafen + 60 < intervall and (getattr(engine, "tages_trades_offen", lambda: False)()
-                                               or getattr(engine, "startphase", lambda: False)()):
-            schlafen(60)
-            geschlafen += 60
-            engine.schnellcheck()
-        schlafen(intervall - geschlafen)
-    if handelszeit(uhr()):
-        verarbeite(engine, warten_s=0)
-        engine.tick()
+    beginn = naechster = uhr()
+    while handelszeit(jetzt := uhr()):
+        gelaufen = jetzt - beginn
+        if gelaufen >= timedelta(minutes=dauer_minuten) and (uebergabe_moeglich(jetzt) or gelaufen >= LAENGSTENS):
+            break
+        if jetzt >= naechster:
+            naechster = jetzt + timedelta(seconds=intervall)
+            verarbeite(engine, warten_s=0)
+            engine.tick()
+            if sofort:
+                engine.ueberblick_senden()
+                sofort = False
+        else:
+            engine.puls()
+        gebraucht = (uhr() - jetzt).total_seconds()
+        schlafen(max(0.5, min(takt, (naechster - jetzt).total_seconds()) - gebraucht))
+    dienste_beenden(engine)
     engine.speichern()
     weiter = handelszeit(uhr())
     if os.environ.get("GITHUB_OUTPUT"):
@@ -111,9 +153,9 @@ def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: fl
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Live-Modus mit Push-Meldungen (ntfy/Telegram)")
+    ap = argparse.ArgumentParser(description="Live-Modus mit Push-Meldungen (eigene App/ntfy/Telegram)")
     ap.add_argument("--config", default=None)
-    ap.add_argument("--einmal", action="store_true", help="Nur ein Durchlauf (GitHub Actions / Cron)")
+    ap.add_argument("--einmal", action="store_true", help="Nur ein Durchlauf (Cron)")
     ap.add_argument("--bericht", action="store_true", help="Tagesbericht sofort erstellen und beenden")
     ap.add_argument("--dauer-minuten", type=float, default=0,
                     help="Dauerlauf mit Zeitlimit (GitHub): während der Handelszeit laufen, nach so vielen "
@@ -135,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.bericht:
         begruessen(cfg, engine)
         engine.erstelle_tagesbericht()
+        engine.versand_abwarten()
         engine.speichern()
         return 0
     if args.einmal:
@@ -142,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         verarbeite(engine, warten_s=0)
         engine.tick()
         verarbeite(engine, warten_s=0)
+        engine.versand_abwarten()
         return 0
 
     if args.fokus.strip().lower() in ("aus", "off", "ende", "-"):
@@ -152,27 +196,27 @@ def main(argv: list[str] | None = None) -> int:
     elif args.fokus.strip():
         engine.setze_fokus(args.fokus.split(","), args.fokus_minuten, richtung=args.fokus_richtung)
         engine.speichern()
-    intervall = max(1, int(cfg["live"]["intervall_minuten"])) * 60
+    intervall = max(0.5, float(cfg["live"]["intervall_minuten"])) * 60
+    takt = max(1.0, float(cfg["live"].get("takt_sekunden", 4)))
+    live_dienste(cfg, engine)
     if args.dauer_minuten:
-        return dauerlauf(cfg, engine, args.dauer_minuten, intervall, sofort=args.jetzt)
+        return dauerlauf(cfg, engine, args.dauer_minuten, intervall, sofort=args.jetzt, takt=takt)
     if args.jetzt:
         engine.ueberblick_senden()
-    engine.senden(f"🤖 Live-Modus gestartet ({datetime.now(ZoneInfo('Europe/Berlin')):%d.%m. %H:%M})\n"
+    engine.senden(f"🤖 Live-Modus gestartet ({datetime.now(BERLIN):%d.%m. %H:%M})\n"
                   "Ich melde mich bei Einstiegen, Ausstiegen, wichtigen News und Terminen."
                   + (" /hilfe zeigt die Befehle." if telegram_aktiv(cfg) else "")
                   + (" Kostenlos-Modus: an." if kostenlos(cfg) else "") + f" KI: {engine.ki.kurzstatus()}.")
     try:
         while True:
+            verarbeite(engine, warten_s=0)
             engine.tick()
             ende = time.monotonic() + intervall
-            while (rest := ende - time.monotonic()) > 1:
-                if telegram_aktiv(cfg):
-                    # Long-Polling: Befehle werden sofort beantwortet, während wir auf den nächsten Durchlauf warten
-                    if verarbeite(engine, warten_s=int(min(50, rest))) < 0:
-                        time.sleep(min(30, rest))  # Telegram gerade nicht erreichbar
-                else:
-                    time.sleep(rest)
+            while time.monotonic() < ende:
+                time.sleep(takt)
+                engine.puls()
     except KeyboardInterrupt:
+        dienste_beenden(engine)
         engine.speichern()
         print("\nLive-Modus beendet.")
     return 0

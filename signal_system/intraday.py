@@ -1,7 +1,7 @@
 """Intraday-Kurse (5-Minuten-Kerzen) und Kennzahlen für den Live-Modus.
 
-Hinweis: Kostenlose Yahoo-Daten sind je nach Börse bis zu 15 Minuten verzögert
-(Xetra meist verzögert, US-Börsen meist nahezu in Echtzeit).
+Im Dauerlauf kommen die Kurse aus dem Kursspeicher (kurse.py): alle Werte auf einmal, dazu der Live-Strom.
+Ohne ihn wird jeder Wert einzeln abgefragt (Xetra bis zu 15 Minuten verzögert, US-Börsen nahezu live).
 Für Tests/ohne Internet: CSV in data/intraday/<SYMBOL>.csv mit Spalten
 time (ISO mit Zeitzone), open, high, low, close, volume und optional vortag.
 """
@@ -9,14 +9,22 @@ from __future__ import annotations
 
 import time
 from datetime import time as uhrzeit, timedelta
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import requests
 
 from .config import ordner
 from .data import USER_AGENT, KeineDaten, _dateiname, yahoo_direkt_moeglich, yahoo_gesperrt
+from .live_logik import boersenschluss
+
+if TYPE_CHECKING:
+    from .kurse import Kursspeicher
 
 SPALTEN = ["open", "high", "low", "close", "volume"]
+SPEICHER: Kursspeicher | None = None   # im Dauerlauf gesetzt (live.py)
+WARTEN_S = 0.5                         # Pause vor dem zweiten Versuch
+_EINZELN: dict[str, float] = {}        # letzte Einzelabfrage je Wert, falls der Speicher gerade leer ist
 
 
 def parse_yahoo_intraday(daten: dict) -> tuple[pd.DataFrame, dict]:
@@ -58,6 +66,13 @@ def lade_intraday(symbol: str, intervall: str = "5m", zeitraum: str = "5d",
     lokal = _aus_csv(symbol)
     if lokal is not None:
         return lokal
+    if SPEICHER is not None and symbol in SPEICHER.symbole and intervall == "5m":
+        if (treffer := SPEICHER.hole(symbol, vorboerse)) is not None:
+            return treffer
+        jetzt = time.monotonic()
+        if SPEICHER.bereit or jetzt - _EINZELN.get(symbol, -1e9) < 60:
+            raise KeineDaten(f"{symbol}: noch keine Kerzen")
+        _EINZELN[symbol] = jetzt  # Sammelabfrage klappt nicht: einzeln versuchen, aber nicht im Sekundentakt
     fehler: Exception | None = None
     for host in ("query1", "query2"):
         if not yahoo_direkt_moeglich():
@@ -74,7 +89,7 @@ def lade_intraday(symbol: str, intervall: str = "5m", zeitraum: str = "5d",
             return parse_yahoo_intraday(r.json())
         except (requests.RequestException, ValueError, KeineDaten) as e:
             fehler = e
-            time.sleep(0.5)
+            time.sleep(WARTEN_S)
     try:
         return _intraday_yfinance(symbol, intervall, zeitraum, vorboerse)
     except Exception as e:  # yfinance wirft sehr unterschiedliche Fehler
@@ -105,8 +120,8 @@ def ausserboerslich(df: pd.DataFrame) -> dict | None:
     if df is None or df.empty:
         return None
     ny = df.index.tz_convert("America/New_York")
-    t = ny.time
-    regulaer = (t >= uhrzeit(9, 30)) & (t < uhrzeit(16, 0)) & (ny.weekday < 5)
+    zu = {tag: boersenschluss("US", tag) or uhrzeit(0, 0) for tag in set(ny.date)}  # halbe Tage enden 13 Uhr
+    regulaer = (ny.time >= uhrzeit(9, 30)) & [t < zu[tag] for t, tag in zip(ny.time, ny.date)]
     if not regulaer.any():
         return None
     letzte = df.index[regulaer][-1]

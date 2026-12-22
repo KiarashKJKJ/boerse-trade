@@ -1,5 +1,6 @@
 """Gemeinsame Test-Einstellungen."""
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,27 @@ def yahoo_frisch():
     data._YAHOO_GESPERRT["ja"] = False
     yield
     data._YAHOO_GESPERRT["ja"] = False
+
+
+@pytest.fixture(autouse=True)
+def kein_netz(monkeypatch):
+    """Kein Test greift ins Internet: Was nicht ausdrücklich gefälscht ist, meldet sofort „keine Verbindung“."""
+    import requests
+    from signal_system import intraday
+    from signal_system.data import KeineDaten
+
+    def gesperrt(self, method, url, **kw):
+        raise requests.ConnectionError(f"Netz in Tests gesperrt: {url}")
+
+    def kein_yahoo(*a, **k):
+        raise KeineDaten("Netz in Tests gesperrt")
+
+    monkeypatch.setattr(requests.Session, "request", gesperrt)
+    yfinance = types.ModuleType("yfinance")
+    yfinance.Ticker = yfinance.download = kein_yahoo
+    monkeypatch.setitem(sys.modules, "yfinance", yfinance)
+    monkeypatch.setattr(intraday, "WARTEN_S", 0)
+    monkeypatch.setattr(intraday, "SPEICHER", None)
 
 
 @pytest.fixture(scope="session")

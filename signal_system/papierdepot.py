@@ -102,9 +102,9 @@ class Papierdepot:
         t = PapierTrade(
             id=f"{sig['symbol']}-{zeit:%Y%m%d%H%M}", symbol=sig["symbol"], name=sig["name"],
             richtung=pos.richtung, region=sig.get("region", "DE"), waehrung=sig.get("waehrung", "€"),
-            einstieg=round(kurs, 4), zeit=zeit.isoformat(timespec="minutes"), hebel=pos.hebel,
+            einstieg=round(kurs, 4), zeit=zeit.isoformat(timespec="seconds"), hebel=pos.hebel,
             ko=pos.ko_schwelle, stop=pos.stop, stop_start=pos.stop, ziel=pos.ziel, einsatz=pos.einsatz_eur,
-            haltetage=pos.haltetage, letzter_kurs=kurs, letzter_check=zeit.isoformat(timespec="minutes"),
+            haltetage=pos.haltetage, letzter_kurs=kurs, letzter_check=zeit.isoformat(timespec="seconds"),
         )
         self.trades.append(t)
         return t

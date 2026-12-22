@@ -68,6 +68,8 @@ news:
   # Eilmeldungen im Live-Modus: jede Quelle hat ihren eigenen Takt. Gemessen am 22.12.2026 kommen diese
   # Quellen 0,5 bis 4 Minuten nach der Veröffentlichung (Google News allgemein: 3 bis 16 Stunden!).
   eil_max_alter_minuten: 45     # Älteres ist keine Eilmeldung mehr
+  reaktion_minuten: 12          # so lange warten, ob der Kurs auf eine mittelgroße Meldung reagiert
+  max_pro_stunde: 10            # höchstens so viele Nachrichten pro Stunde (ganz große kommen immer)
   yahoo_sekunden: 60            # Yahoo Finance je Aktie (Reuters, Bloomberg, MT Newswires …), 0 = aus
   google_sekunden: 300          # Google News je Aktie, nur Meldungen der letzten Stunde, 0 = aus
   schnelle_quellen:
@@ -156,9 +158,20 @@ termine:
 # Live-Modus (live.py): "JETZT LONG/SHORT", Ausstiegs-Alarme, Papierdepot
 # ---------------------------------------------------------------------
 live:
-  intervall_minuten: 3          # Dauerbetrieb: alle 3 Minuten prüfen
-  news_voll_minuten: 30         # Alle Quellen (inkl. Suche je Aktie) höchstens alle 30 Min,
-                                # dazwischen nur die schnellen Quellen (Feeds, Finnhub, X)
+  intervall_minuten: 1          # alles Übrige einmal pro Minute (Bericht, Termine, Marktupdate …)
+  takt_sekunden: 4              # was eilt, alle 4 Sekunden: Ausstiege, Einstiege, Kurssprünge, Eilmeldungen
+  kurse_sekunden: 20            # so oft alle Kerzen neu laden; dazwischen kommen die Kurse live (ca. 2 Sekunden alt)
+  einstieg_bestaetigen_sekunden: 20  # ein Kaufsignal muss so lange halten, sonst war es nur ein Zucken
+  eroeffnungsspanne_minuten: 30 # erste Minuten nach dem US-Start: daraus ergeben sich die Auslöse-Kurse
+  sprung:                       # „⚡ Nvidia −1,2 % in 4 Minuten“ mit möglichem Grund und Chart
+    aktiv: true
+    mindestens_prozent: 0.8     # ruhige Aktien ab 0,8 % in 5 Minuten …
+    atr_faktor: 0.35            # … wilde erst ab 35 % ihrer üblichen Tagesschwankung
+    markt_prozent: 0.45         # Nasdaq-Future
+    ruhe_minuten: 30            # je Aktie und Richtung höchstens alle 30 Minuten
+  app:
+    stand_minuten: 4            # Startseite der eigenen App so oft auffrischen
+  news_voll_minuten: 30         # nur ohne Dauerlauf: alle Quellen höchstens alle 30 Min
   news_sperre_stunden: 6        # Nach starker Nachricht: so lange kein Einstieg dagegen
   makro_vorwarnung_minuten: 45  # Vorwarnung vor Zinsentscheiden, Inflationsdaten & Co.
   tagesbericht_uhrzeit: "07:45" # Tagesbericht automatisch erstellen

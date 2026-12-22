@@ -1,10 +1,10 @@
 # Läuft automatisch auf GitHub – kein eigener PC nötig.
 # Einrichtung: README, Abschnitt "Dauerbetrieb", Variante B.
 #
-# Dauerlauf: Ein Lauf bleibt bis zu 2 Stunden an und prüft alle 3 Minuten Kurse, News, Termine,
-# Einstiege und Ausstiege (python live.py --dauer-minuten 115). Ist noch Handelszeit
-# (Mo–Fr 6:30–22:20 Uhr), stößt er am Ende den nächsten Lauf an. Der stündliche Zeitplan ist nur
-# die Sicherung, falls die Kette einmal reißt (GitHub startet geplante Läufe oft verspätet).
+# Dauerlauf: Ein Lauf bleibt rund 2 Stunden an (rund um den US-Start bis zu 5, damit dort keine Pause
+# entsteht) und prüft Kurse alle paar Sekunden, Nachrichten jede Minute (python live.py --dauer-minuten 115).
+# Ist noch Handelszeit (Mo–Fr 6:30–22:20 Uhr), stößt er am Ende den nächsten Lauf an. Der stündliche Zeitplan
+# ist nur die Sicherung, falls die Kette einmal reißt (GitHub startet geplante Läufe oft verspätet).
 # Morgens kommt der Tagesbericht mit Fahrplan, stündlich ein Marktupdate, abends die Bilanz.
 # Die Meldungen kommen als Push-Nachricht über die App ntfy (Thema im Secret NTFY_THEMA).
 # Öffentliches Repository = unbegrenzte Gratis-Minuten bei GitHub.
@@ -57,7 +57,7 @@ env:
 jobs:
   lauf:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -96,7 +96,7 @@ jobs:
         id: kanal
         run: python telegram_einrichten.py --github
 
-      - name: Dauerlauf (alle 3 Minuten, bis zu 2 Stunden)
+      - name: Dauerlauf (Live-Kurse, Nachrichten, Signale)
         id: dauer
         if: steps.kanal.outputs.bereit == 'true' && ((github.event_name == 'schedule' && github.event.schedule != '17 9 * * 0') || inputs.aufgabe == 'live')
         env:
@@ -116,9 +116,9 @@ jobs:
         if: github.event.schedule == '17 9 * * 0' || inputs.aufgabe == 'backtest'
         run: python run_backtest.py --zeitraum 10y
 
-      - name: Quellentest (Kurse, Nachrichten, Versandwege)
+      - name: Quellentest (echte Schlagzeilen und Probelauf an ein zufälliges Thema)
         if: inputs.aufgabe == 'quellentest'
-        run: python quellentest.py --auswahl
+        run: python quellentest.py --auswahl --probelauf
 
       - name: Zustand speichern (auch bei Abbruch)
         if: always()
