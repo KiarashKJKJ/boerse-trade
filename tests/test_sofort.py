@@ -578,6 +578,21 @@ def test_sind_alle_zahlen_da_geht_es_sofort_raus(buehne):
         "• Wirtschaftswachstum (BIP, aufs Jahr gerechnet): 4,4 %, erwartet 4,3 % → höher als erwartet"], texte
 
 
+def test_die_inflation_wartet_nicht_auf_den_abstand_zum_bip(buehne):
+    """Kommt das BIP zuerst und die Inflation etwas später, geht auch sie sofort raus. Danach ist Ruhe."""
+    b = buehne(um(14, 25))
+    _termine_1430(b)
+    b.weiter(304, QQQ=100.0)
+    b.meldung("US GDP q/q 4.4%", quelle="US-Statistikamt", vor_sekunden=1, link="1")
+    assert ["Wirtschaftswachstum höher als erwartet" in t for t in b.weiter(16, QQQ=100.0)] == [True]
+    b.meldung("US core PCE m/m 0.4%; US PCE m/m 0.3%; US core PCE y/y 3.0%; US PCE y/y 2.9%", quelle="US-Statistikamt", vor_sekunden=1, link="2")
+    texte = b.weiter(4, QQQ=100.0)
+    assert len(texte) == 1 and texte[0].startswith("🌍 US-Zahlen: Kerninflation höher als erwartet – eher schlecht 📉"), texte
+    b.meldung("US NOV CORE PCE PRICE INDEX +0.4 PCT (CONSENSUS +0.2 PCT) VS OCT +0.3 PCT; YEAR-OVER-YEAR +3.0 PCT (CONS +2.8 PCT)", quelle="marketfeed", vor_sekunden=1, link="3")
+    b.meldung("US Q3 FINAL GDP +4.4 PCT (CONSENSUS +4.3 PCT), PRELIM +4.3 PCT", quelle="marketfeed", vor_sekunden=1, link="4")
+    assert b.weiter(80, QQQ=100.0) == [], "dieselben Zahlen aus der nächsten Quelle"
+
+
 def test_reaktion_kommt_noch_einmal_wenn_sie_viel_groesser_wird(buehne):
     b = buehne(um(14, 25))
     _termine_1430(b)

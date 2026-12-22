@@ -415,11 +415,12 @@ class Sofort:
         """Konjunktur- und Quartalszahlen kommen in mehreren Zeilen und von mehreren Quellen: kurz sammeln, dann alles in
         einer Meldung. Jede Zahl kommt nur einmal, später nachgereichte (etwa der Ausblick) aber schon."""
         letzte = self._zahlen_zeit.get(symbol)
-        # Ist alles da, was im Kalender steht, geht es sofort raus
-        komplett = x["a"] is None and (soll := self._prognosen(jetzt)) and set(soll) <= {z.name for y in self._news_warten if y["a"] is None for z in y["zahlen"]}
-        if (jetzt - x["seit"] < timedelta(seconds=12) and not komplett) or (letzte and jetzt - letzte < timedelta(seconds=45)):
-            return True
         schon = {k: t for k, t in self.zustand.get("zahlen", {}).items() if jetzt - datetime.fromisoformat(t) < timedelta(hours=18)}
+        # Ist alles da, was laut Kalender noch fehlt, geht es sofort raus
+        fehlt = {n for n in self._prognosen(jetzt) if f"{symbol}|{n}" not in schon} if x["a"] is None else set()
+        komplett = fehlt and fehlt <= {z.name for y in self._news_warten if y["a"] is None for z in y["zahlen"]}
+        if not komplett and (jetzt - x["seit"] < timedelta(seconds=12) or (letzte and jetzt - letzte < timedelta(seconds=45))):
+            return True
         neu = {}
         for y in self._news_warten:
             if y["zahlen"] and (y["a"]["symbol"] if y["a"] else "_MARKT") == symbol:
