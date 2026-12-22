@@ -105,11 +105,12 @@ async function bis(tun, sekunden, pause = 100) {
   pruefe("Eigener Kerzen-Chart läuft mit echten Kursen live mit", Boolean(laeuft), (await zeile.innerText().catch(() => "kein Chart")).replace(/\s+/g, " "));
   await bild("aktie");
 
-  // TradingView
+  // TradingView, zugeklappt unter dem eigenen Chart
+  await s.locator("summary", { hasText: "TradingView" }).click();
   const rahmen = await bis(async () => s.frames().find((f) => f.url().includes("tradingview")), 15, 300);
   const gezeichnet = rahmen && await bis(async () => (await rahmen.locator("canvas").count()) > 2, 30, 500);
   await warte(2500);
-  pruefe("Live-Chart von TradingView lädt in der App", Boolean(gezeichnet), rahmen ? new URL(rahmen.url()).host : "kein Rahmen");
+  pruefe("Chart von TradingView lädt auf Wunsch", Boolean(gezeichnet), rahmen ? new URL(rahmen.url()).host : "kein Rahmen");
   await s.locator(".tv").scrollIntoViewIfNeeded().catch(() => {});
   await warte(500);
   await bild("tradingview");

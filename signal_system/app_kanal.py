@@ -29,7 +29,7 @@ ABO_GUELTIG_S = 45 * 86400     # ältere Anmeldungen nicht mehr übernehmen (die
 OFFEN_S = 12 * 3600            # so lange nach dem letzten Öffnen die Startseite weiter auffrischen
 NEU_S = 180                    # so lange gilt eine Anmeldung als frisch: Google und Apple kennen sie nicht immer sofort
 FRAGE_GUELTIG_S = 5 * 60       # ältere Fragen nicht mehr beantworten
-FRAGEN_JE_MINUTE = 15          # Schutz vor Dauerfeuer (alle Handys zusammen)
+FRAGEN_JE_MINUTE = 30          # Schutz vor Dauerfeuer (alle Handys zusammen)
 STAND_GRENZE = 4000            # die Startseite muss in eine einzige ntfy-Nachricht passen
 
 
@@ -47,6 +47,7 @@ def push_inhalt(n: Nachricht, adresse: str, ungelesen: int = 1) -> bytes:
     """Push im „Declarative Web Push“-Format: Das iPhone zeigt die Meldung auch dann an, wenn die App
     nicht geladen werden kann. Passt der Text samt Chart nicht in 4 KB, wird zuerst der Chart kleiner."""
     d = n.fuer_app()
+    d.pop("cc", None)  # die längeren Kerzen gibt es nur in der offenen App
     titel, text = d.pop("h"), d.pop("x")
     voll = text
     for kerzen, zeichen in ((72, 9999), (48, 9999), (48, 1200), (30, 900), (0, 1500), (0, 600)):
@@ -143,7 +144,8 @@ class AppKanal:
 
     def fragen(self) -> list[dict]:
         """Neue Fragen aus der App als [{"von": Handy-Kennung, "name": …, "arg": …, "offen": …}]. offen: Die App ist
-        gerade zu sehen und liest im Datenkanal mit. Anmeldungen erledigt es selbst."""
+        gerade zu sehen und liest im Datenkanal mit. Anmeldungen erledigt es selbst. Hat ein Handy dabei eine neue Kennung bekommen
+        (Mitteilungen aus- und wieder eingeschaltet), steht das als „umzug“ mit der alten Kennung in der Liste."""
         self.weckruf.clear()
         ergebnis = []
         while True:
@@ -159,7 +161,9 @@ class AppKanal:
                 if typ in ("abo", "hallo", "frage") and alter < 90:
                     self.zuletzt_offen, self.gerade_geoeffnet = time.time(), True
                 if typ == "abo" and alter < ABO_GUELTIG_S:
-                    self._anmelden(d, zeit, frisch=alter < 600)
+                    neu = self._anmelden(d, zeit, frisch=alter < 600)
+                    if neu and d.get("vorher"):
+                        ergebnis.append({"von": neu, "name": "umzug", "arg": str(d["vorher"])[:16], "offen": True})
                 elif typ == "ab":
                     if self._entfernen(str(d.get("id"))[:16], zeit):
                         self.log("App: ein Handy abgemeldet")
@@ -173,18 +177,18 @@ class AppKanal:
             except (TypeError, ValueError):
                 continue
 
-    def _anmelden(self, d: dict, zeit: float, frisch: bool = True) -> None:
-        """frisch=False: beim Start nachgelesen, das Handy wurde also schon begrüßt."""
+    def _anmelden(self, d: dict, zeit: float, frisch: bool = True) -> str:
+        """Rückgabe: Kennung des Handys. frisch=False: beim Start nachgelesen, das Handy wurde also schon begrüßt."""
         abo = d.get("abo") or {}
         if not push.gueltiges_abo(abo):
             self.log("App: ungültige Anmeldung ignoriert")
-            return
+            return ""
         kennung = hashlib.sha256(abo["endpoint"].encode()).hexdigest()[:12]
         aus = [a for a in d.get("aus") or [] if a in ARTEN]
         with self._sperre:
             alt = self.abos.get(kennung)
             if zeit <= max((alt or {}).get("t", 0), self._weg.get(kennung, 0)):
-                return  # überholt: Ein anderes Relay hatte schon etwas Neueres
+                return ""  # überholt: Ein anderes Relay hatte schon etwas Neueres
             if alt is None and len(self.abos) >= MAX_ABOS:  # am längsten nicht geöffnet
                 self.abos.pop(min(self.abos, key=lambda k: self.abos[k]["t"]))
             self.abos[kennung] = {"endpoint": abo["endpoint"], "p256dh": abo["p256dh"], "auth": abo["auth"], "aus": aus, "t": zeit}
@@ -194,6 +198,7 @@ class AppKanal:
         if d.get("neu") and frisch:
             self._pool.submit(self.an_eines, kennung, Nachricht(
                 "✅ Verbunden!\nAb jetzt kommen die Meldungen direkt in deine App – mit Kerzen-Chart zum Antippen.", "info"))
+        return kennung
 
     # ------------------------------------------------------------ Versand
     def senden(self, n: Nachricht) -> int:
@@ -211,6 +216,11 @@ class AppKanal:
         """Antwort nur für das Handy, das gefragt hat: Ist die App offen, erscheint sie direkt darin, sonst als Push."""
         ok = self.verlauf([{**n.fuer_app(), "an": frage["von"], "fr": frage.get("name", "")}], n.id)
         return ok if frage.get("offen") else self.an_eines(frage["von"], n) or ok
+
+    def nur_an(self, kennung: str, n: Nachricht) -> bool:
+        """Meldung zu einem eigenen Kauf: Push und Verlauf nur für das Handy, auf dem er eingetragen ist."""
+        verlauf = self._pool.submit(self.verlauf, [{**n.fuer_app(), "an": kennung}], n.id)
+        return self.an_eines(kennung, n) or verlauf.result()
 
     def an_eines(self, kennung: str, n: Nachricht) -> bool:
         """Push nur an ein einzelnes Handy."""

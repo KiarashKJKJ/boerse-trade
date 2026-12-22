@@ -3,7 +3,7 @@
     python werkzeuge/app_vorschau.py _vorschau
 
 Ersetzt werden nur drei Bausteine (werkzeuge/vorschau/): der Kanal zum System, der Kurs-Strom und der Speicher auf dem Handy.
-Der große Chart von TradingView fällt weg, weil er Internet braucht.
+Der Chart von TradingView fällt weg, weil er Internet braucht.
 """
 from __future__ import annotations
 
@@ -50,18 +50,36 @@ def euro(x: float) -> str:
     return f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") + " $"
 
 
-def kerzen(kurs: float, tag: float, saat: int, anzahl: int = 72, schub: float = 0.0) -> pd.DataFrame:
-    """Ausgedachte 5-Minuten-Kerzen, die beim angegebenen Kurs enden. schub: Bewegung in den letzten Kerzen."""
+def zeiten(anzahl: int, minuten: int) -> pd.DatetimeIndex:
+    """Wann die Kerzen beginnen: die kurzen ohne Lücke, die längeren nur zu den Handelszeiten in New York."""
+    if minuten <= 5:
+        return pd.date_range(end=ENDE, periods=anzahl, freq=f"{minuten}min")
+    ende = pd.Timestamp(ENDE).tz_convert("America/New_York")
+    if minuten >= 1440:
+        return pd.bdate_range(end=ende.normalize(), periods=anzahl)
+    alle = pd.date_range(end=ende.floor("30min"), periods=anzahl * 8, freq=f"{minuten}min")
+    uhr = alle.hour * 60 + alle.minute
+    return alle[(uhr >= 570) & (uhr < 960) & (alle.dayofweek < 5)][-anzahl:]
+
+
+def kerzen(kurs: float, tag: float, saat: int, anzahl: int = 72, schub: float = 0.0, minuten: int = 5) -> pd.DataFrame:
+    """Ausgedachte Kerzen, die beim angegebenen Kurs enden. schub: Bewegung in den letzten Kerzen."""
     zufall = np.random.default_rng(saat)
     weg = np.linspace(-tag, 0, anzahl) + np.r_[np.zeros(anzahl - 6), np.linspace(-schub, 0, 6)]
-    zappeln = np.cumsum(zufall.normal(0, 0.0011, anzahl))
+    wild = {1: 0.5, 5: 1.0, 15: 1.7, 60: 3.2, 1440: 9.0}[minuten]  # längere Kerzen schwanken stärker
+    zappeln = np.cumsum(zufall.normal(0, 0.0011 * wild, anzahl))
     schluss = kurs * np.exp(weg + (zappeln - np.linspace(zappeln[0], zappeln[-1], anzahl)) * 1.2)
     auf = np.r_[schluss[0] * (1 - tag / anzahl), schluss[:-1]]
-    weit = np.abs(zufall.normal(0, 0.0007, (2, anzahl)))
+    weit = np.abs(zufall.normal(0, 0.0007 * wild, (2, anzahl)))
     menge = zufall.integers(1500, 7000, anzahl).astype(float)
     menge[-6:] *= 1.8 if schub else 1.0
     return pd.DataFrame({"open": auf, "high": np.maximum(auf, schluss) * (1 + weit[0]), "low": np.minimum(auf, schluss) * (1 - weit[1]), "close": schluss,
-                         "volume": menge}, index=pd.date_range(end=ENDE, periods=anzahl, freq="5min"))
+                         "volume": menge}, index=zeiten(anzahl, minuten))
+
+
+def rahmen(s: str, kurs: float, minuten: int, tag: float, saat: int) -> dict:
+    """Derselbe Kurs mit anders langen Kerzen, für den großen Chart."""
+    return Chart(kerzen(kurs, tag, saat, 100, minuten=minuten), s, NAME[s], minuten=minuten).kompakt(100)
 
 
 def chart(s: str, kurs: float | None = None, tag: float = 0.01, saat: int = 1, schub: float = 0.0, linien=(), marken=()) -> Chart:
@@ -69,7 +87,7 @@ def chart(s: str, kurs: float | None = None, tag: float = 0.01, saat: int = 1, s
 
 
 def meldung(kennung: str, vor: int, text: str, art: str, s: str = "", bild: Chart | None = None, liste=None) -> dict:
-    d = Nachricht(text, art, s, bild, liste, zeit=ENDE).fuer_app()
+    d = Nachricht(text, art, s, bild, liste=liste, zeit=ENDE).fuer_app()
     return {**{k: v for k, v in d.items() if k != "t"}, "i": kennung, "vor": vor}
 
 
@@ -92,7 +110,8 @@ def daten() -> dict:
     for i, (s, n, k, v, r, f, schlagzeile) in enumerate(AKTIEN):
         c = chart(s, k, v, 40 + i, linien=[Linie(k * 1.005, "Long", "long"), Linie(k * 0.992, "Short", "short")])
         aktien.append({"s": s, "n": n, "k": k, "v": v, "m": [round(float(x), 2) for x in c.kerzen["close"].iloc[-60::3]], "l": round(k * 1.005, 2), "h": round(k * 0.992, 2),
-                       "x": HEBEL[s], "c": c.kompakt(), "schlagzeile": schlagzeile, **({"r": r, "f": f, "z": f.count(";") + 1} if f else {})})
+                       "x": HEBEL[s], "c": c.kompakt(), "c1": rahmen(s, k, 1, v / 6, 60 + i), "schlagzeile": schlagzeile,
+                       "cc": [rahmen(s, k, m, t, 70 + i * 3 + j) for j, (m, t) in enumerate(((15, v * 2), (60, v * 3), (1440, 0.06 + v)))], **({"r": r, "f": f, "z": f.count(";") + 1} if f else {})})
     alle = [(n, v) for _, n, _, v, *_ in AKTIEN]
     kacheln = lambda titel: (titel, "19:00 Uhr", sorted(alle, key=lambda x: -x[1]), [(i[0], i[1]) for i in INDIZES])  # noqa: E731
     meldungen = [
@@ -145,10 +164,10 @@ def bauen(ziel: Path) -> None:
             raise SystemExit(f"index.html hat sich geändert: {alt}")
         html = html.replace(alt, neu)
     (ziel / "index.html").write_text(html, encoding="utf-8")
-    skript, n = re.subn(r'    el\("div", \{ class: "karte tv-rahmen" \}.*\n.*TradingView.*\n', "", (ziel / "app.js").read_text(encoding="utf-8"))
-    if n != 1:
-        raise SystemExit("app.js hat sich geändert: Chart von TradingView nicht gefunden")
-    (ziel / "app.js").write_text(skript, encoding="utf-8")
+    skript = (ziel / "app.js").read_text(encoding="utf-8")
+    if skript.count("const TRADINGVIEW = true;") != 1:
+        raise SystemExit("app.js hat sich geändert: Schalter für TradingView nicht gefunden")
+    (ziel / "app.js").write_text(skript.replace("const TRADINGVIEW = true;", "const TRADINGVIEW = false;"), encoding="utf-8")
 
 
 if __name__ == "__main__":

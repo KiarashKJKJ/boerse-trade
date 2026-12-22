@@ -5,8 +5,10 @@ import itertools
 import json
 import threading
 import time
+from concurrent.futures import Future
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 import requests
 
@@ -18,7 +20,7 @@ from signal_system.bedienung import andere_hebel
 from signal_system.knoepfe import Knopf, Mitleser
 from signal_system.nachricht import Nachricht
 from signal_system.papierdepot import PapierTrade
-from test_sofort import AKTIEN, Buehne, _fokus, um
+from test_sofort import AKTIEN, Buehne, _fokus, kerzen, um
 
 ECHTE_ANFRAGE = requests.Session.request  # conftest sperrt das Netz erst je Test
 THEMA = "boersen-geheim123"
@@ -551,47 +553,158 @@ def test_ein_tipp_weckt_den_dauerlauf_sofort(buehne, monkeypatch):
     assert live.dauerlauf({}, engine, 120, 60, uhr=lambda: zeit[0]) == 0 and len(pausen) == 30 and f"{zeit[0]:%H:%M}" == "22:20"
 
 
+class EigeneApp:
+    """Nachbau: stellt Fragen und merkt sich, was nur an ein einzelnes Handy geht. Was an alle geht, steht in b.texte."""
+    abos, gerade_geoeffnet, gesendet = {"handy1": {}}, False, 0
+
+    def __init__(self, b: Buehne):
+        self.b, self.offen, self.staende, self.nur = b, [], [], []
+        b.engine.app, b.engine._app_pool = self, self
+
+    def submit(self, f, *a) -> Future:  # kein Versand im Hintergrund: alles sofort
+        fertig = Future()
+        fertig.set_result(f(*a))
+        return fertig
+
+    def fragen(self) -> list[dict]:
+        offen, self.offen = self.offen, []
+        return offen
+
+    def stand(self, daten: dict) -> None:
+        self.staende.append(daten)
+
+    def nur_an(self, handy: str, n: Nachricht) -> bool:
+        self.nur.append((handy, n))
+        return True
+
+    def antworten(self, frage: dict, n: Nachricht) -> bool:
+        return self.nur_an(frage["von"], n)
+
+    def __getattr__(self, name):
+        return lambda *a, **k: True
+
+    def frage(self, arg: str, von: str = "handy1", name: str = "tipp") -> list[str]:
+        """In der App getippt. Rückgabe: was dazu an alle geht."""
+        self.offen.append({"von": von, "name": name, "arg": arg, "offen": True})
+        return self.b.weiter(1)
+
+    def abholen(self) -> list[tuple[str, str]]:
+        nur, self.nur = self.nur, []
+        return [(handy, n.text) for handy, n in nur]
+
+
 def test_tipps_aus_der_eigenen_app_wirken_wie_die_knoepfe(buehne):
     """Stern, „Bin Long“ und Hebel in der App: derselbe Weg wie in ntfy, dazu sofort ein frischer Stand für die App."""
     b = buehne()
     _fokus(b)
-    staende, fragen = [], []
-
-    class App:
-        abos, gerade_geoeffnet, gesendet = {"handy1": {}}, False, 0
-
-        def fragen(self):
-            offen, fragen[:] = list(fragen), []
-            return offen
-
-        def gebraucht(self):
-            return True
-
-        def stand(self, daten):
-            staende.append(daten)
-
-        def __getattr__(self, name):  # Versand an die App: hier egal
-            return lambda *a, **k: True
-
-    def tippe(befehl: str) -> dict:
-        fragen.append({"von": "handy1", "name": "tipp", "arg": befehl, "offen": True})
-        b.weiter(1)
-        b.engine._app_pool.submit(lambda: None).result()  # bis hierher ist alles verschickt
-        return staende[-1] if staende else {}
-
-    b.engine.app = App()
+    app = EigeneApp(b)
     b.weiter(5, TSLA=100.0)
-    assert staende and staende[-1]["sp"] == ["NVDA"] and "dr" not in staende[-1]
-    n = len(staende)
-    assert tippe("fokus TSLA")["sp"] == ["NVDA", "TSLA"] and len(staende) == n + 1, "der Stand kommt sofort"
-    d = tippe("drin TSLA LONG")["dr"]
-    assert [(x["s"], x["r"], x["e"], x["b"]) for x in d] == [("TSLA", "LONG", 100.0, 50)] and d[0]["ko"] < d[0]["st"] < 100 < d[0]["z"]
-    assert tippe("hebel TSLA 100")["dr"][0]["h"] == 100 and b.engine.zustand["drin"]["TSLA"]["trade"]["hebel"] == 100
-    assert "dr" not in tippe("raus TSLA") and tippe("fokus-aus TSLA")["sp"] == ["NVDA"]
-    n = len(staende)
+    assert app.staende[-1]["sp"] == ["NVDA"] and "dr" not in app.staende[-1]
+    n = len(app.staende)
+    assert app.frage("fokus TSLA")[0].startswith("⭐ Neu im Fokus: Tesla"), "der Fokus gilt für alle"
+    assert app.staende[-1]["sp"] == ["NVDA", "TSLA"] and len(app.staende) == n + 1, "der Stand kommt sofort"
+    app.frage("drin TSLA LONG")
+    d, = app.staende[-1]["dr"]
+    assert (d["s"], d["r"], d["e"], d["b"], d["an"]) == ("TSLA", "LONG", 100.0, 50, "handy1") and d["ko"] < d["st"] < 100 < d["z"]
+    app.frage("hebel TSLA 100")
+    assert app.staende[-1]["dr"][0]["h"] == 100 and b.engine.zustand["drin_app"]["handy1"]["TSLA"]["trade"]["hebel"] == 100
+    app.frage("raus TSLA")
+    app.frage("fokus-aus TSLA")
+    assert "dr" not in app.staende[-1] and app.staende[-1]["sp"] == ["NVDA"]
+    n = len(app.staende)
     for unsinn in ("rm -rf /", "fokus XXXX", "fokus nvda", "hebel NVDA 7", "stand", ""):
-        tippe(unsinn)
-    assert len(staende) == n and not b.engine.zustand["drin"]
+        app.frage(unsinn)
+    assert len(app.staende) == n and not b.engine.zustand["drin_app"].get("handy1") and not b.engine.zustand.get("drin") and app.nur == []
+
+
+def test_eigener_kauf_in_der_app_gehoert_nur_zu_diesem_handy(buehne):
+    b = buehne()
+    app = EigeneApp(b)
+    b.weiter(4, TSLA=100.0, NVDA=100.0)
+    assert app.frage("drin TSLA LONG") == [] and app.abholen() == [], "dass es geklappt hat, zeigt die App selbst"
+    # Alle fünf Minuten ein Stand, aber nur auf diesem Handy
+    assert b.weiter(310, TSLA=100.1) == []
+    (handy, text), = app.abholen()
+    assert handy == "handy1" and text.startswith("💼 Tesla Long: ca. +"), text
+    # Freunde sehen davon nichts und können nichts beenden, was ihnen nicht gehört
+    assert app.frage("raus TSLA", von="freund") == []
+    assert app.abholen() == [("freund", "👌 Tesla: Hier läuft gerade kein „Bin drin“")] and "TSLA" in b.engine.zustand["drin_app"]["handy1"]
+    app.frage("", name="jetzt")
+    app.frage("", name="jetzt", von="freund")
+    app.frage("TSLA", name="aktie")
+    app.frage("TSLA", name="aktie", von="freund")
+    meins, seins, details, seine_details = (text for _, text in app.abholen())
+    assert "✅ Bei dir: Tesla Long seit 17:01" in meins and "✅ Bei dir: Tesla Long" in details
+    assert "✅" not in seins and "✅" not in seine_details
+    # Was jemand in ntfy antippt, gilt weiter für alle. Beenden kann es dann auch jeder in der App
+    tipp(b, "drin NVDA SHORT")
+    assert b.weiter(4)[0].startswith("✅ Notiert: Nvidia Short")
+    assert [(d["s"], d.get("an")) for d in b.engine.stand_daten(b.zeit)["dr"]] == [("NVDA", None), ("TSLA", "handy1")]
+    app.frage("", name="jetzt", von="freund")
+    assert "✅ Bei euch: Nvidia Short" in app.abholen()[0][1]
+    assert app.frage("raus NVDA", von="freund")[0].startswith("❌ Nvidia Short beendet") and not b.engine.zustand["drin"]
+    # Mitteilungen aus- und wieder eingeschaltet: neue Kennung, der Kauf zieht mit
+    app.frage("handy1", von="neu1", name="umzug")
+    assert set(b.engine.zustand["drin_app"]) == {"neu1"}
+    ko = b.engine.zustand["drin_app"]["neu1"]["TSLA"]["trade"]["ko"]
+    app.abholen()
+    assert not any("Tesla" in t for t in b.weiter(8, TSLA=ko * 1.0008))
+    (handy, text), = app.abholen()
+    assert handy == "neu1" and text.startswith("⚠️ Tesla Long: nur noch ") and "bis zum Knock-out" in text, text
+    b.weiter(8, TSLA=ko * 0.999)
+    assert app.abholen()[0][1].startswith("💥 Tesla Long: Knock-out-Marke")
+    b.weiter(4)
+    assert not b.engine.zustand["drin_app"]
+    assert not any("Tesla Long" in z for z in b.protokoll), "das Protokoll auf GitHub ist öffentlich"
+
+
+def test_kauf_in_der_app_wenn_die_boerse_zu_ist(buehne):
+    b = buehne(um(22, 5))
+    app = EigeneApp(b)
+    b.weiter(4, META=100.0)
+    assert app.frage("drin META LONG") == []
+    (handy, text), = app.abholen()
+    assert handy == "handy1" and text.startswith("🌙 Meta: Die US-Börse ist zu")
+
+
+def test_eigener_kauf_uebersteht_den_wechsel_zum_naechsten_lauf(buehne):
+    b = buehne()
+    app = EigeneApp(b)
+    b.weiter(4, TSLA=100.0)
+    app.frage("drin TSLA SHORT")
+    b.engine.speichern()
+    e = live_engine.LiveEngine(b.cfg, senden=lambda t: None, log=lambda t: None)
+    assert e.zustand["drin_app"]["handy1"]["TSLA"]["trade"]["richtung"] == "SHORT"
+    e._eigene_positionen(um(16, 0, tag=10))
+    assert not e.zustand["drin_app"], "gestern ist vorbei"
+
+
+def test_grosser_chart_mit_allen_kerzenlaengen(buehne):
+    """Zu einer Aktie bekommt die App 5 und 15 Minuten, 1 Stunde und 1 Tag auf einmal, 1 Minute erst auf Wunsch."""
+    b = buehne()
+    app = EigeneApp(b)
+    b.weiter(4, NVDA=100.0)
+    tage = pd.bdate_range(end="2026-12-08", periods=30, tz="America/New_York")
+    b.speicher._lang = {1440: {"NVDA": pd.DataFrame({k: 95.0 for k in ("open", "high", "low", "close", "volume")}, index=tage)}}
+    app.frage("NVDA", name="aktie")
+    (_, n), = app.nur
+    assert n.chart.minuten == 5 and [c.minuten for c in n.rahmen] == [15, 60, 1440] and {x.name for x in n.chart.linien} == {"Long ab", "Short ab"}
+    assert all(c.name == "Nvidia" and not c.linien and float(c.kerzen["close"].iloc[-1]) == 100.0 for c in n.rahmen), "jede Länge endet beim Kurs von jetzt"
+    assert len(n.rahmen[2].kerzen) == 31 and [d["m"] for d in n.fuer_app()["cc"]] == [15, 60, 1440]
+    app.nur.clear()
+    b.speicher._laden_lang = lambda symbole, *a: {"NVDA": kerzen(b.zeit)}
+    app.frage("NVDA 1", name="kerzen")
+    (_, n), = app.nur
+    assert n.chart.minuten == 1 and n.chart.symbol == "NVDA" and n.fuer_app()["c"]["m"] == 1
+    app.nur.clear()
+    b.speicher._minuten.clear()
+    b.speicher._laden_lang = lambda *a: {}
+    app.frage("NVDA 1", name="kerzen")
+    assert app.nur[0][1].chart is None, "keine Kerzen: Die App bekommt trotzdem eine Antwort"
+    app.nur.clear()
+    for unsinn in ("", "XXXX 1", "; rm"):
+        app.frage(unsinn, name="kerzen")
+    assert app.nur == []
 
 
 def test_erklaerung_kommt_genau_einmal(buehne):

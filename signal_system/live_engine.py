@@ -182,6 +182,7 @@ class LiveEngine(Sofort, Bedienung):
         self.mitleser = None
         self.weckruf = threading.Event()  # gesetzt, sobald jemand getippt hat (in ntfy oder in der App)
         self._tipp_zeit: dict[str, datetime] = {}
+        self._handy = ""  # Kennung des Handys, um dessen eigene Käufe es gerade geht (leer: die gemeinsamen aus ntfy)
         self._fokus_vorlage: dict | None = None
         self._jetzt = datetime.now(BERLIN)
         self._fokus_anwenden(self._jetzt)

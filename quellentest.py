@@ -564,6 +564,25 @@ def fragen_aus_der_app(app, code: str) -> list[float]:
     return [round(da - int(ab) / 1000, 2) for ab, da in zip(aus.split(), ankunft)]
 
 
+def grosser_chart(engine, jetzt: datetime) -> int:
+    """Kerzen für den großen Chart der App: Kommen alle Längen an, wie viele und wie schnell? Rückgabe: Anzahl der Fehler."""
+    from signal_system import push
+    from signal_system.nachricht import Nachricht
+    ende, fehler = time.monotonic() + 45, 0
+    while engine.speicher._lang_tag is None and time.monotonic() < ende:
+        time.sleep(0.5)
+    for s in ("NVDA", "META"):
+        t0 = time.monotonic()
+        chart, minute = engine._chart(s, jetzt), engine._minuten_chart(s).chart
+        n = Nachricht("Probe", "antwort", s, chart, rahmen=engine._rahmen(chart) if chart else [])
+        teile = push.in_teile(push.einpacken([n.fuer_app()], bytes(32), "daten"), n.id)
+        reihen = {c.minuten: c.kerzen.index for c in (minute, chart, *n.rahmen) if c is not None}
+        fehler += len({1, 5, 15, 60, 1440} - set(reihen))
+        print(f"Großer Chart {s}: " + " · ".join(f"{m} Min {len(i)} Kerzen, {i[0].astimezone(BERLIN):%d.%m. %H:%M} bis {i[-1].astimezone(BERLIN):%d.%m. %H:%M}" for m, i in reihen.items())
+              + f" · Stundenkerzen beginnen zur Minute {sorted({t.minute for t in reihen.get(60, [])})} · {len(teile)} ntfy-Nachrichten · {time.monotonic() - t0:.1f} s")
+    return fehler
+
+
 def knoepfe_antippen(engine, server: str, thema: str) -> list[float]:
     """Drückt echte Knöpfe aus den gerade verschickten Meldungen, so wie die ntfy-App: Wie schnell kommt der Tipp hier an?
     Die Antworten schickt danach der normale Dauerlauf."""
@@ -622,6 +641,7 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
         print(f"Fragen aus der App kamen an nach (s): {dauer}")
         app.stand(engine.stand_daten(jetzt))
 
+    ohne_kerzen = grosser_chart(engine, jetzt)
     getippt = knoepfe_antippen(engine, ntfy_server(cfg), thema)
 
     # Wie lange dauern die großen Texte mit echten Daten? (werden hier nur berechnet, nicht verschickt)
@@ -657,7 +677,7 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
         strom_aus_der_app("/".join(adresse.split("/")[:3]))
 
     # Nachlesen, was angekommen ist
-    fehler = int(app is not None and len(dauer) < 3) + int(len(getippt) < 6)
+    fehler = int(app is not None and len(dauer) < 3) + int(len(getippt) < 6) + ohne_kerzen
     for name, t in [("Meldungen", thema)] + ([("App-Verlauf", app.s.thema_daten)] if app else []):
         zeilen = requests.get(f"{ntfy_server(cfg)}/{t}/json", params={"poll": "1", "since": "all"}, timeout=20).text.splitlines()
         nachrichten = [d for d in map(json.loads, zeilen) if d.get("event") == "message"]

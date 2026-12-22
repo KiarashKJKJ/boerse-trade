@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import struct
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from datetime import datetime, timezone
 from functools import cached_property
 
@@ -83,6 +83,8 @@ class Nachricht:
     art: str = "info"
     symbol: str = ""
     chart: Chart | None = None
+    _: KW_ONLY
+    rahmen: list[Chart] = field(default_factory=list)   # derselbe Chart mit längeren Kerzen (nur für den großen Chart der App)
     weitere: list[Chart] = field(default_factory=list)  # weitere Charts im selben Bild (die App hat dafür eigene, laufende Charts)
     liste: tuple[str, str, list[tuple[str, float]], list[tuple[str, float]]] | None = None  # Titel, Stand, Aktien, Indizes
     foto: str = ""   # Bild-Adresse aus dem Artikel
@@ -133,7 +135,9 @@ class Nachricht:
             d["f"] = self.foto
         if self.chart is not None:
             try:
-                d["c"] = self.chart.kompakt()
+                d["c"] = self.chart.kompakt(100 if self.rahmen else 72)
+                if self.rahmen:
+                    d["cc"] = [c.kompakt(110) for c in self.rahmen]
             except Exception as e:
                 print(f"Chart-Daten nicht möglich: {type(e).__name__}: {e}")
         if self.liste is not None:

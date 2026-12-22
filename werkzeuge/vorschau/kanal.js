@@ -10,7 +10,7 @@ const aktie = (s) => daten.aktien.find((a) => a.s === s), veraenderung = (a) => 
 /** Chart so verschieben, dass die letzte Kerze von jetzt ist (oder von damals, als die Meldung kam: vor so vielen Sekunden). */
 function verschoben(c, vor = 0) {
   if (!c) return c;
-  const um = Math.floor((Date.now() / 60000 - vor / 60 - daten.minute) / 5) * 5;
+  const um = Math.floor((Date.now() / 60000 - vor / 60 - daten.minute) / c.m) * c.m;
   return { ...c, t: c.t + um, z: c.z.map(([i, t]) => [i, t + um]), p: c.p.map(([t, ...rest]) => [t + um, ...rest]) };
 }
 
@@ -55,7 +55,7 @@ export class Kanal {
 
   stand() {
     const w = daten.aktien.map((a) => ({ ...a, k: KURSE.get(a.s), v: veraenderung(a), m: [...a.m.slice(0, -1), KURSE.get(a.s)] }));
-    this.beiStand({ ...daten.stand, t: jetzt(), w, i: daten.indizes, sp: [...this.fokus], p: this.signale.map((p) => this.gewinn(p)), dr: this.selbst.map((p) => this.gewinn(p)), d: [this.kennung.slice(0, 6)] });
+    this.beiStand({ ...daten.stand, t: jetzt(), w, i: daten.indizes, sp: [...this.fokus], p: this.signale.map((p) => this.gewinn(p)), dr: this.selbst.map((p) => ({ ...this.gewinn(p), an: this.kennung.slice(0, 6) })), d: [this.kennung.slice(0, 6)] });
   }
 
   async senden(fach, d) {
@@ -67,8 +67,9 @@ export class Kanal {
   async antworten(d) {
     await warte(900);
     if (d.name === "tipp") return this.tipp(...d.arg.split(" "));
+    if (d.name === "kerzen") return this.beiDaten([{ i: `antwort${++this.nr}`, t: jetzt(), a: "antwort", an: d.id, fr: "kerzen", s: d.arg.split(" ")[0], h: "1-Minuten-Kerzen", c: verschoben(aktie(d.arg.split(" ")[0]).c1) }], "");
     const a = aktie(d.arg), fertig = { ...(d.name === "aktie" ? this.details(a) : daten.antworten[d.name]) };
-    const m = { i: `antwort${++this.nr}`, t: jetzt(), a: "antwort", an: d.id, fr: d.name, ...fertig, h: fertig.h.replace("{uhr}", uhr.format(Date.now())), c: verschoben(fertig.c) };
+    const m = { i: `antwort${++this.nr}`, t: jetzt(), a: "antwort", an: d.id, fr: d.name, ...fertig, h: fertig.h.replace("{uhr}", uhr.format(Date.now())), c: verschoben(fertig.c), ...(fertig.cc ? { cc: fertig.cc.map((c) => verschoben(c)) } : {}) };
     if (d.name === "test") return mitteilung(m.h, m.x, "#start");
     this.beiDaten([m], "");
   }
@@ -77,7 +78,7 @@ export class Kanal {
     const kurs = KURSE.get(a.s), offen = this.signale.find((p) => p.s === a.s);
     const x = offen ? `💼 Offenes Signal: ${offen.r === "SHORT" ? "Short" : "Long"}, Zertifikat ca. ${vorzeichen(this.gewinn(offen).p * 100)} %\nStop ${zahl(offen.st)} $ · Ziel ${zahl(offen.z)} $`
       : `🟢 Long über ${zahl(a.l)} $ · 🔴 Short unter ${zahl(a.h)} $` + (a.f ? `\nFür ${a.r === "SHORT" ? "Short" : "Long"} ${a.f}` : "");
-    return { h: `🔎 ${a.n} ${vorzeichen(veraenderung(a) * 100, 1)} %`, x: `Kurs ${zahl(kurs)} $ (heute)\n${x}\n📰 ${a.schlagzeile}`, s: a.s, c: a.c };
+    return { h: `🔎 ${a.n} ${vorzeichen(veraenderung(a) * 100, 1)} %`, x: `Kurs ${zahl(kurs)} $ (heute)\n${x}\n📰 ${a.schlagzeile}`, s: a.s, c: a.c, cc: a.cc };
   }
 
   tipp(was, s, zusatz = "") {

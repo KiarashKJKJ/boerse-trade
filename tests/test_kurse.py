@@ -1,14 +1,14 @@
 """Kursspeicher: Sammelabfrage plus Live-Strom, ohne Netz."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 import pytest
 
 from signal_system import intraday
 from signal_system.data import KeineDaten
-from signal_system.kurse import Kursspeicher, nur_regulaer
+from signal_system.kurse import Kursspeicher, lade_alle, nur_regulaer
 from test_sofort import kerzen, um
 
 
@@ -20,6 +20,58 @@ def speicher(tmp_path, monkeypatch):
                      laden=lambda symbole: {x: kerzen(zeit[0]) for x in symbole if x != "LEER"})
     s.stelle = lambda z: zeit.__setitem__(0, z)
     return s
+
+
+def test_andere_kerzenlaengen_fuer_den_grossen_chart(speicher):
+    """15 Minuten, 1 Stunde, 1 Tag: die letzten Tage aus den 5-Minuten-Kerzen, alles davor aus einer Abfrage am Tag. Die letzte Kerze läuft live mit."""
+    abfragen, kaputt = [], [True]
+
+    def lang(symbole, intervall, zeitraum):
+        abfragen.append((tuple(symbole), intervall))
+        if kaputt[0]:
+            raise RuntimeError("429")
+        ende = pd.Timestamp(um(17, 1)).tz_convert("America/New_York").normalize()
+        zeiten = pd.bdate_range(end=ende, periods=30) + (pd.Timedelta(hours=9, minutes=30) if intervall == "60m" else pd.Timedelta(0))
+        return {s: pd.DataFrame({"open": 90.0, "high": 91.0, "low": 89.0, "close": 90.5, "volume": 5000.0}, index=zeiten) for s in symbole}
+
+    speicher._laden_lang = lang
+    speicher.aktualisieren()
+    assert len(speicher.reihe("NVDA", 1440)) == 3 and speicher.reihe("LEER", 60) is None, "ohne Vorgeschichte eben nur die letzten Tage"
+    speicher.lange_laden(); speicher.lange_laden()
+    assert len(abfragen) == 1, "nach einem Fehler Abstand halten"
+    kaputt[0], speicher._lang_ab = False, 0.0
+    speicher.lange_laden(); speicher.lange_laden()
+    assert abfragen[1:] == [(("NVDA", "LEER"), "60m"), (("NVDA", "LEER"), "1d")], "nur Aktien, und einmal am Tag genügt"
+
+    speicher.neuer_kurs("NVDA", 103.0, um(17, 1, 5))
+    speicher.neuer_kurs("NVDA", 102.0, um(17, 1, 9))
+    tag, stunde, viertel = (speicher.reihe("NVDA", m) for m in (1440, 60, 15))
+    assert len(tag) == 30 and list(tag["close"])[-2:] == [90.5, 102.0] and tag["high"].iloc[-1] == 103.0, "gestern amtlich, heute live"
+    assert tag.index[-1] == pd.Timestamp("2026-12-09", tz="America/New_York") and tag.index.is_monotonic_increasing and tag.index.is_unique
+    assert {t.minute for t in stunde.index} == {30} and stunde.index[-1] == pd.Timestamp(um(16, 30)) and stunde["close"].iloc[-1] == 102.0
+    assert stunde.index.is_monotonic_increasing and stunde["volume"].iloc[-2] == 12 * 1000 and stunde["close"].iloc[0] == 90.5
+    # Vor- und Nachbörse zählen nur heute: So endet der Chart auch morgens beim Kurs von jetzt
+    assert viertel.index[-1] == pd.Timestamp(um(17, 0)) and len(viertel) == 26 * 2 + 22 + 7 and viertel["high"].iloc[-1] == 103.0
+
+
+def test_minutenkerzen_nur_auf_wunsch(speicher):
+    abfragen = []
+    speicher._laden_lang = lambda symbole, *a: abfragen.append((symbole, *a)) or {"NVDA": kerzen(um(17, 1))}
+    assert len(speicher.minutenkerzen("NVDA")) and len(speicher.minutenkerzen("NVDA")) and abfragen == [(["NVDA"], "1m", "2d")], "zweimal hintereinander: eine Abfrage"
+    speicher._minuten["NVDA"] = (-1e9, speicher._minuten["NVDA"][1])
+    speicher._laden_lang = lambda *a: 1 / 0
+    assert len(speicher.minutenkerzen("NVDA")), "klappt es nicht, dann die von vorhin"
+    assert speicher.minutenkerzen("AAPL") is None
+
+
+def test_tageskerzen_haben_das_richtige_datum(monkeypatch):
+    """Yahoo schickt Tageskerzen ohne Zeitzone. Als UTC gelesen lägen sie in New York am Abend davor."""
+    import yfinance
+    d = pd.DataFrame({(s, k): [100.0, 101.0] for s in ("NVDA", "AAPL") for k in ("Open", "High", "Low", "Close", "Volume")}, index=pd.DatetimeIndex(["2026-12-08", "2026-12-09"]))
+    monkeypatch.setattr(yfinance, "download", lambda *a, **k: d, raising=False)
+    df = lade_alle(["NVDA", "AAPL"], "1d", "6mo")["NVDA"]
+    assert [str(t) for t in df.index] == ["2026-12-08 00:00:00-05:00", "2026-12-09 00:00:00-05:00"]
+    assert df.index[-1].to_pydatetime() - df.index[0].to_pydatetime() == timedelta(days=1)
 
 
 def test_ohne_abfrage_nichts(speicher):

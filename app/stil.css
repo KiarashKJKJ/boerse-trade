@@ -169,7 +169,15 @@ table.werte th:first-child, table.werte td:first-child { text-align: left; }
 .grenze.runter { border-color: var(--runter); }
 .grenze span, .grenze small { display: block; font-size: .82rem; color: var(--text2); }
 .grenze b { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.takte { display: grid; grid-template-columns: repeat(5, 1fr); gap: .2rem; margin: -.3rem -.35rem .55rem; padding: .2rem; border-radius: .85rem; background: var(--karte2); }
+.takte button { min-height: 2.25rem; border-radius: .7rem; font-size: .84rem; font-weight: 600; color: var(--text2); white-space: nowrap; }
+.takte button[aria-pressed="true"] { background: var(--akzent); color: var(--akzent-text); }
+.chartkarte .chart { margin-top: 0; }
+.chartkarte.warten, .chartkarte > .warten { justify-content: center; }
+.chartkarte.warten { min-height: 25.9rem; }
+.chartkarte > .warten { min-height: 23rem; }
 .tv-rahmen { padding: 0; overflow: hidden; }
+details .tv-rahmen { margin: .7rem -1rem -.3rem; box-shadow: none; border-radius: 0 0 1.1rem 1.1rem; }
 .tv { display: block; width: 100%; height: min(62dvh, 30rem); border: 0; background: var(--karte); }
 
 /* Fokus und eigene Käufe */

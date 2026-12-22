@@ -5,6 +5,8 @@ const SVG = "http://www.w3.org/2000/svg";
 const ZEICHNER = new WeakMap(); // Zeichenfläche → „passe dich an deine Breite an“
 const uhr = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
 const tagKurz = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", weekday: "short", day: "2-digit", month: "2-digit" });
+const tagMonat = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "numeric", month: "numeric" });
+const monat = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", month: "short" });
 const nyTeile = new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit" });
 
 export function zahl(x, stellen = 2) {
@@ -50,9 +52,19 @@ const vorboerse = (zeit) => {
   return h * 60 + m < 570 || h * 60 + m >= 960;
 };
 
+const laenge = (m) => (m >= 1440 ? "Tages-Kerzen" : m === 60 ? "Stunden-Kerzen" : `${m}-Minuten-Kerzen`);
+const zeitpunkt = (zeit, m) => (m >= 1440 ? tagKurz.format(zeit) : `${tagKurz.format(zeit)} ${uhr.format(zeit)}`);
+
+/** Beginnt mit dieser Kerze ein neuer Tag, bei Stundenkerzen eine neue Woche, bei Tageskerzen ein neuer Monat? Dann dessen Name. */
+function abschnitt(vorher, zeit, m) {
+  const wort = m >= 1440 ? monat.format(zeit) : m >= 60 ? tagMonat.format(zeit) : tagKurz.format(zeit), woche = (t) => Math.floor((t / 86400000 + 3) / 7);
+  if (vorher === undefined) return wort;
+  return (m >= 1440 ? monat.format(vorher) !== wort : m >= 60 ? woche(vorher) !== woche(zeit) : tagKurz.format(vorher) !== wort) ? wort : "";
+}
+
 /**
  * Kerzen-Chart in ein Element zeichnen.
- * c: kompaktes Format, optionen: { hoehe, fassbar (Fadenkreuz) }. Mit element.neuerKurs(preis, zeit) läuft er live weiter.
+ * c: kompaktes Format, optionen: { hoehe, fassbar (Fadenkreuz) }. Mit element.neuerKurs(preis, zeit) läuft er live weiter, element.marken(linien) tauscht die Linien aus.
  */
 export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
   const kerzen = entpacke(c), n = kerzen.length, dollar = c.w === "$";
@@ -60,8 +72,9 @@ export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
   huelle.className = "chart";
   huelle.setAttribute("role", "img");
   let letzte = kerzen[n - 1], laeuft = false, finger = false, breite = 0;
-  huelle.setAttribute("aria-label", `Kerzen-Chart ${c.n}, ${c.m}-Minuten-Kerzen von ${uhr.format(kerzen[0].zeit)} bis ${uhr.format(letzte.zeit)} Uhr, `
+  const beschriften = () => huelle.setAttribute("aria-label", `Kerzen-Chart ${c.n}, ${laenge(c.m)} von ${zeitpunkt(kerzen[0].zeit, c.m)} bis ${zeitpunkt(letzte.zeit, c.m)}, `
     + `letzter Kurs ${zahl(letzte.zu)} ${c.w}. ${(c.l || []).map(([, name, p]) => `${name} ${zahl(p)}`).join(", ")}`);
+  beschriften();
   const zeile = document.createElement("div");
   if (fassbar) {
     zeile.className = "chart-zeile";
@@ -70,7 +83,7 @@ export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
   const zeigeWerte = (k) => {
     if (!fassbar) return;
     zeile.replaceChildren();
-    const teile = [["", laeuft && k === letzte ? "● Live" : `${tagKurz.format(k.zeit)} ${uhr.format(k.zeit)}`], ["Eröffnung", zahl(k.auf)], ["Hoch", zahl(k.hoch)], ["Tief", zahl(k.tief)], ["Schluss", zahl(k.zu)]];
+    const teile = [["", laeuft && k === letzte ? "● Live" : zeitpunkt(k.zeit, c.m)], ["Eröffnung", zahl(k.auf)], ["Hoch", zahl(k.hoch)], ["Tief", zahl(k.tief)], ["Schluss", zahl(k.zu)]];
     for (const [name, wert] of teile) {
       const t = document.createElement("span"), b = document.createElement("b");
       if (name) t.append(name + " ");
@@ -139,10 +152,16 @@ export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
       }
     }
 
-    // Senkrechte Linien: neuer Tag, US-Start
-    const belegt = [];
+    // Senkrechte Linien: neuer Tag und US-Start, bei längeren Kerzen neuer Tag, neue Woche oder neuer Monat (dann steht der Name unten)
+    const belegt = [], lang = c.m >= 15;
     const frei = (a, b) => belegt.every(([l, r]) => a > r + 8 || b < l - 8);
-    for (let i = 1; i < n; i++) {
+    for (let i = n - 1; lang && i >= 0; i--) { // von rechts: Der angeschnittene erste Abschnitt links bekommt nur einen Namen, wenn Platz ist
+      const was = abschnitt(kerzen[i - 1]?.zeit, kerzen[i].zeit, c.m), xx = x(i) - slot / 2, breit = was.length * 5.6;
+      if (!was) continue;
+      if (i) bild.append(strich(xx, oben - 2, xx, unten + 4, "trenner"));
+      if (xx + breit <= rechts + 4 && frei(xx + 3, xx + 3 + breit)) { bild.append(wort(was, xx + 3, hoehe - 6, "achse")); belegt.push([xx + 3, xx + 3 + breit]); }
+    }
+    for (let i = 1; !lang && i < n; i++) {
       let was = "";
       if (dollar && vorboerse(kerzen[i - 1].zeit) && !vorboerse(kerzen[i].zeit)) was = `US-Start ${uhr.format(kerzen[i].zeit)}`;
       else if (tagKurz.format(kerzen[i].zeit) !== tagKurz.format(kerzen[i - 1].zeit)) was = tagKurz.format(kerzen[i].zeit);
@@ -190,7 +209,7 @@ export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
 
     // Zeitachse
     const stunden = [];
-    kerzen.forEach((k, i) => { if (uhr.format(k.zeit).endsWith(":00") && (!i || k.zeit - kerzen[i - 1].zeit === c.m * 60000)) stunden.push(i); });
+    if (!lang) kerzen.forEach((k, i) => { if ((uhr.format(k.zeit).endsWith(":00") || (c.m === 1 && uhr.format(k.zeit).endsWith(":30"))) && (!i || k.zeit - kerzen[i - 1].zeit === c.m * 60000)) stunden.push(i); });
     let ende = -99;
     for (const i of stunden) {
       if (x(i) - 16 < Math.max(links, ende + 14) || x(i) + 16 > rechts + 6) continue;
@@ -232,16 +251,29 @@ export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
    *  Fehlen dazwischen schon mehrere Kerzen, bleibt der Chart, wie er ist: Eine Lücke soll nicht wie ein Kursverlauf aussehen. */
   huelle.neuerKurs = (kurs, zeit) => {
     const takt = c.m * 60000, nr = Math.floor((zeit - letzte.zeit) / takt);
-    if (nr < 0 || nr > 3) return;
+    if (nr < 0) return;
+    if (nr > (c.m >= 1440 ? 5 : 3)) { // über ein langes Wochenende fehlt bei Tageskerzen nichts
+      if (laeuft) { laeuft = false; if (!finger) zeigeWerte(letzte); }
+      return;
+    }
     if (nr) {
       kerzen.push((letzte = { zeit: letzte.zeit + nr * takt, auf: kurs, hoch: kurs, tief: kurs, zu: kurs, vol: 0 }));
       kerzen.shift();
     }
     Object.assign(letzte, { hoch: Math.max(letzte.hoch, kurs), tief: Math.min(letzte.tief, kurs), zu: kurs });
     laeuft = true;
+    if (!flaeche.offsetParent) breite = 0; // gerade nicht zu sehen: Beim Zeigen wird neu gezeichnet
     if (finger || !breite) return;
     zeigeWerte(letzte);
     zeichnen(breite);
+  };
+
+  /** Andere waagerechte Linien, z. B. Einstieg, Ziel und Stop, sobald du einen Kauf einträgst. */
+  huelle.marken = (neu) => {
+    if (JSON.stringify(neu) === JSON.stringify(c.l)) return;
+    c.l = neu;
+    beschriften();
+    if (breite && !finger) zeichnen(breite);
   };
 
   const anpassen = () => {

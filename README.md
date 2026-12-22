@@ -354,7 +354,9 @@ kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die A
 
 - *Fokus und eigene Käufe:* Der Stern in der Aktienliste nimmt eine Aktie in den Fokus (höchstens drei). „Bin Long“,
   „Bin Short“ auf der Aktien-Seite und „✅ Bin drin“ unter einem Kaufsignal tragen deinen eigenen Kauf ein, danach
-  stellst du den Hebel ein. Es sind dieselben Befehle wie bei den Knöpfen in ntfy (siehe unten), beides gilt zusammen.
+  stellst du den Hebel ein. Eigene Käufe aus der App gehören nur zu dem Handy, auf dem du sie einträgst: Stände und
+  Warnungen kommen nur dort an, in den Apps deiner Freunde steht davon nichts. Der Fokus gilt für alle, ebenso alles,
+  was jemand mit den Knöpfen in ntfy antippt (siehe unten).
 - *Ausprobieren ohne Einrichten:* `python werkzeuge/app_vorschau.py _vorschau` baut die App mit ausgedachten Kursen und
   Meldungen in den Ordner `_vorschau`. Sie braucht keinen Code und kein Internet, nur einen Webserver
   (`python -m http.server -d _vorschau`).
@@ -366,8 +368,10 @@ kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die A
   über mehrere öffentliche Nostr-Relays gleichzeitig (`benachrichtigung → app_relays`). Dort liegt die Anmeldung
   wochenlang bereit, du kannst dich also auch nachts oder am Wochenende anmelden. Fällt ein Relay aus, genügt ein
   anderes. `node werkzeuge/relays_messen.mjs --alle` zeigt, welche gerade taugen.
-- *Charts:* Der Kerzen-Chart der App läuft live mit. Der große Chart von TradingView auf der Aktien-Seite ist zum Zoomen
-  da und hinkt etwa 15 Minuten hinterher, denn Echtzeit gibt es für eingebaute Charts nicht kostenlos.
+- *Charts:* Der große Kerzen-Chart auf der Aktien-Seite läuft live mit, mit Kerzen von 1 Minute bis 1 Tag. Darunter
+  lässt sich der Chart von TradingView aufklappen, zum Zoomen und Zeichnen. Er hinkt 15 Minuten hinterher, denn für
+  Live-Kurse in eingebauten Charts verlangen die Börsen Geld von jeder einzelnen Website. Er springt auch ein, wenn das
+  System gerade schläft.
 - *Bilder:* In der Mitteilung selbst zeigt das iPhone bei Web-Apps nur Text. Der Chart ist da, sobald du sie
   antippst. In der ntfy-App siehst du das Bild schon in der Mitteilung.
 - *Beides zusammen* geht auch, dann kommt aber alles doppelt. In der App lässt sich unter „Mehr“ jede Art von

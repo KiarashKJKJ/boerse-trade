@@ -7,9 +7,11 @@ import struct
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -201,7 +203,7 @@ def test_fragen_aus_der_app(aufbau):
 def test_dauerfeuer_an_fragen_wird_gebremst(aufbau):
     for i in range(40):
         aufbau.k._aufnehmen(eintrag(aufbau.k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "jetzt"}, f"f{i}"))
-    assert len(aufbau.k.fragen()) == 15
+    assert len(aufbau.k.fragen()) == app_kanal.FRAGEN_JE_MINUTE == 30
 
 
 def test_antwort_bei_offener_app_ohne_push(aufbau):
@@ -214,6 +216,59 @@ def test_antwort_bei_offener_app_ohne_push(aufbau):
     inhalt = push.auspacken(push.unb64(v["message"].split(".", 3)[3]), aufbau.k.s.kanal, "daten")[0]
     assert inhalt["an"] == kennung and inhalt["h"] == "🔎 Nvidia +1,0 %", "die anderen Handys zeigen die Antwort nicht an"
     assert aufbau.k.antworten({"von": kennung, "offen": False}, n) and len(aufbau.netz.pushes) == 1
+
+
+def test_neue_kennung_nach_dem_wiedereinschalten(aufbau):
+    """Mitteilungen aus und wieder an: Apple vergibt eine neue Adresse, die App nennt dazu ihre alte Kennung."""
+    alt = anmelden(aufbau, Handy())
+    k, neu = aufbau.k, Handy("https://web.push.apple.com/QNeu")
+    k._aufnehmen(eintrag(k, {"typ": "abo", "t": time.time() + 1, "abo": neu.abo, "vorher": alt}, "n2"))
+    umzug, = k.fragen()
+    assert umzug["name"] == "umzug" and umzug["arg"] == alt and umzug["von"] in k.abos and umzug["von"] != alt
+    k._aufnehmen(eintrag(k, {"typ": "abo", "t": time.time() - 60, "abo": neu.abo, "vorher": alt}, "n3"))
+    assert k.fragen() == [], "ältere Fassung von einem anderen Relay"
+
+
+def verlauf_lesen(a) -> list[dict]:
+    """Was seit dem letzten Mal im Datenkanal gelandet ist, wieder zusammengesetzt und entschlüsselt."""
+    teile: dict[str, list[str]] = {}
+    for v in a.netz.kanal:
+        kennung, *_, rest = v["message"].split(".", 3)
+        teile.setdefault(kennung, []).append(rest)
+    a.netz.kanal.clear()
+    return [push.auspacken(push.unb64("".join(t)), a.k.s.kanal, "daten")[0] for t in teile.values()]
+
+
+def test_eigener_kauf_geht_nur_an_ein_handy(aufbau):
+    """Stand und Warnung zum eigenen Kauf: Push nur an dieses Handy, auch im Verlauf liest ihn kein anderes mit."""
+    meins, freund = Handy(), Handy("https://web.push.apple.com/QFreund")
+    ich = anmelden(aufbau, meins)
+    anmelden(aufbau, freund, "n2")
+    aufbau.netz.pushes.clear(); aufbau.netz.kanal.clear()
+    assert len(aufbau.k.abos) == 2 and aufbau.k.nur_an(ich, chart_nachricht("💼 Nvidia Short: ca. +12 % (+6 €) seit 17:01\nKurs 98,80 $"))
+    wait(aufbau.k._pool.offen)
+    assert [url for url, *_ in aufbau.netz.pushes] == [meins.abo["endpoint"]]
+    d, = verlauf_lesen(aufbau)
+    assert d["an"] == ich and "fr" not in d and d["h"].startswith("💼 Nvidia Short")
+    assert aufbau.k.nur_an("bFremdOhnePush", chart_nachricht()), "ohne Mitteilungen steht es wenigstens in der App"
+
+
+def test_antwort_mit_allen_kerzenlaengen(aufbau):
+    """Der große Chart: fünf Kerzenlängen in höchstens drei ntfy-Nachrichten. In einen Push passen sie nicht, dort fehlen sie."""
+    n = chart_nachricht("🔎 Nvidia +1,0 %\nKurs 100 $")
+    zufall = [100 + (i * 7919 % 97) / 13 for i in range(140)]
+    df = pd.DataFrame({"open": zufall, "high": [z + 0.7 for z in zufall], "low": [z - 0.6 for z in zufall], "close": [z + 0.2 for z in zufall],
+                       "volume": [1000.0 + i * 37 % 991 for i in range(140)]}, index=pd.date_range("2026-12-01 09:30", periods=140, freq="15min", tz="America/New_York"))
+    n.rahmen = [replace(n.chart, kerzen=df, minuten=m, linien=[], marken=[]) for m in (15, 60, 1440)]
+    kennung = anmelden(aufbau, Handy())
+    aufbau.netz.kanal.clear()
+    assert aufbau.k.antworten({"von": kennung, "name": "aktie", "offen": True}, n)
+    assert len(aufbau.netz.kanal) <= 3 and all(len(v["message"].encode()) <= 4096 for v in aufbau.netz.kanal), "ntfy erlaubt 250 Nachrichten am Tag"
+    d, = verlauf_lesen(aufbau)
+    assert [c["m"] for c in d["cc"]] == [15, 60, 1440] and d["c"]["m"] == 5 and d["fr"] == "aktie"
+    assert [len(base64.b64decode(c["k"])) // 10 for c in [d["c"], *d["cc"]]] == [100, 110, 110, 110]
+    roh = push_inhalt(n, ADRESSE)
+    assert len(roh) <= push.PUSH_GRENZE and "cc" not in json.loads(roh)["notification"]["data"]
 
 
 def test_abmelden(aufbau):

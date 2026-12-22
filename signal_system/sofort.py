@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -20,13 +21,14 @@ from .data import KeineDaten
 from .intraday import lade_intraday
 from .knoepfe import tipp_aus
 from .live_logik import boersenschluss, einstiegsfenster, fehlt_kurz, handelstag, markt_offen, us_lage
-from .nachricht import Chart
+from .nachricht import Chart, Nachricht
 from .papierdepot import Papierdepot, PapierTrade
 from .report import eur, zahl
 from .risk import zock_haupt, zock_plan
 
 BERLIN, NEW_YORK = ZoneInfo("Europe/Berlin"), ZoneInfo("America/New_York")
 INDIZES = {"^IXIC", "^GSPC", "QQQ", "SPY"}  # schwanken deutlich weniger als einzelne Aktien
+RAHMEN = (15, 60, 1440)  # weitere Kerzenlängen in Minuten für den großen Chart der App (5 kommt mit der Antwort, 1 erst auf Wunsch)
 OHNE_ERWARTUNG = ("Nachricht", "Kurs bewegt sich")  # hier ist offen, ob die Meldung gut oder schlecht ist
 
 
@@ -626,36 +628,57 @@ class Sofort:
         """Was in der App angetippt wurde, sofort beantworten – nur an das Handy, das gefragt hat."""
         if self.app is None:
             return
-        from .nachricht import Nachricht
         for f in self.app.fragen():
             name, arg = f["name"], f["arg"].strip().upper()
             try:
-                if name == "tipp":  # derselbe Befehl wie bei den Knöpfen in ntfy, die Antwort geht deshalb auch an alle
+                if name == "umzug":  # dasselbe Handy mit neuer Kennung: Seine Käufe ziehen mit
+                    drin = self.zustand.get("drin_app", {})
+                    if alt := drin.pop(f["arg"], None):
+                        drin[f["von"]] = {**alt, **drin.get(f["von"], {})}
+                    continue
+                if name == "tipp":
                     if (t := tipp_aus(f["arg"])) and t.aktie in self.namen:
-                        self.log(f"Tipp aus der App: {f['arg'].strip()}")
-                        self._tipp_ausfuehren(t, jetzt)
+                        self._tipp_aus_app(t, f["von"], jetzt)
                         self._stand_zeit = time.monotonic()
                         self._app_pool.submit(self.app.stand, self.stand_daten(jetzt))
                     continue
-                chart, liste, symbol = None, None, ""
+                if name == "kerzen":  # 1-Minuten-Kerzen kommen frisch von Yahoo, darauf darf der Lauf nicht warten
+                    if (sym := arg.split()[0] if arg else "") in self.namen and self.speicher is not None:
+                        self._app_pool.submit(self._sicher_senden, lambda n, f=f: self.app.antworten(f, self._minuten_chart(n)), sym)
+                    continue
+                chart, liste, symbol, rahmen = None, None, "", []
                 if name == "jetzt":
-                    text, liste = self.jetzt_text(jetzt), self._uebersicht(jetzt, "Alle Aktien")
+                    with self._nur_fuer(f["von"]):
+                        text, liste = self.jetzt_text(jetzt), self._uebersicht(jetzt, "Alle Aktien")
                 elif name == "news":
                     text = self.news_ueberblick_text(jetzt)
                 elif name == "bilanz":
                     text = self.bilanz_text(jetzt, woche=True)
                 elif name == "aktie" and any(a["symbol"] == arg for a in self.cfg["watchlist"]):
-                    symbol, text = arg, self.aktie_kurz_text(arg, jetzt)
-                    chart = self._chart(arg, jetzt, linien=self._ausloeser_linien(arg, jetzt))
+                    symbol = arg
+                    with self._nur_fuer(f["von"]):
+                        text = self.aktie_kurz_text(arg, jetzt)
+                    if chart := self._chart(arg, jetzt, linien=self._ausloeser_linien(arg, jetzt)):
+                        rahmen = self._rahmen(chart)
                 elif name == "test":
                     text = "🔔 Test: So kommen deine Meldungen an.\nTippe drauf, dann öffnet sich die App."
                     erste = self.cfg["watchlist"][0]["symbol"]
                     symbol, chart = erste, self._chart(erste, jetzt)
                 else:
                     continue
-                self._app_pool.submit(self.app.antworten, f, Nachricht(text, "antwort", symbol, chart, liste))
+                self._app_pool.submit(self.app.antworten, f, Nachricht(text, "antwort", symbol, chart, liste=liste, rahmen=rahmen))
             except Exception as e:  # eine Frage darf den Lauf nicht stören
                 self.log(f"App-Frage {name}: {type(e).__name__}: {e}")
+
+    def _rahmen(self, chart: Chart) -> list[Chart]:
+        """Derselbe Chart mit längeren Kerzen, für den großen Chart der App."""
+        reihen = {m: self.speicher.reihe(chart.symbol, m) for m in RAHMEN} if self.speicher is not None else {}
+        return [replace(chart, kerzen=df, minuten=m, linien=[], marken=[]) for m, df in reihen.items() if df is not None and len(df) >= 6]
+
+    def _minuten_chart(self, symbol: str) -> Nachricht:
+        df, a = self.speicher.minutenkerzen(symbol), self._aktie(symbol)
+        chart = Chart(df.iloc[-120:], symbol, a["name"], self._waehrung(symbol), minuten=1) if df is not None and len(df) >= 6 else None
+        return Nachricht(f"{a['name']}: 1-Minuten-Kerzen", "antwort", symbol, chart)
 
     def _ausloeser_linien(self, symbol: str, jetzt: datetime) -> list[Linie]:
         """Marken im Chart: beim offenen Signal Kauf/Stop/Ziel/Knock-out, sonst die Auslöse-Kurse."""
@@ -749,7 +772,9 @@ class Sofort:
                 eintrag |= {"r": b["richtung"], "f": fehlt_kurz(b["fehlt"], 1)[:90], "z": len(b["fehlt"])}
             aktien.append(eintrag)
         offen = [self._trade_daten(t, jetzt) for t in self.depot.offene()]
-        selbst = [self._trade_daten(PapierTrade(**d["trade"]), jetzt) for d in self._drin().values()]
+        # „an“: nur auf diesem Handy eingetragen. Ohne: in ntfy angetippt, das gilt für alle
+        selbst = [{**self._trade_daten(PapierTrade(**d["trade"]), jetzt), **({"an": handy[:6]} if handy else {})}
+                  for handy, drin in [("", self._drin()), *self.zustand.get("drin_app", {}).items()] for d in drin.values()]
         heute = jetzt.date().isoformat()
         zu_heute = [[t.name, t.richtung, round(t.ergebnis_eur or 0, 1), t.grund] for t in self.depot.geschlossene()
                     if (t.ausstieg_zeit or "").startswith(heute)]

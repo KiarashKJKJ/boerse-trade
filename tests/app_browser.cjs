@@ -258,10 +258,29 @@ function attrappen({ standalone, push }) {
   pruefe("Live-Kurs in der Liste", (await nvda.innerText()).includes("150,00 $"), await nvda.innerText());
   await nvda.click();
   await s.locator(".ganz .preis.gross").waitFor();
+  const platz = await s.locator(".chartkarte.warten").evaluate((e) => e.offsetHeight, null, { timeout: 1500 }).catch(() => 0);
   await s.getByText("🔎").or(s.getByText("NVDA +0,4 %")).first().waitFor();
   await s.waitForTimeout(500);
   pruefe("Aktien-Seite fragt das System von selbst", (await s.locator(".ganz .chart svg").count()) >= 1);
   await bild(s, "aktie");
+  const takt = (seite, name) => seite.locator(".takte").getByRole("button", { name, exact: true }), sichtbar = (seite) => seite.locator(".chartkarte .chart:visible");
+  if (!daten) { // alle Kerzenlängen laufen live mit, auch die gerade verdeckten. 1-Minuten-Kerzen holt die App erst, wenn man sie sehen will
+    const gesehen = [];
+    for (const [name, wort] of [["1 Min", "1-Minuten-Kerzen"], ["15 Min", "15-Minuten-Kerzen"], ["1 Std", "Stunden-Kerzen"], ["1 Tag", "Tages-Kerzen"], ["5 Min", "5-Minuten-Kerzen"]]) {
+      await takt(s, name).click();
+      await sichtbar(s).first().waitFor();
+      await kurs(s, "NVDA", 150.5);
+      await s.waitForTimeout(500);
+      const kerzen = await sichtbar(s).evaluate((e) => e.querySelectorAll("path[class^=kerze]").length && [...e.querySelectorAll("path[class^=docht]")].map((p) => p.getAttribute("d").split("M").length - 1).reduce((a, b) => a + b));
+      gesehen.push((await sichtbar(s).count()) === 1 && (await sichtbar(s).getAttribute("aria-label")).includes(` ${wort} von `) && (await sichtbar(s).locator(".t-kurs").textContent()) === "150,50"
+        && (await takt(s, name).getAttribute("aria-pressed")) === "true" && kerzen >= 72 ? "ok" : `${name}: ${await sichtbar(s).count()} Charts, ${await sichtbar(s).first().getAttribute("aria-label")}, ${kerzen} Kerzen`);
+      await bild(s, "kerzen_" + name.replace(" ", "").toLowerCase());
+    }
+    pruefe("Großer Chart: 1 Minute bis 1 Tag, alle live", gesehen.every((x) => x === "ok"), gesehen.join(" | "));
+    const hoehe = await s.locator(".chartkarte").evaluate((e) => e.offsetHeight), luecke = await s.evaluate(() => document.querySelector(".chartkarte").getBoundingClientRect().top - document.querySelector(".aktie .preis").getBoundingClientRect().bottom);
+    pruefe("Der Chart steht direkt unter dem Kurs, und beim Laden springt nichts", luecke < 60 && (!platz || Math.abs(platz - hoehe) < 12), `Lücke ${Math.round(luecke)} px, Platzhalter ${platz} px, Karte ${hoehe} px`);
+    pruefe("TradingView lädt erst auf Wunsch", (await s.locator(".tv").count()) === 0 && await s.locator("summary", { hasText: "TradingView" }).isVisible());
+  }
   if (!daten) { // der eigene Chart läuft mit dem Live-Kurs weiter, auch über einen frischen Stand hinweg
     const chart = s.locator(".ganz .chart").first(), kerzen = () => chart.evaluate((e) => e.querySelectorAll(".docht-hoch, .docht-runter").length && [...e.querySelectorAll("path[class^=docht]")].map((p) => p.getAttribute("d").split("M").length - 1).reduce((a, b) => a + b));
     const vorher = await kerzen();
@@ -283,8 +302,10 @@ function attrappen({ standalone, push }) {
     pruefe("Nvidia ist schon im Fokus", (await an(knopf("Nvidia im Fokus"))) === "true");
     await knopf("Bin Long").click();
     await s.getByRole("heading", { name: "Welchen Hebel hat dein Schein?" }).waitFor();
-    await rolle(s, 0);
+    pruefe("Eigener Kauf gilt nur für dieses Handy", (await s.getByText("Nur für dein Handy").count()) === 1);
+    pruefe("Einstieg, Ziel und Stop stehen sofort im Chart", /Einstieg .*Ziel .*Stop /.test(await sichtbar(s).first().getAttribute("aria-label")), await sichtbar(s).first().getAttribute("aria-label"));
     await bild(s, "bin_drin");
+    if (bilder) { await rolle(s, 420); await bild(s, "bin_drin_unten"); await rolle(s, 0); }
     await knopf("100x").click();
     await s.locator(".hebel [aria-pressed=true]", { hasText: "100x" }).waitFor();
     pruefe("Eigener Hebel wird übernommen", (await s.locator(".hebel [aria-pressed=true]").count()) === 1 && /100x/.test(await s.locator(".trade").first().innerText()));
@@ -388,11 +409,38 @@ function attrappen({ standalone, push }) {
     await h.goto(u.adresse + "#aktien"); await h.waitForTimeout(400); await bild(h, "aktien_hell");
     await h.goto(u.adresse + "#mehr"); await h.waitForTimeout(400); await bild(h, "mehr_hell");
   }
+  if (!daten) { // zweites Handy: Was ein Freund in seiner App einträgt, taucht hier nicht auf
+    const freund = await seite("dark", { standalone: true, push: false }), knopf = (seite, name) => seite.locator("#inhalt").getByRole("button", { name, exact: true });
+    await freund.goto(u.adresse);
+    await freund.getByLabel("Dein Code").fill(u.code);
+    await freund.getByRole("button", { name: "Weiter" }).click();
+    await freund.getByRole("button", { name: /Später|Los geht/ }).click();
+    await freund.locator(".trade").first().waitFor();
+    await freund.goto(u.adresse + "#aktie=NVDA");
+    await knopf(freund, "Bin Long").click();
+    await knopf(freund, "❌ Bin raus").waitFor();
+    await h.goto(u.adresse + "#start"); // sein Stand kommt bei allen an
+    const angekommen = await h.waitForFunction(async () => (await Speicher.wert("stand")).dr?.length === 1).then(() => true, () => false);
+    await h.goto(u.adresse + "#aktie=NVDA");
+    await knopf(h, "Bin Long").waitFor();
+    pruefe("Der Kauf eines Freundes bleibt auf seinem Handy", angekommen && (await h.locator(".hebel").count()) === 0 && (await h.getByText("Selbst gekauft").count()) === 0);
+    await sichtbar(h).first().waitFor();
+    await takt(h, "1 Std").click();
+    await h.waitForTimeout(250);
+    await h.goto("about:blank");
+    await h.goto(u.adresse + "#aktie=NVDA");
+    await sichtbar(h).first().waitFor();
+    pruefe("Die App merkt sich die Kerzenlänge", /Stunden-Kerzen/.test(await sichtbar(h).first().getAttribute("aria-label")), await sichtbar(h).first().getAttribute("aria-label"));
+    if (bilder) { await h.waitForTimeout(400); await bild(h, "aktie_hell"); }
+    await knopf(freund, "❌ Bin raus").click();
+    await knopf(freund, "Bin Short").waitFor();
+    await freund.context().close();
+  }
   if (!daten) { // nach langer Pause direkt auf der Aktien-Seite: Sobald das System sich meldet, kommen frische Kerzen von selbst
     await h.evaluate(async () => { const st = await Speicher.wert("stand"); await Speicher.setze("stand", { ...st, t: st.t - 7200 }); });
     await h.goto("about:blank");
     await h.goto(u.adresse + "#aktie=AAPL");
-    pruefe("Nach langer Pause holt die Aktien-Seite von selbst frische Kerzen", await h.locator(".ganz .chart svg").first().waitFor().then(() => true, () => false));
+    pruefe("Nach langer Pause holt die Aktien-Seite von selbst frische Kerzen", await h.locator(".ganz .chart svg:visible").first().waitFor().then(() => true, () => false));
   }
   const breite = await h.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   pruefe("Nichts ragt seitlich heraus", breite <= 0, `${breite} px`);

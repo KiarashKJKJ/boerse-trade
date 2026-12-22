@@ -180,5 +180,5 @@ def test_vorschau_laesst_sich_bauen_und_verraet_nichts(tmp_path):
     for name, inhalt in skripte.items():
         for datei in re.findall(r'from "\./([^"]+)"', inhalt):
             assert datei in skripte, f"{name} braucht {datei}"
-    assert "WebSocket" not in "".join(skripte[n] for n in ("kanal.js", "kurse.js", "speicher.js")) and 'class: "karte tv-rahmen"' not in skripte["app.js"]
+    assert "WebSocket" not in "".join(skripte[n] for n in ("kanal.js", "kurse.js", "speicher.js")) and "const TRADINGVIEW = false;" in skripte["app.js"]
     assert "http" not in skripte["daten.js"] and "Beispiel" in skripte["daten.js"]

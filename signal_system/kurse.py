@@ -26,6 +26,7 @@ NEW_YORK, BERLIN = ZoneInfo("America/New_York"), ZoneInfo("Europe/Berlin")
 STROM_URL = "wss://streamer.finance.yahoo.com/?version=2"
 SPALTEN = ["open", "high", "low", "close", "volume"]
 BALKEN = timedelta(minutes=5)
+LANG = {60: ("60m", "1mo"), 1440: ("1d", "6mo")}  # Kerzenlänge in Minuten -> Abfrage für alles vor den 5-Minuten-Kerzen
 REGULAER = 1  # Handelsphase im Strom: 0 vorbörslich, 1 regulär, 2 nachbörslich, 3/4 über Nacht
 
 
@@ -39,10 +40,10 @@ def rund_um_die_uhr(symbol: str) -> bool:
 
 
 def lade_alle(symbole: list[str], intervall: str = "5m", zeitraum: str = "5d") -> dict[str, pd.DataFrame]:
-    """Kerzen aller Werte in einer Sammelabfrage (mit Vor- und Nachbörse)."""
+    """Kerzen aller Werte in einer Sammelabfrage (die kurzen mit Vor- und Nachbörse)."""
     import yfinance as yf
     d = yf.download(symbole, period=zeitraum, interval=intervall, group_by="ticker", threads=8, progress=False,
-                    auto_adjust=False, prepost=True)
+                    auto_adjust=False, prepost=intervall in ("1m", "5m"))
     if d is None or d.empty:
         return {}
     ergebnis = {}
@@ -58,7 +59,7 @@ def lade_alle(symbole: list[str], intervall: str = "5m", zeitraum: str = "5d") -
         if df.empty:
             continue
         df["volume"] = df["volume"].fillna(0)
-        index = df.index if df.index.tz is not None else df.index.tz_localize("UTC")
+        index = df.index if df.index.tz is not None else df.index.tz_localize(_zone(s) if intervall.endswith("d") else "UTC")
         df.index = index.tz_convert(_zone(s))
         ergebnis[s] = df[~df.index.duplicated(keep="last")]
     return ergebnis
@@ -76,15 +77,27 @@ def nur_regulaer(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
     return df[(uhr >= auf) & (uhr < zu)]
 
 
+def verdichten(df: pd.DataFrame, minuten: int, symbol: str) -> pd.DataFrame:
+    """Kerzen zu gleichmäßigen oder längeren zusammenfassen. Stundenkerzen beginnen wie die US-Börse um halb."""
+    halb = minuten == 60 and _zone(symbol) is NEW_YORK
+    d = df.resample("D" if minuten >= 1440 else f"{minuten}min", offset="30min" if halb else None).agg(
+        {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"})
+    return d.dropna(subset=["close"])
+
+
 class Kursspeicher:
     """Hält die Kerzen aller Werte aktuell. `hole` liefert dasselbe Format wie intraday.lade_intraday."""
 
     def __init__(self, symbole: list[str], log: Callable[[str], None] = print, laden=lade_alle, strom: bool = True,
-                 uhr=lambda: datetime.now(timezone.utc)):
+                 uhr=lambda: datetime.now(timezone.utc), laden_lang=lade_alle):
         self.symbole = list(dict.fromkeys(symbole))
         self.log, self._uhr = log, uhr
         self._laden = laden
         self._mit_strom = strom
+        self._laden_lang = laden_lang           # für die anderen Kerzenlängen im großen Chart der App
+        self._lang: dict[int, dict[str, pd.DataFrame]] = {}
+        self._lang_tag, self._lang_ab = None, 0.0
+        self._minuten: dict[str, tuple[float, pd.DataFrame]] = {}
         self._sperre = threading.RLock()
         self._kerzen: dict[str, pd.DataFrame] = {}
         self._geladen = 0.0          # wann zuletzt eine Sammelabfrage geklappt hat (monotone Uhr)
@@ -132,6 +145,53 @@ class Kursspeicher:
                 self._live[s] = {z: k for z, k in self._live.get(s, {}).items() if z >= letzte}
         return True
 
+    # ------------------------------------------------------------ Andere Kerzenlängen (großer Chart der App)
+    def lange_laden(self) -> None:
+        """Stunden- und Tageskerzen: einmal am Tag genügt, die letzten Tage kommen aus den laufenden 5-Minuten-Kerzen."""
+        heute = self._uhr().date()
+        if self._lang_tag == heute or time.monotonic() < self._lang_ab:
+            return
+        self._lang_ab = time.monotonic() + 600  # klappt es nicht, dann in 10 Minuten noch einmal
+        aktien = [s for s in self.symbole if not s.startswith("^") and not rund_um_die_uhr(s)]
+        try:
+            neu = {minuten: self._laden_lang(aktien, *abfrage) for minuten, abfrage in LANG.items()}
+        except Exception as e:  # yfinance wirft sehr unterschiedliche Fehler
+            self.log(f"Kurse: Stunden- und Tageskerzen fehlen ({type(e).__name__}: {str(e)[:120]})")
+            return
+        if all(neu.values()):
+            self._lang, self._lang_tag = neu, heute
+
+    def reihe(self, symbol: str, minuten: int) -> pd.DataFrame | None:
+        """Kerzen mit 15 Minuten, 1 Stunde oder 1 Tag Länge. Die letzte ist immer aktuell, deshalb zählen heute auch Vor- und Nachbörse."""
+        teile = self.hole(symbol, vorboerse=True)
+        if teile is None:
+            return None
+        df, handel = teile[0], nur_regulaer(teile[0], symbol)
+        if minuten < 1440:
+            heute = df.index[-1].date()
+            handel = pd.concat([handel[handel.index.date < heute], df[df.index.date == heute]])
+        neu = verdichten(handel, minuten, symbol)
+        alt = self._lang.get(minuten, {}).get(symbol)
+        if alt is None or neu.empty:
+            return neu
+        if minuten >= 1440:
+            neu = neu.iloc[-1:]  # bis gestern zählt der amtliche Tageskurs
+        return pd.concat([alt[alt.index < neu.index[0]], neu])
+
+    def minutenkerzen(self, symbol: str) -> pd.DataFrame | None:
+        """1-Minuten-Kerzen mit Vor- und Nachbörse. Erst wenn sie jemand sehen will, und höchstens alle 20 Sekunden neu."""
+        zeit, df = self._minuten.get(symbol, (-1e9, None))
+        if time.monotonic() - zeit > 20:
+            try:
+                neu = self._laden_lang([symbol], "1m", "2d").get(symbol)
+            except Exception as e:  # dann die von vorhin
+                self.log(f"Kurse: 1-Minuten-Kerzen {symbol} fehlen ({type(e).__name__}: {str(e)[:120]})")
+                neu = None
+            if neu is not None:
+                df = verdichten(neu, 1, symbol)  # Yahoos letzte Kerze beginnt mitten in der Minute
+                self._minuten[symbol] = (time.monotonic(), df)
+        return df
+
     # ------------------------------------------------------------ Live-Strom
     def starten(self, takt: float = 20.0) -> None:
         """Hält die Kurse im Hintergrund aktuell: Sammelabfrage alle `takt` Sekunden, dazwischen der Strom."""
@@ -151,6 +211,7 @@ class Kursspeicher:
         while not self._ende.wait(1.0):
             # Läuft der Strom, reichen seltenere Abfragen (für Volumen und vollständige Kerzen)
             self.aktualisieren(takt * 1.5 if self.live else takt)
+            self.lange_laden()
             if time.monotonic() >= protokoll:
                 protokoll += 1800
                 self.log(self.strom_text())

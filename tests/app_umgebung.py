@@ -35,11 +35,11 @@ def ausgeben(text: str) -> None:
     sys.stdout.flush()
 
 
-def kerzen(kurs: float, saat: int, anzahl: int = 78, ende: datetime | None = None) -> pd.DataFrame:
-    """Ausgedachte 5-Minuten-Kerzen, die beim angegebenen Kurs enden. So passen Chart, Text und Liste zusammen."""
+def kerzen(kurs: float, saat: int, anzahl: int = 78, ende: datetime | None = None, minuten: int = 5) -> pd.DataFrame:
+    """Ausgedachte Kerzen, die beim angegebenen Kurs enden. So passen Chart, Text und Liste zusammen."""
     zufall = np.random.default_rng(saat)
     ende = (ende or datetime.now(timezone.utc)).replace(second=0, microsecond=0)
-    zeiten = pd.date_range(end=ende - timedelta(minutes=ende.minute % 5), periods=anzahl, freq="5min")
+    zeiten = pd.date_range(end=pd.Timestamp(ende).floor(f"{minuten}min"), periods=anzahl, freq=f"{minuten}min")
     schluss = np.exp(np.cumsum(zufall.normal(0, 0.0016, anzahl)))
     schluss *= kurs / schluss[-1]
     auf = np.r_[schluss[0], schluss[:-1]]
@@ -99,8 +99,9 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
     from ntfy_nachbau import Nachbau, server
     from relay_nachbau import Relay
     from signal_system import app_kanal
+    from signal_system.bilder import Linie
     from signal_system.config import lade_config
-    from signal_system.nachricht import Nachricht
+    from signal_system.nachricht import Chart, Nachricht
     from signal_system.notify import app_relays
 
     seite = ordner / "seite"
@@ -133,7 +134,7 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
         nr[0] += 1
         kanal.stand(daten["staende"][-1] if daten else {**stand(nr[0]), **eigen})
 
-    def getippt(text: str) -> None:
+    def getippt(text: str, von: str) -> None:
         """Fokus und „Bin drin“ wie im echten System (bedienung.py), nur ohne Meldung."""
         name, aktie, zusatz = (text.split() + [""])[:3]
         eigen["sp"] = [s for s in eigen["sp"] if s != aktie or name not in ("fokus", "fokus-aus")] + ([aktie] if name == "fokus" else [])
@@ -146,7 +147,12 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             vz = 1 if r == "LONG" else -1
             eigen["dr"] = [d for d in eigen["dr"] if d is not alt] + [
                 {"s": aktie, "n": w["n"], "r": r, "e": w["k"], "st": w["k"] * (1 - vz / h / 2), "z": w["k"] * (1 + vz / h / 2), "ko": w["k"] * (1 - vz / h),
-                 "h": h, "k": w["k"], "p": -0.02, "u": -1.0, "t": int(time.time()), "w": "$", "b": 50.0}]
+                 "h": h, "k": w["k"], "p": -0.02, "u": -1.0, "t": int(time.time()), "w": "$", "b": 50.0, "an": von[:6]}]
+
+    def chart(aktie: str, minuten: int = 5, anzahl: int = 100) -> Chart:
+        s, name, kurs = next(a for a in AKTIEN if a[0] == aktie)
+        linien = [Linie(round(kurs * 1.006, 2), "Long", "long"), Linie(round(kurs * 0.992, 2), "Short", "short")] if minuten == 5 else []
+        return Chart(kerzen(kurs, minuten, anzahl, minuten=minuten), s, name, "$", linien, minuten=minuten)
 
     if daten:
         versatz = int(time.time()) - daten["meldungen"][-1]["t"]
@@ -174,14 +180,24 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             for f in kanal.fragen():
                 time.sleep(0.2)
                 if f["name"] == "tipp":
-                    getippt(f["arg"])
+                    getippt(f["arg"], f["von"])
                     senden_stand()
                     continue
-                vorlage = next(m for m in meldungen() if m.art == ("news" if f["name"] == "aktie" else "markt"))
+                if f["name"] == "umzug":  # neue Kennung nach dem Einschalten der Mitteilungen
+                    for d in eigen["dr"]:
+                        d["an"] = f["von"][:6] if d["an"] == f["arg"][:6] else d["an"]
+                    senden_stand()
+                    continue
+                if f["name"] == "kerzen":
+                    s = f["arg"].split()[0]
+                    kanal.antworten(f, Nachricht(f"{s}: 1-Minuten-Kerzen", "antwort", s, chart(s, 1)))
+                    continue
+                aktie = f["arg"] if f["name"] == "aktie" else ""
                 titel = {"aktie": f"🔎 {f['arg']} +0,4 %", "jetzt": "📍 Stand jetzt 17:05", "bilanz": "🌙 Bilanz (Papierdepot)", "news": "📰 Wichtigste Nachrichten",
                          "test": "🔔 Test: So kommen deine Meldungen an."}[f["name"]]
                 kanal.antworten(f, Nachricht(titel + "\nKurs 141,71 $ (heute)\n🟢 Long über 142,55 $ · 🔴 Short unter 140,57 $\nFehlt noch: Ausbruch über 142,55 $", "antwort",
-                                             f["arg"], vorlage.chart if f["name"] == "aktie" else None, vorlage.liste if f["name"] == "jetzt" else None))
+                                             aktie, chart(aktie) if aktie else None, rahmen=[chart(aktie, m, 110) for m in (15, 60, 1440)] if aktie else [],
+                                             liste=next(m.liste for m in meldungen() if m.liste) if f["name"] == "jetzt" else None))
 
     threading.Thread(target=fragen, daemon=True).start()
 
