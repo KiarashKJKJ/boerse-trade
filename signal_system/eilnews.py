@@ -65,6 +65,9 @@ _MUELL = re.compile("|".join((
     r"^(?:explainer|factbox|analysis|timeline|breakingviews|column|commentary|instant view|newsmaker|insight|focus|q&a|analyse|hintergrund|"
     r"chronologie|faktencheck|letters?|editorial|op-ed|viewpoint|leserbrief)\s*[-–—:|]", r"^(?:why|how|what|when|who|where|which|was|warum|wieso|weshalb|wie|wann|welche\w*)\b",
     r"\(rating (?:up|down)grade\)",
+    # Tägliche Listen und Automaten-Texte
+    r"\bhere are (?:the |these |\d+ )*(?:\w+ )?(?:top|biggest|key)\b", r"\btop \d+ (?:up|down)grades\b", r"\btop (?:wall street|analyst|\d+)\b.{0,30}\b(?:forecast\w*|calls|picks|analysts)\b",
+    r"\bmost accurate analysts\b", r"\bcompared to competitors\b", r"\b(?:under|out)performs? (?:mon|tues|wednes|thurs|fri)day\b",
     # „Granola bars sold at Amazon recalled“: Da ruft ein Hersteller etwas zurück, nicht Amazon
     r"\bsold (?:at|on|by|through|via|in)\b.{0,50}\brecall|\brecall\w*\b.{0,80}\bsold (?:at|on|by|through|via|in)\b",
     # Kursseiten und Sonderangebote
@@ -138,7 +141,8 @@ KLASSEN = (
     _k("Zahlen schlechter als erwartet", 3, -1, rf"\bmiss(?:es|ed)?\b.{{0,50}}{_ERWARTET}|(?:earnings|results|revenue|sales|profit|eps|q[1-4]).{{0,30}}\b(?:miss(?:es|ed)?|fell short|disappoint\w*)\b|"
                                                rf"\bfalls? short of\b|\bworse[- ]than[- ]expected\b|verfehl\w+.{{0,40}}{_ERWARTET}|unter (?:den )?erwartungen|schlechter als erwartet|"
                                                rf"{_ERWARTET}\b.{{0,15}}\bverfehl\w+|\b(?:zahlen|umsatz|gewinn|auslieferungen|absatz)\b.{{0,20}}\benttäusch\w+"),
-    _k("Zahlen besser als erwartet", 3, 1, rf"\b(?:beat|top|exceed|surpass|crush|smash)(?:s|es|ed|ped|ing)?\b.{{0,50}}{_ERWARTET}|(?:earnings|results|revenue|sales|profit|eps|q[1-4]).{{0,30}}\bbeats?\b|"
+    _k("Zahlen besser als erwartet", 3, 1, rf"\b(?:(?:beat|exceed|surpass|crush|smash)(?:s|es|ed|ing)?|tops|topped|topping|"  # „Top Analyst Forecasts“ ist nur eine Liste
+                                           rf"(?:earnings|results|revenues?|sales|profits?|eps|deliveries|bookings|orders|numbers|figures)(?: \w+ly)? top)\b.{{0,50}}{_ERWARTET}|(?:earnings|results|revenue|sales|profit|eps|q[1-4]).{{0,30}}\bbeats?\b|"
                                            rf"\bbetter[- ]than[- ]expected\b|übertr\w+.{{0,40}}{_ERWARTET}|über (?:den )?erwartungen|besser als erwartet|\brecord (?:revenue|profit|quarter|sales)\b|rekordgewinn|rekordumsatz|{_ERWARTET}\b.{{0,15}}\bübertr\w+"),
     _k("Exportregeln und Verbote", 3, -1, r"\bexport\w*.{0,25}\b(?:controls?|curbs?|restrict\w+|ban(?:s|ned)?|licen[cs]\w+|rules?|limits?|bills?|crackdown)\b(?! compliance)|\bexport (?:law|act|legislation|package)\b|\bchip (?:curbs?|controls?|restrictions?|ban)\b|\b(?:ban(?:s|ned)?|bar(?:s|red)|block(?:s|ed)?)\b.{0,40}\b(?:chips?|sales?|exports?|imports?|app|iphones?|purchases?|deal)\b|"
                                           r"\bblacklist\w*|\bsanction\w*|(?:export|ausfuhr)(?:verbot|kontroll|beschränk|regel|auflage|gesetz)\w*|\bverbietet\b|"

@@ -402,6 +402,19 @@ def test_ueberblick_fragt_nicht_doppelt_und_ueberbrueckt_ausfaelle():
     assert len(aktuelle_lage([q], list(AKTIEN.values()), jetzt=JETZT)) == 1, "Quelle gerade gesperrt: die Antwort von eben zählt noch"
 
 
+@pytest.mark.parametrize("titel", [
+    "Meta To $880? Here Are 10 Top Analyst Forecasts For Tuesday", "Top Wall Street Forecasters Revamp Meta Expectations Ahead Of Q4 Earnings",
+    "This Meta Analyst Turns Bullish; Here Are Top 5 Upgrades For Tuesday", "Meta Platforms Inc. stock underperforms Monday when compared to competitors",
+    "Meta Likely To Report Higher Q4 Earnings; These Most Accurate Analysts Revise Forecasts Ahead Of Earnings Call"])
+def test_taegliche_listen_sind_keine_nachricht(titel):
+    assert not [x for x in einordnungen(m(titel, "Benzinga"), list(AKTIEN.values())) if x[1].wirkung], titel
+
+
+def test_top_als_verb_zaehlt_weiter():
+    for titel in ("Meta earnings top estimates on strong ad sales", "Meta tops Wall Street forecasts", "Meta quarterly revenue easily top analyst expectations"):
+        assert einordnen(m(titel), AKTIEN["META"]).klasse == "Zahlen besser als erwartet", titel
+
+
 def test_chipgesetz_ohne_firmennamen_zaehlt_von_jeder_serioesen_quelle():
     for anbieter, titel, stimmung in (("ABC News", "Trump signs chip export bill into law", -1), ("Punchbowl News", "Trump to veto chip export bill, sources say", 1),
                                       ("South China Morning Post", "China vows countermeasures over US chip export act", -1)):
