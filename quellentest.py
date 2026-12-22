@@ -433,6 +433,25 @@ def teste_versand() -> None:
             print(f"Push {host}: {type(e).__name__}")
 
 
+def zeige_ueberblick(cfg: dict, stunden: float = 17) -> None:
+    """So sähe der Überblick zur Aktie des Tages jetzt aus (kommt sonst um 15:20 Uhr)."""
+    from signal_system import eilnews
+    from signal_system.config import schwerpunkt
+    symbole = (schwerpunkt(cfg) or {}).get("symbole") or ["NVDA"]
+    print(f"\n== Überblick zur Aktie des Tages ({', '.join(symbole)}, letzte {stunden:g} Std.)")
+    for q in eilnews.rueckblick_quellen([a for a in cfg["watchlist"] if a["symbol"] in symbole], stunden):
+        t = time.monotonic()
+        try:
+            ms = q.holen()
+            print(f"  {q.name}: {len(ms)} Meldungen in {time.monotonic() - t:.1f} s, älteste {min(m.zeit for m in ms):%d.%m. %H:%M} UTC" if ms else f"  {q.name}: leer")
+        except Exception as e:  # nur berichten
+            print(f"  {q.name}: {type(e).__name__}: {str(e)[:80]}")
+    t = time.monotonic()
+    for sym, m, e in eilnews.fokus_lage(eilnews.quellen_aus_config(cfg), cfg["watchlist"], symbole, stunden, 6):
+        print(f"  {e.wirkung} {e.stimmung:+.1f} {sym} {e.klasse}: {m.titel} ({m.quelle}, {m.zeit:%d.%m. %H:%M} UTC)")
+    print(f"  fertig nach {time.monotonic() - t:.1f} s")
+
+
 def zeige_auswahl(cfg: dict, stunden: float = 60) -> None:
     """Trockenlauf der Eilmeldungen: Welche echten Schlagzeilen der letzten Tage kämen durch, welche nicht?"""
     from signal_system import eilnews
@@ -653,6 +672,7 @@ def main() -> int:
     symbole = [a["symbol"] for a in cfg["watchlist"]] + ["^GSPC", "^IXIC", "^VIX"] + FUTURES
     print(f"Quellentest {datetime.now(timezone.utc):%d.%m.%Y %H:%M} UTC")
     if args.auswahl:
+        zeige_ueberblick(cfg)
         zeige_auswahl(cfg)
         if args.minuten > 0:
             abstand = ThreadPoolExecutor(1).submit(teste_abstand, FINANCIALJUICE)

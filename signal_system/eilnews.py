@@ -67,6 +67,7 @@ _MUELL = re.compile("|".join((
     r"\(rating (?:up|down)grade\)",
     # Tägliche Listen und Automaten-Texte
     r"\bhere are (?:the |these |\d+ )*(?:\w+ )?(?:top|biggest|key)\b", r"\btop \d+ (?:up|down)grades\b", r"\btop (?:wall street|analyst|\d+)\b.{0,30}\b(?:forecast\w*|calls|picks|analysts)\b",
+    r"\b(?:yieldmax|direxion|graniteshares|t-rex|leverage shares|defiance|roundhill|rex shares)\b", r"\betfs?\b.{0,40}\b(?:declares?|dividend|distribution)\b",
     r"\bmost accurate analysts\b", r"\bcompared to competitors\b", r"\b(?:under|out)performs? (?:mon|tues|wednes|thurs|fri)day\b",
     # „Granola bars sold at Amazon recalled“: Da ruft ein Hersteller etwas zurück, nicht Amazon
     r"\bsold (?:at|on|by|through|via|in)\b.{0,50}\brecall|\brecall\w*\b.{0,80}\bsold (?:at|on|by|through|via|in)\b",
@@ -858,20 +859,50 @@ def _wartezeit(e: Exception, takt: float, fehler: int) -> float:
         return min(900.0, takt * 2 ** min(fehler, 6))
 
 
+def _feed(url: str, name: str, versuche: int = 1) -> Callable[[], list[Meldung]]:
+    def holen() -> list[Meldung]:
+        r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=8)
+        r.raise_for_status()  # ein Fehler muss auffallen: Der Ticker wartet dann länger und protokolliert ihn
+        meldungen = parse_rss(r.content, name)
+        if not meldungen and not ist_feed(r.content):
+            raise KeinFeed
+        for m in meldungen:
+            m.titel = re.sub(rf"^{re.escape(name)}:\s*", "", m.titel)
+        return meldungen
+
+    def mehrmals() -> list[Meldung]:
+        for _ in range(versuche - 1):
+            try:
+                return holen()
+            except (requests.RequestException, KeinFeed):
+                time.sleep(1)
+        return holen()
+    return mehrmals
+
+
+_GROSSE_SEITEN = " OR ".join(f"site:{s}" for s in ("reuters.com", "bloomberg.com", "cnbc.com", "wsj.com", "ft.com", "apnews.com"))
+
+
+def rueckblick_quellen(aktien: list[dict], stunden: float) -> list[Quelle]:
+    """Google News über einen längeren Zeitraum, nur für einen Überblick: Die laufenden Feeds reichen eine Stunde zurück, da fehlt
+    mittags schon die Exklusivmeldung vom Morgen. Einmal nur große Redaktionen, einmal alle."""
+    return [Quelle(f"Rückblick {a['symbol']} {art}", 300, _feed("https://news.google.com/rss/search?q=" + quote_plus(
+                f'"{a["suche"][0]}"{zusatz} when:{max(1, round(stunden))}h') + "&hl=en-US&gl=US&ceid=US:en", "Google News", versuche=3))
+            for a in aktien for art, zusatz in (("groß", f" ({_GROSSE_SEITEN})"), ("alle", ""))]
+
+
+def fokus_lage(quellen: list[Quelle], watchlist: list[dict], symbole: list[str], stunden: float, anzahl: int = 4, budget: float = 8,
+               jetzt: datetime | None = None) -> list[tuple[str, Meldung, Einordnung]]:
+    """Das Wichtigste zu einzelnen Aktien, jedes Thema einmal. Ohne Bedeutung für den Kurs kommt etwas nur, wenn es sonst nichts gibt."""
+    eigene = [q for q in quellen if not q.name.startswith(("Yahoo ", "Google ")) or q.name.split()[1] in symbole]
+    if any(q.name.startswith("Google ") for q in eigene):
+        eigene += rueckblick_quellen([a for a in watchlist if a["symbol"] in symbole], stunden)
+    lage = [x for x in aktuelle_lage(eigene, watchlist, stunden, anzahl, budget=budget, jetzt=jetzt) if x[0] in symbole]
+    return ([x for x in lage if x[2].wirkung] or lage)[:anzahl]
+
+
 def quellen_aus_config(cfg: dict) -> list[Quelle]:
     """Schnelle Quellen aus config.yaml (news → schnelle_quellen) plus Meldungen je Aktie."""
-    def feed(url: str, name: str):
-        def holen() -> list[Meldung]:
-            r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=8)
-            r.raise_for_status()  # ein Fehler muss auffallen: Der Ticker wartet dann länger und protokolliert ihn
-            meldungen = parse_rss(r.content, name)
-            if not meldungen and not ist_feed(r.content):
-                raise KeinFeed
-            for m in meldungen:
-                m.titel = re.sub(rf"^{re.escape(name)}:\s*", "", m.titel)
-            return meldungen
-        return holen
-
     def telegram(kanal: str, name: str):
         def holen() -> list[Meldung]:
             r = requests.get(f"https://t.me/s/{kanal}", headers={"User-Agent": USER_AGENT}, timeout=8)
@@ -882,7 +913,7 @@ def quellen_aus_config(cfg: dict) -> list[Quelle]:
         return holen
 
     def zugang(q: dict):
-        return amtlich.QUELLEN[q["amt"]] if q.get("amt") else telegram(q["telegram"], q["name"]) if q.get("telegram") else feed(q["url"], q["name"])
+        return amtlich.QUELLEN[q["amt"]] if q.get("amt") else telegram(q["telegram"], q["name"]) if q.get("telegram") else _feed(q["url"], q["name"])
 
     n = cfg.get("news") or {}
     ergebnis = [Quelle(f"Telegram {q['telegram']}" if q.get("telegram") else q["name"], float(q.get("sekunden", 45)), zugang(q),
@@ -898,7 +929,7 @@ def quellen_aus_config(cfg: dict) -> list[Quelle]:
             q = quote_plus(f'"{a["suche"][0]}" when:1h')
             for sprache in ("hl=de&gl=DE&ceid=DE:de", "hl=en-US&gl=US&ceid=US:en"):
                 ergebnis.append(Quelle(f"Google {a['symbol']} {sprache[3:5]}", takt_google,
-                                       feed(f"https://news.google.com/rss/search?q={q}&{sprache}", "Google News")))
+                                       _feed(f"https://news.google.com/rss/search?q={q}&{sprache}", "Google News")))
     return ergebnis
 
 

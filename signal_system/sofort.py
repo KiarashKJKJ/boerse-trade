@@ -544,11 +544,10 @@ class Sofort:
         """Die wichtigsten Nachrichten zu den Aktien des Tages, jedes Thema einmal."""
         if self.ticker is None:
             return []
-        quellen = [q for q in self.ticker.quellen if not q.name.startswith(("Yahoo ", "Google ")) or q.name.split()[1] in sp["symbole"]]
-        lage = [x for x in eilnews.aktuelle_lage(quellen, self.cfg["watchlist"], stunden, anzahl, budget=8, jetzt=jetzt) if x[0] in sp["symbole"]]
-        for symbol, m, e in lage[:anzahl]:
+        lage = eilnews.fokus_lage(self.ticker.quellen, self.cfg["watchlist"], sp["symbole"], stunden, anzahl, jetzt=jetzt)
+        for symbol, m, e in lage:
             self._fokus_gezeigt().merken(m.titel, symbol, e.klasse, jetzt)
-        return [self._fokus_zeile(sp, *x) for x in lage[:anzahl]]
+        return [self._fokus_zeile(sp, *x) for x in lage]
 
     def _fokus_gezeigt(self) -> eilnews.NewsGedaechtnis:
         """Schlagzeilen, die schon in einem Stand zu den Aktien des Tages standen."""

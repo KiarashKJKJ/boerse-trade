@@ -9,7 +9,7 @@ import pytest
 import requests
 
 from signal_system.config import lade_config
-from signal_system.eilnews import (KeinFeed, NewsGedaechtnis, betroffen, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, einordnungen, ist_muell,
+from signal_system.eilnews import (KeinFeed, NewsGedaechtnis, betroffen, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, einordnungen, fokus_lage, ist_muell,
                                    lies_telegram, marktrelevant, nennt, quellen_aus_config, saeubern, serioes, zahlenzeilen)
 from signal_system.news import Meldung
 
@@ -421,6 +421,31 @@ def test_chipgesetz_ohne_firmennamen_zaehlt_von_jeder_serioesen_quelle():
         (aktie, e), = einordnungen(m(titel, anbieter), list(AKTIEN.values()))
         assert aktie["symbol"] == "NVDA" and e.wirkung == 3 and e.stimmung * stimmung > 0, (titel, e)
     assert not [x for x in einordnungen(m("Trump signs chip export bill into law", "Irgendein Blog"), list(AKTIEN.values())) if x[1].wirkung], "Unbekannte nicht"
+
+
+def test_ueberblick_zur_aktie_des_tages_reicht_bis_zum_letzten_us_schluss(monkeypatch):
+    """Die laufenden Google-Feeds reichen nur eine Stunde zurück: Mittags fehlte dort die Exklusivmeldung vom Morgen."""
+    def punkt(titel, quelle, vor_minuten):
+        zeit = (JETZT - timedelta(minutes=vor_minuten)).strftime("%a, %d %b %Y %H:%M:%S GMT")
+        return f"<item><title>{titel} - {quelle}</title><link>https://x/{len(titel)}</link><pubDate>{zeit}</pubDate><source url='https://x'>{quelle}</source></item>"
+    gefragt = []
+
+    def holen(url, **k):
+        gefragt.append(url)
+        if len(gefragt) == 1:
+            return _Antwort(429)
+        return _Antwort(text="<rss><channel>" + punkt("Intel wins major China AI chip commitments as Nvidia falters", "Reuters", 420)
+                        + punkt("YieldMax NVDA Performance ETF declares $0.15 dividend", "Seeking Alpha", 20) + "</channel></rss>")
+    monkeypatch.setattr("signal_system.eilnews.requests.get", holen)
+    monkeypatch.setattr("signal_system.eilnews.time.sleep", lambda s: None)
+    laufend = [Quelle("Google NVDA en", 120, lambda: [m("Nvidia CEO visits Taipei night market", "Reuters", 10)]), Quelle("Google AAPL en", 300, lambda: 1 / 0),
+               Quelle("CNBC", 60, lambda: [m("Nvidia hit with new U.S. export curbs on AI chips to China", "CNBC", 30)])]
+    lage = fokus_lage(laufend, list(AKTIEN.values()), ["NVDA"], 17.3, jetzt=JETZT)
+    assert [(e.klasse, x.quelle) for _, x, e in lage] == [("Exportregeln und Verbote", "CNBC"), ("Konkurrenz", "Reuters")], lage
+    assert all("when%3A17h" in u and "Nvidia" in u for u in gefragt) and any("site%3Areuters.com" in u for u in gefragt) and len(gefragt) >= 3, "nach einer Absage noch einmal"
+    gefragt.clear()
+    ohne = fokus_lage([Quelle("Test", 60, lambda: [m("Nvidia CEO visits Taipei night market", "Reuters", 10)])], list(AKTIEN.values()), ["NVDA"], 17, jetzt=JETZT)
+    assert [e.wirkung for _, _, e in ohne] == [0] and not gefragt, "Unwichtiges nur, wenn es sonst nichts gibt; ohne Google kein Rückblick"
 
 
 def test_google_nach_der_ersten_absage_gleich_noch_einmal():
