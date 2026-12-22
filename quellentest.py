@@ -186,7 +186,20 @@ def teste_amtlich() -> None:
             print(f"{url}: {type(e).__name__}")
             return []
 
+    # Im Feed fehlen manche Veröffentlichungen. Wo stehen sie noch?
+    for adresse in ("https://www.bea.gov/news/current-releases", "https://www.bea.gov/news/glance", "https://www.bea.gov/data/gdp/gross-domestic-product",
+                    "https://www.bea.gov/data/personal-consumption-expenditures-price-index-excluding-food-and-energy", "https://www.bea.gov/data/income-saving/personal-income",
+                    *(f"https://www.bea.gov/news/2026/personal-income-and-outlays-{monat}-2026" for monat in ("august", "march", "february", "september"))):
+        try:
+            r = requests.get(f"{adresse}?z={time.time_ns()}", headers={"User-Agent": USER_AGENT}, timeout=10)
+            text = amtlich.seitentext(r.text)
+            print(f"  {adresse}: {r.status_code}, {len(text)} Zeichen, gelesen: {amtlich.bea_werte(text)!r}")
+            print("     Links: " + " | ".join(dict.fromkeys(f"{a} {re.sub('<[^>]+>', '', t).strip()[:70]}" for a, t in re.findall(r'href="(/news/20\d\d/[^"]+)"[^>]*>(.*?)</a>', r.text, re.DOTALL)))[:1500])
+            print("     Text: " + " … ".join(m[0] for m in re.finditer(r".{0,140}\d percent.{0,160}", text))[:1800])
+        except requests.RequestException as e:
+            print(f"  {adresse}: {type(e).__name__} {str(e)[:120]}")
     feed = eintraege(amtlich.BEA)
+    print("  Links: " + " | ".join(e[3] for e in feed if e[1].lower().startswith(("personal income and outlays", "gdp"))))
     print(f"  BEA-Feed, {len(feed)} Einträge: " + " | ".join(f"{e[0]} {e[1][:90]}" for e in feed[:40]))
     bea = [e for e in feed if re.match(r"personal income and outlays|gdp \(|gdp,|gross domestic product", e[1], re.IGNORECASE)]
     for tag in sorted({e[0] for e in bea}, reverse=True)[:4]:
