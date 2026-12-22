@@ -54,7 +54,47 @@ def test_wichtige_schlagzeilen_richtig_eingeordnet(symbol, titel, klasse, vorzei
     assert (e.stimmung > 0) - (e.stimmung < 0) == vorzeichen or vorzeichen == 0, e
 
 
+@pytest.mark.parametrize("vorzeichen, symbol, titel", [
+    # Strengere Regeln „beschließen“ ist schlecht, auch wenn „approves“ oder „clears“ davorsteht
+    (-1, "NVDA", "Senate approves AI chip export control bills amid Nvidia scandal"),
+    (-1, "NVDA", "Congress approves bill to tighten AI export controls, Nvidia in focus"),
+    (-1, "NVDA", "Congress clears sweeping AI chip curbs for China after Nvidia hearings"),
+    (-1, "NVDA", "House approves measure to stop Nvidia sales to China"),
+    (-1, "NVDA", "Lawmakers approve new licence requirement for Nvidia chip exports to China"),
+    (-1, "NVDA", "Trump signs AI chip export control bills into law, Nvidia falls"),
+    (-1, "NVDA", "Trump signs chip security bill targeting Nvidia sales"),
+    (-1, "NVDA", "Congress overrides Trump's veto of chip export bill, Nvidia slides"),
+    (-1, "NVDA", "US suspends Nvidia's chip exports to China under new rules"),
+    (-1, "NVDA", "Nvidia delays chip launch amid China export rules"),
+    (-1, "NVDA", "US-Kongress beschließt strengere Exportkontrollen für Nvidia-Chips"),
+    (-1, "NVDA", "US-Kongress genehmigt schärfere Exportregeln: Nvidia unter Druck"),
+    (1, "NVDA", "Trump vetoes AI chip export control bills in win for Nvidia"),
+    (1, "NVDA", "Trump threatens veto of AI chip export bill, lifting Nvidia"),
+    (1, "NVDA", "Trump delays AI chip export rules, Nvidia climbs"),
+    (1, "NVDA", "Commerce Department approves licenses for Nvidia H200 exports to China"),
+    (1, "NVDA", "US to lift ban on Nvidia chip sales to China"),
+    (1, "NVDA", "USA lockern Exportregeln für Nvidia-Chips"),
+    (1, "NVDA", "USA erlauben Nvidia Verkauf von H200-Chips nach China"),
+    (0, "NVDA", "Trump opposes AI chip export bill, Nvidia rises"), (0, "NVDA", "Senate blocks AI chip export control bill aimed at Nvidia"),
+    # Klagen und Prüfungen
+    (-1, "NVDA", "Nvidia's $12.9B startup deal faces EU review"), (-1, "NVDA", "Senators urge DOJ to review Nvidia acquisition of AI startup"),
+    (-1, "MSFT", "FTC sues to block Microsoft acquisition of game maker"), (-1, "NVDA", "Nvidia drops after DOJ probe widens"),
+    (1, "NVDA", "DOJ drops Nvidia probe"), (1, "META", "Judge dismisses antitrust lawsuit against Meta"), (-1, "META", "FTC wins antitrust case against Meta"),
+    # Wer handelt hier?
+    (0, "MSFT", "Reactor maker's stock jumps on Microsoft nuclear deal"), (1, "TSLA", "Tesla shares surge 6% on robotaxi news"),
+    (-1, "NVDA", "OpenAI launches own chip to take on Nvidia"), (-1, "NVDA", "Microsoft unveils AI chip to cut reliance on Nvidia"),
+    (1, "MSFT", "Microsoft unveils AI chip to cut reliance on Nvidia"), (1, "NVDA", "AMD falls as rival Nvidia unveils new AI chip"),
+    (1, "MSFT", "Microsoft strikes AI cloud deal with startup, ending ban on outside agents"),
+    (-1, "TSLA", "Tesla-Rückruf: 120.000 Autos betroffen"), (-1, "NVDA", "Nvidia-Chef verlässt den Konzern"),
+])
+def test_richtung_stimmt(vorzeichen, symbol, titel):
+    e = einordnen(m(titel), AKTIEN[symbol])
+    assert e is not None and (e.stimmung > 0.15) - (e.stimmung < -0.15) == vorzeichen, e
+
+
 @pytest.mark.parametrize("symbol, titel, quelle", [
+    ("AAPL", "Apple-Zulieferer streicht Stellen", "Reuters"), ("AAPL", "Apple Inc. (AAPL) Stock Forecasts", "Yahoo Finance"),
+    ("AAPL", "Apple monitor tumbles to all-time low price with limited-time deal", "PC Guide"),
     ("NVDA", "Should you buy Nvidia stock before 2027?", "Nasdaq"), ("NVDA", "Nvidia vs. AMD: Which is the better buy?", "Reuters"),
     ("NVDA", "Here's why Nvidia could hit $300", "Reuters"), ("NVDA", "3 reasons to buy Nvidia stock now", "Forbes"),
     ("NVDA", "Nvidia announces results", "The Motley Fool"), ("AAPL", "If you had invested $1,000 in Apple ten years ago", "CNBC"),
@@ -134,6 +174,8 @@ def test_firmennamen_und_saeubern():
     assert not nennt("Pineapple prices rise", AKTIEN["AAPL"])
     assert saeubern("Meta launches Muse Network for agents. $META") == "Meta launches Muse Network for agents."
     assert saeubern("Oracle slides on capex By Investing.com") == "Oracle slides on capex"
+    assert saeubern("Analyst backs chipmaker - NVIDIA (NASDAQ:NVDA)") == "Analyst backs chipmaker"
+    assert saeubern("Fed holds rates - what now (live)") == "Fed holds rates - what now (live)"
     assert _schreibweise("NVIDIA CEO SAYS US EXPORT CURBS HURT Q4 SALES") == "Nvidia CEO says US export curbs hurt Q4 sales"
     assert ist_muell("Kurz") and ist_muell("엔비디아 주가 상승 소식 전해드립니다", "한국경제")
     assert ist_muell("Netflix’s 8-Episode Crime Thriller Beats ‘Ozark’ at Its Own Game", "Collider")

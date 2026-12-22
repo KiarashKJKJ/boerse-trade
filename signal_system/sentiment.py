@@ -72,11 +72,13 @@ _BEGRIFFE = sorted(
     key=lambda x: len(x[0]), reverse=True,
 )
 _WORTANFANG = r"(?<![a-z0-9äöüß])"
+# „strikes a deal“ ist kein Streik, „fine-tunes“ keine Strafe
+_HARMLOS = re.compile(r"\b(?:strikes?|striking)\b(?=.{0,60}\b(?:deal|agreement|partnership|pact|accord)\b)|\bfine-?tun\w*|\bfinest\b")
 
 
 def bewerte_titel(titel: str) -> Bewertung:
     t = " " + titel.lower() + " "
-    rest = t  # Bereits gezählte Stellen werden ausgeblendet
+    rest = _HARMLOS.sub(lambda m: " " * len(m[0]), t)  # Bereits gezählte Stellen werden ausgeblendet
     pos = neg = 0.0
     for wort, gewicht in _BEGRIFFE:
         for m in list(re.finditer(_WORTANFANG + re.escape(wort), rest)):
