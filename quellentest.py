@@ -186,9 +186,12 @@ def teste_amtlich() -> None:
             print(f"{url}: {type(e).__name__}")
             return []
 
-    bea = [e for e in eintraege(amtlich.BEA) if re.match(r"personal income and outlays|gdp \(|gdp,", e[1], re.IGNORECASE)]
+    feed = eintraege(amtlich.BEA)
+    print(f"  BEA-Feed, {len(feed)} Einträge: " + " | ".join(f"{e[0]} {e[1][:90]}" for e in feed[:40]))
+    bea = [e for e in feed if re.match(r"personal income and outlays|gdp \(|gdp,|gross domestic product", e[1], re.IGNORECASE)]
     for tag in sorted({e[0] for e in bea}, reverse=True)[:4]:
         lies(f"BEA {tag}", lambda: amtlich.bea_zahlen(tag))
+        print("  " + " | ".join(f"{e[1][:80]}: {e[2][:260]}" for e in bea if e[0] == tag))
     if link := next((e[3] for e in bea if e[1].lower().startswith("personal")), ""):  # der Wortlaut, falls er sich einmal ändert
         try:
             seite = amtlich.seitentext(requests.get(link, headers={"User-Agent": USER_AGENT}, timeout=10).text)
