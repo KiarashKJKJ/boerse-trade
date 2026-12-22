@@ -25,6 +25,7 @@ POSITIV = {
     "buyback": 1, "surges": 1.5, "soars": 1.5, "jumps": 1, "rallies": 1, "gains": 0.5,
     "rises": 0.5, "strong demand": 1, "approval": 1, "wins contract": 1.5, "breakthrough": 1,
     "surge": 1.5, "soar": 1.5, "jump": 1, "rally": 1, "climb": 0.5, "record high": 1,
+    "pares losses": 1.5, "trims losses": 1.5, "cuts losses": 1.5, "erases losses": 2, "recoups losses": 2, "verluste ein": 1.5, "verluste auf": 2,
 }
 NEGATIV = {
     # Deutsch
@@ -34,7 +35,7 @@ NEGATIV = {
     "razzia": 2.5, "klage": 1, "strafe": 1, "rückruf": 1.5, "insolvenz": 3, "betrug": 3,
     "bilanzskandal": 3, "stellenabbau": 1, "kurssturz": 2, "bricht ein": 2, "einbruch": 1.5,
     "fällt": 0.5, "sinkt": 0.5, "verliert": 0.5, "rutscht": 1, "absturz": 2, "verlust": 1,
-    "zölle": 0.5, "streik": 1, "kapitalerhöhung": 1,
+    "zölle": 0.5, "streik": 1, "kapitalerhöhung": 1, "pares gains": 1.5, "trims gains": 1.5, "erases gains": 2, "gives up gains": 2,
     # Englisch
     "profit warning": 3, "cuts guidance": 2, "lowers guidance": 2, "cuts forecast": 2,
     "misses": 2, "below estimates": 2, "downgrade": 1.5, "downgraded": 1.5,

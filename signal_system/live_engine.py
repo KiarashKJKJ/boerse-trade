@@ -20,7 +20,7 @@ import traceback
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, time, timedelta, timezone
 from time import monotonic
-from typing import Callable
+from typing import Callable, Collection
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -457,7 +457,7 @@ class LiveEngine(Sofort):
         jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
         start = len(self.protokoll)
         schritte = (self._app_fragen, self._positionen, self._us_eroeffnung, self._boersenstart, self._kurssprung, self._eilnews,
-                    self._einstiege, self._app_stand)
+                    self._einstiege, self._marktupdate, self._app_stand)
         if self.fokus_aktiv(jetzt):
             schritte = (self._app_fragen, self._positionen)
         self._ausfuehren(schritte, jetzt)
@@ -652,7 +652,7 @@ class LiveEngine(Sofort):
         """Für die Werte des Schwerpunkts rund um den US-Start: kurz vorher ein Überblick (vorbörslich, mit den wichtigsten
         Nachrichten), direkt zum Start wie sie eröffnen und danach im festen Takt (z. B. 15:35, 15:40 …) ein Zwischenstand mit neuen
         Schlagzeilen – ab dem Ende der ersten 30 Minuten mit den Kursen, ab denen ein Kaufsignal kommen kann.
-        Mit `danach_minuten` geht es bis zum Börsenschluss weiter, nur seltener; zur vollen Stunde reicht das Marktupdate."""
+        Mit `danach_minuten` geht es bis zum Börsenschluss weiter, nur seltener. Zur vollen Stunde reicht das Marktupdate."""
         e = self._start_einstellung(jetzt)
         if not e:
             return
@@ -671,15 +671,15 @@ class LiveEngine(Sofort):
             return
         bis, danach = float(bs.get("bis_minuten", 60)), float(bs.get("danach_minuten") or 0)
         spaeter = minuten >= bis + takt
-        if minuten < 0 or (minuten > bis and not (spaeter and danach and handelsphase(jetzt) == "offen")):
+        if minuten < 0 or (minuten >= bis + 1 and not (spaeter and danach and handelsphase(jetzt) == "offen")):
             return
         if minuten < float(bs.get("start_ab_minuten", 2)):
             return  # die allerersten Kurse sind oft noch vorbörslich – den offiziellen Eröffnungskurs abwarten
         stufe = int(minuten // danach * danach // takt) if spaeter else int(minuten // takt)
         if stufe <= z["takt"]:
             return
-        if spaeter and (auf + timedelta(minutes=stufe * takt)).minute == 0 and jetzt.hour in self.cfg["live"].get("marktupdate_stunden", []):
-            z["takt"] = stufe  # steht schon im Marktupdate
+        if (auf + timedelta(minutes=stufe * takt)).minute == 0 and jetzt.hour in self.cfg["live"].get("marktupdate_stunden", []):
+            z["takt"] = stufe  # steht alles im Marktupdate, das im selben Moment kommt
             return
         text = self._start_text(jetzt, auf, sp, takt, erste=z["takt"] < 0 and stufe == 0, rueckblick=65 if spaeter else 25)
         if text:  # ohne Kurse (Daten kommen ein paar Minuten verzögert) beim nächsten Durchlauf erneut
@@ -1206,8 +1206,8 @@ class LiveEngine(Sofort):
             kurs = f"Kurs {eur(x['kurs'], symbol=x['waehrung'])}"
             if x["abstand"] <= 0:
                 return f"{kurs}, es fehlt nur noch ein klarer Trend nach {'oben' if x['lang'] else 'unten'}"
-            return (f"{kurs}, Auslöser {'über' if x['lang'] else 'unter'} {eur(x['grenze'], symbol=x['waehrung'])} "
-                    f"(noch {zahl(x['abstand'] * 100, 1)} %)")
+            weg = f"noch {zahl(x['abstand'] * 100, 1)} %" if x["abstand"] >= 0.0005 else "fast erreicht"
+            return f"{kurs}, Auslöser {'über' if x['lang'] else 'unter'} {eur(x['grenze'], symbol=x['waehrung'])} ({weg})"
 
         x = werte[0]
         if len(werte) == 1:
@@ -1299,7 +1299,9 @@ class LiveEngine(Sofort):
                 werte.append(f"{name} {_pm_prozent(ik['veraenderung'])}")
         z = [f"📈 Marktupdate {jetzt:%H:%M}", " · ".join(werte) if werte else "Kurse gerade nicht abrufbar."]
         z += self._schwerpunkt_zeilen(jetzt, vor_start=jetzt < auf)
-        z += self._stark_schwach(jetzt) + self._neue_schlagzeilen(jetzt)
+        sp = schwerpunkt(self.cfg, jetzt.date())
+        z += self._fokus_neu(sp, jetzt, 35) if sp else []  # ersetzt zur vollen Stunde den Zwischenstand
+        z += self._stark_schwach(jetzt) + self._neue_schlagzeilen(jetzt, ohne=sp["symbole"] if sp else ())
         offen = self.depot.offene()
         if offen:
             z.append("💼 Offen (Papierdepot): " + ", ".join(f"{p.name} {p.richtung.title()}" for p in offen))
@@ -1348,8 +1350,8 @@ class LiveEngine(Sofort):
         teile = [f"{wort}: " + " · ".join(f"{n} {_pm_prozent(v)}" for _, n, v in liste) for wort, liste in (("Stark", vorn), ("Schwach", hinten)) if liste]
         return ([" | ".join(teile)] if teile else []) + self._gruende(sorted(vorn + hinten, key=lambda x: -abs(x[2])), jetzt)
 
-    def _neue_schlagzeilen(self, jetzt: datetime, minuten: float = 60, anzahl: int = 2) -> list[str]:
-        """Neue Schlagzeilen der letzten Stunde, die noch nicht als eigene Meldung kamen (nur im Dauerlauf)."""
+    def _neue_schlagzeilen(self, jetzt: datetime, minuten: float = 60, anzahl: int = 2, ohne: Collection[str] = ()) -> list[str]:
+        """Neue Schlagzeilen der letzten Stunde, die noch nicht als eigene Meldung kamen (nur im Dauerlauf). `ohne`: Aktien, die schon dran waren."""
         if self.ticker is None:
             return []
         zeilen, schon = [], []
@@ -1357,7 +1359,8 @@ class LiveEngine(Sofort):
         for m in self.ticker.letzte(minuten):
             aktie = next(iter(betroffen(m.titel, self.cfg["watchlist"])), None)
             e = einordnen(m, aktie)
-            if e is not None and e.wirkung and (serioes(m.quelle) or e.wirkung >= 3):
+            if e is not None and e.wirkung and e.klasse not in ("Neues Produkt", "Kurs bewegt sich") and (serioes(m.quelle) or e.wirkung >= 3) \
+                    and not (aktie and aktie["symbol"] in ohne):
                 treffer.append((e.wirkung, m, e, aktie))
         for _, m, e, aktie in sorted(treffer, key=lambda x: (x[0], x[1].zeit), reverse=True):
             symbol = aktie["symbol"] if aktie else "_MARKT"

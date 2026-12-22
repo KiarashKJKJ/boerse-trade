@@ -1105,6 +1105,11 @@ def test_vorwarnung_gleich_interessant():
         "🔴 Tesla Short: Kurs 341,00 $, Auslöser unter 340,00 $ (noch 0,3 %)"]
     LiveEngine._vorwarnen(e, [], jetzt)
     assert len(gesendet) == 2 and sorted(e.zustand["vorgewarnt"]) == ["AMD", "AVGO", "TSLA"]
+    # Der Auslöser ist nur noch ein paar Cent entfernt: „noch 0,0 %“ sagt niemandem etwas
+    knapp = [fast({**sig, "symbol": "PLTR", "name": "Palantir"}, "LONG", {"kurs": 346.9, "or_hoch": 347.0, "or_tief": 340.0}, ["Ausbruch über 347,00 $"])]
+    for s in (0, 50):
+        LiveEngine._vorwarnen(e, knapp, jetzt + timedelta(minutes=30, seconds=s))
+    assert "Auslöser über 347,00 $ (fast erreicht)" in gesendet[2]
 
 
 def test_us_eroeffnung_in_deutscher_zeit():
@@ -1218,7 +1223,7 @@ def test_marktupdate_text():
         _intraday=lambda sym, j: {"veraenderung": kurse[sym]} if sym in kurse else None,
         depot=SimpleNamespace(offene=lambda: []),
         _schwerpunkt_zeilen=lambda j, vor_start: [],   # kein Tages-Schwerpunkt
-        _stark_schwach=lambda j: ["Stark: Micron +3,0 %"], _neue_schlagzeilen=lambda j: ["📰 Neu"],
+        _stark_schwach=lambda j: ["Stark: Micron +3,0 %"], _neue_schlagzeilen=lambda j, ohne=(): ["📰 Neu"],
         zustand={"beobachtet": {"PLTR": {"name": "Palantir", "richtung": "LONG", "fehlt": ["Ausbruch über 190,00 $"]},
                                 "SAP.DE": {"name": "SAP", "richtung": "SHORT", "fehlt": ["a", "b"]}}},
         kalender=lambda j: Kalender([Termin("2026-12-10", "makro", "USA: Inflationsdaten (CPI)",

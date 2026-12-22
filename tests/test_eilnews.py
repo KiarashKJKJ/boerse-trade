@@ -440,6 +440,12 @@ def test_echte_ermittlung_wegen_wertpapierbetrug_ist_eine_nachricht():
     ("GOOGL", "Reuters", "Wall St posts fourth day of gains as Alphabet, Meta climb"),
     ("ORCL", "Reuters", "Oracle Commodity Holding reduces exercise price of warrants"),
     ("AMZN", "Reuters", "Amazon Kindle Paperwhite Kids sees price cut to $149.99"),
+    ("ORCL", "SeekingAlpha", "SA analyst upgrades/downgrades: ORCL, AMD, GAP, BIIB"),
+    ("AMD", "Reuters", "Tuesday's analyst upgrades and downgrades: AMD, Gap and Biogen"),
+    ("AMD", "MLQ.ai", "Chip stocks sink 5.6% as export bill nears Trump; AMD and Lam drop 7%"),
+    ("MSFT", "Reuters", "Microsoft Stock Holds Steady as Chip Stocks Sink on Export Bill, After Its Best Four-Day Run Since August"),
+    ("NVDA", "Investing.com", "Nasdaq sheds over 1% as new U.S. chip export curbs dent year-end rally hopes"),
+    ("AMD", "Handelsblatt", "Chip-Aktien unter Druck: Nvidia, AMD und Micron verlieren"),
 ])
 def test_klingt_nur_wie_eine_nachricht(symbol, anbieter, titel):
     """Alles echte Schlagzeilen vom 21. und 22.12.2026, die falsch beschriftet durchgekommen wären."""
@@ -459,6 +465,14 @@ def test_klingt_nur_wie_eine_nachricht(symbol, anbieter, titel):
     ("NVDA", "Nvidia's troubles spur shareholder push for boardroom changes", "Druck der Aktionäre", 0),
     ("MU", "Micron falls as Citi cuts price target", "Kursziel gesenkt", -1),
     ("AAPL", "Apple announces plan to buy back $100 billion in shares", "Aktienrückkauf, Split oder Dividende", 1),
+    ("AMD", "Goldman upgrades AMD to buy, downgrades Intel", "Hochgestuft", 1),
+    ("AMD", "Citi downgrades Nvidia, upgrades AMD", "Hochgestuft", 1),
+    ("NVDA", "Citi downgrades Nvidia and upgrades AMD", "Herabgestuft", -1),
+    ("NVDA", "Citi upgrades AMD and Nvidia, downgrades Intel", "Hochgestuft", 1),
+    ("AMD", "Chip stocks tumble as Trump signs export bill, AMD down 6%", "Exportregeln und Verbote", -1),
+    ("NVDA", "Nvidia shares steady as Trump signs chip export bill", "Exportregeln und Verbote", -1),
+    ("MSFT", "Microsoft shares flat as FTC opens antitrust probe into cloud unit", "Kartell, Klage oder Ermittlung", -1),
+    ("AMZN", "Amazon stock little changed after Q3 results miss estimates", "Zahlen schlechter als erwartet", -1),
 ])
 def test_richtige_nachrichten_bleiben(symbol, titel, klasse, richtung):
     e = next(e for a, e in einordnungen(m(titel, "Reuters"), list(WATCHLIST.values())) if a and a["symbol"] == symbol)
@@ -756,7 +770,7 @@ def test_dieselbe_geschichte_erst_beim_naechsten_schritt_wieder_wichtig():
     ("Senate leaders say they have votes to override chip bill veto", "Exportregeln und Verbote", -1),
     ("Congress overrides Trump's veto of chip export controls", "Exportregeln und Verbote", -1),
     ("Senate fails to override Trump veto of chip export bill", "Exportregeln gelockert", 1),
-    ("TRUMP SAYS HE WILL VETO CHIP EXPORT BILL", "Exportregeln gelockert", 1),
+    ("TRUMP SAYS HE WILL VETO CHIP EXPORT BILL", "Exportregeln wackeln", 1),
     ("WHITE HOUSE: TRUMP WILL REVIEW EXPORT CONTROLS MODERNIZATION ACT", "Exportregeln und Verbote", 0),
     ("White House says Trump has not decided on chip export bill", "Exportregeln und Verbote", 0),
     ("Trump says chip export bill 'goes too far'", "Exportregeln und Verbote", 0),
@@ -837,14 +851,38 @@ def test_chipgesetz_jeder_schritt_zaehlt_einmal():
                   "Trump signs chip export bill into law, Nvidia shares fall",
                   "Trump signs Export Controls Modernization Act into law",
                   "China bans purchases of Nvidia chips in response to US law",
+                  "Trump weighs veto of chip export curbs, sources say",
+                  "White House signals veto of chip export controls",
                   "Trump vows to veto chip export controls bill",
-                  "Trump says he'll veto chip export bill, sending Nvidia shares higher"):
+                  "Trump says he'll veto chip export bill, sending Nvidia shares higher",
+                  "Trump vetoes chip export bill"):
         (_, e), = [x for x in einordnungen(Meldung(titel, "", "Reuters", zeit), list(AKTIEN.values())) if x[0] and x[0]["symbol"] == "NVDA"]
         if not g.bekannt(titel, "NVDA", e.klasse, zeit, e.wirkung) and not g.erzaehlt(titel, "NVDA", e.klasse, zeit):
             gesendet.append(titel.split()[0] + " " + titel.split()[1])
             g.merken(titel, "NVDA", e.klasse, zeit)
         zeit += timedelta(minutes=20)
-    assert gesendet == ["Congress passes", "China vows", "TRUMP SAYS", "Trump signs", "China bans", "Trump vows"]
+    assert gesendet == ["Congress passes", "China vows", "TRUMP SAYS", "Trump signs", "China bans", "Trump weighs", "Trump vows", "Trump vetoes"]
+
+
+@pytest.mark.parametrize("richtung, titel", [
+    # Das Gesetz wackelt oder fällt: gut für Chip-Aktien
+    (1, "Trump Weighs Veto of Chip Export Curbs After Call With Nvidia's Huang"), (1, "Trump considers vetoing chip export bill"),
+    (1, "White House signals veto of chip export controls"), (1, "Trump mulls veto of AI chip export bill"), (1, "Trump unlikely to sign chip export bill"),
+    (1, "Trump signals he may not sign chip export bill"), (1, "TRUMP: I WILL NOT SIGN THE CHIP EXPORT BILL"), (1, "Trump won't rule out veto of chip export bill"),
+    (1, "Nvidia soars after Trump's veto of chip export bill"), (1, "Nvidia pares losses after Trump threatens veto of chip export bill"),
+    (1, "Congress can't override Trump's veto of chip export bill"), (1, "Trump droht mit Veto gegen Chip-Exportgesetz"),
+    (1, "Trump legt Veto gegen Chip-Gesetz ein"), (1, "Trump will Chip-Exportgesetz nicht unterschreiben"),
+    # Es kommt: schlecht
+    (-1, "Trump Plans to Sign Chip Export Bill This Week"), (-1, "Trump won't veto chip export bill, White House says"), (-1, "Trump rules out veto of chip export bill"),
+    (-1, "House passes chip export bill with veto-proof majority"), (-1, "Senate passes chip export bill despite Trump veto threat"),
+    (-1, "Nvidia falls as Trump signals he won't veto chip export bill"), (-1, "Trump lets chip export bill become law without signature"),
+    (-1, "Chip export bill becomes law as Trump declines to act"), (-1, "Trump unterschreibt Chip-Gesetz"), (-1, "Kongress überstimmt Trumps Veto gegen Chip-Exportgesetz"),
+    # Noch offen
+    (0, "Trump has until Jan. 2 to sign or veto chip export bill"), (0, "Chip export bill would become law if Trump takes no action by January 2"),
+])
+def test_was_ein_veto_fuer_chip_aktien_heisst(richtung, titel):
+    e = next(e for a, e in einordnungen(m(titel, "Reuters"), list(AKTIEN.values())) if a and a["symbol"] == "NVDA")
+    assert e.klasse.startswith("Exportregeln") and e.wirkung == 3 and (e.stimmung > 0.15) - (e.stimmung < -0.15) == richtung, e
 
 
 def test_ueberblick_zeigt_jeden_schritt_einer_geschichte():

@@ -134,6 +134,27 @@ def test_kurssprung_kommt_sofort_mit_grund_und_chart(buehne):
     assert b.weiter(120, NVDA=97.0) == [], "gleiche Richtung höchstens alle 30 Minuten"
 
 
+def test_moeglicher_grund_muss_zur_bewegung_passen(buehne):
+    """22.12.2026, 16:18: Zum Plus des Marktes stand ein schwacher Wert von 16:00 als möglicher Grund."""
+    b = buehne()
+    b.weiter(240, QQQ=100.0)
+    schwach = "US CB Consumer Confidence Dec: 92.2 (est 101.8; prev 103.3)"
+    b.meldung(schwach, vor_sekunden=16 * 60, quelle="marketfeed")
+    b.meldung("Trump announces 50% tariffs on all imports from the EU", vor_sekunden=8 * 60, quelle="marketfeed", link="https://example.com/z")
+    m = b.engine._moeglicher_grund
+    assert m(None, 0.005, b.zeit) is None, "Zölle machen kein Plus, und die Zahl ist zu lange her"
+    assert "tariffs" in m(None, -0.005, b.zeit).titel
+    b.meldung("US ISM Manufacturing PMI Dec: 48.1 (est 49.0; prev 48.7)", vor_sekunden=5 * 60, quelle="marketfeed", link="https://example.com/y")
+    assert "ISM" in m(None, 0.005, b.zeit).titel, "ein paar Minuten nach der Zahl kann sie es sein"
+    # Zur Firma selbst: Große Nachrichten wirken manchmal andersherum, kleine nicht
+    b = buehne()
+    m = b.engine._moeglicher_grund
+    b.meldung("Tesla price target raised to $500 at Citi", quelle="Reuters", link="https://example.com/x")
+    assert m("TSLA", -0.02, b.zeit) is None and "Citi" in m("TSLA", 0.02, b.zeit).titel
+    b.meldung("Tesla Q4 deliveries beat estimates", quelle="Reuters", link="https://example.com/w")
+    assert "beat" in m("TSLA", -0.02, b.zeit).titel
+
+
 def test_kurssprung_ohne_grund_wird_nachgereicht(buehne):
     b = buehne()
     b.weiter(240, TSLA=100.0)
@@ -651,7 +672,7 @@ def test_reaktion_kommt_noch_einmal_wenn_sie_viel_groesser_wird(buehne):
     b.weiter(304, QQQ=100.0)
     b.meldung("US Core PCE Price Index MoM Actual 0.4% (Forecast 0.2%, Previous 0.3%)", quelle="FinancialJuice", vor_sekunden=2)
     texte = b.weiter(16, QQQ=99.7)
-    assert len(texte) == 1 and "Nasdaq seit der Meldung −0,3 %" in texte[0], texte
+    assert len(texte) == 1 and "Nasdaq 100 seit der Meldung −0,3 %" in texte[0], texte
     b.weiter(140, QQQ=99.7)
     kopie = {**b.engine.zustand, "gewarnt": list(b.engine.zustand["gewarnt"])}
     b.engine._makro_danach(b.zeit + timedelta(seconds=30))
@@ -815,7 +836,27 @@ def test_nachrichten_im_ueberblick_und_in_jedem_zwischenstand(buehne):
     b.meldung("Money Matters: Congress Passes AI Chip Export Restrictions Amid Nvidia Scandal", vor_sekunden=80, quelle="WKMG", link="https://example.com/x")
     stand(41)
     zeilen = [z for z in b.texte[-1].splitlines() if z[0] in "📈📉📰"]
-    assert zeilen == ["📈 Exportregeln gelockert: Trump says he will veto the chip export bill (Reuters, 15:35)",
+    assert zeilen == ["📈 Exportregeln wackeln: Trump says he will veto the chip export bill (Reuters, 15:35)",
                       "📰 Nvidia CEO Huang to speak at CES on January 5 (Reuters, 15:34)"], b.texte[-1]
     stand(46)
     assert "📰 Nichts Neues zu Nvidia." in b.texte[-1], "jede Schlagzeile nur einmal"
+    # Zur vollen Stunde ersetzt das Marktupdate den Zwischenstand: Die Nachrichten zur Aktie des Tages stehen dann dort
+    b.zeit = um(17, 0)
+    b.speicher.aktualisieren(0)
+    b.meldung("Nvidia CEO Huang details compliance overhaul to rebuild trust", vor_sekunden=600, link="https://example.com/p")
+    b.meldung("Trump signs chip export bill into law", vor_sekunden=300, link="https://example.com/q")
+    b.meldung("Scoop: Apple car launches in Richmond", vor_sekunden=200, quelle="Axios", link="https://example.com/r")
+    update = b.engine.marktupdate_text(b.zeit).splitlines()
+    assert "📉 Exportregeln und Verbote: Trump signs chip export bill into law (Reuters, 16:55)" in update, update
+    assert "📰 Nvidia CEO Huang details compliance overhaul to rebuild trust (Reuters, 16:50)" in update
+    assert sum("Trump signs" in z for z in update) == 1 and not any("Richmond" in z for z in update), update
+
+
+def test_marktupdate_kommt_zur_vollen_stunde_sofort(buehne):
+    """Nicht erst beim nächsten Durchlauf irgendwann in der Minute."""
+    b = buehne(um(16, 59))
+    b.cfg["live"]["marktupdate_stunden"] = [17]
+    assert not any("Marktupdate" in t for t in b.weiter(56))
+    texte = b.weiter(12)
+    assert [t.splitlines()[0] for t in texte] == ["📈 Marktupdate 17:00"], texte
+    assert not any("Marktupdate" in t for t in b.weiter(60)), "nur einmal"

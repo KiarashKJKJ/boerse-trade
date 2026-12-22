@@ -62,7 +62,7 @@ _MUELL = re.compile("|".join((
     r"chronologie|faktencheck|letters?|editorial|op-ed|viewpoint|leserbrief)\s*[-–—:|]", r"^(?:why|how|what|when|who|where|which|was|warum|wieso|weshalb|wie|wann|welche\w*)\b",
     r"\(rating (?:up|down)grade\)",
     # Tägliche Listen und Automaten-Texte
-    r"\bhere are (?:the |these |\d+ )*(?:\w+ )?(?:top|biggest|key)\b", r"\btop \d+ (?:up|down)grades\b", r"\btop (?:wall street|analyst|\d+)\b.{0,30}\b(?:forecast\w*|calls|picks|analysts)\b",
+    r"\bhere are (?:the |these |\d+ )*(?:\w+ )?(?:top|biggest|key)\b", r"\btop \d+ (?:up|down)grades\b", r"\b(?:up|down)grades?\s?(?:/|&|and|und)\s?(?:up|down)grades?\b", r"\btop (?:wall street|analyst|\d+)\b.{0,30}\b(?:forecast\w*|calls|picks|analysts)\b",
     r"\b(?:yieldmax|direxion|graniteshares|t-rex|leverage shares|defiance|roundhill|rex shares)\b", r"\betfs?\b.{0,40}\b(?:declares?|dividend|distribution)\b",
     r"\bmost accurate analysts\b", r"\bcompared to competitors\b", r"\b(?:under|out)performs? (?:mon|tues|wednes|thurs|fri)day\b",
     # „Granola bars sold at Amazon recalled“: Da ruft ein Hersteller etwas zurück, nicht Amazon
@@ -161,6 +161,7 @@ KLASSEN = (
                                            rf"\bbetter[- ]than[- ]expected\b|übertr\w+.{{0,40}}{_ERWARTET}|über (?:den )?erwartungen|besser als erwartet|(?<!after )(?<!after a )(?<!after its )(?<!despite )(?<!despite a )\brecord (?:revenue|profit|quarter|sales)\b|rekordgewinn|rekordumsatz|{_ERWARTET}\b.{{0,15}}\bübertr\w+"),
     _k("Exportregeln und Verbote", 3, -1, r"\bexport\w*.{0,25}\b(?:controls?|curbs?|restrict\w+|ban(?:s|ned)?|licen[cs]\w+|rules?|limits?|bills?|crackdown)\b(?! compliance)|\bexport (?:law|act|legislation|package)\b|\bchip (?:curbs?|controls?|restrictions?|ban)\b|\b(?:ban(?:s|ned)?|bar(?:s|red)|block(?:s|ed)?)\b.{0,40}\b(?:chips?|sales?|exports?|imports?|app|iphones?|purchases?|deal)\b|"
                                           r"\bblacklist\w*|\bsanction\w*|(?:export|ausfuhr)(?:verbot|kontroll|beschränk|regel|auflage|gesetz)\w*|\bverbietet\b|"
+                                          r"^(?=.*\b(?:trump\w*|us|usa|u\.s\.|(?:us-)?kongress|(?:us-)?senat|washington|weißes haus)\b)(?!.*\b(?:eu|europ\w*|brüssel)\b).*\bchip-?gesetz\w*|"
                                           r"\b(?:sign|pass|approv|clear|adopt|enact|advanc)\w*\b.{0,50}(?:\bchips? (?:[\w-]+ ){0,2}(?:bills?|legislation|laws?|crackdown)|\bexport (?:law|act|legislation)|"
                                           rf"\b{_CHIPGESETZ})\b|"
                                           r"\b(?:halt|stop|suspend|prohibit|restrict)\w*\b.{0,40}\b(?:exports?|shipments?|sales)\b.{0,30}\bchina\b|"
@@ -287,6 +288,36 @@ _WIDERSTAND = re.compile(r"\b(?:block\w*|reject\w*|oppos\w*|refus\w*|against|fai
 _VERNEINT = re.compile(r"\b(?:not|no|never|denies|denied|unlikely to|rules out|without|kein\w*|nicht|dementiert)\b", re.IGNORECASE)
 
 
+# Trump und das Chip-Gesetz. „Veto“ allein sagt noch nichts: „weighs veto“ ist gut für Chip-Aktien, „won't veto“ schlecht, „sign or veto“ offen
+_NICHT = r"(?:\b(?:will|would|does|do|did|is|may|might|could) not|n['’]t|\bnot)\s+(?:(?:going|plan\w*|want\w*|expected|likely|intend\w*|rush|about|ready) to\s+)?"
+_VETO_OFFEN = re.compile(r"\bsign\w*,? or (?:to )?veto|\bveto\w*,? or (?:to )?sign|\bveto (?:deadline|window|powers?|pen|decision|question|option)\b|\b(?:whether|if|unless|ob)\b.{0,40}\bveto", re.IGNORECASE)
+_KEIN_VETO = re.compile(rf"{_NICHT}veto|(?<!n't )(?<!n’t )(?<!not )\brul(?:es?|ed|ing) out\s+(?:\w+\s+){{0,3}}veto|\bunlikely to veto|\b(?:no|kein) veto|\bveto[- ]?proof|\bverzichtet auf (?:\w+ )?veto|"
+                        r"\b(?:drops?|dropped|withdr\w+|abandon\w*|retreat\w* from|backs? (?:off|away from|down from|down on))\s+(?:[\w'’]+\s+){0,3}veto|"
+                        r"\b(?:despite|def(?:y|ies|ying)|ignor\w+|over|trotz)\b.{0,40}\bveto(?: threat|-?drohung)", re.IGNORECASE)
+_VETO_FEST = re.compile(r"\bvetoe[sd]\b|\b(?:trump|president|white house)['’]s veto\b(?! threat)|\b(?:on|after|following|nach) (?:trumps?|president\w*|white house) veto\b(?! threat)|"
+                        r"\blegt\w*\b.{0,30}\bveto\b.{0,60}\bein\b|\bveto eingelegt\b", re.IGNORECASE)
+_UNTERSCHREIBT_NICHT = re.compile(rf"(?:{_NICHT}|\b(?:unlikely|unwilling|reluctant|refus\w+|declin\w+|hesita\w+) to\s+)sign\b|\bhold\w* off (?:on )?signing\b|\bdelay\w* signing\b|"
+                                  r"\bnicht unterschreiben\b|\bunterschreibt\b.{0,60}\bnicht\b", re.IGNORECASE)
+_WIRD_GESETZ = re.compile(r"\bbec(?:omes?|ame|oming) law\b|\bwithout (?:his |a |trump['’]s |(?:the )?president['’]s )?signature\b|\bohne (?:trumps )?unterschrift\b", re.IGNORECASE)
+_BEDINGT = re.compile(r"\b(?:could|would|may|might|if|unless|until|before|könnte|wenn|falls)\b", re.IGNORECASE)
+
+
+def _gesetzeslage(titel: str) -> tuple[str, int] | None:
+    """Wie steht es um das Chip-Gesetz? (Klasse, Richtung für die Chip-Aktien) – None, wenn die Schlagzeile dazu nichts Besonderes sagt."""
+    if re.search(_UEBERSTIMMT, titel, re.IGNORECASE):
+        haelt = re.search(r"\b(?:fails?|failed|failing|falls? short|unable|lacks?|cannot|can['’]t)\b", titel, re.IGNORECASE)  # „fails to override“: Das Veto hält
+        return ("Exportregeln gelockert", 1) if haelt else ("Exportregeln und Verbote", -1)
+    if re.search(r"\bveto", titel, re.IGNORECASE):
+        if _KEIN_VETO.search(titel):
+            return "Exportregeln und Verbote", -1
+        if _VETO_OFFEN.search(titel):
+            return "Exportregeln und Verbote", 0
+        return ("Exportregeln gelockert" if _VETO_FEST.search(titel) else "Exportregeln wackeln"), 1
+    if _WIRD_GESETZ.search(titel):
+        return "Exportregeln und Verbote", 0 if _BEDINGT.search(titel) else -1
+    return ("Exportregeln wackeln", 1) if _UNTERSCHREIBT_NICHT.search(titel) else None
+
+
 def ist_muell(titel: str, anbieter: str = "") -> bool:
     """Werbung, Ratgeber, Rückblicke, Rechenbeispiele, Anwalts-Aufrufe – nichts, worauf man handeln kann."""
     if anbieter and not re.search(r"[A-Za-z]", anbieter):
@@ -329,9 +360,10 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
         treffer = [k for k in treffer if not k.name.startswith("Panne")]
     if not treffer:
         return None
-    if re.search(_UEBERSTIMMT, titel, re.IGNORECASE) and any(k.name.startswith("Exportregeln") for k in treffer):
-        haelt = re.search(r"\b(?:fails?|failed|failing|falls? short|unable|lacks?)\b", titel, re.IGNORECASE)  # „fails to override“: Das Veto hält
-        treffer = [k for k in klassen if k.name == ("Exportregeln gelockert" if haelt else "Exportregeln und Verbote")]
+    kritisch = any(w in titel.lower() for w in KRITISCH)
+    if any(k.name.startswith("Exportregeln") for k in treffer) and (gesetz := _gesetzeslage(titel)):
+        wirkung = 1 if _AUFFORDERUNG.search(titel) else 3  # „Huang urges Trump to veto chip bill“ ist nur ein Wunsch
+        return Einordnung(gesetz[0], wirkung, round(gesetz[1] * _STAERKE[wirkung], 2), kritisch)
     if not _WIDERSTAND.search(titel):
         namen = {k.name for k in treffer}
         treffer = [k for k in treffer if _GENAUER.get(k.name) not in namen]
@@ -352,7 +384,7 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
         stimmung = 0.0 if unklar or abs(wort) < 0.3 else max(-0.5, min(0.5, wort))
     else:
         stimmung = richtung * _STAERKE[wirkung]
-    return Einordnung(k.name, wirkung, round(stimmung, 2), any(w in titel.lower() for w in KRITISCH))
+    return Einordnung(k.name, wirkung, round(stimmung, 2), kritisch)
 
 
 # „Nvidia-Chips“, „Tesla-Rückruf“: gehört zur Firma. „Apple-Zulieferer“ oder „Meta-Analyse“ nicht.
@@ -385,7 +417,7 @@ def nennt(titel: str, aktie: dict) -> bool:
     return not (aktie["symbol"] == "JPM" and _BANK_ALS_ANALYST.search(titel))
 
 
-_CHIPREGEL = re.compile(rf"^(?=.*(?:\b(?:chips?|chip ?makers?|semiconductors?|gpus?|h20|h200|{_CHIPGESETZ})\b|halbleiter)).*\b(?:u\.?s\.?|usa|america\w*|trump|white house|commerce|congress|kongress|senate?|house|"
+_CHIPREGEL = re.compile(rf"^(?=.*(?:\b(?:chips?|chipgesetz\w*|chip ?makers?|semiconductors?|gpus?|h20|h200|{_CHIPGESETZ})\b|halbleiter)).*\b(?:u\.?s\.?|usa|america\w*|trump|white house|commerce|congress|kongress|senate?|house|"
                         r"lawmakers?|china|chinese|beijing|netherlands|dutch|eu)\b", re.IGNORECASE)
 
 
@@ -397,6 +429,15 @@ _MARKTBERICHT = re.compile(r"\b(?:(?:european?|u\.?s\.?|asian?|global|world|japa
 
 # „Wall St posts fourth day of gains as Alphabet, Meta climb“
 _MARKT_ZUERST = re.compile(r"^(?:u\.?s\.? stocks|stocks|wall st(?:reet)?|(?:the )?(?:dow|nasdaq|s&p 500)(?: jones| composite| 100)?|stock market|(?:european|asian|world|global) (?:stocks|shares|markets))\b(?!['’]s\b)", re.IGNORECASE)
+# „Chip stocks sink 5.6% as export bill nears Trump; AMD and Lam drop 7%“: die Kurse einer ganzen Branche, die Aktie ist nur ein Beispiel
+_BRANCHE_ZUERST = re.compile(r"^(?:(?:u\.?s\.?|ai|big|megacap|mega-cap) )*(?:chip(?:maker)?s?|semiconductors?|tech(?:nology)?|ai|megacap|mega-cap|magnificent (?:seven|7)|chip- und \w+|(?:chip|tech|ki)-?)"
+                             r"(?: (?:and|&) \w+)?[ -]?(?:stocks?|shares?|giants|aktien|werte)\b.{0,20}\b(?:s[aiu]nk\w*|slump\w*|slid\w*|fall\w*|fell|drop\w*|tumbl\w*|plung\w*|slip\w*|los\w+|retreat\w*|"
+                             r"rall\w*|ris\w+|rose|jump\w*|climb\w*|gain\w*|surg\w*|soar\w*|rebound\w*|mixed|lower|higher|down|up|under pressure|unter druck|fallen|steigen|rutschen|brechen|verlieren|legen)\b", re.IGNORECASE)
+
+
+def _marktbericht(titel: str) -> bool:
+    """Erzählt nur, wie die Kurse laufen. Steht in einem Branchenbericht ein neuer Schritt („… as Trump signs …“), ist es eine Nachricht."""
+    return bool(_MARKT_ZUERST.search(titel) or (_BRANCHE_ZUERST.search(titel) and not _schritte(titel, "Exportregeln und Verbote")))
 
 
 def chipregel(titel: str) -> bool:
@@ -554,7 +595,7 @@ _SELBST = {"Gewinnwarnung", "Prognose erhöht", "Ausblick besser als erwartet", 
 _URTEIL = {"Hochgestuft", "Herabgestuft", "Kursziel erhöht", "Kursziel gesenkt", "Wette auf fallende Kurse", "Großanleger steigt aus"}
 _URTEIL_ANDERE = re.compile(r"^[^:]{2,40}:\s|(?i:target|rating|kursziel|\bpt)\b.{0,12}\b(?i:on|for|of|für|von)\s+(?!\$|\d)[A-ZÄÖÜ]")  # „Vistra Energy: BMO hebt Kursziel“, „price target on Vistra“
 # … und hier eine Behörde: Das betrifft die Aktie auch, wenn ihr Kurs gerade in die andere Richtung läuft
-_BEHOERDLICH = {"Exportregeln und Verbote", "Exportregeln gelockert", "Kartell, Klage oder Ermittlung", "Klage oder Ermittlung vom Tisch", "Gerichtsurteil"}
+_BEHOERDLICH = {"Exportregeln und Verbote", "Exportregeln gelockert", "Exportregeln wackeln", "Kartell, Klage oder Ermittlung", "Klage oder Ermittlung vom Tisch", "Gerichtsurteil"}
 # „as it cuts outlook“, „after Q3 results miss estimates“, „despite raising forecast“ meint noch dieselbe Firma
 _DIESELBE = re.compile(r"(?:its?|they|their|the|this|a|an|company|firm|[\w-]*maker|giant|q[1-4]|[$\d]\S*|first|second|third|fourth|quarter\w*|results?|earnings|eps|profits?|"
                        r"revenues?|sales|demand|outlook|guidance|forecasts?|shares?|stock|deliver\w+|margins?|orders?|strong\w*|weak\w*|solid|record|new|ai|cloud|data|ads?|"
@@ -595,6 +636,10 @@ def _eigener_teil(titel: str, aktie: dict) -> tuple[str, list[str]]:
     return " – ".join(eigen), [t for t in teile if t not in eigen]
 
 
+_KURS_RUHIG = re.compile(r"\b(?:stocks?|shares?|aktien?)\b.{0,20}\b(?:stead(?:y|ies)|flat|(?:little|barely) changed|unchanged|stable|firm|resilient|shrugs? off|holds? up|unverändert|stabil)\b", re.IGNORECASE)
+_CHIPFIRMEN = ("NVDA", "AMD", "AVGO", "MU")
+
+
 def _nur_eigenes(e: Einordnung | None, eigen: str, rest: list[str], titel: str, aktie: dict) -> Einordnung | None:
     """Was über eine andere Firma gesagt wird, zählt nicht für diese Aktie. Reagiert ihr Kurs aber darauf, ist es eine Nachricht wert."""
     mein, wort = _vor_gericht(eigen, aktie) or _aus_klassen(eigen, KLASSEN), bewerte_titel(eigen)
@@ -605,6 +650,8 @@ def _nur_eigenes(e: Einordnung | None, eigen: str, rest: list[str], titel: str, 
         return Einordnung("Nachricht", 1 if max(abs(wort.stimmung), abs(ganz.stimmung)) >= 0.45 else 0, stimmung, wort.kritisch)
     if mein and mein.klasse == e.klasse:
         return mein
+    if mein is None and e.klasse.startswith("Exportregeln") and aktie["symbol"] not in _CHIPFIRMEN and _KURS_RUHIG.search(eigen):
+        return Einordnung("Nachricht", 0, 0.0, False)  # „Microsoft stock holds steady as chip stocks sink on export bill“
     if e.klasse in _URTEIL and not _stellen(eigen, e.klasse) and any(_stellen(t, e.klasse) and _URTEIL_ANDERE.search(t) for t in rest):
         return mein or Einordnung("Nachricht", 0, 0.0, wort.kritisch)  # „hebt Kursziel für Vistra nach Deal mit Amazon“: Das Urteil gilt Vistra
     if mein and mein.stimmung and mein.klasse in _BEHOERDLICH:
@@ -649,7 +696,7 @@ def _nur_am_rand(titel: str, aktie: dict) -> Einordnung | None:
     return None
 
 
-_GEWICHT = {k.name: k.wirkung for k in KLASSEN} | {"Konkurrenz": 2}
+_GEWICHT = {k.name: k.wirkung for k in KLASSEN} | {"Konkurrenz": 2, "Exportregeln wackeln": 3}
 # „JPMorgan rolls out tool to fight fraud“ ist kein Betrugsfall
 _SCHUTZ = re.compile(r"\b(?:fight\w*|prevent\w*|detect\w*|combat\w*|protect\w*|stop\w*|tackl\w*|curb\w*|against|warns?|victims?|anti-?)\b.{0,30}\b(?:fraud|betrug)|"
                      r"\bfraud\w*\b.{0,20}\b(?:detection|prevention|protection|tools?|fighting|losses|scams?|victims?)\b", re.IGNORECASE)
@@ -678,8 +725,8 @@ def _einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     if not nennt(m.titel, aktie) and not (aktie["symbol"] == "NVDA" and (_SCHNELL_MARKT.search(m.quelle) or serioes(m.quelle)) and chipregel(m.titel)):
         b = branche(m.titel) if serioes(m.quelle) and not _VERNEINT.search(m.titel) else None
         return b[1] if b and b[0] == aktie["symbol"] else None
-    if _MARKT_ZUERST.search(m.titel):  # Der Bericht über den ganzen Markt nennt die Aktie nur als Beispiel
-        return Einordnung("Nachricht", 0, 0.0, False)
+    if _marktbericht(m.titel):  # Der Bericht über den ganzen Markt nennt die Aktie nur als Beispiel
+        return None
     if _verdraengt(m.titel, aktie):
         wirkung = 2 if serioes(m.quelle) else 1
         return Einordnung("Konkurrenz", wirkung, -_STAERKE[wirkung], False)
@@ -691,6 +738,10 @@ def _einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     eigen, rest = _eigener_teil(m.titel, aktie)
     if eigen and rest:
         e = _nur_eigenes(e, eigen, rest, m.titel, aktie)
+    for trenner in (r"[,;]\s*", r"[,;]\s*|\s+(?:and|und)\s+"):  # „Citi downgrades Nvidia, upgrades AMD“: zwei Urteile, für jede Aktie gilt ihr eigenes
+        if e and e.klasse in _URTEIL and not e.stimmung:
+            urteil = _aus_klassen(", ".join(t for t in re.split(trenner, m.titel) if nennt(t, aktie)), KLASSEN)
+            e = urteil if urteil and urteil.klasse in _URTEIL else e
     if e and e.klasse in ("Kurs bewegt sich", "Neues Produkt") and not _handelt(m.titel, aktie, e.klasse):
         return Einordnung("Nachricht", 0, 0.0, e.kritisch)
     if e and _nicht_gemeint(m.titel, aktie, e.klasse):  # „Burry exits Nvidia position, reopens Palantir short“: Für Palantir zählt der zweite Teil
@@ -760,7 +811,11 @@ _SCHRITTE = tuple((name, re.compile(muster, re.IGNORECASE)) for name, muster in 
     ("will unterschreiben", r"(?:\b(?:will|shall)|['’]ll|\b(?:vows?|plans?|intends?|agrees?|promises?|ready|trump|president) to)\s+(?:\w+\s+)?sign\b|\bwill\b.{0,30}\bunterschreiben\b"),
     ("unterschrieben", r"\b(?:signs|(?<!be )signed|enacts|enacted|takes? effect|unterschreibt|unterschrieben|unterzeichnet|in kraft)\b"),
     ("Veto überstimmt", r"\boverrid(?:e|es|ing|den)\b|\boverrode\b|\büberstimm\w*"),
-    ("Veto droht", r"(?:\b(?:will|may|might|could|shall|to)|['’]ll)\s+(?:\w+\s+)?veto\b|\bveto threat\b|\bdroht\b.{0,30}\bveto\b"),
+    ("Veto möglich", r"\b(?:weigh|consider|mull|float|hint|lean|eye|signal)\w*\b.{0,40}\bveto|\b(?:may|might|could)\s+(?:\w+\s+)?veto\b|\b(?:erwägt|prüft)\b.{0,40}\bveto\b"),
+    ("Veto droht", r"(?:\b(?:will|shall|to)|['’]ll)\s+(?:\w+\s+)?veto\b|\bthreat\w*\b.{0,30}\bveto|\bveto threat\b|\bdroht\b.{0,30}\bveto\b"),
+    ("kein Veto", _KEIN_VETO.pattern),
+    ("unterschreibt nicht", _UNTERSCHREIBT_NICHT.pattern),
+    ("wird Gesetz", _WIRD_GESETZ.pattern),
     ("abgelehnt", r"\b(?:vetoe[sd]|vetoing|reject\w*|blocks?|blocked|fails?|failed|strikes? down|ablehn\w*|abgelehnt|lehnt)\b"),
     ("Trump spricht", r"\b(?:trump|white house)\b:?\s+(?:\w+\s+)?(?:says?|tells?|calls?|signals?|considers?|weighs?|reviews?|slams?|blasts?|praises?|criticiz\w*|questions?|likes?|dislikes?|hints?|meets?|declines?|undecided|looking|reviewing|i|we)\b"),
     ("China handelt", r"\b(?:china|beijing|peking)\b.{0,50}\b(?:bans?|banned|blocks?|blocked|imposes?|imposed|restricts?|launch(?:es|ed)|opens?|orders?|verbietet|verhängt)\b"),
@@ -781,6 +836,8 @@ def _schritte(titel: str, klasse: str) -> set[str]:
     schritte = {name for name, muster in _SCHRITTE if muster.search(titel)}
     if _KEINE_ANTWORT.search(titel):
         schritte.discard("Antwort")  # „curbs daring China to hit back“
+    if schritte & {"Veto möglich", "Veto droht", "kein Veto"} and not re.search(r"\bvetoe[sd]\b", titel, re.IGNORECASE):
+        schritte.discard("abgelehnt")  # „considers vetoing“ ist noch kein Veto
     if len(schritte) > 1:
         schritte.discard("Trump spricht")  # „Trump says he'll veto“ ist dasselbe wie „Trump vows to veto“
     return schritte | {z.replace(" ", "") for z in zahlen}

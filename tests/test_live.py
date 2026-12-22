@@ -737,8 +737,11 @@ def test_schwerpunkt_boersenstart_vorher_zum_start_und_danach(umgebung):
     assert zwischen.startswith("📊 Zwischenstand 15:35 – Nvidia\n➖ Nvidia 101,10 $ · +1,1 % heute · seit Eröffnung (101,00 $) +0,1 % · "
                                "noch keine klare Richtung"), "nach einer Kerze gibt es noch keinen Trend"
     assert "Long über" not in zwischen and "Kaufsignale frühestens ab 16:00" in zwischen
-    e._boersenstart(_um(16, 2))   # erste 30 Minuten vorbei: Auslöse-Kurse
-    ik = e._intraday("NVDA", _um(16, 2))
+    n, u.cfg["live"]["marktupdate_stunden"] = len(u.gesendet), [16]
+    e._boersenstart(_um(16, 0))
+    assert len(u.gesendet) == n, "um 16 Uhr kommt das Marktupdate, da steht dasselbe drin"
+    e._boersenstart(_um(16, 5))   # erste 30 Minuten vorbei: Auslöse-Kurse
+    ik = e._intraday("NVDA", _um(16, 5))
     assert f"   → Über der Long-Marke ({eur(ik['or_hoch'], symbol='$')}) · " in u.gesendet[-1] and ik["or_fertig"]
     assert "kommt sofort „🟢 JETZT LONG KAUFEN“" in u.gesendet[-1], "die Erklärung steht einmal dabei"
     ruhig = {**ik, "kurs": (ik["or_hoch"] + ik["or_tief"]) / 2}
@@ -750,9 +753,9 @@ def test_schwerpunkt_boersenstart_vorher_zum_start_und_danach(umgebung):
     n = len(u.gesendet)
     e._boersenstart(_um(16, 31))
     assert len(u.gesendet) == n, "nach 60 Minuten Schluss"
-    # minütliche Prüfung zwischen den Durchläufen übernimmt das auch ohne offene Trades
-    e.zustand["boersenstart"]["takt"] = 5
-    assert e.puls(_um(16, 30)) and u.gesendet[-1].startswith("📊 Zwischenstand 16:30")
+    # Die Prüfung zwischen den Durchläufen übernimmt das auch ohne offene Trades. Sie kommt nie auf die Sekunde genau
+    e.zustand["boersenstart"]["takt"] = 11
+    assert e.puls(_um(16, 30) + timedelta(seconds=3)) and u.gesendet[-1].startswith("📊 Zwischenstand 16:30")
     # Mit `danach_minuten` geht es seltener weiter; zur vollen Stunde reicht das Marktupdate
     u.cfg["live"]["schwerpunkt"]["boersenstart"]["danach_minuten"] = 30
     u.cfg["live"]["marktupdate_stunden"] = [17, 18]

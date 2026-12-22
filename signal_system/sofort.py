@@ -354,10 +354,12 @@ class Sofort:
         for m in self.ticker.letzte(45):
             titel_passt = aktie is not None and aktie in eilnews.betroffen(m.titel, self.cfg["watchlist"])
             e = eilnews.einordnen(m, aktie) if titel_passt else eilnews.einordnen(m, None)
-            if e is None or (e.wirkung == 0 and not eilnews.serioes(m.quelle)):
-                continue
-            punkte = 1.0 + 2 * e.wirkung + (1.5 if e.stimmung * bewegung > 0 else -1.5 if e.stimmung * bewegung < 0 else 0)
-            punkte -= (jetzt - m.zeit).total_seconds() / 60 / 20
+            alter = (jetzt - m.zeit).total_seconds() / 60
+            if e is None or (e.wirkung == 0 and not eilnews.serioes(m.quelle)) or (e.klasse == eilnews.marktnews.DATEN and alter > 12):
+                continue  # US-Zahlen wirken in den ersten Minuten, eine Viertelstunde später nicht mehr
+            if e.stimmung * bewegung < 0 and (e.wirkung < 3 or not titel_passt) and e.klasse != "Zinsentscheid":
+                continue  # „Zölle angekündigt“ ist kein Grund für ein Plus. Nur große Nachrichten zur Firma selbst wirken manchmal andersherum
+            punkte = 1.0 + 2 * e.wirkung + (1.5 if e.stimmung * bewegung > 0 else -1.5 if e.stimmung * bewegung < 0 else 0) - alter / 20
             if punkte > punkte_beste:
                 beste, punkte_beste = m, punkte
         return beste
@@ -496,12 +498,12 @@ class Sofort:
         heute = self._tagesbewegung(kurs_symbol, jetzt)
         if heute:
             seit = "" if r is None else f"seit der Meldung {pm_prozent(r)}" if reagiert else "noch keine klare Reaktion"
-            z.append(" · ".join(t for t in ("Kurs " + eur(heute[0], symbol=self._waehrung(symbol)) if a else "", ("Nasdaq " if not a else "") + seit
-                                            if seit else "", ("Nasdaq " if not a and not seit else "") + f"{seit_wort(jetzt)} {pm_prozent(heute[1])}") if t))
+            z.append(" · ".join(t for t in ("Kurs " + eur(heute[0], symbol=self._waehrung(symbol)) if a else "", ("Nasdaq 100 " if not a else "") + seit
+                                            if seit else "", ("Nasdaq 100 " if not a and not seit else "") + f"{seit_wort(jetzt)} {pm_prozent(heute[1])}") if t))
         if gegenlaeufig and e.klasse not in OHNE_ERWARTUNG:
             z.append("Achtung: Der Kurs läuft genau andersherum als erwartet. Es zählt der Kurs.")
         if a and eilnews.chipregel(m.titel):
-            andere = [b["name"] for b in self.cfg["watchlist"] if b["symbol"] in ("NVDA", "AMD", "AVGO", "MU") and b is not a]
+            andere = [b["name"] for b in self.cfg["watchlist"] if b["symbol"] in eilnews._CHIPFIRMEN and b is not a]
             if andere:
                 z.append("Kann auch " + ", ".join(andere) + " bewegen.")
         t = self.depot.offen_fuer(symbol) if a else None
