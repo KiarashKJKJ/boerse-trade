@@ -10,3 +10,5 @@ websockets>=13
 # Bilder zu den Meldungen (Kerzen-Charts) und verschlüsselter Versand an die eigene App
 pillow>=10
 cryptography>=42
+# Informationsblatt (PDF) zu einem Knock-out-Schein lesen
+pypdf>=5

@@ -608,52 +608,59 @@ def knoepfe_antippen(engine, server: str, thema: str) -> list[float]:
 
 
 REGISTER = "https://registers.esma.europa.eu/solr/esma_registers_firds/select"
-# Herausgeber der Scheine bei Trade Republic: ihre öffentliche Seite zu einer ISIN und je zwei bekannte Scheine auf Nvidia
-HERAUSGEBER = {
-    "HSBC": ("https://www.hsbc-zertifikate.de/home/suche?query={isin}", ["DE000HS4ZUK6", "DE000HT52201"]),
-    "Société Générale": ("https://www.sg-zertifikate.de/product-details/{wkn}", ["DE000SJ1DL90", "DE000SJ33QJ6"]),
-    "UBS": ("https://keyinvest-de.ubs.com/produkt/detail/index/isin/{isin}", ["DE000UJ6HKP3", "DE000UP44ZK5"]),
-    "Vontobel": ("https://markets.vontobel.com/de-de/produkte/hebel/turbo-optionsscheine-open-end/{isin}", ["DE000VC7WJE2", "DE000VM4S9K1"]),
+# Bekannte Scheine auf Nvidia, je Herausgeber
+TESTSCHEINE = {
+    "HSBC": ["DE000HS4ZUK6"],
+    "Société Générale": ["DE000SX4EP85", "DE000FC7B5T0"],
+    "UBS": ["DE000UJ6HKP3", "DE000WA68ST8", "DE000WA84WN0", "DE000WA9FEW7"],
+    "Vontobel": ["DE000VM4S9K1"],
 }
-STAMMDATEN = re.compile(r"Basispreis|Knock-?\s?Out|Barriere|Bezugsverh|strike|barrier", re.I)
 
 
 def teste_scheine() -> None:
-    """Woher kommen die Stammdaten eines Knock-out-Scheins? EU-Register (ESMA FIRDS) und öffentliche Seiten der Herausgeber.
+    """Woher kommen die Stammdaten eines Knock-out-Scheins? EU-Register (ESMA FIRDS) und das Informationsblatt von HSBC.
     Zeigt nur Stammdaten bekannter Scheine, keine Kurse und nichts von euch."""
+    import io
     kopf = {"User-Agent": USER_AGENT}
 
-    def einer(name: str, seite: str, isin: str) -> list[str]:
-        zeilen = [f"\n== {name} {isin}"]
+    def register(isin: str) -> list[str]:
+        zeilen = [f"\n== {isin}"]
         try:
             t0 = time.monotonic()
-            r = requests.get(REGISTER, params={"wt": "json", "q": f"isin:{isin}", "rows": 2, "sort": "valid_from_date desc", "fl": "*,[child]"},
+            r = requests.get(REGISTER, params={"wt": "json", "q": f"isin:{isin}", "rows": 60, "sort": "valid_from_date desc",
+                                               "fl": "mic,gnr_full_name,gnr_short_name,valid_from_date,publication_date,status,drv_option_type,drv_underlng_isin,lei,latest_received_flag"},
                              headers=kopf, timeout=15)
             d = r.json() if "json" in r.headers.get("content-type", "") else {}
+            docs = d.get("response", {}).get("docs", [])
             zeilen.append(f"  Register: HTTP {r.status_code} nach {time.monotonic() - t0:.1f} s, {d.get('response', {}).get('numFound')} Einträge {str(d.get('error', ''))[:200]}")
-            for x in d.get("response", {}).get("docs", []):
-                zeilen.append("    " + json.dumps({k: v for k, v in x.items() if k not in ("collectorParent", "_version_", "_root_", "id", "type_s")},
-                                                  ensure_ascii=False)[:2300])
+            je_platz: dict[str, list[dict]] = {}
+            for x in docs:
+                je_platz.setdefault(x.get("mic", "?"), []).append(x)
+            for mic, xs in je_platz.items():
+                zeilen.append(f"    {mic}: {len(xs)}x, neueste {xs[0].get('valid_from_date', '')[:10]} {xs[0].get('status')} {xs[0].get('drv_option_type')} "
+                              f"{xs[0].get('drv_underlng_isin')} {xs[0].get('gnr_full_name')!r}, veröffentlicht {xs[0].get('publication_date', '')[:16]}")
         except Exception as e:
             zeilen.append(f"  Register: {type(e).__name__}: {str(e)[:200]}")
-        try:
-            t0 = time.monotonic()
-            r = requests.get(seite.format(isin=isin, wkn=isin[5:11].lower()), headers=kopf, timeout=15)
-            titel = re.search(r"<title[^>]*>(.*?)</title>", r.text, re.S)
-            zeilen.append(f"  Seite: HTTP {r.status_code} nach {time.monotonic() - t0:.1f} s, {len(r.content)} Bytes, am Ende {r.url[:140]}, "
-                          f"Titel {titel.group(1).strip()[:90] if titel else None}")
-            gezeigt, wie_oft = -1000, 0
-            for s in (m.start() for m in STAMMDATEN.finditer(r.text)):
-                if s - gezeigt > 200 and re.search(r"\d,\d|\d\.\d", r.text[s:s + 200]) and wie_oft < 10:
-                    gezeigt, wie_oft = s, wie_oft + 1
-                    zeilen.append("     …" + re.sub(r"\s+", " ", r.text[max(0, s - 40):s + 200]))
-        except Exception as e:
-            zeilen.append(f"  Seite: {type(e).__name__}: {str(e)[:200]}")
         return zeilen
 
+    def blatt(isin: str) -> list[str]:
+        try:
+            t0 = time.monotonic()
+            r = requests.get(f"https://kid.hsbc-zertifikate.de/DE/{isin}.pdf", headers=kopf, timeout=15)
+            zeilen = [f"\n== HSBC-Informationsblatt {isin}: HTTP {r.status_code} nach {time.monotonic() - t0:.1f} s, {r.headers.get('content-type')}, {len(r.content)} Bytes"]
+            if r.content[:4] == b"%PDF":
+                import pypdf
+                text = "\n".join(s.extract_text() for s in pypdf.PdfReader(io.BytesIO(r.content)).pages[:3])
+                for m in re.finditer(r"Basispreis|Knock-?out|Bezugsverh|ISIN|Basiswert|Datum|Stand", text):
+                    zeilen.append("     …" + text[max(0, m.start() - 20):m.start() + 90].replace("\n", " | "))
+            return zeilen[:45]
+        except Exception as e:
+            return [f"  Informationsblatt: {type(e).__name__}: {str(e)[:200]}"]
+
     with ThreadPoolExecutor(4) as pool:
-        for zeilen in pool.map(lambda x: einer(*x), [(n, s, i) for n, (s, isins) in HERAUSGEBER.items() for i in isins]):
-            print("\n".join(zeilen))
+        auftraege = [pool.submit(register, i) for isins in TESTSCHEINE.values() for i in isins] + [pool.submit(blatt, i) for i in ("DE000HS4ZUK6", "DE000HM5Y916")]
+        for a in auftraege:
+            print("\n".join(a.result()))
 
 
 def probelauf(cfg: dict, minuten: float = 1.0) -> int:
