@@ -114,7 +114,8 @@ async function bis(tun, sekunden, pause = 100) {
   await warte(500);
   await bild("tradingview");
 
-  const eigene = fehler.filter((f) => !/tradingview|Failed to load resource|policy violation: unload/i.test(f));
+  // Ein einzelner Relay darf ausfallen, dafür gibt es mehrere. Ob der Rückweg klappt, zeigen Anmeldung und Frage oben.
+  const eigene = fehler.filter((f) => !/tradingview|Failed to load resource|policy violation: unload|WebSocket connection to 'wss:\/\/(?!streamer\.finance\.yahoo)/i.test(f));
   pruefe("Keine Fehler in der App", !eigene.length, eigene.slice(0, 4).join(" | "));
   await k.close();
   kind.stdin.write("ende\n");

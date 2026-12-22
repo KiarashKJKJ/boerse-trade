@@ -133,28 +133,30 @@ function attrappen({ standalone, push }) {
   await sf.context().close();
 
   // Das iPhone meldet „denied“, solange seine Frage noch auf dem Bildschirm steht (gesehen im Simulator, iOS 26.2)
-  const sw = await seite("dark", { standalone: true, push: true });
-  await sw.addInitScript(() => {
-    window.lage = "default";
-    Object.defineProperty(Notification, "permission", { get: () => window.lage });
-    PushManager.prototype.subscribe = () => { window.lage = "denied"; return new Promise((_, nein) => { window.ablehnen = () => nein(new DOMException("nein", "NotAllowedError")); }); };
-  });
-  await sw.clock.install();
-  await sw.goto(u.adresse + "#code=" + u.code);
-  await sw.getByRole("button", { name: "Mitteilungen erlauben" }).click();
-  await sw.clock.runFor(60000);
-  pruefe("Die App wartet, solange das Handy noch fragt", await sw.getByRole("heading", { name: "Passt!" }).isVisible());
-  await sw.evaluate(() => { window.lage = "granted"; });
-  await sw.clock.runFor(14000);
-  const tipp = sw.locator("button.karte.tipp");
-  pruefe("Erlaubt, aber Apple braucht lange: Es geht schon mal weiter", (await tipp.innerText()).includes("Einen Moment"), await tipp.innerText());
-  await sw.clock.runFor(45000);
-  pruefe("Keine Antwort von Apple: noch einmal antippen geht", (await tipp.innerText()).includes("sofort auf deinem Handy"), await tipp.innerText());
-  await tipp.click();
-  await sw.evaluate(() => window.ablehnen());
-  await sw.clock.runFor(1000);
-  pruefe("Abgelehnt: Die App sagt, wo man es wieder einschaltet", (await tipp.innerText()).includes("Einstellungen deines Handys"), await tipp.innerText());
-  await sw.context().close();
+  if (art === "chromium") { // Safari unter Linux kennt keine Mitteilungen
+    const sw = await seite("dark", { standalone: true, push: true });
+    await sw.addInitScript(() => {
+      window.lage = "default";
+      Object.defineProperty(Notification, "permission", { get: () => window.lage });
+      PushManager.prototype.subscribe = () => { window.lage = "denied"; return new Promise((_, nein) => { window.ablehnen = () => nein(new DOMException("nein", "NotAllowedError")); }); };
+    });
+    await sw.clock.install();
+    await sw.goto(u.adresse + "#code=" + u.code);
+    await sw.getByRole("button", { name: "Mitteilungen erlauben" }).click();
+    await sw.clock.runFor(60000);
+    pruefe("Die App wartet, solange das Handy noch fragt", await sw.getByRole("heading", { name: "Passt!" }).isVisible());
+    await sw.evaluate(() => { window.lage = "granted"; });
+    await sw.clock.runFor(14000);
+    const tipp = sw.locator("button.karte.tipp");
+    pruefe("Erlaubt, aber Apple braucht lange: Es geht schon mal weiter", (await tipp.innerText()).includes("Einen Moment"), await tipp.innerText());
+    await sw.clock.runFor(45000);
+    pruefe("Keine Antwort von Apple: noch einmal antippen geht", (await tipp.innerText()).includes("sofort auf deinem Handy"), await tipp.innerText());
+    await tipp.click();
+    await sw.evaluate(() => window.ablehnen());
+    await sw.clock.runFor(1000);
+    pruefe("Abgelehnt: Die App sagt, wo man es wieder einschaltet", (await tipp.innerText()).includes("Einstellungen deines Handys"), await tipp.innerText());
+    await sw.context().close();
+  }
 
   // 2. Installiert: Code, Mitteilungen
   const s = await seite("dark", { standalone: true, push: true });
