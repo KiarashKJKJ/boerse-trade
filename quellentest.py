@@ -609,27 +609,18 @@ def knoepfe_antippen(engine, server: str, thema: str) -> list[float]:
 
 # Gesetzliche Informationsblätter der Herausgeber (Trade Republic handelt mit diesen vier), je ISIN öffentlich
 BLAETTER = {
-    "HSBC": ("https://kid.hsbc-zertifikate.de/DE/{isin}.pdf", ["DE000HS4ZUK6"]),
-    "SG": ("https://kid.sgmarkets.com/public/api/kid/isin/{isin}?lang=ger", ["DE000SX1CRD2", "DE000SX751E2", "DE000SX4EP85"]),
-    "UBS": ("https://kid.ubs.com/product/generate_pdf?id_value={isin}&id_type=isin&language=de", ["DE000UH6F2W6", "DE000UJ3KDJ2"]),
-    "UBS (Verweis wie auf der Seite)": ("https://kid.ubs.com/product/generate_pdf?id_value={isin}&id_type=isin&language=de&channel_key=4eec8-19S447-1P4d36-n9956n",
-                                        ["DE000UH6F2W6", "DE000WA68ST8"]),
+    "HSBC": ("https://kid.hsbc-zertifikate.de/DE/{isin}.pdf", ["DE000HM82L21", "DE000HM6RPS7", "DE000HM5CM85"]),
+    "SG": ("https://kid.sgmarkets.com/public/api/kid/isin/{isin}?lang=ger", ["DE000SX4EP85", "DE000SX751E2", "DE000SJ2E479"]),
+    "UBS": ("https://kid.ubs.com/product/generate_pdf?id_value={isin}&id_type=isin&language=de", ["DE000WA9FEW7", "DE000WA68ST8"]),
 }
+SEITEN_VONTOBEL = ["DE000VM4S9K1", "DE000VK83M80", "DE000VK59VE4"]
 
 
 def teste_scheine() -> None:
     """Steht im gesetzlichen Informationsblatt eines Scheins alles, was die App braucht? Zeigt nur bekannte Scheine und nichts von euch."""
     import io
-    from urllib.parse import urlsplit
     import pypdf
     kopf = {"User-Agent": USER_AGENT}
-
-    def regeln(ort: str) -> list[str]:
-        try:
-            r = requests.get(ort + "/robots.txt", headers=kopf, timeout=15)
-            return [f"\n-- {ort}/robots.txt: HTTP {r.status_code} {r.headers.get('content-type')}", r.text[:400] if r.ok and "html" not in r.headers.get("content-type", "") else ""]
-        except Exception as e:
-            return [f"\n-- {ort}/robots.txt: {type(e).__name__}"]
 
     def blatt(name: str, url: str, isin: str) -> list[str]:
         try:
@@ -638,21 +629,27 @@ def teste_scheine() -> None:
             zeilen = [f"\n== {name} {isin}: HTTP {r.status_code} nach {time.monotonic() - t0:.1f} s, {r.headers.get('content-type')}, {len(r.content)} Bytes"]
             if b"%PDF" not in r.content[:20]:
                 return zeilen + [r.text[:300]]
-            seiten = pypdf.PdfReader(io.BytesIO(r.content)).pages
-            text = "\n".join(s.extract_text() for s in seiten[:2])
-            zeilen.append(f"  {len(seiten)} Seiten, {len(text)} Zeichen, gelesen nach {time.monotonic() - t0:.1f} s")
-            zeilen.append(text[:300].replace("\n", " | "))
-            alle = text.split("\n")
-            for i, z in enumerate(alle):
-                if re.search(r"(?i)basispreis|barriere|bezugsverh|schwelle|basiswert|knock", z) and re.search(r"\d", " ".join(alle[i:i + 2])):
-                    zeilen.append(f"   {i}: {z[:170]!r} / {' '.join(alle[i + 1:i + 2])[:90]!r}")
-            return zeilen[:40]
+            alle = "\n".join(s.extract_text() for s in pypdf.PdfReader(io.BytesIO(r.content)).pages[:2]).split("\n")
+            return zeilen + [f"{i:3} {z[:230]!r}" for i, z in enumerate(alle[:74]) if z.strip()]
         except Exception as e:
             return [f"\n== {name} {isin}: {type(e).__name__}: {str(e)[:200]}"]
 
+    def seite(isin: str) -> list[str]:
+        try:
+            r = requests.get(f"https://markets.vontobel.com/de-de/produkte/hebel/turbo-optionsscheine-open-end/{isin}", headers=kopf, timeout=20)
+            titel = re.search(r"<title[^>]*>(.*?)</title>", r.text, re.S)
+            zeilen = [f"\n== Vontobel {isin}: HTTP {r.status_code}, am Ende {r.url}, Titel {titel.group(1).strip() if titel else None}"]
+            for wort, davor, danach in (('"strikePrice"', 1800, 700), ("US67066G1040", 160, 60), ('"@type":"FinancialProduct"', 20, 900)):
+                stellen = [m.start() for m in re.finditer(re.escape(wort), r.text)]
+                zeilen.append(f"  {wort}: {len(stellen)}x")
+                for s in stellen[:2]:
+                    zeilen.append("     …" + re.sub(r'"(?:bid|ask|price|last|open|high|low|close)[A-Za-z]*":[-0-9.]+', '"kurs":0', r.text[max(0, s - davor):s + danach]))
+            return zeilen
+        except Exception as e:
+            return [f"\n== Vontobel {isin}: {type(e).__name__}: {str(e)[:200]}"]
+
     with ThreadPoolExecutor(4) as pool:
-        orte = sorted({"{0.scheme}://{0.netloc}".format(urlsplit(u)) for u, _ in BLAETTER.values()})
-        auftraege = [pool.submit(regeln, o) for o in orte] + [pool.submit(blatt, n, u, i) for n, (u, isins) in BLAETTER.items() for i in isins]
+        auftraege = [pool.submit(blatt, n, u, i) for n, (u, isins) in BLAETTER.items() for i in isins] + [pool.submit(seite, i) for i in SEITEN_VONTOBEL]
         for a in auftraege:
             print("\n".join(a.result()))
 
