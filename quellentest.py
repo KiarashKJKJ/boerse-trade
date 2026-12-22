@@ -609,11 +609,10 @@ def knoepfe_antippen(engine, server: str, thema: str) -> list[float]:
 
 # Gesetzliche Informationsblätter der Herausgeber (Trade Republic handelt mit diesen vier), je ISIN öffentlich
 BLAETTER = {
-    "HSBC": ("https://kid.hsbc-zertifikate.de/DE/{isin}.pdf", ["DE000HM82L21", "DE000HM6RPS7", "DE000HM5CM85"]),
-    "SG": ("https://kid.sgmarkets.com/public/api/kid/isin/{isin}?lang=ger", ["DE000SX4EP85", "DE000SX751E2", "DE000SJ2E479"]),
-    "UBS": ("https://kid.ubs.com/product/generate_pdf?id_value={isin}&id_type=isin&language=de", ["DE000WA9FEW7", "DE000WA68ST8"]),
+    "HSBC": ("https://kid.hsbc-zertifikate.de/DE/{isin}.pdf", ["DE000HT6DMY5", "DE000HS95822", "DE000HM28MZ8", "DE000HM71248"]),
+    "SG": ("https://kid.sgmarkets.com/public/api/kid/isin/{isin}?lang=ger", ["DE000SW64KD0", "DE000FD21W25"]),
+    "UBS": ("https://kid.ubs.com/product/generate_pdf?id_value={isin}&id_type=isin&language=de", ["DE000WA9FEW7", "DE000WA85NF2"]),
 }
-SEITEN_VONTOBEL = ["DE000VM4S9K1", "DE000VK83M80", "DE000VK59VE4"]
 
 
 def teste_scheine() -> None:
@@ -625,31 +624,48 @@ def teste_scheine() -> None:
     def blatt(name: str, url: str, isin: str) -> list[str]:
         try:
             t0 = time.monotonic()
-            r = requests.get(url.format(isin=isin), headers=kopf, timeout=40)
+            r = requests.get(url.format(isin=isin), headers=kopf, timeout=30)
             zeilen = [f"\n== {name} {isin}: HTTP {r.status_code} nach {time.monotonic() - t0:.1f} s, {r.headers.get('content-type')}, {len(r.content)} Bytes"]
             if b"%PDF" not in r.content[:20]:
-                return zeilen + [r.text[:300]]
+                return zeilen + [r.text[:200]]
             alle = "\n".join(s.extract_text() for s in pypdf.PdfReader(io.BytesIO(r.content)).pages[:2]).split("\n")
-            return zeilen + [f"{i:3} {z[:230]!r}" for i, z in enumerate(alle[:74]) if z.strip()]
+            wichtig = re.compile(r"(?i)strike|basispreis|barriere|level|bezugsverh|typ:|optionsscheintyp|richtung|\\(call\\)|\\(put\\)|mini|turbo|erstellungs|datum|isin|[0-9],[0-9]{2,} |USD|stop")
+            return zeilen + [f"{i:3} {z[:200]!r}" for i, z in enumerate(alle[:110]) if wichtig.search(z)][:60]
         except Exception as e:
             return [f"\n== {name} {isin}: {type(e).__name__}: {str(e)[:200]}"]
 
-    def seite(isin: str) -> list[str]:
+    def adresse(url: str, muster: str, n: int = 6) -> list[str]:
         try:
-            r = requests.get(f"https://markets.vontobel.com/de-de/produkte/hebel/turbo-optionsscheine-open-end/{isin}", headers=kopf, timeout=20)
-            titel = re.search(r"<title[^>]*>(.*?)</title>", r.text, re.S)
-            zeilen = [f"\n== Vontobel {isin}: HTTP {r.status_code}, am Ende {r.url}, Titel {titel.group(1).strip() if titel else None}"]
-            for wort, davor, danach in (('"strikePrice"', 1800, 700), ("US67066G1040", 160, 60), ('"@type":"FinancialProduct"', 20, 900)):
-                stellen = [m.start() for m in re.finditer(re.escape(wort), r.text)]
-                zeilen.append(f"  {wort}: {len(stellen)}x")
-                for s in stellen[:2]:
-                    zeilen.append("     …" + re.sub(r'"(?:bid|ask|price|last|open|high|low|close)[A-Za-z]*":[-0-9.]+', '"kurs":0', r.text[max(0, s - davor):s + danach]))
+            t0 = time.monotonic()
+            r = requests.get(url, headers=kopf, timeout=25)
+            zeilen = [f"\n== {url}: HTTP {r.status_code} nach {time.monotonic() - t0:.1f} s, {len(r.content)} Bytes, am Ende {r.url}"]
+            for m in list(re.finditer(muster, r.text))[:n]:
+                zeilen.append("     …" + re.sub(r"\s+", " ", r.text[max(0, m.start() - 60):m.start() + 260]))
             return zeilen
         except Exception as e:
-            return [f"\n== Vontobel {isin}: {type(e).__name__}: {str(e)[:200]}"]
+            return [f"\n== {url}: {type(e).__name__}: {str(e)[:200]}"]
 
-    with ThreadPoolExecutor(4) as pool:
-        auftraege = [pool.submit(blatt, n, u, i) for n, (u, isins) in BLAETTER.items() for i in isins] + [pool.submit(seite, i) for i in SEITEN_VONTOBEL]
+    def pfade() -> list[str]:
+        """Welche Arten von Hebelprodukten hat Vontobel? Steht in der öffentlichen Seitenübersicht für Suchmaschinen."""
+        import collections
+        try:
+            index = requests.get("https://markets.vontobel.com/cms/globalassets/sitemaps/sitemap-index", headers=kopf, timeout=20).text
+            karten = re.findall(r"<loc>([^<]+)</loc>", index)
+            zeilen = [f"\n== Seitenübersicht Vontobel: {len(karten)} Karten", *("   " + k for k in karten if "de-de" in k)][:25]
+            zaehler: collections.Counter = collections.Counter()
+            for k in [k for k in karten if "de-de" in k][:6]:
+                t = requests.get(k, headers=kopf, timeout=25).text
+                zaehler.update(re.findall(r"/de-de/(produkte/[a-z-]+/[a-z-]+)/[A-Z0-9]{12}", t))
+            return zeilen + [f"   {n:7} {p}" for p, n in zaehler.most_common(30)]
+        except Exception as e:
+            return [f"\n== Seitenübersicht Vontobel: {type(e).__name__}: {str(e)[:200]}"]
+
+    vt = "https://markets.vontobel.com/de-de/produkte"
+    with ThreadPoolExecutor(6) as pool:
+        auftraege = [pool.submit(blatt, n, u, i) for n, (u, isins) in BLAETTER.items() for i in isins]
+        auftraege += [pool.submit(pfade), pool.submit(adresse, f"{vt}/DE000VM4S9K1", '"strikePrice"', 1), pool.submit(adresse, f"{vt}/hebel/mini-futures/DE000VM4S9K1", '"strikePrice"', 1),
+                      pool.submit(adresse, f"{vt}/hebel/mini-futures/DE000VK59VE4", '"strikePrice"', 1),
+                      pool.submit(adresse, f"{vt}/hebel/turbo-optionsscheine-open-end/DE000VM4S9K1", r'(?i)"documents?"|documentType|\.pdf|/kid', 6)]
         for a in auftraege:
             print("\n".join(a.result()))
 
