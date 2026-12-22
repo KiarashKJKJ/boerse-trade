@@ -15,7 +15,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from hilfen import BERLIN, NEW_YORK, FakeAntwort, kunstkurs, tagesbalken, vorsichtig  # noqa: E402
+from hilfen import BERLIN, FakeAntwort, kunstkurs, tagesbalken, vorsichtig  # noqa: E402
 from signal_system import kalender as kalender_mod  # noqa: E402
 from signal_system import quellen  # noqa: E402
 from signal_system.config import lade_config  # noqa: E402

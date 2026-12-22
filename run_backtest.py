@@ -96,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Trades:              {k['trades']} (Long {k['long']}, Short {k['short']})")
     print(f"Trefferquote:        {k['trefferquote']:.0%}")
     print(f"Ausgang:             Ziel {k['ziel_erreicht']}, Stop {k['stop']}, Zeit {k['zeit']}, KNOCK-OUT {k['knockouts']}")
-    print(f"Profit-Faktor:       {k['profit_faktor']:.2f}".replace(".", ",") + f"   (über 1,3 = brauchbar, unter 1 = Verlust)")
+    print(f"Profit-Faktor:       {k['profit_faktor']:.2f}".replace(".", ",") + "   (über 1,3 = brauchbar, unter 1 = Verlust)")
     print(f"Rendite gesamt:      {pct(k['gesamtrendite'])}")
     print(f"Rendite pro Jahr:    {pct(k['rendite_pa'])}")
     print(f"Max. Rückgang:       {pct(k['max_drawdown'])}")
