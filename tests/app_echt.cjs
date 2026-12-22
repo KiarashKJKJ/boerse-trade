@@ -90,8 +90,14 @@ async function bis(tun, sekunden, pause = 100) {
   pruefe("Antwort auf eine Frage über den echten Server", (await s.getByText("Stand jetzt 17:05").count()) > 0, `${((Date.now() - t1) / 1000).toFixed(1)} s`);
   await bild("start");
 
-  // TradingView
+  // Aktien-Seite: Der eigene Kerzen-Chart läuft mit den echten Kursen weiter
   await s.goto(adresse + "#aktie=NVDA");
+  const zeile = s.locator(".ganz .chart-zeile").first();
+  const laeuft = await bis(async () => (await zeile.innerText()).startsWith("● Live"), 45, 300);
+  pruefe("Eigener Kerzen-Chart läuft mit echten Kursen live mit", Boolean(laeuft), (await zeile.innerText().catch(() => "kein Chart")).replace(/\s+/g, " "));
+  await bild("aktie");
+
+  // TradingView
   const rahmen = await bis(async () => s.frames().find((f) => f.url().includes("tradingview")), 15, 300);
   const gezeichnet = rahmen && await bis(async () => (await rahmen.locator("canvas").count()) > 2, 30, 500);
   await warte(2500);
