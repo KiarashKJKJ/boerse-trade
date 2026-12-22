@@ -33,8 +33,11 @@ export async function schluesselAusCode(code) {
   };
 }
 
+/** Direkt hineinschreiben, nicht über ein Blob: Dessen Inhalt lädt Safari wie eine Datei und bricht das manchmal ab. */
 async function durch(bytes, umwandler) {
-  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(umwandler)).arrayBuffer());
+  const eingang = umwandler.writable.getWriter();
+  for (const schritt of [eingang.write(new Uint8Array(bytes)), eingang.close()]) schritt.catch(() => {}); // Fehler meldet schon der Ausgang
+  return new Uint8Array(await new Response(umwandler.readable).arrayBuffer());
 }
 
 export async function einpacken(daten, kanal, zweck) {

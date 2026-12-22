@@ -68,11 +68,19 @@ async function bis(tun, sekunden, pause = 100) {
 
   // Neue Meldung mit Kerzen-Chart: Wie lange vom Absenden bis auf das Gerät?
   if (verbunden) {
-    kind.stdin.write("neu\n");
-    const da = await bis(async () => (await mitteilungen()).find((t) => t.startsWith("⚡")) && Date.now() / 1000, 90, 50);
-    const gesendet = await bis(async () => zeilen.find((z) => z.startsWith("GESENDET ")), 10);
-    const [, anzahl, kennung, zeit] = (gesendet || "").split(" ");
-    pruefe("Alarm als echter Push", Boolean(da) && anzahl === "1", da ? `${(da - Number(zeit)).toFixed(2)} s nach dem Absenden` : "");
+    // Google nimmt bei ganz neuen Anmeldungen manchmal eine Mitteilung an und stellt sie nicht zu. Kommt dann die nächste?
+    const alarme = async () => (await mitteilungen()).filter((t) => t.startsWith("⚡")).length;
+    let da = null, gesendet = "", versuch = 0;
+    while (!da && versuch < 3) {
+      kind.stdin.write("neu\n");
+      versuch += 1;
+      gesendet = await bis(async () => zeilen.filter((z) => z.startsWith("GESENDET "))[versuch - 1], 10) || "";
+      da = await bis(async () => (await alarme()) && Date.now() / 1000, 25, 50);
+    }
+    const [, anzahl, kennung, zeit] = gesendet.split(" ");
+    await warte(versuch > 1 ? 3000 : 0);
+    pruefe("Alarm als echter Push", Boolean(da) && anzahl === "1", (da ? `${(da - Number(zeit)).toFixed(2)} s nach dem Absenden` : "") +
+      (versuch > 1 ? `, erst beim ${versuch}. Alarm (zu sehen sind jetzt ${await alarme()})` : ""));
     const mitChart = await s.evaluate(async (i) => { const m = (await Speicher.alle()).find((x) => x.i === i); return Boolean(m?.c?.k && m.x.includes("Kurs")); }, kennung);
     pruefe("Meldung samt Chart auf dem Gerät gespeichert", mitChart);
   }
