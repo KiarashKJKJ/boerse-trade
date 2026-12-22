@@ -362,9 +362,15 @@ _CHIPREGEL = re.compile(rf"^(?=.*(?:\b(?:chips?|chip ?makers?|semiconductors?|gp
                         r"lawmakers?|china|chinese|beijing|netherlands|dutch|eu)\b", re.IGNORECASE)
 
 
+# „European shares up, US stocks set to fall on US chip curbs“ erzählt vom Markt, nicht von der Regel
+_MARKTBERICHT = re.compile(r"\b(?:(?:european?|u\.?s\.?|asian?|global|world|japan\w*|chinese|hong kong) (?:shares|stocks|markets|equities)|wall street|"
+                           r"(?:stock|nasdaq|s&p 500|dow)(?: \w+)? futures|stoxx|nikkei|hang seng)\b.{0,60}"
+                           r"\b(?:up|down|falls?|fell|rises?|rose|slips?|drops?|gains?|mixed|higher|lower|set to|slides?|sinks?|climbs?|opens?|retreats?)\b", re.IGNORECASE)
+
+
 def chipregel(titel: str) -> bool:
     """Neue oder gelockerte Exportregeln für Chips: Das trifft zuerst Nvidia, auch wenn kein Firmenname dasteht."""
-    return bool(_CHIPREGEL.search(titel)) and any(k.muster.search(titel) for k in KLASSEN if k.name.startswith("Exportregeln"))
+    return bool(_CHIPREGEL.search(titel)) and not _MARKTBERICHT.search(titel) and any(k.muster.search(titel) for k in KLASSEN if k.name.startswith("Exportregeln"))
 
 
 # Zulieferer und große Kunden: Ihre Zahlen und Pläne bewegen auch die eigenen Aktien – KI-Chips zuerst Nvidia, Speicher zuerst Micron
@@ -693,10 +699,15 @@ _SCHRITTE = tuple((name, re.compile(muster, re.IGNORECASE)) for name, muster in 
 ))
 
 
+_KEINE_ANTWORT = re.compile(rf"\b(?:daring|dares?|could|may|might|fears?|risks?|whether|könnte\w*)\b.{{0,30}}\b{_GEGENMASSNAHME}", re.IGNORECASE)
+
+
 def _schritte(titel: str, klasse: str) -> set[str]:
     zahlen = re.findall(r"\d+(?:\.\d+)? ?%", titel) if klasse.startswith("Zölle") else []  # „erhöht Zölle auf 50 %“ ist nach „25 %“ neu
     titel = _AUFFORDERUNG.sub(" ", titel)
     schritte = {name for name, muster in _SCHRITTE if muster.search(titel)}
+    if _KEINE_ANTWORT.search(titel):
+        schritte.discard("Antwort")  # „curbs daring China to hit back“
     if len(schritte) > 1:
         schritte.discard("Trump spricht")  # „Trump says he'll veto“ ist dasselbe wie „Trump vows to veto“
     return schritte | {z.replace(" ", "") for z in zahlen}
@@ -891,14 +902,19 @@ def rueckblick_quellen(aktien: list[dict], stunden: float) -> list[Quelle]:
             for a in aktien for art, zusatz in (("groß", f" ({_GROSSE_SEITEN})"), ("alle", ""))]
 
 
-def fokus_lage(quellen: list[Quelle], watchlist: list[dict], symbole: list[str], stunden: float, anzahl: int = 4, budget: float = 8,
+def fokus_lage(quellen: list[Quelle], watchlist: list[dict], symbole: list[str], stunden: float, anzahl: int = 5, budget: float = 8,
                jetzt: datetime | None = None) -> list[tuple[str, Meldung, Einordnung]]:
-    """Das Wichtigste zu einzelnen Aktien, jedes Thema einmal. Ohne Bedeutung für den Kurs kommt etwas nur, wenn es sonst nichts gibt."""
+    """Das Wichtigste zu einzelnen Aktien: erst jedes Thema einmal (Chinas Antwort auf ein Gesetz ist ein eigenes), dann höchstens noch ein
+    weiterer Schritt dazu. Ohne Bedeutung für den Kurs kommt etwas nur, wenn es sonst nichts gibt."""
     eigene = [q for q in quellen if not q.name.startswith(("Yahoo ", "Google ")) or q.name.split()[1] in symbole]
     if any(q.name.startswith("Google ") for q in eigene):
         eigene += rueckblick_quellen([a for a in watchlist if a["symbol"] in symbole], stunden)
-    lage = [x for x in aktuelle_lage(eigene, watchlist, stunden, anzahl, budget=budget, jetzt=jetzt) if x[0] in symbole]
-    return ([x for x in lage if x[2].wirkung] or lage)[:anzahl]
+    lage = [x for x in aktuelle_lage(eigene, watchlist, stunden, 12, budget=budget, jetzt=jetzt, genannt_zuerst=True) if x[0] in symbole]
+    themen: dict[tuple, list] = {}
+    for x in [x for x in lage if x[2].wirkung] or lage[:2]:
+        themen.setdefault((x[0], x[2].klasse, bool(_schritte(x[1].titel, x[2].klasse) & {"China handelt", "Antwort"})), []).append(x)
+    auswahl = ([t[0] for t in themen.values()] + [t[1] for t in themen.values() if len(t) > 1])[:anzahl]
+    return sorted(auswahl, key=lambda x: -x[2].wirkung)
 
 
 def quellen_aus_config(cfg: dict) -> list[Quelle]:
@@ -934,7 +950,7 @@ def quellen_aus_config(cfg: dict) -> list[Quelle]:
 
 
 def aktuelle_lage(quellen: list[Quelle], watchlist: list[dict], stunden: float = 12, je_aktie: int = 2, budget: float = 20,
-                  jetzt: datetime | None = None) -> list[tuple[str, Meldung, Einordnung]]:
+                  jetzt: datetime | None = None, genannt_zuerst: bool = False) -> list[tuple[str, Meldung, Einordnung]]:
     """Alle schnellen Quellen einmal abfragen: (Symbol oder "_MARKT", Meldung, Einordnung), das Wichtigste zuerst.
     Dieselbe Geschichte steht nur einmal darin (jeder ihrer Schritte zählt einzeln), je Aktie höchstens `je_aktie` Meldungen."""
     jetzt = jetzt or datetime.now(timezone.utc)
@@ -948,7 +964,8 @@ def aktuelle_lage(quellen: list[Quelle], watchlist: list[dict], stunden: float =
     for m in meldungen:
         m.titel = saeubern(m.titel, watchlist)
         treffer += [(a["symbol"] if a else "_MARKT", m, e) for a, e in einordnungen(m, watchlist) if a is None or serioes(m.quelle) or e.wirkung >= 3]
-    treffer.sort(key=lambda x: (x[2].wirkung, serioes(x[1].quelle), x[1].zeit), reverse=True)
+    namen = {a["symbol"]: a for a in watchlist} if genannt_zuerst else {}
+    treffer.sort(key=lambda x: (x[2].wirkung, serioes(x[1].quelle), x[0] in namen and nennt(x[1].titel, namen[x[0]]), x[1].zeit), reverse=True)
     ergebnis: list[tuple[str, Meldung, Einordnung]] = []
     for symbol, m, e in treffer:
         erzaehlt = {schritt for s, x, y in ergebnis if s == symbol and y.klasse == e.klasse for schritt in {"", *_schritte(x.titel, y.klasse)}}

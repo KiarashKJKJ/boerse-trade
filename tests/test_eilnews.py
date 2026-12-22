@@ -448,6 +448,21 @@ def test_ueberblick_zur_aktie_des_tages_reicht_bis_zum_letzten_us_schluss(monkey
     assert [e.wirkung for _, _, e in ohne] == [0] and not gefragt, "Unwichtiges nur, wenn es sonst nichts gibt; ohne Google kein Rückblick"
 
 
+def test_ueberblick_nennt_jedes_thema_zuerst_einmal():
+    """Echte Schlagzeilen vom 22.12.2026: Dreimal das Chip-Gesetz verdrängte Intel und das Wall Street Journal."""
+    quelle = Quelle("Test", 60, lambda: [m(*x) for x in (
+        ("European shares up, US stocks set to fall on US chip curbs", "Reuters", 45),
+        ("Nvidia and ASML’s stocks fall after Congress passes the Match Act. Why Beijing may hold its fire.", "MarketWatch", 49),
+        ("New US Chip Curbs Undercut Trade Truce, Daring China to Hit Back", "Bloomberg.com", 150),
+        ("House passes AI export control bills, sending them to Trump amid Nvidia scandal fallout", "CNBC", 900),
+        ("China’s commerce ministry on US export control act: if US persists, China will firmly adopt countermeasures", "FinancialJuice", 450),
+        ("Hugging Face CEO tells Warren to back off Nvidia acquisition opposition", "The Hill", 1010),
+        ("Intel wins major China AI chip commitments as Nvidia falters", "Investing.com", 77),
+        ("Nvidia Struck Gold in China With Compliance Shortcuts and Workarounds", "WSJ", 89))])
+    lage = fokus_lage([quelle], list(AKTIEN.values()), ["NVDA"], 17, jetzt=JETZT)
+    assert [x.quelle for _, x, _ in lage] == ["MarketWatch", "The Hill", "FinancialJuice", "Investing.com", "WSJ"], [(x.titel, e.klasse) for _, x, e in lage]
+
+
 def test_google_nach_der_ersten_absage_gleich_noch_einmal():
     def nein():
         raise RuntimeError("HTTP 429")

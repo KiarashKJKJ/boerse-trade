@@ -540,7 +540,7 @@ class Sofort:
         return (f"{'📈' if e.stimmung > 0.15 else '📉' if e.stimmung < -0.15 else '📰'} {kopf + ': ' if kopf else ''}{m.titel} "
                 f"({m.quelle}, {m.zeit.astimezone(BERLIN):%H:%M})")
 
-    def _fokus_lage(self, sp: dict, jetzt: datetime, stunden: float, anzahl: int = 4) -> list[str]:
+    def _fokus_lage(self, sp: dict, jetzt: datetime, stunden: float, anzahl: int = 5) -> list[str]:
         """Die wichtigsten Nachrichten zu den Aktien des Tages, jedes Thema einmal."""
         if self.ticker is None:
             return []

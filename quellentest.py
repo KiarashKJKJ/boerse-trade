@@ -447,7 +447,7 @@ def zeige_ueberblick(cfg: dict, stunden: float = 17) -> None:
         except Exception as e:  # nur berichten
             print(f"  {q.name}: {type(e).__name__}: {str(e)[:80]}")
     t = time.monotonic()
-    for sym, m, e in eilnews.fokus_lage(eilnews.quellen_aus_config(cfg), cfg["watchlist"], symbole, stunden, 6):
+    for sym, m, e in eilnews.fokus_lage(eilnews.quellen_aus_config(cfg), cfg["watchlist"], symbole, stunden):
         print(f"  {e.wirkung} {e.stimmung:+.1f} {sym} {e.klasse}: {m.titel} ({m.quelle}, {m.zeit:%d.%m. %H:%M} UTC)")
     print(f"  fertig nach {time.monotonic() - t:.1f} s")
 
