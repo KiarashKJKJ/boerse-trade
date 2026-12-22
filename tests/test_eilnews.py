@@ -479,6 +479,58 @@ def test_richtige_nachrichten_bleiben(symbol, titel, klasse, richtung):
     assert e.klasse == klasse and (e.stimmung > 0.15) - (e.stimmung < -0.15) == richtung, e
 
 
+@pytest.mark.parametrize("symbol, titel, klasse", [
+    ("NVDA", "S&P downgrades Nvidia to 'AA-'; outlook negative", "Kreditwürdigkeit herabgestuft"),   # 22.12.2026, 18:03
+    ("NVDA", "S&P cuts Nvidia's credit rating to AA- on export curbs, governance concerns", "Kreditwürdigkeit herabgestuft"),
+    ("NVDA", "Nvidia Cut to AA- by S&P on China Export Curbs", "Kreditwürdigkeit herabgestuft"),
+    ("NVDA", "Moody's downgrades Nvidia to Aa3", "Kreditwürdigkeit herabgestuft"),
+    ("NVDA", "Nvidia shares extend losses after S&P credit downgrade", "Kreditwürdigkeit herabgestuft"),
+    ("NVDA", "S&P Global lowers Nvidia rating, cites China risk", "Kreditwürdigkeit herabgestuft"),
+    ("NVDA", "Nvidia loses its AA rating as S&P cites leadership turmoil", "Kreditwürdigkeit herabgestuft"),
+    ("NVDA", "S&P senkt Kreditrating von Nvidia auf AA-", "Kreditwürdigkeit herabgestuft"),
+    ("NVDA", "Ratingagentur S&P stuft Nvidia herab", "Kreditwürdigkeit herabgestuft"),
+    ("NVDA", "S&P cuts Nvidia outlook to negative", "Kreditwürdigkeit in Gefahr"),
+    ("NVDA", "Moody's cuts Nvidia's outlook to negative from stable", "Kreditwürdigkeit in Gefahr"),
+    ("NVDA", "Moody's places Nvidia ratings on review for downgrade", "Kreditwürdigkeit in Gefahr"),
+    ("NVDA", "Fitch Revises Nvidia Outlook to Negative; Affirms at 'AA-'", "Kreditwürdigkeit in Gefahr"),
+    ("NVDA", "S&P puts Nvidia's AA credit rating on downgrade watch over governance", "Kreditwürdigkeit in Gefahr"),
+    ("ORCL", "Moody's lowers Oracle outlook to negative on AI debt", "Kreditwürdigkeit in Gefahr"),
+    ("NVDA", "Nvidia risks downgrade at Moody's over governance", "Kreditwürdigkeit in Gefahr"),
+    ("NVDA", "S&P says it could cut Nvidia's rating again within two years", "Kreditwürdigkeit in Gefahr"),
+    ("NVDA", "Nvidia's credit rating downgraded to AA-", "Kreditwürdigkeit herabgestuft"),
+    ("ORCL", "S&P upgrades Oracle to 'BBB+'; outlook stable", "Kreditwürdigkeit hochgestuft"),
+    ("ORCL", "Moody's raises Oracle outlook to positive", "Kreditausblick verbessert"),
+    ("NVDA", "S&P removes Nvidia from CreditWatch negative", "Kreditausblick verbessert"),
+])
+def test_urteil_einer_ratingagentur_ist_keine_gewinnwarnung(symbol, titel, klasse):
+    e = einordnen(m(titel, "Reuters"), AKTIEN.get(symbol) or WATCHLIST[symbol])
+    assert (e.klasse, e.wirkung) == (klasse, 2) and (e.stimmung < 0) == ("Gefahr" in klasse or "herab" in klasse), e
+
+
+def test_ratingagentur_nur_einmal_melden():
+    """Am 22.12.2026 um 18:03 kam das Urteil von S&P, danach schreiben es alle anderen ab. Moody's wäre dagegen neu."""
+    g = NewsGedaechtnis([])
+    g.merken("S&P downgrades Nvidia to 'AA-'; outlook negative", "NVDA", "Herabgestuft", JETZT)  # so stand es noch im alten Zustand
+    for minuten, titel in ((9, "Nvidia Cut to AA- by S&P on China Export Curbs"), (25, "S&P cuts Nvidia outlook to negative after lowering rating"),
+                           (200, "Nvidia shares extend losses after S&P credit downgrade"), (260, "Nvidia's credit rating cut on governance worries")):
+        e, zeit = einordnen(m(titel, "Reuters"), AKTIEN["NVDA"]), JETZT + timedelta(minutes=minuten)
+        assert e.klasse.startswith("Kredit"), (titel, e)
+        assert g.bekannt(titel, "NVDA", e.klasse, zeit, e.wirkung) and g.gezeigt(titel, "NVDA", e.klasse, zeit, e.wirkung), titel
+    neu = "Moody's downgrades Nvidia to Aa3"
+    assert not g.bekannt(neu, "NVDA", "Kreditwürdigkeit herabgestuft", JETZT + timedelta(minutes=30), 2)
+    assert not g.bekannt("S&P cuts Oracle rating to BBB-", "ORCL", "Kreditwürdigkeit herabgestuft", JETZT + timedelta(minutes=30), 2)
+
+
+def test_ratingagentur_verwechslungen():
+    nvda = AKTIEN["NVDA"]
+    assert einordnen(m("Fitch affirms Nvidia at AA; outlook stable", "Reuters"), nvda).wirkung == 0
+    for titel in ("S&P 500 falls as Nvidia downgrade weighs", "Citi downgrades Nvidia to neutral", "Nvidia cuts outlook as China sales dry up"):
+        e = einordnen(m(titel, "Reuters"), nvda)
+        assert e is None or not e.klasse.startswith("Kredit"), (titel, e)
+    e = einordnen(m("S&P downgrades Boeing to junk, Nvidia unaffected", "Reuters"), nvda)
+    assert e is None or not e.klasse.startswith("Kredit"), "das Urteil gilt Boeing"
+
+
 def test_kleinigkeit_aus_unbekannter_quelle_zaehlt_nicht():
     """„Apple iMac M6 Launched in Nepal“ und „Elon Musk claims …“ kamen am 22.12.2026 kurz nach der Eröffnung als eigene Meldung."""
     assert einordnen(m("Apple iMac M6 launches in Kathmandu", "NepaliTelecom"), AKTIEN["AAPL"]).wirkung == 0

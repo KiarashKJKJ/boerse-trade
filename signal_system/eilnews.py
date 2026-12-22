@@ -696,7 +696,36 @@ def _nur_am_rand(titel: str, aktie: dict) -> Einordnung | None:
     return None
 
 
-_GEWICHT = {k.name: k.wirkung for k in KLASSEN} | {"Konkurrenz": 2, "Exportregeln wackeln": 3}
+# Ratingagenturen bewerten, wie sicher eine Firma ihre Schulden zurückzahlt: „S&P cuts Nvidia outlook to negative“ ist keine Gewinnwarnung
+_AGENTUR = re.compile(r"\bs&p\b(?!\s?(?:\d|(?:mid|small)[- ]?cap|futures|index|dow\b))|\bmoody['’]?s\b|\bfitch\b|\bdbrs\b|\bratingagentur\w*|\bcredit ratings?\b|\bkreditrating\w*|\bkreditwürdigkeit\b|\bbonität\w*", re.IGNORECASE)
+_NOTE = re.compile(r"\b(?:credit\w*|\w*ratings?|outlook|downgrad\w*|upgrad\w*|junk|investment[- ]grade|bonität\w*|kreditwürdigkeit|ausblick|stuft|\w+stufung)\b|(?-i:\b(?:AAA|AA|BBB|BB|Aaa|(?:Aa|Baa|Ba)[123])\b)", re.IGNORECASE)
+_NOTE_BLEIBT = re.compile(r"\b(?:re)?(?:affirm\w*|confirm\w*)\b|\b(?:maintains?|keeps?|holds?|bestätigt|belässt)\b", re.IGNORECASE)
+_NOTE_RUNTER = re.compile(r"\b(?:downgrad\w*|cuts?|lower(?:s|ed)?|slash\w*|los(?:es|t)|strip\w*|senkt|gesenkt|verliert|herab\w*|abstufung)\b|\bstuft\b.{0,60}\bab\b", re.IGNORECASE)
+_NOTE_HOCH = re.compile(r"\b(?:upgrad\w*|rais(?:es|ed)|lift(?:s|ed)|hebt|angehoben|hochgestuft|hochstufung)\b|\bstuft\b.{0,60}\bhoch\b", re.IGNORECASE)
+_AUSBLICK_RUNTER = re.compile(r"\b(?:to|on|auf|watch|creditwatch|outlook|ausblick)\b.{0,20}\bnegativ\w*|\bnegative (?:watch|outlook|implications?)\b|\b(?:review|watch|creditwatch)\b.{0,25}\b(?:downgrad\w*|cut)\b|\bdowngrade (?:watch|review)\b|"
+                              r"\b(?:risks?|could|might|may|warns?)\b.{0,40}\b(?:cut|downgrad\w*|lower)\b(?!.*\banalysts?\b)|"
+                              r"\b(?:cuts?|lower(?:s|ed)?|senkt)\b.{0,40}\b(?:outlook|ausblick)\b", re.IGNORECASE)
+_AUSBLICK_HOCH = re.compile(r"\b(?:to|auf) (?:positiv\w*|stab\w+ from negative)|\bpositive (?:watch|outlook)\b|\breview\b.{0,20}\bupgrade\b|\b(?:raises?|lifts?|hebt)\b.{0,40}\b(?:outlook|ausblick)\b|"
+                            r"\b(?:removes?|removed|takes?|off)\b.{0,50}\b(?:watch|creditwatch)\b", re.IGNORECASE)
+_NOTE_VON = re.compile(r"\b(?i:downgrades?|cuts?|lowers?|upgrades?|raises?|affirms?|places?|puts?|stuft|senkt)\s+(?!(?:Credit|Rating|Outlook|Ausblick|Debt|To|Its|Unit|Kredit\w*|A{1,3}|B{1,3})\b)([A-ZÄÖÜ][\w.&-]*(?:\s[A-ZÄÖÜ][\w.&-]*)?)")
+
+
+def _kreditnote(titel: str, aktie: dict) -> Einordnung | None:
+    """„S&P downgrades Nvidia to 'AA-'; outlook negative“: das Urteil einer Ratingagentur über diese Firma."""
+    if not _AGENTUR.search(titel) or not _NOTE.search(titel) or ((x := _NOTE_VON.search(titel)) and not nennt(x[1], aktie)):
+        return None
+    note_neu = bool(re.search(r"\bdowngrad(?:es?|ed|ing)\b(?! (?:watch|review))|\bupgrad(?:es?|ed|ing)\b|\b\w*rating\b|\bstuft\b|(?-i:\b(?:AAA|AA|BBB|BB|Aaa|(?:Aa|Baa|Ba)[123])\b)", titel, re.IGNORECASE)) \
+        and not _NOTE_BLEIBT.search(titel) and not re.search(r"\b(?:review|watch|creditwatch|warns?|could|may|might)\b|\b(?:risks?|at risk of)\s+(?:a\s+)?(?:\w+\s+)?(?:downgrad|cut|losing)", titel, re.IGNORECASE)
+    for runter, note, ausblick in ((True, _NOTE_RUNTER, _AUSBLICK_RUNTER), (False, _NOTE_HOCH, _AUSBLICK_HOCH)):
+        if note_neu and note.search(titel) and not (runter and _NOTE_HOCH.search(titel)):
+            return Einordnung("Kreditwürdigkeit herabgestuft" if runter else "Kreditwürdigkeit hochgestuft", 2, -_STAERKE[2] if runter else _STAERKE[2], False)
+        if ausblick.search(titel) and not (runter and re.search(r"\b(?:remov\w+|takes?|taken|took|off)\b.{0,50}\b(?:watch|creditwatch)\b", titel, re.IGNORECASE)):
+            return Einordnung("Kreditwürdigkeit in Gefahr" if runter else "Kreditausblick verbessert", 2, -_STAERKE[2] if runter else _STAERKE[2], False)
+    return Einordnung("Nachricht", 0, 0.0, False) if _NOTE_BLEIBT.search(titel) else None
+
+
+_GEWICHT = {k.name: k.wirkung for k in KLASSEN} | {"Konkurrenz": 2, "Exportregeln wackeln": 3, "Kreditwürdigkeit herabgestuft": 2, "Kreditwürdigkeit hochgestuft": 2,
+                                                   "Kreditwürdigkeit in Gefahr": 2, "Kreditausblick verbessert": 2}
 # „JPMorgan rolls out tool to fight fraud“ ist kein Betrugsfall
 _SCHUTZ = re.compile(r"\b(?:fight\w*|prevent\w*|detect\w*|combat\w*|protect\w*|stop\w*|tackl\w*|curb\w*|against|warns?|victims?|anti-?)\b.{0,30}\b(?:fraud|betrug)|"
                      r"\bfraud\w*\b.{0,20}\b(?:detection|prevention|protection|tools?|fighting|losses|scams?|victims?)\b", re.IGNORECASE)
@@ -727,6 +756,9 @@ def _einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
         return b[1] if b and b[0] == aktie["symbol"] else None
     if _marktbericht(m.titel):  # Der Bericht über den ganzen Markt nennt die Aktie nur als Beispiel
         return None
+    if kredit := _kreditnote(m.titel, aktie):
+        kredit.wirkung = min(kredit.wirkung, 2 if serioes(m.quelle) else 1)
+        return kredit
     if _verdraengt(m.titel, aktie):
         wirkung = 2 if serioes(m.quelle) else 1
         return Einordnung("Konkurrenz", wirkung, -_STAERKE[wirkung], False)
@@ -859,20 +891,32 @@ class NewsGedaechtnis:
         return [e["titel"] for e in self.eintraege if e["symbol"] == symbol and e["klasse"] == klasse
                 and jetzt - datetime.fromisoformat(e["zeit"]) < timedelta(minutes=minuten)]
 
+    def _agentur_schon(self, titel: str, symbol: str, klasse: str, jetzt: datetime) -> bool:
+        """Eine Ratingagentur urteilt höchstens einmal am Tag über eine Firma – alles Weitere erzählt nur davon."""
+        def wer(t: str) -> set[str]:
+            return {x for x in ("s&p", "moody", "fitch", "dbrs") if x in t.lower()}
+        if not klasse.startswith("Kredit"):
+            return False
+        alte = [e["titel"] for e in self.eintraege if e["symbol"] == symbol and _AGENTUR.search(e["titel"]) and _NOTE.search(e["titel"])
+                and jetzt - datetime.fromisoformat(e["zeit"]) < timedelta(hours=12)]
+        return any(not wer(titel) or not wer(t) or wer(titel) & wer(t) for t in alte)
+
     def erzaehlt(self, titel: str, symbol: str, klasse: str, jetzt: datetime, minuten: float = 720) -> bool:
         """Kam zu dieser Aktie schon eine Meldung derselben Art, und ist seitdem nichts Neues passiert?"""
         alte = self._gleiche(symbol, klasse, jetzt, minuten)
         return bool(alte) and not _schritte(titel, klasse) - set().union(*(_schritte(t, klasse) for t in alte))
 
     def bekannt(self, titel: str, symbol: str, klasse: str, jetzt: datetime, wirkung: int = 1) -> bool:
-        if any(wiederholt(titel, klasse, e["titel"]) for e in self.eintraege if jetzt - datetime.fromisoformat(e["zeit"]) <= timedelta(hours=18)):
+        if self._agentur_schon(titel, symbol, klasse, jetzt) \
+                or any(wiederholt(titel, klasse, e["titel"]) for e in self.eintraege if jetzt - datetime.fromisoformat(e["zeit"]) <= timedelta(hours=18)):
             return True
         # dieselbe Geschichte aus einer anderen Quelle, anders formuliert
         return self.erzaehlt(titel, symbol, klasse, jetzt, 60) if wirkung >= 3 else bool(self._gleiche(symbol, klasse, jetzt, 120))
 
     def gezeigt(self, titel: str, symbol: str, klasse: str, jetzt: datetime, wirkung: int) -> bool:
         """Für laufende Stände: Stand diese Schlagzeile dort schon, bei großen Themen auch mit anderen Worten?"""
-        return any(wiederholt(titel, klasse, e["titel"]) for e in self.eintraege) or (wirkung >= 3 and self.erzaehlt(titel, symbol, klasse, jetzt))
+        return any(wiederholt(titel, klasse, e["titel"]) for e in self.eintraege) or (wirkung >= 3 and self.erzaehlt(titel, symbol, klasse, jetzt)) \
+            or self._agentur_schon(titel, symbol, klasse, jetzt)
 
     def merken(self, titel: str, symbol: str, klasse: str, jetzt: datetime) -> None:
         self.eintraege.append({"titel": titel[:200], "symbol": symbol, "klasse": klasse, "zeit": jetzt.isoformat()})
