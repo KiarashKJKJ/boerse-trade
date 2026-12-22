@@ -440,14 +440,15 @@ def aktuelle_lage(quellen: list[Quelle], watchlist: list[dict], stunden: float =
         m.titel = saeubern(m.titel)
         aktien = [a for a in watchlist if nennt(m.titel, a)]
         for a in aktien[:3] if len(aktien) <= 3 else []:
-            if (e := einordnen(m, a)) is not None and (e.wirkung or serioes(m.quelle)):
+            if (e := einordnen(m, a)) is not None and (serioes(m.quelle) or e.wirkung >= 3):
                 treffer.append((a["symbol"], m, e))
         if not aktien and (e := einordnen(m, None)) is not None:
             treffer.append(("_MARKT", m, e))
-    treffer.sort(key=lambda x: (x[2].wirkung, x[1].zeit), reverse=True)
+    treffer.sort(key=lambda x: (x[2].wirkung, serioes(x[1].quelle), x[1].zeit), reverse=True)
     ergebnis: list[tuple[str, Meldung, Einordnung]] = []
     for symbol, m, e in treffer:
-        if sum(s == symbol for s, _, _ in ergebnis) < je_aktie and not any(aehnlich(m.titel, x.titel) for _, x, _ in ergebnis):
+        gleich = any(aehnlich(m.titel, x.titel) or (s == symbol and y.klasse == e.klasse and e.wirkung) for s, x, y in ergebnis)
+        if not gleich and sum(s == symbol for s, _, _ in ergebnis) < je_aktie:
             ergebnis.append((symbol, m, e))
     return ergebnis
 

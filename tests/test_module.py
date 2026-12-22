@@ -1030,6 +1030,48 @@ def test_zock_variante_hebel_passt_zur_schwankung():
     assert zock_vorschlag(0.02, True, 100.0, "€", {"live": {"zock": {"aktiv": False}}}) == ""
 
 
+def test_kalender_haelt_den_start_nicht_auf(tmp_path, monkeypatch):
+    """Ein paar Stunden alter Kalender: sofort benutzen, im Hintergrund auffrischen (von GitHub aus dauert das Minuten)."""
+    import json as _json
+    import threading as _threading
+    from signal_system import live_engine
+    from signal_system.config import lade_config
+    monkeypatch.setenv("SIGNAL_ARBEITSORDNER", str(tmp_path))
+    jetzt = datetime(2026, 12, 9, 17, 50, tzinfo=BERLIN)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "kalender.json").write_text(_json.dumps({"stand": "2026-12-09T07:05:00+01:00", "termine": [
+        {"datum": "2026-12-17", "art": "zahlen", "titel": "Quartalszahlen", "symbol": "MU"}]}), encoding="utf-8")
+    weiter, aufrufe = _threading.Event(), []
+
+    def langsam(cfg, j, hinweise):
+        aufrufe.append(j)
+        weiter.wait(10)
+        return Kalender([Termin("2026-12-18", "zahlen", "Quartalszahlen", "MU")], j.isoformat())
+
+    monkeypatch.setattr(live_engine, "lade_kalender", langsam)
+    e = live_engine.LiveEngine(lade_config(), senden=lambda t: None, log=lambda t: None)
+    assert e.kalender(jetzt).naechste_zahlen("MU").datum == "2026-12-17", "alter Stand sofort"
+    assert e.kalender(jetzt).naechste_zahlen("MU").datum == "2026-12-17" and len(aufrufe) == 1
+    weiter.set()
+    e._kalender_neu.result(timeout=5)
+    assert e.kalender(jetzt).naechste_zahlen("MU").datum == "2026-12-18" and len(aufrufe) == 1
+    e.kalender(jetzt + timedelta(hours=4))
+    assert len(aufrufe) == 2 or e._kalender_neu is not None
+
+
+def test_nasdaq_kalender_gibt_schnell_auf(monkeypatch):
+    from datetime import date
+    from signal_system import kalender
+    aufrufe = []
+
+    def holen(url, **k):
+        aufrufe.append(url)
+        raise kalender.requests.ReadTimeout("zu langsam")
+
+    monkeypatch.setattr(kalender.requests, "get", holen)
+    assert kalender._nasdaq_zahlen([date(2026, 12, d) for d in range(7, 12)], {"MU": "MU"}) == [] and len(aufrufe) == 1
+
+
 def test_vorwarnung_gleich_interessant():
     from signal_system.live_engine import LiveEngine
     gesendet, marken = [], []

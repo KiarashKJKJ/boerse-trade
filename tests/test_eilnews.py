@@ -116,6 +116,14 @@ def test_konjunkturdaten_auf_deutsch(titel, text, wirkung):
     assert konjunktur_deutsch(titel) == ((text, wirkung) if text else None)
 
 
+def test_ueberblick_dieselbe_geschichte_nur_einmal_und_nur_gute_quellen():
+    liste = [m("House passes AI export control bills, sending them to Trump amid Nvidia scandal fallout", "CNBC", 60),
+             m("US House votes 331-0 to tighten AI chip export rules after Nvidia hearings", "fish4news.co.uk", 5),
+             m("Nvidia launches new robotics platform", "Irgendein Blog", 5), m("Nvidia unveils Rubin Ultra chip", "Reuters", 90)]
+    lage = aktuelle_lage([Quelle("q", 60, lambda: liste)], list(AKTIEN.values()), jetzt=JETZT)
+    assert [x.quelle for _, x, _ in lage] == ["CNBC", "Reuters"], lage
+
+
 def test_marktrelevant_nur_schnelle_quellen():
     assert marktrelevant(m("Fed's Williams: Policy is modestly restrictive", "FinancialJuice"))
     assert not marktrelevant(m("Fed's Williams: Policy is modestly restrictive", "Irgendein Blog"))

@@ -359,15 +359,29 @@ def zeige_auswahl(cfg: dict, stunden: float = 60) -> None:
         print(z)
 
 
-def probelauf(cfg: dict, minuten: float = 2.5) -> int:
+def strom_aus_der_app(herkunft: str) -> None:
+    """Nimmt Yahoos Kurs-Strom auch eine Verbindung an, die aus der eigenen Web-App kommt?"""
+    from websockets.sync.client import connect
+    try:
+        with connect(STROM_URL, origin=herkunft, user_agent_header="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
+                     "(KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", open_timeout=10) as ws:
+            ws.send(json.dumps({"subscribe": ["NQ=F", "ES=F", "BTC-USD"]}))
+            erste = [str(ws.recv(timeout=20))[:160] for _ in range(3)]
+            print(f"Kurs-Strom mit Herkunft der App: angenommen, z. B. {erste[0]}")
+    except Exception as e:
+        print(f"Kurs-Strom mit Herkunft der App: {type(e).__name__}: {str(e)[:200]}")
+
+
+def probelauf(cfg: dict, minuten: float = 1.0) -> int:
     """Der ganze Dauerlauf mit echten Kursen und Nachrichten. Alle Meldungen gehen an ein zufälliges,
     einmaliges ntfy-Thema (nicht an dich). Danach wird nachgelesen, was wirklich angekommen ist."""
     import secrets
     import tempfile
     from live import dienste_beenden, live_dienste
     from signal_system import push
+    from signal_system import live_engine
     from signal_system.live_engine import LiveEngine
-    from signal_system.notify import ntfy_server
+    from signal_system.notify import app_adresse, ntfy_server
 
     thema = "probe-" + secrets.token_urlsafe(18)
     os.environ.update(NTFY_THEMA=thema, SIGNAL_ARBEITSORDNER=tempfile.mkdtemp(prefix="probe-"))
@@ -398,7 +412,20 @@ def probelauf(cfg: dict, minuten: float = 2.5) -> int:
             app.fragen()
         app.stand(engine.stand_daten(jetzt))
 
-    pulse, kurse = [], {}
+    # Wie lange dauern die großen Texte mit echten Daten? (werden hier nur berechnet, nicht verschickt)
+    auf = live_engine.us_eroeffnung_berlin(jetzt)
+    for name, f in {"Marktupdate": lambda: engine.marktupdate_text(jetzt), "Vorbörse": lambda: engine._vorboerse_text(jetzt, auf),
+                    "Ausblick 15 Uhr": lambda: engine._us_vorab_text(jetzt, auf), "US-Start": lambda: engine._us_start_text(auf, *(engine._intraday(x, jetzt) for x in ("^GSPC", "^IXIC"))),
+                    "Bilanz": lambda: engine.bilanz_text(jetzt), "Aktie": lambda: engine.aktie_kurz_text("NVDA", jetzt),
+                    "Startseite": lambda: json.dumps(engine.stand_daten(jetzt), ensure_ascii=False)}.items():
+        t1 = time.monotonic()
+        try:
+            text = f()
+        except Exception as e:
+            text = f"FEHLER {type(e).__name__}: {e}"
+        print(f"\n### {name}: {time.monotonic() - t1:.1f} s, {len(text)} Zeichen\n{text[:1500]}")
+
+    pulse, kurse, t0 = [], {}, time.monotonic()
     while time.monotonic() - t0 < minuten * 60:
         t1 = time.perf_counter()
         engine.puls()
@@ -413,6 +440,8 @@ def probelauf(cfg: dict, minuten: float = 2.5) -> int:
     print(f"Nachrichten im Ticker: {len(meldungen)} aus {len({m.quelle for m in meldungen})} Quellen")
     print(f"Frage aus der App kam an nach (s): {dauer}")
     dienste_beenden(engine)
+    if adresse := app_adresse(cfg):
+        strom_aus_der_app("/".join(adresse.split("/")[:3]))
 
     # Nachlesen, was angekommen ist
     fehler = 0

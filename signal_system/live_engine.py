@@ -19,6 +19,7 @@ import re
 import traceback
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, time, timedelta, timezone
+from time import monotonic
 from typing import Callable
 from zoneinfo import ZoneInfo
 
@@ -375,11 +376,14 @@ class LiveEngine(Sofort):
     def kalender(self, jetzt: datetime) -> Kalender:
         if self._kalender_fest is not None:
             return self._kalender_fest
-        if self._kalender is None or self._kalender_zeit is None or self._kalender_zeit.date() != jetzt.date():
-            self._kalender, self._kalender_zeit = lade_kalender(self.cfg, jetzt, self.hinweise), jetzt
-        elif self._kalender_neu is not None and self._kalender_neu.done():
+        if self._kalender_neu is not None and self._kalender_neu.done():
             self._kalender, self._kalender_neu = self._kalender_neu.result(), None
-        elif self._kalender_neu is None and jetzt - self._kalender_zeit > timedelta(hours=3):
+        if self._kalender is None:
+            self._kalender = Kalender.gespeichert(self.cfg, jetzt)  # sofort, notfalls ein paar Stunden alt
+            if self._kalender is None:  # allererster Start
+                self._kalender, self._kalender_zeit = lade_kalender(self.cfg, jetzt, self.hinweise), jetzt
+        if self._kalender_neu is None and (self._kalender_zeit is None or self._kalender_zeit.date() != jetzt.date()
+                                           or jetzt - self._kalender_zeit > timedelta(hours=3)):
             # Auffrischen kann eine Minute dauern: im Hintergrund, damit die Kursprüfung weiterläuft
             self._kalender_neu, self._kalender_zeit = self._hintergrund.submit(lade_kalender, self.cfg, jetzt, self.hinweise), jetzt
         return self._kalender
@@ -446,10 +450,13 @@ class LiveEngine(Sofort):
 
     def _ausfuehren(self, schritte: tuple, jetzt: datetime):
         for schritt in schritte:
+            beginn = monotonic()
             try:
                 schritt(jetzt)
             except Exception as e:  # ein Fehler in einem Schritt soll die anderen nicht aufhalten
                 self.log(f"Fehler in {schritt.__name__}: {type(e).__name__}: {e}\n{traceback.format_exc(limit=4)}")
+            if (dauer := monotonic() - beginn) > 3:
+                self.log(f"Langsam: {schritt.__name__} hat {dauer:.0f} s gebraucht")
 
     # 0. Feiertage ----------------------------------------------------
     def _boersenfrei(self, jetzt: datetime) -> str:
@@ -1409,7 +1416,7 @@ class LiveEngine(Sofort):
         if self.ticker is not None:  # im Dauerlauf: die schnellen Quellen, in ein bis zwei Sekunden
             lage = aktuelle_lage(self.ticker.quellen, self.cfg["watchlist"], stunden, jetzt=jetzt)
             z = [f"📰 Wichtigste Nachrichten der letzten {stunden:g} Stunden"]
-            z += [self._news_zeile(sym, m, e, jetzt) for sym, m, e in lage[:anzahl]]
+            z += [self._news_zeile(sym, m, e, jetzt) for sym, m, e in lage[:min(anzahl, 8)]]
             return "\n".join(z if len(z) > 1 else z + ["Gerade nichts, was deine Aktien bewegen dürfte."])
         nachrichten = _news.sammle_nachrichten(self.cfg, pause_s=0.2, modus="voll")
         bis = jetzt.astimezone(timezone.utc)

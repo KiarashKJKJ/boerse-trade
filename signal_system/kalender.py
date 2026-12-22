@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -113,21 +114,25 @@ def _nasdaq_zahlen(tage: list[date], symbole: dict[str, str]) -> list[Termin]:
     """symbole: {Börsenkürzel (z. B. AAPL): Watchlist-Symbol}"""
     kopf = {"User-Agent": USER_AGENT, "Accept": "application/json, text/plain, */*",
             "Origin": "https://www.nasdaq.com", "Referer": "https://www.nasdaq.com/"}
-    termine = []
-    for tag in tage:
+
+    def holen(tag: date) -> list[Termin] | None:  # None: Server antwortet gar nicht
         try:
             r = requests.get("https://api.nasdaq.com/api/calendar/earnings",
-                             params={"date": tag.isoformat()}, headers=kopf, timeout=15)
+                             params={"date": tag.isoformat()}, headers=kopf, timeout=8)
             r.raise_for_status()
             zeilen = ((r.json() or {}).get("data") or {}).get("rows") or []
+        except requests.Timeout:
+            return None
         except (requests.RequestException, ValueError):
-            continue
-        for z in zeilen:
-            sym = (z.get("symbol") or "").upper()
-            if sym in symbole:
-                termine.append(Termin(tag.isoformat(), "zahlen", "Quartalszahlen", symbole[sym],
-                                      zusatz=ZAHLEN_ZEIT.get(z.get("time", ""), ""), quelle="Nasdaq"))
-    return termine
+            return []
+        return [Termin(tag.isoformat(), "zahlen", "Quartalszahlen", symbole[sym],
+                       zusatz=ZAHLEN_ZEIT.get(z.get("time", ""), ""), quelle="Nasdaq")
+                for z in zeilen if (sym := (z.get("symbol") or "").upper()) in symbole]
+
+    if not tage or (erster := holen(tage[0])) is None:
+        return []  # von GitHub aus nicht erreichbar: nicht auf jeden einzelnen Tag warten, Yahoo springt ein
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return erster + [t for liste in pool.map(holen, tage[1:]) for t in liste or []]
 
 
 def _finnhub_zahlen(von: date, bis: date, symbole: dict[str, str]) -> list[Termin]:
@@ -229,6 +234,17 @@ class Kalender:
         return kal
 
     @classmethod
+    def gespeichert(cls, cfg: dict, jetzt: datetime, max_tage: int = 3) -> "Kalender | None":
+        """Der letzte gespeicherte Stand, auch wenn er ein paar Tage alt ist – damit beim Start nichts warten muss."""
+        try:
+            daten = json.loads((ordner("data") / "kalender.json").read_text(encoding="utf-8"))
+            if jetzt - datetime.fromisoformat(daten["stand"]) > timedelta(days=max_tage):
+                return None
+            return cls._mit_manuellen([Termin(**t) for t in daten["termine"]], daten["stand"], cfg, jetzt.date())
+        except (FileNotFoundError, KeyError, ValueError, TypeError):
+            return None
+
+    @classmethod
     def abrufen(cls, cfg: dict, jetzt: datetime | None = None) -> "Kalender":
         jetzt = jetzt or datetime.now(BERLIN)
         heute = jetzt.date()
@@ -236,15 +252,14 @@ class Kalender:
         us = {a["symbol"].upper(): a["symbol"] for a in cfg["watchlist"] if a.get("region") == "US"}
         termine: list[Termin] = []
         tage_nasdaq = [heute + timedelta(days=i) for i in range(15) if (heute + timedelta(days=i)).weekday() < 5]
-        termine += _nasdaq_zahlen(tage_nasdaq, us)
-        termine += _finnhub_zahlen(heute, bis, us)
-        gefunden = {t.symbol for t in termine}
-        for a in cfg["watchlist"]:
-            if a["symbol"] not in gefunden:
-                t = _yfinance_zahlen(a["symbol"], heute, bis)
-                if t:
-                    termine.append(t)
-        termine += _makro(heute)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            makro = pool.submit(_makro, heute)
+            quellen = [pool.submit(_nasdaq_zahlen, tage_nasdaq, us), pool.submit(_finnhub_zahlen, heute, bis, us)]
+            termine += [t for q in quellen for t in q.result()]
+            gefunden = {t.symbol for t in termine}
+            fehlen = [a["symbol"] for a in cfg["watchlist"] if a["symbol"] not in gefunden]
+            termine += [t for t in pool.map(lambda s: _yfinance_zahlen(s, heute, bis), fehlen) if t]
+            termine += makro.result()
         return cls._mit_manuellen(termine, jetzt.isoformat(), cfg, heute)
 
     @classmethod
