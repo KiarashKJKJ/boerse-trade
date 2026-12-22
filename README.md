@@ -150,7 +150,9 @@ python run_tagestest.py
 ```
 Er nimmt genau deine Live-Regeln (50 €, 30x–150x, Stop, Ziel, Kosten) und zeigt, was andere Einstellungen gebracht hätten.
 Die Spalte „sicher“ sagt, ob ein Ergebnis mehr ist als Glück: Zwischen −2 und +2 kann es reiner Zufall sein.
-Beide Tests laufen jeden Sonntag von selbst.
+Stundenkurse der letzten 2 Jahre zeigen gröber, aber über viel mehr Tage, ob etwas wirklich hält.
+`python run_tagestest.py --suche` probiert alle Einstellungen gegeneinander aus (bei GitHub: „Run workflow“ → `tagestest`).
+Backtest und Tagestest laufen jeden Sonntag von selbst.
 
 ## 3. Der Tagesbericht
 

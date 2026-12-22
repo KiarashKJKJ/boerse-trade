@@ -19,7 +19,7 @@ on:
       aufgabe:
         description: "Was soll laufen?"
         type: choice
-        options: [live, bericht, backtest, quellentest]
+        options: [live, bericht, backtest, tagestest, quellentest]
         default: live
       fokus:
         description: "Nur diese Werte melden (z. B. META,DIS) – leer = alle"
@@ -132,6 +132,10 @@ jobs:
       - name: Tagestest (die Live-Signale der letzten Wochen nachgerechnet)
         if: github.event.schedule == '17 9 * * 0' || inputs.aufgabe == 'backtest'
         run: python run_tagestest.py
+
+      - name: Tagestest, alle Einstellungen gegeneinander
+        if: inputs.aufgabe == 'tagestest'
+        run: python run_tagestest.py --suche
 
       - name: Quellentest (echte Schlagzeilen und Probelauf an ein zufälliges Thema)
         if: inputs.aufgabe == 'quellentest'
