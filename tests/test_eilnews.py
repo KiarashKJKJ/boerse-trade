@@ -613,6 +613,44 @@ def test_google_sucht_mit_allen_namen_der_firma(monkeypatch):
     assert 'q="Nvidia" Aktie' in unquote_plus(feeds_fuer_aktie(AKTIEN["NVDA"])[1][0]), "ein Name braucht keine Klammer"
 
 
+def test_ueberblick_mit_zwei_aktien_kommt_jede_dran():
+    """22.12.2026: Fünf Meldungen zu Nvidia hatten Italiens Steuerermittlung gegen Google verdrängt."""
+    alphabet = {"symbol": "GOOGL", "name": "Alphabet", "region": "US", "suche": ["Alphabet", "Google"]}
+    quelle = Quelle("Test", 60, lambda: [m(*x) for x in (
+        ("House passes AI export control bills, sending them to Trump amid Nvidia scandal fallout", "CNBC", 900),
+        ("S&P downgrades Nvidia rating to 'AA-'", "Reuters", 20),
+        ("Intel wins major China AI chip commitments as Nvidia falters", "Reuters", 77),
+        ("Nvidia Struck Gold in China With Compliance Shortcuts and Workarounds", "WSJ", 89),
+        ("Jensen Huang says Nvidia has an emergency succession plan, but no heir apparent", "Investing.com", 30),
+        ("EXCLUSIVE: Italy widens VAT crackdown to Spotify, TikTok and Google", "Reuters", 400),
+        ("GM partners with Google on in-car AI assistant", "Reuters", 60))])
+    watchlist = [AKTIEN["NVDA"], alphabet]
+    beide = fokus_lage([quelle], watchlist, ["NVDA", "GOOGL"], 17, jetzt=JETZT)
+    assert sorted(s for s, _, _ in beide) == ["GOOGL", "GOOGL", "NVDA", "NVDA", "NVDA"], [(s, x.titel) for s, x, _ in beide]
+    assert any("Italy" in x.titel for _, x, _ in beide) and [e.wirkung for _, _, e in beide] == sorted((e.wirkung for _, _, e in beide), reverse=True)
+    assert len(fokus_lage([quelle], watchlist, ["NVDA"], 17, jetzt=JETZT)) == 5, "eine Aktie allein bekommt alle Plätze"
+
+
+@pytest.mark.parametrize("titel, klasse", [
+    ("Google voluntarily dismisses lawsuit against SerpApi", "Nachricht"),   # 22.12.2026: Google hatte selbst geklagt
+    ("Google drops its patent lawsuit against Sonos", "Nachricht"),
+    ("Google zieht Klage gegen SerpApi zurück", "Nachricht"),
+    ("Judge dismisses Google's lawsuit against SerpApi", "Nachricht"),
+    ("US-Justizministerium zieht Klage gegen Google zurück", "Klage oder Ermittlung vom Tisch"),
+    ("Kartellklage gegen Google eingereicht", "Kartell, Klage oder Ermittlung"),
+    ("DOJ drops antitrust case against Google", "Klage oder Ermittlung vom Tisch"),
+    ("Epic Games drops lawsuit against Google", "Klage oder Ermittlung vom Tisch"),
+    ("Judge dismisses antitrust lawsuit against Google", "Klage oder Ermittlung vom Tisch"),
+    ("Google wins as court dismisses privacy lawsuit against search giant", "Klage oder Ermittlung vom Tisch"),
+    ("Google Slaps the Pixel 10 Into Price Cut Territory of Legends", "Nachricht"),
+    ("Google’s Pixel 11 series is getting a price hike in 2027, but not for everyone", "Nachricht"),
+    ("Google raises Workspace prices for businesses", "Preiserhöhung"),
+])
+def test_google_als_klaeger_und_preise_von_nebensachen(titel, klasse):
+    e = einordnen(m(titel, "Reuters"), {"symbol": "GOOGL", "name": "Alphabet", "region": "US", "suche": ["Alphabet", "Google"]})
+    assert (e.klasse if e else "Nachricht") == klasse and (klasse != "Nachricht" or e is None or e.wirkung == 0), e
+
+
 @pytest.mark.parametrize("titel, verbot", [
     ("Nvidia CEO Huang details compliance overhaul to rebuild trust, curb export-control leaks", False),   # 22.12.2026
     ("Nvidia tightens export-control compliance after internal review", False),

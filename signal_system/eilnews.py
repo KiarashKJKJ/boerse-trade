@@ -18,6 +18,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
+from itertools import zip_longest
 from typing import Callable
 from urllib.parse import quote_plus
 
@@ -193,6 +194,7 @@ KLASSEN = (
     _k("Druck der Aktionäre", 1, 0, r"\b(?:shareholders?|activist\w*|investors?)\b.{0,30}\b(?:push\w*|demand\w*|calls? for|press\w*|urg\w+|seek\w*)\b.{0,40}\b(?:board\w*|chair\w*|ceo|governance|leadership)\b|\bproxy (?:fight|battle|war|contest)\b"),
     _k("Klage oder Ermittlung vom Tisch", 2, 1, rf"\b(?:dismiss(?:es|ed)|toss(?:es|ed)|throws? out|drops?|dropped|ends?|clos(?:es|ed)|settl(?:es|ed))\s+{_NAMENWORTE}(?:lawsuit|suit|case|probe|investigation)\b|"
                                                 r"\b(?:lawsuit|suit|case|probe|investigation)\b.{0,25}\b(?:dismissed|dropped|tossed|closed|settled|thrown out)\b|"
+                                                r"\bzieh\w*\b.{0,40}\bklage\b.{0,60}\bzurück\b|\bklage\b.{0,60}\bzurück(?:gezogen|genommen)\b|"
                                                 r"\b(?:judge|court)\b.{0,40}\b(?:reject\w*|den(?:y|ies|ied)|spare[sd]?)\b.{0,40}\b(?:break-?up|divest\w*|injunction)\b|\bavoids? (?:a )?break-?up\b|"
                                                 r"\b(?:judge|court)\b.{0,40}\b(?:declin\w+|refus\w+|won['’]t|stops? short of)\b.{0,20}\b(?:break(?:ing)?[- ]?up|order\w*|forc\w+|ban\w*|block\w*)\b|"
                                                 r"\b(?:klage|verfahren|ermittlung\w*)\b.{0,30}\b(?:abgewiesen|eingestellt)\b"),
@@ -689,6 +691,22 @@ _UNTERSUCHT_SELBST = re.compile(r"\b(?:investigat(?:es?|ing)|probes?|probing|loo
 _STOERUNG = re.compile(r"\b(?:outages?|issues?|problems?|glitch\w*|sign-in|login|errors?|bugs?|crash\w*|disruptions?|störung\w*)\b", re.IGNORECASE)
 
 
+_EIGENE_KLAGE = re.compile(r"^(?P<wer>.*?)\s+(?:(?:voluntarily|has|have|will|to|agrees to|quietly|freiwillig)\s+)*(?:dismiss(?:es|ed)?|drops?|dropped|withdr(?:aws?|ew)|abandons?|abandoned|zieht)\s+"
+                           r"(?:[\w-]+\s+){0,4}?(?:lawsuit|suit|case|complaint|klage)\s+(?:against|gegen)\s+(?P<wen>.+)$|"
+                           r"\b(?:dismiss|toss|reject|throw)\w*\s+(?:out\s+)?(?P<klaeger>[\w .&-]+?)['’]s?\s+(?:[\w-]+\s+){0,3}(?:lawsuit|suit|case|complaint)\s+against\b", re.IGNORECASE)
+
+
+def _eigene_klage(titel: str, aktie: dict) -> bool:
+    """„Google voluntarily dismisses lawsuit against SerpApi“: Google hatte selbst geklagt. Für die Aktie ist damit nichts vom Tisch."""
+    if not (x := _EIGENE_KLAGE.search(titel)):
+        return False
+    return nennt(x["klaeger"], aktie) if x["klaeger"] else nennt(" ".join(x["wer"].split()[-2:]), aktie) and not nennt(x["wen"], aktie)
+
+
+# Ein Preis, der den Konzern nicht bewegt: Zubehör und kleine Sparten, oder der Bezugspreis von Optionsscheinen
+_NEBENSACHE_PREIS = re.compile(r"\b(?:pixel|nest|fitbit|chromecast|chromebooks?|quest|ray-ban|kindle|echo|fire (?:tv|tablets?)|airpods|homepod|surface|(?:exercise|strike|conversion) price)\b", re.IGNORECASE)
+
+
 def _nur_am_rand(titel: str, aktie: dict) -> Einordnung | None:
     """Klagen und Untersuchungen, die nicht gegen diese Firma gehen."""
     if (x := _VERKLAGT_WEN.search(titel)) and not nennt(x["wen"], aktie):
@@ -772,6 +790,9 @@ def _einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     e = _vor_gericht(m.titel, aktie) or _aus_klassen(m.titel, KLASSEN)
     if e and e.klasse == "Kartell, Klage oder Ermittlung" and (rand := _nur_am_rand(m.titel, aktie)):
         return rand
+    if e and ((e.klasse == "Klage oder Ermittlung vom Tisch" and _eigene_klage(m.titel, aktie))
+              or (e.klasse in ("Preissenkung", "Preiserhöhung") and _NEBENSACHE_PREIS.search(m.titel))):
+        return Einordnung("Nachricht", 0, 0.0, False)
     eigen, rest = _eigener_teil(m.titel, aktie)
     if eigen and rest:
         e = _nur_eigenes(e, eigen, rest, m.titel, aktie)
@@ -1084,7 +1105,8 @@ def rueckblick_quellen(aktien: list[dict], stunden: float) -> list[Quelle]:
 def fokus_lage(quellen: list[Quelle], watchlist: list[dict], symbole: list[str], stunden: float, anzahl: int = 5, budget: float = 8,
                jetzt: datetime | None = None) -> list[tuple[str, Meldung, Einordnung]]:
     """Das Wichtigste zu einzelnen Aktien: erst jedes Thema einmal (Chinas Antwort auf ein Gesetz ist ein eigenes), dann höchstens noch ein
-    weiterer Schritt dazu. Ohne Bedeutung für den Kurs kommt etwas nur, wenn es sonst nichts gibt."""
+    weiterer Schritt dazu. Mehrere Aktien sind abwechselnd dran: Sonst füllt eine mit vielen Meldungen alle Plätze.
+    Ohne Bedeutung für den Kurs kommt etwas nur, wenn es sonst nichts gibt."""
     eigene = [q for q in quellen if not q.name.startswith(("Yahoo ", "Google ")) or q.name.split()[1] in symbole]
     if any(q.name.startswith("Google ") for q in eigene):
         eigene += rueckblick_quellen([a for a in watchlist if a["symbol"] in symbole], stunden)
@@ -1092,7 +1114,8 @@ def fokus_lage(quellen: list[Quelle], watchlist: list[dict], symbole: list[str],
     themen: dict[tuple, list] = {}
     for x in [x for x in lage if x[2].wirkung] or lage[:2]:
         themen.setdefault((x[0], x[2].klasse, bool(_schritte(x[1].titel, x[2].klasse) & {"China handelt", "Antwort"})), []).append(x)
-    auswahl = ([t[0] for t in themen.values()] + [t[1] for t in themen.values() if len(t) > 1])[:anzahl]
+    je_aktie = [[t[n] for n in (0, 1) for (s, *_), t in themen.items() if s == sym and len(t) > n] for sym in symbole]
+    auswahl = [x for runde in zip_longest(*je_aktie) for x in runde if x][:anzahl]
     return sorted(auswahl, key=lambda x: -x[2].wirkung)
 
 
