@@ -2,6 +2,7 @@
 #
 # Einmal einschalten: Settings → Pages → Source „GitHub Actions“. Danach geht jede Änderung von selbst online,
 # aber nur, wenn alle Tests und der Durchlauf im Browser bestanden sind. Ist Pages noch aus, wird nur geprüft.
+# Hat eine Fassung schon einmal bestanden, geht sie beim nächsten Mal direkt online (gut 1 statt 5 Minuten).
 # In die Seite kommt nichts Geheimes: Der Code (Secret NTFY_THEMA) bleibt hier, siehe werkzeuge/app_bauen.py.
 name: App
 
@@ -30,8 +31,28 @@ env:
   PLAYWRIGHT: "1.63.0"
 
 jobs:
+  geprueft:
+    name: Schon geprüft?
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+    outputs:
+      schon: ${{ steps.nachsehen.outputs.schon }}
+    steps:
+      - name: Hat genau diese Fassung schon alles bestanden?
+        id: nachsehen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          anzahl=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/app.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq .total_count) || anzahl=0
+          echo "Bestandene Durchläufe dieser Fassung: $anzahl"
+          if [ "$anzahl" -gt 0 ]; then echo "schon=true"; else echo "schon=false"; fi >> "$GITHUB_OUTPUT"
+
   tests:
     name: Alle Tests
+    needs: geprueft
+    if: needs.geprueft.outputs.schon != 'true' || inputs.bilder || inputs.iphone
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -45,6 +66,8 @@ jobs:
 
   browser:
     name: App im Browser (${{ matrix.browser }})
+    needs: geprueft
+    if: needs.geprueft.outputs.schon != 'true' || inputs.bilder || inputs.iphone
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
@@ -73,6 +96,8 @@ jobs:
   # Fremde Dienste (ntfy, Google, Yahoo, TradingView) können mal ausfallen: Das hält die Veröffentlichung nicht auf.
   echt:
     name: Mit echtem Push und echten Kursen
+    needs: geprueft
+    if: needs.geprueft.outputs.schon != 'true' || inputs.bilder || inputs.iphone
     runs-on: ubuntu-latest
     timeout-minutes: 12
     continue-on-error: true
@@ -136,8 +161,12 @@ jobs:
 
   bauen:
     name: App bauen
-    needs: [tests, browser]
-    if: github.ref == 'refs/heads/main'
+    needs: [geprueft, tests, browser]
+    # Nie ungeprüft: Die Tests sind gerade eben oder schon früher bestanden. Ohne !cancelled() würde GitHub alles überspringen,
+    # was auf die dann ausgelassenen Tests folgt (auch die beiden nächsten Jobs).
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (needs.geprueft.outputs.schon == 'true' || (needs.tests.result == 'success' && needs.browser.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -177,7 +206,7 @@ jobs:
   veroeffentlichen:
     name: Veröffentlichen
     needs: bauen
-    if: needs.bauen.outputs.an == 'true'
+    if: "!cancelled() && needs.bauen.result == 'success' && needs.bauen.outputs.an == 'true'"
     concurrency:
       group: app-veroeffentlichen
       cancel-in-progress: false
@@ -205,7 +234,7 @@ jobs:
   link:
     name: Link in die ntfy-App schicken
     needs: veroeffentlichen
-    if: inputs.link
+    if: "!cancelled() && needs.veroeffentlichen.result == 'success' && inputs.link"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
