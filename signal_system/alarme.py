@@ -17,11 +17,11 @@ class Sprung:
 
 def finde_sprung(verlauf: list[tuple[datetime, float]], schwelle: float, mindestens: int = 8) -> Sprung | None:
     """Größte Bewegung vom höchsten bzw. tiefsten Kurs des Zeitfensters bis jetzt.
-    Es zählt der mittlere der letzten drei Kurse – ein einzelner Ausreißer löst nichts aus."""
+    Es zählt immer der mittlere von drei Kursen nacheinander – ein einzelner Ausreißer löst nichts aus, auch kein früherer."""
     if len(verlauf) < mindestens:
         return None
     jetzt, kurs = verlauf[-1][0], median(k for _, k in verlauf[-3:])
-    frueher = verlauf[:-3]
+    frueher = [(verlauf[i][0], sorted(k for _, k in verlauf[i - 1:i + 2])[1]) for i in range(1, len(verlauf) - 3)]
     zeit_hoch, hoch = max(frueher, key=lambda x: x[1])
     zeit_tief, tief = min(frueher, key=lambda x: x[1])
     runter, rauf = kurs / hoch - 1, kurs / tief - 1

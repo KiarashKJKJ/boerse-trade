@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from signal_system.config import lade_config
-from signal_system.eilnews import (NewsGedaechtnis, betroffen, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, ist_muell,
+from signal_system.eilnews import (NewsGedaechtnis, betroffen, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, einordnungen, ist_muell,
                                    konjunktur_deutsch, lies_telegram, marktrelevant, nennt, quellen_aus_config, saeubern, serioes)
 from signal_system.news import Meldung
 
@@ -106,10 +106,45 @@ def test_richtung_stimmt(vorzeichen, symbol, titel):
     ("NVDA", "Nvidia falls after Q3 results miss estimates", "Zahlen schlechter", -1), ("LLY", "Eli Lilly stock jumps as obesity drug trial meets endpoint", "Zulassung", 1),
     ("PLTR", "Palantir jumps after raising full-year outlook", "Prognose erhöht", 1), ("NVDA", "Nvidia falls as China bans H20 chips", "Exportregeln und Verbote", -1),
     ("NVDA", "Nvidia rises as U.S. bans chip exports to China", "Exportregeln und Verbote", 0),
+    # Ohne Bindewort: Das Ereignis gehört trotzdem zur anderen Firma, der Kurs muss es bestätigen
+    ("NVDA", "Super Micro cuts forecast, dragging Nvidia lower", "Nachricht", 0), ("NVDA", "TSMC raises forecast on AI demand, boosting Nvidia", "Nachricht", 0),
+    ("NVDA", "CoreWeave plunges after convertible bond offering, Nvidia slips", "Nachricht", 0), ("NVDA", "Morgan Stanley upgrades AMD, cautious on Nvidia", "Nachricht", 0),
+    ("AMD", "Morgan Stanley upgrades AMD, cautious on Nvidia", "Hochgestuft", 1), ("LLY", "Novo Nordisk pill wins FDA approval, Eli Lilly falls", "Nachricht", 0),
+    ("LLY", "FDA approves Eli Lilly's weight-loss pill", "Zulassung", 1), ("MU", "Chipmaker Micron cuts outlook; shares sink", "Gewinnwarnung", -1),
+    ("NVDA", "Q3 results beat estimates at Nvidia", "Zahlen besser", 1), ("AAPL", "Profit warning at Apple", "Gewinnwarnung", -1),
+    ("NVDA", "Nvidia drops as Google in talks to sell TPUs to Meta", "Nachricht", -1), ("GOOGL", "Nvidia drops as Google in talks to sell TPUs to Meta", "Auftrag", 1),
 ])
 def test_zwei_firmen_in_einer_schlagzeile(symbol, titel, klasse, vorzeichen):
     e = einordnen(m(titel), next(a for a in lade_config()["watchlist"] if a["symbol"] == symbol))
     assert e.klasse.startswith(klasse) and (e.stimmung > 0.15) - (e.stimmung < -0.15) == vorzeichen, e
+
+
+@pytest.mark.parametrize("symbol, titel, klasse, vorzeichen", [
+    ("META", "Meta raises capex forecast", "Investitionsplan geändert", 0), ("META", "Meta raises full-year revenue forecast as ad spending grows", "Prognose erhöht", 1),
+    ("MSFT", "Microsoft raises capex forecast, Nvidia jumps", "Investitionsplan geändert", 0), ("TSLA", "Tesla cuts Model Y prices in China", "Preissenkung", -1),
+    ("NFLX", "Netflix raises prices in the US", "Preiserhöhung", 1), ("TSLA", "Goldman raises Tesla price target to $400", "Kursziel erhöht", 1),
+    ("TSLA", "Tesla China sales jump 30% in November", "Mehr Absatz", 1), ("AAPL", "iPhone sales fell 10% in China, Counterpoint says", "Weniger", -1),
+    ("NVDA", "SoftBank sells entire Nvidia stake for $5.83 billion", "Aktienverkauf", -1), ("PLTR", "Palantir falls as Michael Burry discloses short position", "Wette", -1),
+    ("GOOGL", "Berkshire Hathaway discloses new stake in Alphabet", "Großanleger", 1), ("AMZN", "AWS outage takes down major websites", "Panne", -1),
+    ("GOOGL", "Google shares jump after judge rejects breakup of company", "Klage oder Ermittlung vom Tisch", 1),
+    ("ORCL", "Oracle-Aktie bricht ein, nachdem Umsatz die Erwartungen verfehlt", "Zahlen schlechter", -1),
+    ("TSLA", "Tesla-Aktie fällt, weil Absatz in China einbricht", "Weniger", -1), ("META", "Meta falls after company announces $25 billion bond sale", "Neue Schulden", -1),
+    ("ORCL", "Oracle in talks to raise $38 billion in debt for data centers", "Neue Schulden", -1),
+    ("AMZN", "Amazon Web Services outage hits thousands as company investigates", "Panne", -1), ("META", "FTC sues Meta over data breach", "Kartell", -1),
+    ("NVDA", "Nvidia-Aktie steigt, nachdem Trump Verkauf von H200-Chips nach China erlaubt", "Exportregeln gelockert", 1),
+])
+def test_weitere_klassen(symbol, titel, klasse, vorzeichen):
+    e = einordnen(m(titel), next(a for a in lade_config()["watchlist"] if a["symbol"] == symbol))
+    assert e.klasse.startswith(klasse) and (e.stimmung > 0.15) - (e.stimmung < -0.15) == vorzeichen, e
+
+
+def test_promis_und_gesamtmarkt():
+    aktien = lade_config()["watchlist"]
+    assert ist_muell("Michael Burry says Palantir is overpriced", "CNBC") and not ist_muell("Michael Burry bets against Palantir", "Reuters")
+    zoll = einordnungen(m("Trump says he will impose 100% tariffs on chips; Apple exempt", quelle="FinancialJuice"), aktien)
+    assert [(a, e.klasse) for a, e in zoll] == [(None, "Zölle")], "nennt Apple, trifft aber den ganzen Markt"
+    beide = einordnungen(m("Microsoft falls after OpenAI signs $38 billion deal with Amazon"), aktien)
+    assert {a["symbol"]: e.wirkung for a, e in beide} == {"MSFT": 1, "AMZN": 2}
 
 
 @pytest.mark.parametrize("symbol, titel, quelle", [

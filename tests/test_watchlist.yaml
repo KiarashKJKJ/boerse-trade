@@ -311,6 +311,7 @@
   suche:
   - Elmos Semiconductor
 - symbol: AAPL
+  auch: [iPhone]
   name: Apple
   region: US
   suche:
@@ -326,6 +327,7 @@
   suche:
   - Nvidia
 - symbol: AMZN
+  auch: [AWS]
   name: Amazon
   region: US
   suche:

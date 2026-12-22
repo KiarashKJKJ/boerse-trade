@@ -315,12 +315,8 @@ class Sofort:
         nc = self.cfg.get("news") or {}
         for m in self.ticker.neue():
             m.titel = eilnews.saeubern(m.titel, self.cfg["watchlist"])
-            treffer = eilnews.betroffen(m.titel, self.cfg["watchlist"])
-            if len(treffer) > 3:
-                treffer = []  # Sammelmeldung („Apple, Nvidia, Tesla und …“)
-            for a in treffer or [None]:
-                e = eilnews.einordnen(m, a)
-                if e is not None and e.wirkung:
+            for a, e in eilnews.einordnungen(m, self.cfg["watchlist"]):
+                if e.wirkung:
                     self._news_warten.append({"m": m, "a": a, "e": e, "seit": jetzt,
                                               "bis": jetzt + timedelta(minutes=float(nc.get("reaktion_minuten", 12)))})
         bleiben = []

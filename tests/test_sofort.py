@@ -83,6 +83,8 @@ def test_sprung_braucht_mehr_als_einen_ausreisser():
     flach = [(t0 + timedelta(seconds=10 * i), 100.0) for i in range(20)]
     assert finde_sprung(flach, 0.008) is None
     assert finde_sprung(flach + [(t0 + timedelta(seconds=201), 97.0)], 0.008) is None, "ein einzelner Kurs zählt nicht"
+    frueher = flach[:8] + [(flach[8][0], 97.0)] + flach[9:]
+    assert finde_sprung(frueher, 0.008) is None, "auch nicht, wenn er schon vorbei ist"
     fall = flach + [(t0 + timedelta(seconds=200 + 10 * i), 100 - 0.4 * i) for i in range(1, 6)]
     s = finde_sprung(fall, 0.008)
     assert s and s.bewegung == pytest.approx(-0.016) and s.kurs == pytest.approx(98.4)

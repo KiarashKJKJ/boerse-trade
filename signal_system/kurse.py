@@ -95,6 +95,7 @@ class Kursspeicher:
         self._vortag: dict[str, tuple] = {}     # (Datum, offizieller Schlusskurs am Tag davor)
         self._letzter_tick = 0.0
         self._anzahl: Counter = Counter()       # Kursmeldungen je Wert seit dem letzten Protokoll
+        self._zweifel: dict[str, float] = {}    # zuletzt verworfener Kurs (bestätigt ihn der nächste, gilt er doch)
         self._ende = threading.Event()
         self._faeden: list[threading.Thread] = []
 
@@ -214,7 +215,9 @@ class Kursspeicher:
         with self._sperre:
             alt = self._ticks.get(symbol)
             if alt and not 0.7 < kurs / alt[-1][1] < 1.4:
-                return  # Ausreißer
+                zweifel, self._zweifel[symbol] = self._zweifel.get(symbol), kurs
+                if not zweifel or not 0.95 < kurs / zweifel < 1.05:
+                    return  # Ausreißer – außer der nächste Kurs bestätigt ihn
             self._letzter_tick = time.monotonic()
             self._anzahl[symbol] += 1
             kerzen = self._live.setdefault(symbol, {})

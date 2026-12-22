@@ -188,8 +188,8 @@ def bewerte_aktie(
         zahlen_status, haltetage, termin = kalender.zahlen_regel(aktie["symbol"], max_halten)
         if zahlen_status == "kuerzen" and haltetage < 2:
             zahlen_status = "sperre"
-        if news.get("nur_zahlen"):  # „Meta to report …“ in einer Schlagzeile: Wann es wirklich Zahlen gibt, weiß der Kalender
-            news = dict(news, ereignis=False)
+        if news.get("nur_zahlen") and kalender.termine:  # „Meta to report …“ in einer Schlagzeile: Wann es wirklich Zahlen gibt,
+            news = dict(news, ereignis=False)            # weiß der Kalender (leer = Abruf fehlgeschlagen, dann lieber vorsichtig)
     zahlen_text = termin.kurz() if termin else ""
 
     w = cfg["signal"]["gewichte"]

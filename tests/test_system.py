@@ -20,7 +20,7 @@ from hilfen import vorsichtig  # noqa: E402
 from signal_system.config import lade_config  # noqa: E402
 from signal_system.data import parse_yahoo_chart  # noqa: E402
 from signal_system.indicators import atr, berechne_alle, rsi  # noqa: E402
-from signal_system.kalender import Kalender  # noqa: E402
+from signal_system.kalender import Kalender, Termin  # noqa: E402
 from signal_system.news import Meldung, _passt, parse_rss  # noqa: E402
 from signal_system.risk import berechne_position  # noqa: E402
 from signal_system.sentiment import bewerte_titel  # noqa: E402
@@ -159,7 +159,9 @@ def test_termin_fuehrt_zu_abwarten(cfg):
     assert sig.aktion == "ABWARTEN"
     nur_zahlen = dict(KEINE_NEWS, ereignis=True, nur_zahlen=True)  # „Meta to report …“ in einer Schlagzeile
     assert bewerte_aktie(AKTIE, ind, nur_zahlen, markt=0.75, vix=15.0, cfg=cfg).aktion == "ABWARTEN", "ohne Kalender lieber vorsichtig"
-    assert bewerte_aktie(AKTIE, ind, nur_zahlen, markt=0.75, vix=15.0, cfg=cfg, kalender=Kalender([], "")).aktion == "LONG", "der Kalender weiß es besser"
+    assert bewerte_aktie(AKTIE, ind, nur_zahlen, markt=0.75, vix=15.0, cfg=cfg, kalender=Kalender([], "")).aktion == "ABWARTEN", "Abruf fehlgeschlagen"
+    kalender = Kalender([Termin("2030-01-02", "makro", "Zinsentscheid")], "")
+    assert bewerte_aktie(AKTIE, ind, nur_zahlen, markt=0.75, vix=15.0, cfg=cfg, kalender=kalender).aktion == "LONG", "der Kalender weiß es besser"
     assert bewerte_titel("Testfirma to report earnings on Thursday").nur_zahlen and not bewerte_titel("Testfirma awaits FDA decision").nur_zahlen
 
 

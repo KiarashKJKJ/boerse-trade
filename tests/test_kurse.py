@@ -47,6 +47,10 @@ def test_ausreisser_und_alte_kurse_zaehlen_nicht(speicher):
     speicher.neuer_kurs("NVDA", 105.0, um(16, 30))                       # alte Meldung nach dem Verbinden
     speicher.neuer_kurs("XYZ", 5.0, um(17, 1))                           # nicht bestellt
     assert [k for _, k in speicher.verlauf("NVDA", 10)] == [100.0] and speicher.verlauf("XYZ", 10) == []
+    speicher.neuer_kurs("NVDA", 64.0, um(17, 1, 8))
+    assert len(speicher.verlauf("NVDA", 10)) == 1, "−36 % auf einen Schlag: erst einmal zweifelhaft"
+    speicher.neuer_kurs("NVDA", 63.8, um(17, 1, 9))
+    assert speicher.verlauf("NVDA", 10)[-1][1] == 63.8, "der nächste Kurs bestätigt den Absturz"
 
 
 def test_nur_boersenhandel_und_offizieller_vortag(speicher):
