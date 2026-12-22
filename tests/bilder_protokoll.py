@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import io
 import sys
+import time
 from pathlib import Path
 
 from PIL import Image
@@ -26,4 +27,5 @@ for start in range(0, len(dateien), je_blatt):
     print(f"BLATT-ANFANG {start // je_blatt} {' '.join(p.stem for p in dateien[start:start + je_blatt])}")
     for i in range(0, len(text), 1000):
         print(text[i:i + 1000])
-    print("BLATT-ENDE")
+    print("BLATT-ENDE", flush=True)
+time.sleep(5)   # endet der Schritt sofort, fehlt auf GitHubs Macs der Schluss des Protokolls

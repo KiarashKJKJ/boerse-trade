@@ -42,7 +42,7 @@
     feld.value = "https://ntfy.sh/testcode-1234567890";
     const t0 = performance.now();
     await tippe("button", "Weiter");
-    await bis(() => finde("h1", "Passt!"), "Code angenommen", 30);
+    await bis(() => finde("h1", "Passt!"), "Code angenommen", 120);   // der Simulator rechnet sehr langsam
     await melde("Code angenommen", true, `${Math.round(performance.now() - t0)} ms`);
     await tippe("button.leise");
     await bis(() => document.querySelectorAll(".meldung").length >= 4, "Verlauf");

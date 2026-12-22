@@ -49,7 +49,7 @@ def deutsch(kennung: str) -> None:
 
 def selbstlauf(nachbau, foto) -> bool:
     """Die Seite spielt sich selbst durch und meldet, was sie dabei sieht."""
-    gelesen, gut, ende = 0, True, time.monotonic() + 240
+    gelesen, gut, ende = 0, True, time.monotonic() + 420
     while time.monotonic() < ende:
         with nachbau.neu:
             nachbau.neu.wait(1)
@@ -69,21 +69,19 @@ def selbstlauf(nachbau, foto) -> bool:
     return False
 
 
-def einrichten(kennung: str, bau: subprocess.Popen, ablage: str, bilder: Path) -> bool:
+def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
     """Zum Home-Bildschirm hinzufügen, öffnen, Code eingeben, Mitteilungen erlauben."""
-    ausgabe = bau.communicate(timeout=600)[0]
-    if bau.returncode:
-        print("❌ Test lässt sich nicht bauen:\n" + ausgabe[-3000:])
-        return False
     adresse, code, _, _ = aufbauen()
     r = subprocess.run(["xcodebuild", "test-without-building", "-project", "Installieren.xcodeproj", "-scheme", "Installieren",
-                        "-destination", f"id={kennung}", "-derivedDataPath", ablage], cwd=PROJEKT, capture_output=True, text=True, timeout=700,
+                        "-destination", f"id={kennung}", "-derivedDataPath", ablage], cwd=PROJEKT, capture_output=True, text=True, timeout=900,
                        env={**os.environ, "TEST_RUNNER_ADRESSE": adresse, "TEST_RUNNER_CODE": code, "TEST_RUNNER_BILDER": str(bilder.resolve())})
     # Vom Protokoll nur die Schritte, Fehler und (falls etwas fehlt) das, was gerade zu sehen war
     zeilen = [z for z in r.stdout.splitlines() if not re.match(r"\s*t =\s", z)]
     print("\n".join(z[:400] for z in zeilen if "SCHRITT" in z or "error:" in z or "label:" in z or "Test Case" in z)[:30000])
-    if r.returncode and not any("SCHRITT" in z for z in zeilen):
-        print((r.stdout + r.stderr)[-3000:])
+    if r.returncode:
+        print("Laufende Apps:\n" + "\n".join(z for z in simctl("spawn", kennung, "launchctl", "list").splitlines() if "UIKitApplication" in z))
+        if not any("SCHRITT" in z for z in zeilen):
+            print((r.stdout + r.stderr)[-3000:])
     return r.returncode == 0
 
 
@@ -104,12 +102,14 @@ def main() -> int:
     simctl("boot", kennung)
     simctl("bootstatus", kennung, "-b", frist=600)
     print(f"{name} gestartet nach {time.monotonic() - t0:.0f} s", flush=True)
+    ausgabe = bau.communicate(timeout=900)[0]     # erst fertig bauen: beides zugleich bremst den Simulator aus
+    print(f"Test gebaut nach {time.monotonic() - t0:.0f} s" if not bau.returncode else "❌ Test lässt sich nicht bauen:\n" + ausgabe[-3000:], flush=True)
     simctl("status_bar", kennung, "override", "--time", "17:05", "--batteryState", "charged", "--batteryLevel", "100")
     simctl("ui", kennung, "appearance", "dark")
     simctl("openurl", kennung, adresse)
     gut = selbstlauf(nachbau, lambda name: simctl("io", kennung, "screenshot", "--type=png", str(bilder / f"{name}.png")))
     print("Durchlauf in Safari", "bestanden" if gut else "NICHT bestanden", f"({time.monotonic() - t0:.0f} s)", flush=True)
-    fertig = einrichten(kennung, bau, ablage, bilder)
+    fertig = not bau.returncode and einrichten(kennung, ablage, bilder)
     print("Einrichten auf dem Home-Bildschirm", "bestanden" if fertig else "NICHT bestanden", f"({time.monotonic() - t0:.0f} s)")
     return 0 if gut and fertig else 1
 

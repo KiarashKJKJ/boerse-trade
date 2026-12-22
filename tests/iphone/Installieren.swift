@@ -47,7 +47,7 @@ final class Installieren: XCTestCase {
         if let hinweis = finde("Schließen", "Close", in: safari, frist: 3) { hinweis.tap() }
         foto("safari")
         if finde("Teilen", "ShareButton", in: safari, frist: 2) == nil {
-            guard tippe("MoreMenuButton", "Mehr", "More", in: safari, schritt: "Drei Punkte") else { return XCTFail("Menü") }
+            guard tippe("Weitere", "MoreMenuButton", "Mehr", "More", in: safari, schritt: "Drei Punkte") else { return XCTFail("Menü") }
             Thread.sleep(forTimeInterval: 1.5)
             foto("menue")
         }
@@ -58,6 +58,11 @@ final class Installieren: XCTestCase {
             safari.swipeUp()
             Thread.sleep(forTimeInterval: 1.5)
             foto("teilen_gescrollt")
+        }
+        if finde("Zum Home-Bildschirm", in: safari, frist: 3) == nil {
+            _ = tippe("Mehr anzeigen", "Mehr", "Weitere", in: safari, schritt: "Mehr im Teilen-Menü")
+            Thread.sleep(forTimeInterval: 2)
+            foto("teilen_mehr")
         }
         guard tippe("Zum Home-Bildschirm", "Add to Home Screen", in: safari, schritt: "Zum Home-Bildschirm") else { return XCTFail("Zum Home-Bildschirm") }
         Thread.sleep(forTimeInterval: 3)

@@ -69,7 +69,7 @@ async function bis(tun, sekunden, pause = 100) {
   // Neue Meldung mit Kerzen-Chart: Wie lange vom Absenden bis auf das Gerät?
   if (verbunden) {
     kind.stdin.write("neu\n");
-    const da = await bis(async () => (await mitteilungen()).find((t) => t.startsWith("⚡")) && Date.now() / 1000, 30, 50);
+    const da = await bis(async () => (await mitteilungen()).find((t) => t.startsWith("⚡")) && Date.now() / 1000, 90, 50);
     const gesendet = await bis(async () => zeilen.find((z) => z.startsWith("GESENDET ")), 10);
     const [, anzahl, kennung, zeit] = (gesendet || "").split(" ");
     pruefe("Alarm als echter Push", Boolean(da) && anzahl === "1", da ? `${(da - Number(zeit)).toFixed(2)} s nach dem Absenden` : "");
