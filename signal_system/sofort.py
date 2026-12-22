@@ -555,10 +555,11 @@ class Sofort:
         """Schlagzeilen, die schon in einem Stand zu den Aktien des Tages standen."""
         return eilnews.NewsGedaechtnis(self.zustand.setdefault("fokus_gezeigt", []))
 
-    def _fokus_neu(self, sp: dict, jetzt: datetime, minuten: float, anzahl: int = 3) -> list[str]:
+    def _fokus_neu(self, sp: dict, jetzt: datetime, minuten: float) -> list[str]:
         """Was seit dem letzten Stand dazukam, auch kleinere Meldungen seriöser Quellen. Das Wichtigste zuerst."""
         if self.ticker is None:
             return []
+        anzahl = 3 if len(sp["symbole"]) == 1 else 4
         neu, gezeigt = [], self._fokus_gezeigt()
         for m in self.ticker.letzte(minuten):
             for a, e in eilnews.einordnungen(m, self.cfg["watchlist"]):

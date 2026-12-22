@@ -134,6 +134,17 @@ def foto_laden(adresse: str, breite: int = 1200, sekunden: float = 8) -> bytes |
         return None
 
 
+def untereinander(bilder: list[bytes]) -> bytes:
+    """Mehrere Charts in einem Bild (z. B. beide Aktien des Tages)."""
+    teile = [Image.open(io.BytesIO(b)).convert("RGB") for b in bilder]
+    ganz = Image.new("RGB", (max(t.width for t in teile), sum(t.height for t in teile)), HINTERGRUND)
+    y = 0
+    for t in teile:
+        ganz.paste(t, (0, y))
+        y += t.height
+    return _png(ganz)
+
+
 def _png(bild: Image.Image) -> bytes:
     puffer = io.BytesIO()
     bild.quantize(colors=160, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(

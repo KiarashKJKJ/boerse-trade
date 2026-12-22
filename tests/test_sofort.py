@@ -1,11 +1,13 @@
 """Sofort-Alarme: Kurssprünge, Eilmeldungen mit Kursreaktion, Live-Prüfung offener Trades (alles künstlich, kein Netz)."""
 from __future__ import annotations
 
+import io
 import time
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 import pytest
+from PIL import Image
 
 from hilfen import BERLIN, NEW_YORK, vorsichtig
 from signal_system import live_engine
@@ -850,6 +852,43 @@ def test_nachrichten_im_ueberblick_und_in_jedem_zwischenstand(buehne):
     assert "📉 Exportregeln und Verbote: Trump signs chip export bill into law (Reuters, 16:55)" in update, update
     assert "📰 Nvidia CEO Huang details compliance overhaul to rebuild trust (Reuters, 16:50)" in update
     assert sum("Trump signs" in z for z in update) == 1 and not any("Richmond" in z for z in update), update
+
+
+def test_aktie_kommt_mitten_am_tag_in_den_fokus(buehne):
+    """„Alphabet ist jetzt auch wichtig für heute“: nicht erst beim nächsten Zwischenstand etwas dazu hören."""
+    start = {"vorher_minuten": 10, "start_ab_minuten": 2, "takt_minuten": 5, "bis_minuten": 60, "danach_minuten": 30}
+    b = buehne(um(17, 5))
+    _fokus(b, boersenstart=start)
+    b.engine.zustand["boersenstart"] = {"datum": "2026-12-09", "vorab": True, "takt": 18, "erklaert": True}
+    assert b.weiter(8, NVDA=100.0, AAPL=100.0) == []
+    b.engine.zustand.pop("fokus_aktien")  # Zustand eines älteren Stands: Dort stehen nur die Schlagzeilen vom Tag
+    b.engine._fokus_gezeigt().merken("Congress passes chip export controls bill", "NVDA", "Exportregeln und Verbote", b.zeit)
+    jetzt = b.zeit.astimezone(timezone.utc)
+    b.ticker.quellen = [Quelle("CNBC", 60, lambda: [Meldung("Apple halts Vision Pro production", "https://example.com/1", "CNBC", jetzt - timedelta(minutes=200)),
+                                                    Meldung("Nvidia auditor PwC resigns", "https://example.com/2", "CNBC", jetzt - timedelta(minutes=100))])]
+    _fokus(b, symbole=["NVDA", "AAPL"], wichtig=["NVDA", "AAPL"], boersenstart=start)
+    b.engine._fokus_zugang(b.zeit)
+    neu, = [t for t in b.texte if "Neu im Fokus" in t]
+    assert neu.startswith("⭐ Neu im Fokus: Apple\n") and "Apple 100,00 $" in neu and "Long über" in neu, neu
+    assert "Weniger Aufträge, Absatz oder Produktion: Apple halts Vision Pro production (CNBC, 13:45)" in neu and "PwC" not in neu
+    assert neu.endswith("Ab jetzt: alle 30 Minuten ein Stand, wichtige Nachrichten und Kurssprünge sofort.")
+    n = b.engine.nachrichten[-1]
+    assert n.chart.symbol == "AAPL" and n.eilig and not n.weitere
+    b.ticker.quellen = []
+    b.engine._fokus_zugang(b.zeit)
+    assert sum("Neu im Fokus" in t for t in b.texte) == 1, "nur einmal"
+    # Der nächste Zwischenstand zeigt beide, auch im Bild
+    b.zeit = um(17, 30)
+    b.speicher.aktualisieren(0)
+    b.engine._boersenstart(b.zeit)
+    stand, n = b.texte[-1], b.engine.nachrichten[-1]
+    assert stand.startswith("📊 Zwischenstand 17:30 – Nvidia und Apple\n") and "Nvidia 100" in stand and "Apple 100" in stand, stand
+    assert (n.chart.symbol, [c.symbol for c in n.weitere]) == ("NVDA", ["AAPL"])
+    assert Image.open(io.BytesIO(n.bild)).size == (1200, 1800) and n.fuer_app()["c"]["s"] == "NVDA"
+    # Am nächsten Tag steht der Fokus von Anfang an fest: keine Extra-Meldung
+    b.engine.zustand["fokus_aktien"] = {"datum": "2026-12-08", "aktien": ["NVDA"]}
+    b.engine._fokus_zugang(b.zeit)
+    assert sum("Neu im Fokus" in t for t in b.texte) == 1
 
 
 def test_marktupdate_kommt_zur_vollen_stunde_sofort(buehne):

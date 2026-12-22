@@ -14,7 +14,7 @@ from functools import cached_property
 
 import pandas as pd
 
-from .bilder import Linie, Marke, kerzen_bild, uebersicht_bild
+from .bilder import Linie, Marke, kerzen_bild, uebersicht_bild, untereinander
 
 # Art der Meldung -> (Name in der App, dringend?)
 ARTEN = {
@@ -82,6 +82,7 @@ class Nachricht:
     art: str = "info"
     symbol: str = ""
     chart: Chart | None = None
+    weitere: list[Chart] = field(default_factory=list)  # weitere Charts im selben Bild (die App hat dafür eigene, laufende Charts)
     liste: tuple[str, str, list[tuple[str, float]], list[tuple[str, float]]] | None = None  # Titel, Stand, Aktien, Indizes
     foto: str = ""   # Bild-Adresse aus dem Artikel
     link: str = ""
@@ -109,7 +110,7 @@ class Nachricht:
         """Das Bild zur Meldung (PNG) oder None. Ein Fehler beim Zeichnen darf die Meldung nie aufhalten."""
         try:
             if self.chart is not None:
-                return self.chart.png()
+                return untereinander([c.png() for c in (self.chart, *self.weitere)]) if self.weitere else self.chart.png()
             if self.liste is not None:
                 titel, stand, werte, indizes = self.liste
                 return uebersicht_bild(werte, titel, stand, indizes)

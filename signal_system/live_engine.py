@@ -443,7 +443,7 @@ class LiveEngine(Sofort):
         self._neuer_tag(jetzt)
         self._markt_ik = {}
         schritte = (self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._makro_danach, self._markt_check,
-                    self._us_eroeffnung, self._boersenstart, self._eilnews if self.ticker is not None else self._news,
+                    self._us_eroeffnung, self._fokus_zugang, self._boersenstart, self._eilnews if self.ticker is not None else self._news,
                     self._positionen, self._einstiege, self._marktupdate, self._abendbilanz, self._app_stand)
         if self.fokus_aktiv(jetzt):
             # Fokus: nur die eigenen Werte (jede Minute) und Markt-Schocks – der Rest holt danach auf
@@ -456,7 +456,7 @@ class LiveEngine(Sofort):
         """Alle paar Sekunden zwischen den Durchläufen: alles, was nicht warten kann."""
         jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
         start = len(self.protokoll)
-        schritte = (self._app_fragen, self._positionen, self._us_eroeffnung, self._boersenstart, self._kurssprung, self._eilnews,
+        schritte = (self._app_fragen, self._positionen, self._us_eroeffnung, self._fokus_zugang, self._boersenstart, self._kurssprung, self._eilnews,
                     self._einstiege, self._marktupdate, self._app_stand)
         if self.fokus_aktiv(jetzt):
             schritte = (self._app_fragen, self._positionen)
@@ -666,8 +666,7 @@ class LiveEngine(Sofort):
         if -float(bs.get("vorher_minuten", 10)) <= minuten < 0:
             if not z["vorab"]:
                 z["vorab"] = True
-                self.senden(self._start_vorab_text(jetzt, auf, sp, takt), art="start",
-                            symbol=sp["symbole"][0], chart=self._chart(sp["symbole"][0], jetzt))
+                self.senden(self._start_vorab_text(jetzt, auf, sp, takt), art="start", symbol=sp["symbole"][0], **self._fokus_charts(sp["symbole"], jetzt))
             return
         bis, danach = float(bs.get("bis_minuten", 60)), float(bs.get("danach_minuten") or 0)
         spaeter = minuten >= bis + takt
@@ -684,12 +683,47 @@ class LiveEngine(Sofort):
         text = self._start_text(jetzt, auf, sp, takt, erste=z["takt"] < 0 and stufe == 0, rueckblick=65 if spaeter else 25)
         if text:  # ohne Kurse (Daten kommen ein paar Minuten verzögert) beim nächsten Durchlauf erneut
             z["takt"] = stufe
-            self.senden(text, art="start", symbol=sp["symbole"][0],
-                        chart=self._chart(sp["symbole"][0], jetzt, linien=self._ausloeser_linien(sp["symbole"][0], jetzt)))
+            self.senden(text, art="start", symbol=sp["symbole"][0], **self._fokus_charts(sp["symbole"], jetzt))
+
+    def _fokus_charts(self, symbole: list[str], jetzt: datetime) -> dict:
+        """Die Charts der Aktien des Tages, bei zweien beide in einem Bild."""
+        charts = [c for s in symbole[:2] if (c := self._chart(s, jetzt, linien=self._ausloeser_linien(s, jetzt)))]
+        return {"chart": charts[0], "weitere": charts[1:]} if charts else {}
 
     def _fokus_name(self, sp: dict) -> str:
-        """Bei nur einer Aktie sagt ihr Name mehr als „Dein Fokus“."""
-        return self.namen.get(sp["symbole"][0], sp["symbole"][0]) if len(sp["symbole"]) == 1 else sp["name"]
+        """Bei ein, zwei Aktien sagen ihre Namen mehr als „Dein Fokus“."""
+        return " und ".join(self.namen.get(s, s) for s in sp["symbole"]) if len(sp["symbole"]) <= 2 else sp["name"]
+
+    def _fokus_zugang(self, jetzt: datetime):
+        """Eine Aktie kommt mitten am Tag dazu: sofort ihr Stand und die Nachrichten von heute, nicht erst beim nächsten Zwischenstand."""
+        sp, heute = schwerpunkt(self.cfg, jetzt.date()), jetzt.date().isoformat()
+        if not sp:
+            return
+        alt = self.zustand.get("fokus_aktien") or {
+            "datum": heute, "aktien": sorted({e["symbol"] for e in self.zustand.get("fokus_gezeigt", [])}) or sp["symbole"]}
+        neu = [s for s in sp["symbole"] if s not in alt["aktien"]] if alt["datum"] == heute else []
+        if neu and handelsphase(jetzt) != "zu":
+            text = self._fokus_zugang_text(sp, neu, jetzt)
+            if not text:
+                return  # noch keine Kurse: beim nächsten Durchlauf
+            self.senden(text, art="start", symbol=neu[0], dringend=True, **self._fokus_charts(neu, jetzt))
+        self.zustand["fokus_aktien"] = {"datum": heute, "aktien": list(sp["symbole"])}
+
+    def _fokus_zugang_text(self, sp: dict, neu: list[str], jetzt: datetime) -> str | None:
+        auf, zeilen = us_eroeffnung_berlin(jetzt), []
+        for sym in neu:
+            if handelsphase(jetzt) == "offen" and jetzt >= auf + timedelta(minutes=2):
+                zeilen += self._fokus_aktie(sym, jetzt, auf) or []
+            elif (x := self._ausserboerslich(sym)) and x["frisch"]:
+                zeilen.append(f"• {self.namen.get(sym, sym)} {eur(x['kurs'], symbol='$')} ({_pm_prozent(x['veraenderung'])} seit dem letzten US-Schluss)")
+        if not zeilen:
+            return None
+        minuten, bs = (jetzt - auf).total_seconds() / 60, sp.get("boersenstart") or {}
+        takt = 0.0 if not bs or minuten < 0 else float(bs.get("takt_minuten", 5) if minuten < float(bs.get("bis_minuten", 60)) else bs.get("danach_minuten") or 0)
+        lage = self._fokus_lage({**sp, "symbole": neu}, jetzt, min(72.0, max(4.0, (jetzt - letzter_us_schluss(jetzt)).total_seconds() / 3600)), 4)
+        return "\n".join([f"{sp.get('zeichen', '⭐')} Neu im Fokus: {self._fokus_name({**sp, 'symbole': neu})}", *zeilen,
+                          *(["Das Wichtigste seit dem letzten US-Schluss:", *lage] if lage else ["📰 Seit dem letzten US-Schluss nichts Wichtiges."]),
+                          f"Ab jetzt: {f'alle {takt:g} Minuten ein Stand, ' if takt else ''}wichtige Nachrichten und Kurssprünge sofort."])
 
     def _start_vorab_text(self, jetzt: datetime, auf: datetime, sp: dict, takt: float) -> str:
         namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
@@ -715,25 +749,9 @@ class LiveEngine(Sofort):
         namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
         zeilen, da = [], 0
         for sym in sp["symbole"]:
-            n, ik = namen.get(sym, sym), self._intraday(sym, jetzt)
-            if ik is None:
-                zeilen.append(f"• {n}: noch keine Kurse")
-                continue
-            da += 1
-            w = "€" if sym.endswith(".DE") else "$"
-            if erste:
-                zeilen.append(f"• {n} eröffnet bei {eur(ik['eroeffnung'], symbol=w)} "
-                              f"({_pm_prozent(ik['eroeffnung'] / ik['vortag'] - 1)} zu gestern), "
-                              f"jetzt {eur(ik['kurs'], symbol=w)}")
-                continue
-            zeichen, lage = self._richtung_text(ik, (jetzt - auf).total_seconds() / 60)
-            zeilen.append(f"{zeichen} {n} {eur(ik['kurs'], symbol=w)} · {_pm_prozent(ik['veraenderung'])} heute · "
-                          f"seit Eröffnung ({eur(ik['eroeffnung'], symbol=w)}) {_pm_prozent(ik['kurs'] / ik['eroeffnung'] - 1)}"
-                          f" · {lage}")
-            if sym in self.zustand.get("einstiege", {}):
-                zeilen.append("   → heute schon gemeldet")
-            elif ik["or_fertig"]:
-                zeilen.append("   → " + self._marken_text(sym, ik, w))
+            stand = self._fokus_aktie(sym, jetzt, auf, erste)
+            da += bool(stand)
+            zeilen += stand or [f"• {namen.get(sym, sym)}: noch keine Kurse"]
         if not da:
             return None
         ab, werte = self._kauf_ab(auf), []
@@ -758,6 +776,24 @@ class LiveEngine(Sofort):
             z.append("Steigt der Kurs über die Long-Marke (bzw. fällt unter die Short-Marke) und passt der Rest, "
                      "kommt sofort „🟢 JETZT LONG KAUFEN“ bzw. „🔴 JETZT SHORT KAUFEN“.")
         return "\n".join(z)
+
+    def _fokus_aktie(self, sym: str, jetzt: datetime, auf: datetime, erste: bool = False) -> list[str] | None:
+        """Kurs, Richtung und Auslöse-Kurse einer Aktie des Tages (None ohne Kurse)."""
+        ik = self._intraday(sym, jetzt)
+        if ik is None:
+            return None
+        n, w = self.namen.get(sym, sym), "€" if sym.endswith(".DE") else "$"
+        if erste:
+            return [f"• {n} eröffnet bei {eur(ik['eroeffnung'], symbol=w)} ({_pm_prozent(ik['eroeffnung'] / ik['vortag'] - 1)} zu gestern), "
+                    f"jetzt {eur(ik['kurs'], symbol=w)}"]
+        zeichen, lage = self._richtung_text(ik, (jetzt - auf).total_seconds() / 60)
+        z = [f"{zeichen} {n} {eur(ik['kurs'], symbol=w)} · {_pm_prozent(ik['veraenderung'])} heute · seit Eröffnung "
+             f"({eur(ik['eroeffnung'], symbol=w)}) {_pm_prozent(ik['kurs'] / ik['eroeffnung'] - 1)} · {lage}"]
+        if sym in self.zustand.get("einstiege", {}):
+            z.append("   → heute schon gemeldet")
+        elif ik["or_fertig"]:
+            z.append("   → " + self._marken_text(sym, ik, w))
+        return z
 
     @staticmethod
     def _richtung_text(ik: dict, minuten: float) -> tuple[str, str]:

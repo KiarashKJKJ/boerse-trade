@@ -214,10 +214,10 @@ live:
     name: "Dein Fokus"
     zeichen: "⭐"
     bis: "2026-12-22"
-    symbole: [NVDA]
+    symbole: [NVDA, GOOGL]
     index: {Chip-Index: "^SOX"}   # zum Vergleich: Bewegt sich nur die Aktie oder die ganze Branche?
     # Besonders wichtig: Signale auch bei extremer Schwankung (mit Warnung), Auslöse-Kurse im Update
-    wichtig: [NVDA]
+    wichtig: [NVDA, GOOGL]
     # Nachrichten zu diesen Aktien: Quellen öfter fragen, auch mittelgroße Meldungen sofort schicken
     nachrichten: {yahoo_sekunden: 20, google_sekunden: 120}
     sprung_faktor: 0.6             # Kurssprünge schon ab 60 % der üblichen Schwelle melden
