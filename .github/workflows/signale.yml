@@ -20,7 +20,7 @@ on:
       aufgabe:
         description: "Was soll laufen?"
         type: choice
-        options: [live, bericht, backtest, tagestest, quellentest]
+        options: [live, bericht, backtest, tagestest, quellentest, probelauf]
         default: live
       fokus:
         description: "Nur diese Werte melden (z. B. META,DIS) – leer = alle"
@@ -37,7 +37,7 @@ on:
         default: nein
 
 concurrency:
-  group: boersen-signale${{ inputs.aufgabe == 'quellentest' && '-messung' || '' }}   # messen geht neben dem Dauerlauf
+  group: boersen-signale${{ (inputs.aufgabe == 'quellentest' || inputs.aufgabe == 'probelauf') && '-messung' || '' }}   # messen geht neben dem Dauerlauf
   cancel-in-progress: false
 
 permissions:
@@ -140,12 +140,16 @@ jobs:
         if: inputs.aufgabe == 'quellentest'
         run: python quellentest.py --auswahl --probelauf --minuten 8
 
+      - name: Probelauf (der Dauerlauf für eine Minute, Meldungen und Knöpfe an ein zufälliges Thema)
+        if: inputs.aufgabe == 'probelauf'
+        run: python quellentest.py --probelauf
+
       - name: Ist die App online?
         if: always()
         run: cat app_online.txt || true
 
       - name: Zustand speichern (auch bei Abbruch)
-        if: always() && inputs.aufgabe != 'quellentest'
+        if: always() && inputs.aufgabe != 'quellentest' && inputs.aufgabe != 'probelauf'
         uses: actions/cache/save@v4
         with:
           path: |

@@ -27,6 +27,7 @@ import pandas as pd
 
 from . import marktnews
 from .alarme import bestaetigt, reaktion
+from .bedienung import Bedienung
 from .bilder import HOCH, RUNTER, Linie, Marke
 from .claude_news import ClaudeAnalyse
 from .config import ordner, regionen, schwerpunkt
@@ -36,8 +37,8 @@ from .indicators import berechne_alle
 from .intraday import ausserboerslich, kennzahlen, lade_intraday
 from .kalender import Kalender
 from .ki import KI
-from .live_logik import (boersenschluss, einstiegsfenster, fehlt_kurz, feiertag, gesperrt, gruende_kurz, handelstag, markt_offen,
-                         pruefe_einstieg, pruefe_position, schlussphase, schlussphase_beginn)
+from .live_logik import (einstiegsfenster, fehlt_kurz, feiertag, gesperrt, gruende_kurz, handelstag, letzter_us_schluss, markt_offen,
+                         pruefe_einstieg, pruefe_position, schlussphase, schlussphase_beginn, us_eroeffnung_berlin, us_schluss_berlin)
 from .nachricht import Nachricht
 from . import news as _news
 from .newsalarm import pruefe_news
@@ -54,28 +55,6 @@ from .tiefenanalyse import tiefenanalyse
 BERLIN = ZoneInfo("Europe/Berlin")
 WT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 NEW_YORK = ZoneInfo("America/New_York")
-
-
-def us_eroeffnung_berlin(jetzt: datetime) -> datetime:
-    """US-Börsenstart (9:30 New York) in deutscher Zeit – meist 15:30, wegen unterschiedlicher
-    Sommerzeit-Umstellung ein paar Wochen im Jahr 14:30."""
-    ny = jetzt.astimezone(NEW_YORK)
-    return ny.replace(hour=9, minute=30, second=0, microsecond=0).astimezone(BERLIN)
-
-
-def us_schluss_berlin(jetzt: datetime) -> datetime | None:
-    """US-Börsenschluss in deutscher Zeit (meist 22:00, an halben Tagen 19:00) – None am Feiertag."""
-    ny = jetzt.astimezone(NEW_YORK)
-    zu = boersenschluss("US", ny.date())
-    return ny.replace(hour=zu.hour, minute=zu.minute, second=0, microsecond=0).astimezone(BERLIN) if zu else None
-
-
-def letzter_us_schluss(jetzt: datetime) -> datetime:
-    """Wann die US-Börsen zuletzt geschlossen haben (am Montagmorgen also am Freitagabend)."""
-    tag = jetzt
-    while not (zu := us_schluss_berlin(tag)) or zu > jetzt:
-        tag -= timedelta(days=1)
-    return zu
 
 
 BALKEN_MIN = 5
@@ -164,7 +143,7 @@ def produkt_suche(name: str, lang: bool, kurs: float, ko: float, waehrung: str, 
             f"{'über' if lang else 'unter'} {eur(ko, symbol=waehrung)} – sonst fliegt man zu schnell raus.")
 
 
-class LiveEngine(Sofort):
+class LiveEngine(Sofort, Bedienung):
     def __init__(self, cfg: dict, senden: Callable[[str], None] | None = None, kalender: Kalender | None = None,
                  tageslauf: Callable | None = None, log: Callable[[str], None] = print, speicher=None, ticker=None, app=None):
         self.cfg = cfg
@@ -198,6 +177,12 @@ class LiveEngine(Sofort):
         self._reif: dict = {}
         self._bald_seit: datetime | None = None
         self._stand_zeit, self._stand_sofort = -1e9, False
+        # Knöpfe unter den ntfy-Meldungen (siehe bedienung.py)
+        self.mitleser = None
+        self._tipp_zeit: dict[str, datetime] = {}
+        self._fokus_vorlage: dict | None = None
+        self._jetzt = datetime.now(BERLIN)
+        self._fokus_anwenden(self._jetzt)
         self.nachrichten: list[Nachricht] = []
         # Versand im Hintergrund, damit ein langsamer Dienst die Kursprüfung nicht aufhält
         self._sendepool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ntfy")
@@ -218,25 +203,29 @@ class LiveEngine(Sofort):
         if self.ticker is not None:  # Wird der Lauf abgebrochen, kommt Gesehenes nicht noch einmal – was noch wartet, schon
             wartet = {x["m"].id for x in self._news_warten}
             self.zustand["news_gesehen"] = [k for k in self.ticker.kennungen() if k not in wartet]
+        if self.mitleser is not None:
+            self.zustand["knoepfe"] = self.mitleser.stand()
         self._zustand_pfad.write_text(json.dumps(self.zustand, ensure_ascii=False, indent=1), encoding="utf-8")
         self.depot.speichern()
         self.claude.speichern()
 
     def senden(self, text: str, art: str = "info", **zubehoer):
-        """Schickt eine Meldung an alle eingerichteten Wege. zubehoer: symbol, chart, liste, foto, link, dringend."""
+        """Schickt eine Meldung an alle eingerichteten Wege. zubehoer: symbol, chart, liste, foto, link, dringend, knoepfe, leise, nur_ntfy."""
         if not text:
             return
         if art != "verkauf" and not self._fokus_erlaubt(text):
             self.log(f"(Fokus: nicht gesendet) {text.splitlines()[0]}")
             return
         n = Nachricht(text, art, **zubehoer)
+        if n.knoepfe is None and self.mitleser is not None:
+            n.knoepfe = self._knoepfe_fuer(n)
         self.protokoll.append(text)
         self.nachrichten.append(n)
         self.log(f"--- Nachricht ({art}{', mit Bild' if n.chart or n.liste or n.foto else ''}) ---\n{text}\n")
         if self._senden is not None:
             self._senden(text)
             return
-        if self.app is not None:
+        if self.app is not None and not n.nur_ntfy:
             self._sendungen.append(self._app_pool.submit(self._sicher_senden, self.app.senden, n))
         self._sendungen.append(self._sendepool.submit(self._sicher_senden, lambda x: sende(x, self.cfg), n))
         self._sendungen = [f for f in self._sendungen if not f.done()]
@@ -435,10 +424,11 @@ class LiveEngine(Sofort):
         jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
         start = len(self.protokoll)
         self._neuer_tag(jetzt)
+        self._fokus_anwenden(jetzt)
         self._markt_ik = {}
-        schritte = (self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._makro_danach, self._markt_check,
+        schritte = (self._tipps, self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._makro_danach, self._markt_check,
                     self._us_eroeffnung, self._fokus_zugang, self._boersenstart, self._eilnews if self.ticker is not None else self._news,
-                    self._positionen, self._einstiege, self._marktupdate, self._abendbilanz, self._app_stand)
+                    self._positionen, self._eigene_positionen, self._einstiege, self._marktupdate, self._abendbilanz, self._knoepfe_erklaeren, self._app_stand)
         if self.fokus_aktiv(jetzt):
             # Fokus: nur die eigenen Werte (jede Minute) und Markt-Schocks – der Rest holt danach auf
             schritte = (self._fokus, self._markt_check)
@@ -450,10 +440,11 @@ class LiveEngine(Sofort):
         """Alle paar Sekunden zwischen den Durchläufen: alles, was nicht warten kann."""
         jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
         start = len(self.protokoll)
-        schritte = (self._app_fragen, self._positionen, self._us_eroeffnung, self._fokus_zugang, self._boersenstart, self._kurssprung, self._eilnews,
-                    self._einstiege, self._marktupdate, self._app_stand)
+        self._fokus_anwenden(jetzt)
+        schritte = (self._app_fragen, self._tipps, self._positionen, self._eigene_positionen, self._us_eroeffnung, self._fokus_zugang, self._boersenstart,
+                    self._kurssprung, self._eilnews, self._einstiege, self._marktupdate, self._app_stand)
         if self.fokus_aktiv(jetzt):
-            schritte = (self._app_fragen, self._positionen)
+            schritte = (self._app_fragen, self._tipps, self._positionen, self._eigene_positionen)
         self._ausfuehren(schritte, jetzt)
         if len(self.protokoll) > start:
             self.speichern()
@@ -642,6 +633,19 @@ class LiveEngine(Sofort):
             return None
         return sp, bs, (jetzt - us_eroeffnung_berlin(jetzt)).total_seconds() / 60
 
+    def _start_zustand(self, jetzt: datetime) -> dict:
+        z = self.zustand.get("boersenstart") or {}
+        if z.get("datum") != jetzt.date().isoformat():
+            z = {"datum": jetzt.date().isoformat(), "vorab": False, "takt": -1}
+        self.zustand["boersenstart"] = z
+        return z
+
+    @staticmethod
+    def _start_stufe(bs: dict, minuten: float) -> int:
+        """Nummer des Zwischenstands, der jetzt dran ist: in der ersten Stunde im engen Takt, danach im weiten."""
+        takt, bis, danach = max(1.0, float(bs.get("takt_minuten", 5))), float(bs.get("bis_minuten", 60)), float(bs.get("danach_minuten") or 0)
+        return int(minuten // danach * danach // takt) if danach and minuten >= bis + takt else int(minuten // takt)
+
     def _boersenstart(self, jetzt: datetime):
         """Für die Werte des Schwerpunkts rund um den US-Start: kurz vorher ein Überblick (vorbörslich, mit den wichtigsten
         Nachrichten), direkt zum Start wie sie eröffnen und danach im festen Takt (z. B. 15:35, 15:40 …) ein Zwischenstand mit neuen
@@ -651,12 +655,7 @@ class LiveEngine(Sofort):
         if not e:
             return
         sp, bs, minuten = e
-        takt = max(1.0, float(bs.get("takt_minuten", 5)))
-        z = self.zustand.get("boersenstart") or {}
-        if z.get("datum") != jetzt.date().isoformat():
-            z = {"datum": jetzt.date().isoformat(), "vorab": False, "takt": -1}
-        self.zustand["boersenstart"] = z
-        auf = us_eroeffnung_berlin(jetzt)
+        takt, z, auf = max(1.0, float(bs.get("takt_minuten", 5))), self._start_zustand(jetzt), us_eroeffnung_berlin(jetzt)
         if -float(bs.get("vorher_minuten", 10)) <= minuten < 0:
             if not z["vorab"]:
                 z["vorab"] = True
@@ -668,7 +667,7 @@ class LiveEngine(Sofort):
             return
         if minuten < float(bs.get("start_ab_minuten", 2)):
             return  # die allerersten Kurse sind oft noch vorbörslich – den offiziellen Eröffnungskurs abwarten
-        stufe = int(minuten // danach * danach // takt) if spaeter else int(minuten // takt)
+        stufe = self._start_stufe(bs, minuten)
         if stufe <= z["takt"]:
             return
         if (auf + timedelta(minutes=stufe * takt)).minute == 0 and jetzt.hour in self.cfg["live"].get("marktupdate_stunden", []):
@@ -688,7 +687,7 @@ class LiveEngine(Sofort):
         """Bei ein, zwei Aktien sagen ihre Namen mehr als „Dein Fokus“."""
         return " und ".join(self.namen.get(s, s) for s in sp["symbole"]) if len(sp["symbole"]) <= 2 else sp["name"]
 
-    def _fokus_zugang(self, jetzt: datetime):
+    def _fokus_zugang(self, jetzt: datetime, zusatz: Collection[str] = ()):
         """Eine Aktie kommt mitten am Tag dazu: sofort ihr Stand und die Nachrichten von heute, nicht erst beim nächsten Zwischenstand."""
         sp, heute = schwerpunkt(self.cfg, jetzt.date()), jetzt.date().isoformat()
         if not sp:
@@ -700,7 +699,10 @@ class LiveEngine(Sofort):
             text = self._fokus_zugang_text(sp, neu, jetzt)
             if not text:
                 return  # noch keine Kurse: beim nächsten Durchlauf
-            self.senden(text, art="start", symbol=neu[0], dringend=True, **self._fokus_charts(neu, jetzt))
+            self.senden("\n".join([text, *zusatz]), art="start", symbol=neu[0], dringend=True, **self._fokus_charts(neu, jetzt))
+            e = self._start_einstellung(jetzt)
+            if e and len(neu) == len(sp["symbole"]) and e[2] >= float(e[1].get("start_ab_minuten", 2)):  # Den Stand gab es gerade: weiter im Takt
+                self._start_zustand(jetzt)["takt"] = self._start_stufe(e[1], e[2])
         self.zustand["fokus_aktien"] = {"datum": heute, "aktien": list(sp["symbole"])}
 
     def _fokus_zugang_text(self, sp: dict, neu: list[str], jetzt: datetime) -> str | None:
@@ -1508,6 +1510,7 @@ class LiveEngine(Sofort):
         z = [f"📍 Stand jetzt {jetzt:%H:%M}"]
         if frei := self._boersenfrei(jetzt):
             z.append(f"🏖 Heute ist Börsenfeiertag in den USA ({frei}) – kein Handel, keine Signale.")
+        z += self._drin_kurz(jetzt)
         offen = self.depot.offene()
         if offen:
             z.append("🛒 Offene Kaufsignale:")

@@ -315,6 +315,7 @@ watchlist:
 benachrichtigung:
   ntfy_thema: ""   # steht als geheimes GitHub-Secret NTFY_THEMA (Repository ist öffentlich)
   ntfy_server: "https://ntfy.sh"   # eigener ntfy-Server möglich
+  knoepfe: true   # Knöpfe unter den Meldungen: Fokus wählen, „Bin drin“, Stand (was einer tippt, gilt für alle)
   # Rückweg der eigenen App (Anmeldung und Fragen, verschlüsselt). Eines davon genügt, die anderen sind Reserve.
   # Prüfen oder ersetzen: node werkzeuge/relays_messen.mjs --alle
   app_relays: ["wss://nos.lol", "wss://relay.primal.net", "wss://relay.ditto.pub", "wss://nostr.mom", "wss://relay.snort.social", "wss://nostr.bitcoiner.social"]

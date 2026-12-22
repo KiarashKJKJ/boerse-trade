@@ -15,6 +15,7 @@ from functools import cached_property
 import pandas as pd
 
 from .bilder import Linie, Marke, kerzen_bild, uebersicht_bild, untereinander
+from .knoepfe import Knopf
 
 # Art der Meldung -> (Name in der App, dringend?)
 ARTEN = {
@@ -87,6 +88,9 @@ class Nachricht:
     foto: str = ""   # Bild-Adresse aus dem Artikel
     link: str = ""
     dringend: bool | None = None
+    leise: bool = False      # ohne Ton und Vibration
+    nur_ntfy: bool = False   # Antwort auf einen Knopf in ntfy: gehört nicht in die eigene App
+    knoepfe: list[Knopf] | None = None   # None = passende sucht die LiveEngine aus
     zeit: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     @property

@@ -380,6 +380,21 @@ Ausstiege und Alarme kommen mit hoher Priorität. Das Thema wirkt wie ein Passwo
 mitlesen. Also einen langen, zufälligen Namen wählen (Buchstaben, Ziffern, `-` und `_`, höchstens
 64 Zeichen) und **nie in ein öffentliches Repository schreiben**.
 
+**Knöpfe unter den Meldungen** (iPhone ab App-Version 1.7, Android, Firefox). In der ntfy-App stehen sie unter jeder Meldung,
+auf dem Sperrbildschirm erscheinen sie, wenn du die neueste Mitteilung gedrückt hältst. Die Antwort kommt nach ein paar
+Sekunden als neue Meldung, solange der Live-Modus läuft (Mo–Fr 6:30–22:20):
+
+| Knopf | Was er macht |
+|---|---|
+| ⭐ Fokus / ⭐ Fokus wählen | Die Aktie steht heute im Mittelpunkt wie mit `live.schwerpunkt` (Abschnitt 4), höchstens drei auf einmal. Nach Börsenschluss gewählt, gilt es für den nächsten Handelstag. |
+| ☆ Fokus aus | Zurück zu den normalen Meldungen. |
+| ✅ Bin drin | Steht unter jedem Kaufsignal: alle 5 Minuten dein ungefährer Gewinn, dazu eine Warnung vor dem Knock-out, bis du „❌ Bin raus“ tippst. Den Hebel kannst du danach anpassen. |
+| 🟢 Bin Long / 🔴 Bin Short | Dasselbe für einen eigenen Kauf ohne Signal (unter „🔎 Details“). |
+| 📊 Stand, 📰 News, 🔎 Details | Sofort der Überblick, die Nachrichten oder alles zu einer Aktie. |
+
+Ein Tipp geht an ein zweites ntfy-Thema, das sich aus deinem geheimen ergibt (`signal_system/knoepfe.py`). Wer die Meldungen
+bekommt, kann also auch tippen, und **was einer antippt, gilt für alle**. Abschalten: `benachrichtigung → knoepfe: false`.
+
 Optional: ntfy.sh begrenzt, wie viel ohne Konto je Internet-Adresse gesendet werden darf, und auf GitHub teilst du dir
 die Adresse mit anderen. Mit einem kostenlosen ntfy-Konto zählt nur, was du selbst sendest: auf ntfy.sh unter *Account →
 Access tokens* einen Schlüssel erzeugen und auf GitHub als Secret `NTFY_TOKEN` speichern.

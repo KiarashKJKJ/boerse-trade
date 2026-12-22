@@ -104,6 +104,12 @@ def live_dienste(cfg: dict, engine: LiveEngine) -> None:
     ticker.starten()
     engine.ticker = ticker
 
+    if (code := ntfy_thema(cfg)) and (cfg.get("benachrichtigung") or {}).get("knoepfe", True):
+        from signal_system.knoepfe import Mitleser
+        from signal_system.notify import _ntfy_kopf
+        engine.mitleser = Mitleser(ntfy_server(cfg), code, log=engine.log, stand=engine.zustand.get("knoepfe"), kopf=_ntfy_kopf)
+        engine.mitleser.starten()
+
     if (code := ntfy_thema(cfg)) and (adresse := app_adresse(cfg)):
         from signal_system.app_kanal import AppKanal
         engine.app = AppKanal(code, adresse, ntfy_server(cfg), app_relays(cfg), log=engine.log)
@@ -114,6 +120,8 @@ def dienste_beenden(engine: LiveEngine) -> None:
     versand = getattr(engine, "versand_abwarten", None)
     if versand:
         versand()
+    if mitleser := getattr(engine, "mitleser", None):
+        mitleser.beenden()
     if ticker := getattr(engine, "ticker", None):
         ticker.beenden()
     if speicher := getattr(engine, "speicher", None):

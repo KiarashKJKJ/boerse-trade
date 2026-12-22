@@ -18,8 +18,9 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
-from .kalender import WOCHENTAG_KURZ, handelstage_bis
+from .kalender import BERLIN, WOCHENTAG_KURZ, handelstage_bis
 
+NEW_YORK = ZoneInfo("America/New_York")
 BOERSEN = {
     "DE": (ZoneInfo("Europe/Berlin"), time(9, 0), time(17, 30)),
     "US": (ZoneInfo("America/New_York"), time(9, 30), time(16, 0)),
@@ -102,6 +103,28 @@ def boersenschluss(region: str, tag: date) -> time | None:
     if region == "US" and tag in us_halbe_tage(tag.year):
         return time(13, 0)
     return BOERSEN.get(region, BOERSEN["DE"])[2]
+
+
+def us_eroeffnung_berlin(jetzt: datetime) -> datetime:
+    """US-Börsenstart (9:30 New York) in deutscher Zeit – meist 15:30, wegen unterschiedlicher
+    Sommerzeit-Umstellung ein paar Wochen im Jahr 14:30."""
+    ny = jetzt.astimezone(NEW_YORK)
+    return ny.replace(hour=9, minute=30, second=0, microsecond=0).astimezone(BERLIN)
+
+
+def us_schluss_berlin(jetzt: datetime) -> datetime | None:
+    """US-Börsenschluss in deutscher Zeit (meist 22:00, an halben Tagen 19:00) – None am Feiertag."""
+    ny = jetzt.astimezone(NEW_YORK)
+    zu = boersenschluss("US", ny.date())
+    return ny.replace(hour=zu.hour, minute=zu.minute, second=0, microsecond=0).astimezone(BERLIN) if zu else None
+
+
+def letzter_us_schluss(jetzt: datetime) -> datetime:
+    """Wann die US-Börsen zuletzt geschlossen haben (am Montagmorgen also am Freitagabend)."""
+    tag = jetzt
+    while not (zu := us_schluss_berlin(tag)) or zu > jetzt:
+        tag -= timedelta(days=1)
+    return zu
 
 
 def _lokal(region: str, jetzt: datetime) -> tuple[datetime, time, time]:

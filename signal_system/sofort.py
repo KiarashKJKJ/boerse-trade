@@ -683,6 +683,7 @@ class Sofort:
         z = [f"🔎 {a['name']} {pm_prozent(x[1])}" if x else f"🔎 {a['name']}"]
         if x:
             z.append(f"Kurs {eur(x[0], symbol=w)} ({seit_wort(jetzt)})")
+        z += self._drin_kurz(jetzt, symbol)
         t = self.depot.offen_fuer(symbol)
         ik = self._intraday(symbol, jetzt)
         if t:

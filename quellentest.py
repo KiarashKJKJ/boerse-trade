@@ -564,6 +564,30 @@ def fragen_aus_der_app(app, code: str) -> list[float]:
     return [round(da - int(ab) / 1000, 2) for ab, da in zip(aus.split(), ankunft)]
 
 
+def knoepfe_antippen(engine, server: str, thema: str) -> list[float]:
+    """Drückt echte Knöpfe aus den gerade verschickten Meldungen, so wie die ntfy-App: Wie schnell kommt der Tipp hier an?
+    Die Antworten schickt danach der normale Dauerlauf."""
+    m, dauer, ende = engine.mitleser, [], time.monotonic() + 15
+    while not m.verbunden and time.monotonic() < ende:
+        time.sleep(0.05)
+    engine.versand_abwarten()
+    zeilen = requests.get(f"{server}/{thema}/json", params={"poll": "1", "since": "all"}, timeout=20).text.splitlines()
+    mit_knopf = [d for d in map(json.loads, zeilen) if d.get("event") == "message" and any(a["action"] == "http" for a in d.get("actions") or [])]
+    print(f"Mitleser verbunden: {m.verbunden} · {len(mit_knopf)} Meldungen mit Knöpfen, davon mit Bild: {sum('attachment' in d for d in mit_knopf)}")
+    for d in mit_knopf:
+        print(f"  {d.get('title', '')[:60]} → {[a['label'] for a in d['actions']]}")
+    adresse = next(a["url"] for d in mit_knopf for a in d["actions"] if a["action"] == "http")
+    for befehl in ("fokus-wahl", "aktie TSLA", "fokus TSLA", "drin TSLA LONG", "hebel TSLA 100", "stand"):
+        vorher, t0 = len(m._neu), time.monotonic()
+        antwort = requests.post(adresse, data=befehl.encode(), timeout=15)
+        while len(m._neu) == vorher and time.monotonic() - t0 < 10:
+            time.sleep(0.01)
+        print(f"  Tipp „{befehl}“: HTTP {antwort.status_code}, hier nach {time.monotonic() - t0:.2f} s" + ("" if len(m._neu) > vorher else " NICHT ANGEKOMMEN"))
+        if len(m._neu) > vorher:
+            dauer.append(round(time.monotonic() - t0, 2))
+    return dauer
+
+
 def probelauf(cfg: dict, minuten: float = 1.0) -> int:
     """Der ganze Dauerlauf mit echten Kursen und Nachrichten. Alle Meldungen gehen an ein zufälliges,
     einmaliges ntfy-Thema (nicht an dich). Danach wird nachgelesen, was wirklich angekommen ist."""
@@ -598,6 +622,8 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
         print(f"Fragen aus der App kamen an nach (s): {dauer}")
         app.stand(engine.stand_daten(jetzt))
 
+    getippt = knoepfe_antippen(engine, ntfy_server(cfg), thema)
+
     # Wie lange dauern die großen Texte mit echten Daten? (werden hier nur berechnet, nicht verschickt)
     auf = live_engine.us_eroeffnung_berlin(jetzt)
     for name, f in {"Marktupdate": lambda: engine.marktupdate_text(jetzt), "Vorbörse": lambda: engine._vorboerse_text(jetzt, auf),
@@ -631,7 +657,7 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
         strom_aus_der_app("/".join(adresse.split("/")[:3]))
 
     # Nachlesen, was angekommen ist
-    fehler = int(app is not None and len(dauer) < 3)
+    fehler = int(app is not None and len(dauer) < 3) + int(len(getippt) < 6)
     for name, t in [("Meldungen", thema)] + ([("App-Verlauf", app.s.thema_daten)] if app else []):
         zeilen = requests.get(f"{ntfy_server(cfg)}/{t}/json", params={"poll": "1", "since": "all"}, timeout=20).text.splitlines()
         nachrichten = [d for d in map(json.loads, zeilen) if d.get("event") == "message"]

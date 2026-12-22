@@ -25,6 +25,7 @@ from pathlib import Path
 
 import requests
 
+from . import knoepfe
 from .bilder import foto_laden
 from .nachricht import Nachricht, als_nachricht
 
@@ -143,6 +144,8 @@ def _titel_und_rest(text: str) -> tuple[str, str]:
 
 
 def _prioritaet(n: Nachricht) -> int:
+    if n.leise:
+        return 2
     if n.art != "info" or n.dringend is not None:
         return 4 if n.eilig else 3
     kopf = n.text.strip().split("\n", 1)[0]
@@ -206,7 +209,9 @@ def sende_ntfy(x: Nachricht | str, cfg: dict) -> bool:
         return False
     titel, rest = _titel_und_rest(n.text)
     bild = n.bild or (foto_laden(n.foto) if n.foto else None)
-    stuecke = _stuecke_bytes(rest)
+    aktionen = [{"action": "view", "label": "Artikel lesen", "url": n.link}] if n.link.startswith(("https://", "http://")) else []
+    aktionen = (aktionen + knoepfe.aktionen(n.knoepfe or [], ntfy_server(cfg), thema))[:knoepfe.HOECHSTENS]
+    stuecke = _stuecke_bytes(rest, NTFY_GRENZE - _bytes(json.dumps(aktionen)))
     if bild and _bytes(stuecke[0]) > MIT_BILD_GRENZE:
         erstes = _stuecke_bytes(rest, MIT_BILD_GRENZE)[0]
         stuecke = [erstes] + _stuecke_bytes(rest[len(erstes):].strip("\n"))
@@ -215,8 +220,8 @@ def sende_ntfy(x: Nachricht | str, cfg: dict) -> bool:
         daten = {"topic": thema, "message": stueck, "priority": _prioritaet(n) if i == 1 else 3}
         if titel:
             daten["title"] = titel if len(stuecke) == 1 else f"{titel} ({i}/{len(stuecke)})"
-        if i == 1 and n.link.startswith(("https://", "http://")):
-            daten["actions"] = [{"action": "view", "label": "Artikel lesen", "url": n.link}]
+        if i == 1 and aktionen:
+            daten["actions"] = aktionen
         if i == 1 and bild and _ntfy_mit_bild(ntfy_server(cfg), daten, bild):
             continue
         ok = _ntfy_post(ntfy_server(cfg), daten) and ok

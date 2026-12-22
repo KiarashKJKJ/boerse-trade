@@ -1210,6 +1210,13 @@ class NewsTicker:
         eilig = q.eilig and not (q.fehler and q.abgelehnt) and -5 <= seit < 240
         return q.faellig <= jetzt or bool(eilig and q.zuletzt + q.eilig <= jetzt)
 
+    def takte_anpassen(self, cfg: dict) -> None:
+        """Andere Aktien im Fokus: Ihre Quellen ab jetzt öfter fragen, die übrigen wieder wie sonst."""
+        neu = {q.name: q.takt for q in quellen_aus_config(cfg)}
+        for q in self.quellen:
+            if (takt := neu.get(q.name, q.takt)) != q.takt:
+                q.takt, q.faellig = takt, min(q.faellig, time.monotonic() + takt)
+
     def merke_gesehen(self, kennungen) -> None:
         with self._sperre:
             self._gesehen.update({k: time.time() for k in kennungen})
