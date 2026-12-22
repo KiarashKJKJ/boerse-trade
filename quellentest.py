@@ -186,31 +186,23 @@ def teste_amtlich() -> None:
             print(f"{url}: {type(e).__name__}")
             return []
 
-    # Im Feed fehlen manche Veröffentlichungen. Wo stehen sie noch?
-    for adresse in ("https://www.bea.gov/news/current-releases", "https://www.bea.gov/news/glance", "https://www.bea.gov/data/gdp/gross-domestic-product",
-                    "https://www.bea.gov/data/personal-consumption-expenditures-price-index-excluding-food-and-energy", "https://www.bea.gov/data/income-saving/personal-income",
-                    *(f"https://www.bea.gov/news/2026/personal-income-and-outlays-{monat}-2026" for monat in ("august", "march", "february", "september"))):
+    def status(adresse: str, zusatz: str = "") -> str:
+        """Antwort und Alter: Eine Seite aus dem Zwischenspeicher käme im wichtigsten Moment zu spät."""
         try:
-            r = requests.get(f"{adresse}?z={time.time_ns()}", headers={"User-Agent": USER_AGENT}, timeout=10)
-            text = amtlich.seitentext(r.text)
-            print(f"  {adresse}: {r.status_code}, {len(text)} Zeichen, gelesen: {amtlich.bea_werte(text)!r}")
-            print("     Links: " + " | ".join(dict.fromkeys(f"{a} {re.sub('<[^>]+>', '', t).strip()[:70]}" for a, t in re.findall(r'href="(/news/20\d\d/[^"]+)"[^>]*>(.*?)</a>', r.text, re.DOTALL)))[:1500])
-            print("     Text: " + " … ".join(m[0] for m in re.finditer(r".{0,140}\d percent.{0,160}", text))[:1800])
+            r = requests.get(adresse + zusatz, headers={"User-Agent": USER_AGENT}, timeout=10)
         except requests.RequestException as e:
-            print(f"  {adresse}: {type(e).__name__} {str(e)[:120]}")
+            return type(e).__name__
+        return f"{r.status_code} " + str({k.lower(): v[:70] for k, v in r.headers.items() if re.search(r"cache-(?:control|status)|x-cache$|^age$|expires|last-modified", k, re.IGNORECASE)})
+
     feed = eintraege(amtlich.BEA)
-    print("  Links: " + " | ".join(e[3] for e in feed if e[1].lower().startswith(("personal income and outlays", "gdp"))))
-    print(f"  BEA-Feed, {len(feed)} Einträge: " + " | ".join(f"{e[0]} {e[1][:90]}" for e in feed[:40]))
-    bea = [e for e in feed if re.match(r"personal income and outlays|gdp \(|gdp,|gross domestic product", e[1], re.IGNORECASE)]
-    for tag in sorted({e[0] for e in bea}, reverse=True)[:4]:
-        lies(f"BEA {tag}", lambda: amtlich.bea_zahlen(tag))
-        print("  " + " | ".join(f"{e[1][:80]}: {e[2][:260]}" for e in bea if e[0] == tag))
-    if link := next((e[3] for e in bea if e[1].lower().startswith("personal")), ""):  # der Wortlaut, falls er sich einmal ändert
-        try:
-            seite = amtlich.seitentext(requests.get(link, headers={"User-Agent": USER_AGENT}, timeout=10).text)
-            print(f"  {link}: " + " … ".join(m[0] for m in re.finditer(r".{0,120}PCE price index.{0,160}", seite))[:1500])
-        except requests.RequestException as e:
-            print(f"  {link}: {type(e).__name__}")
+    print(f"  BEA-Feed, {len(feed)} Einträge: " + " | ".join(f"{e[0]} {e[1][:90]}" for e in feed[:14]))
+    for tag in sorted({e[0] for e in feed if e[1].lower().startswith("personal income and outlays")}, reverse=True)[:4]:
+        lies(f"BEA, Inflation (PCE) {tag}", lambda: amtlich.pce(tag))
+    for tag in sorted({e[0] for e in feed if re.match(r"(?:gdp|gross domestic product)\b.*estimate", e[1], re.IGNORECASE)}, reverse=True)[:2]:
+        lies(f"BEA, BIP {tag}", lambda: amtlich.bip(tag))
+        mit_feed, amtlich._bea_feed = amtlich._bea_feed, lambda tag: []  # im Feed fehlt manche Veröffentlichung: Klappt es auch ohne?
+        lies(f"BEA, BIP {tag} nur mit der Übersicht", lambda: amtlich.bip(tag))
+        amtlich._bea_feed = mit_feed
     census = eintraege(amtlich.CENSUS)
     for tag in sorted({e[0] for e in census if e[0]}, reverse=True):
         if werte := "; ".join(m.titel for m in amtlich.census_zahlen(tag)):
@@ -224,17 +216,12 @@ def teste_amtlich() -> None:
         lies(f"Fed {tag}", lambda: amtlich.fed_entscheid(datetime.strptime(tag, "%Y%m%d").date()), marktnews.zinsentscheid)
     print("Zwischenspeicher: Wie alt kann die Antwort sein? (auch für Seiten, die es noch nicht gibt)")
     morgen = datetime.now(timezone.utc) + timedelta(days=1)
-    for name, adresse in (("BEA-Feed", amtlich.BEA), ("BEA-Seite", link), ("BEA, noch keine Seite", f"https://www.bea.gov/news/{morgen:%Y}/probe-{morgen:%Y%m%d}"),
-                          ("Census-Feed", amtlich.CENSUS), ("Fed-Seite", tage and amtlich.FED.format(tag=datetime.strptime(tage[0], "%Y%m%d"))),
+    vormonat = morgen.replace(day=1) - timedelta(days=1)
+    for name, adresse in (("BEA-Feed", amtlich.BEA), ("BEA, Übersicht zum BIP", amtlich.BEA_BIP), ("BEA, nächste Inflation", amtlich.BEA_PCE.format(tag=morgen, monat=vormonat).lower()),
+                          ("Census-Feed", amtlich.CENSUS), ("Fed, letzter Entscheid", tage and amtlich.FED.format(tag=datetime.strptime(tage[0], "%Y%m%d"))),
                           ("Fed, noch keine Seite", amtlich.FED.format(tag=morgen))):
-        for zusatz in ("", "", f"?z={time.time_ns()}") if adresse else ():
-            try:
-                r = requests.get(adresse + zusatz, headers={"User-Agent": USER_AGENT}, timeout=10)
-                kopf = {k: v[:90] for k, v in r.headers.items() if re.search(r"cache|^age$|expires|last-modified|^date$|^via$|^server$|etag", k, re.IGNORECASE)}
-                print(f"  {name}{' (mit Zusatz)' if zusatz else ''}: {r.status_code} {kopf}")
-            except requests.RequestException as e:
-                print(f"  {name}: {type(e).__name__} {str(e)[:120]}")
-            time.sleep(2)
+        if adresse:
+            print(f"  {name}: {status(adresse)} · mit Zusatz: {status(adresse, f'?z={time.time_ns()}')}")
 
 
 def teste_abstand(adresse: str, abstaende: tuple[int, ...] = (45, 60, 60, 75, 75, 90, 90)) -> str:

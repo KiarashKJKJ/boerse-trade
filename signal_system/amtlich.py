@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import re
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from functools import partial
 from zoneinfo import ZoneInfo
@@ -22,6 +22,8 @@ from .news import Meldung, lies_xml
 NEW_YORK = ZoneInfo("America/New_York")
 FED = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{tag:%Y%m%d}a.htm"
 BEA = "https://apps.bea.gov/rss/rss.xml"
+BEA_BIP = "https://www.bea.gov/data/gdp/gross-domestic-product"
+BEA_PCE = "https://www.bea.gov/news/{tag:%Y}/personal-income-and-outlays-{monat:%B-%Y}"
 CENSUS = "https://www.census.gov/economic-indicators/indicator.xml"
 BLS = "https://api.bls.gov/publicAPI/v1/timeseries/data/"  # offene Schnittstelle, 25 Abfragen am Tag
 
@@ -74,7 +76,7 @@ def veroeffentlichungen(feed: bytes) -> list[tuple[date | None, str, str, str]]:
             tag = parsedate_to_datetime(x.findtext("pubDate") or "").astimezone(NEW_YORK).date()
         except ValueError:
             tag = None
-        ergebnis.append((tag, seitentext(x.findtext("title") or ""), seitentext(x.findtext("description") or ""), (x.findtext("link") or "").strip()))
+        ergebnis.append((tag, seitentext(x.findtext("title") or ""), seitentext(x.findtext("description") or ""), re.sub(r"^(?=www\.)", "https://", (x.findtext("link") or "").strip())))
     return ergebnis
 
 
@@ -93,15 +95,18 @@ def _prozent(m: re.Match, name: str) -> str:
     return "0.0%" if m[name + "u"] or m[name + "k"] else f"{'-' if m[name + 'm'] else ''}{m[name]}%" if m[name] else ""
 
 
-def bea_werte(text: str) -> str:
-    """Inflation (PCE) und Wirtschaftswachstum aus dem Text der Veröffentlichung, geschrieben wie eine Schlagzeile."""
+def pce_werte(text: str) -> str:
+    """Die Inflation (PCE) aus dem Text der Veröffentlichung, geschrieben wie eine Schlagzeile."""
     werte = []
     for m in _PCE.finditer(text):
         art = "m/m" if m["monat"] else "y/y"
         werte += [f"US {name} {art} {z}" for name, z in (("core PCE", _prozent(m, "kern")), ("PCE", _prozent(m, "alles"))) if z]
-    if not werte and (m := _BIP.search(text)) and (z := _prozent(m, "bip")):  # bei beidem im selben Text zählt die Inflation
-        werte.append(f"US GDP q/q {z}")
     return "; ".join(werte)
+
+
+def bip_wert(text: str) -> str:
+    """Das Wirtschaftswachstum aus dem Text der Veröffentlichung, geschrieben wie eine Schlagzeile."""
+    return f"US GDP q/q {z}" if (m := _BIP.search(text)) and (z := _prozent(m, "bip")) else ""
 
 
 def census_werte(titel: str, text: str) -> str:
@@ -111,21 +116,43 @@ def census_werte(titel: str, text: str) -> str:
     return f"US {was} m/m {m[1]}%" if was and (m := _MONATSWERT.search(text)) else ""
 
 
-def bea_zahlen(tag: date | None = None) -> list[Meldung]:
-    """Was das Bureau of Economic Analysis heute veröffentlicht hat: PCE-Inflation und BIP."""
-    ergebnis = []
-    for wann, titel, text, link in veroeffentlichungen(_hole(BEA)):
-        if wann != (tag or _heute()):
-            continue
-        werte = bea_werte(text)
-        if not werte and titel.lower().startswith("personal income and outlays"):  # die Inflation steht nur auf der verlinkten Seite
-            try:  # die Seite liegt bis zu 60 Sekunden im Zwischenspeicher, auch ein „gibt es nicht“: Der Zusatz holt sie jedes Mal frisch
-                werte = bea_werte(seitentext(_hole(f"{link}?z={time.time_ns()}").decode("utf-8", "replace")))
-            except requests.RequestException:  # noch nicht online: Das BIP soll nicht darauf warten, gleich wird wieder gefragt
-                pass
-        if werte:
-            ergebnis.append(Meldung(werte, link, "US-Statistikamt", datetime.now(timezone.utc)))
-    return ergebnis
+def _bea_seite(adresse: str) -> str:
+    """Text einer Seite des BEA, leer, solange es sie noch nicht gibt. Die Antworten liegen dort bis zu 60 Sekunden im
+    Zwischenspeicher, auch ein „gibt es nicht“: Der Zusatz an der Adresse holt sie jedes Mal frisch."""
+    r = requests.get(f"{adresse}?z={time.time_ns()}", headers={"User-Agent": USER_AGENT}, timeout=6)
+    if r.status_code in (403, 404):
+        return ""
+    r.raise_for_status()
+    return seitentext(r.content.decode("utf-8", "replace"))
+
+
+def _bea_feed(tag: date) -> list[tuple[str, str, str]]:
+    """(Titel, Text, Link) der Einträge dieses Tages. Das BEA ergänzt den Feed auf die Sekunde genau, manche Veröffentlichung fehlt
+    dort aber ganz. Deshalb ist er nie der einzige Weg, und ein Ausfall hält den anderen nicht auf."""
+    try:
+        return [e[1:] for e in veroeffentlichungen(_hole(BEA)) if e[0] == tag]
+    except (requests.RequestException, ValueError):
+        return []
+
+
+def bip(tag: date | None = None) -> list[Meldung]:
+    """Das Wirtschaftswachstum: steht im Feed, sonst auf der Übersichtsseite (dort zählt es nur mit dem richtigen Datum)."""
+    tag = tag or _heute()
+    werte, link = next(((w, e[2]) for e in _bea_feed(tag) if (w := bip_wert(e[1]))), ("", BEA_BIP))
+    if not werte and f"Current release: {tag:%B} {tag.day}, {tag.year}" in (text := _bea_seite(BEA_BIP)):
+        werte = bip_wert(text)
+    return [Meldung(werte, link, "US-Statistikamt", datetime.now(timezone.utc))] if werte else []
+
+
+def pce(tag: date | None = None) -> list[Meldung]:
+    """Die Inflation (PCE) steht nur auf der Seite der Veröffentlichung. Deren Adresse ist vorhersehbar, sonst nennt sie der Feed."""
+    tag = tag or _heute()
+    link = BEA_PCE.format(tag=tag, monat=tag.replace(day=1) - timedelta(days=1)).lower()
+    werte = pce_werte(_bea_seite(link))
+    if not werte and (andere := [e[2] for e in _bea_feed(tag) if e[0].lower().startswith("personal income and outlays") and e[2] != link]):
+        link = andere[0]
+        werte = pce_werte(_bea_seite(link))
+    return [Meldung(werte, link, "US-Statistikamt", datetime.now(timezone.utc))] if werte else []
 
 
 def census_zahlen(tag: date | None = None) -> list[Meldung]:
@@ -178,4 +205,4 @@ def bls_zahlen(thema: str, tag: date | None = None) -> list[Meldung]:
 
 
 # Zugänge, die in config.yaml als `amt: …` stehen können
-QUELLEN = {"fed": fed_entscheid, "bea": bea_zahlen, "census": census_zahlen} | {thema: partial(bls_zahlen, thema) for thema in _REIHEN}
+QUELLEN = {"fed": fed_entscheid, "bip": bip, "pce": pce, "census": census_zahlen} | {thema: partial(bls_zahlen, thema) for thema in _REIHEN}

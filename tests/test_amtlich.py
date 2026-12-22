@@ -122,30 +122,80 @@ PCE = ("<p>Personal income increased $95.7 billion (0.4 percent at a monthly rat
     ("decreased 0.1 percent, following an increase of 0.2 percent", "increased 0.2 percent", "US core PCE m/m 0.2%; US PCE m/m -0.1%; US core PCE y/y 2.9%; US PCE y/y 2.7%"),
     ("increased less than 0.1 percent", "increased 0.2 percent", "US core PCE m/m 0.2%; US PCE m/m 0.0%; US core PCE y/y 2.9%; US PCE y/y 2.7%"),
 ])
-def test_inflation_steht_im_feed_des_statistikamts(alles, kern, soll):
-    assert amtlich.bea_werte(amtlich.seitentext(PCE.format(alles=alles, kern=kern))) == soll
+def test_inflation_lesen(alles, kern, soll):
+    assert amtlich.pce_werte(amtlich.seitentext(PCE.format(alles=alles, kern=kern))) == soll
 
 
-def test_nur_was_heute_veroeffentlicht_wurde(monkeypatch):
-    """Im echten Feed steht zum Einkommen nur der erste Absatz. Die Inflation steht auf der verlinkten Seite."""
-    feed = _feed(("Personal Income and Outlays, November 2026", "Wed, 23 Dec 2026 08:30:00 EST", "<p>Personal income increased $201.8 billion (0.7 percent at a monthly rate) in November, according to "
-                  "estimates released today.</p>"),
-                 ("GDP (Updated Estimate), 3rd Quarter 2026", "Wed, 23 Dec 2026 08:30:00 -0500", "<p>Real gross domestic product (GDP) increased at an annual rate of 4.4 percent in the third quarter.</p>"),
-                 ("GDP by State, 2nd Quarter 2026", "Wed, 23 Dec 2026 10:00:00 -0500", "<p>Real gross domestic product (GDP) increased in 47 states, with the percent change ranging from 7.9 percent in Texas.</p>"),
-                 ("Personal Income and Outlays, October 2026", "Wed, 25 Nov 2026 08:30:00 -0500", PCE.format(alles="increased 0.1 percent", kern="increased 0.1 percent")))
-    seite = f"<html><head><title>x</title></head><body>{PCE.format(alles='increased 0.3 percent', kern='increased 0.4 percent')}</body></html>"
-    gefragt = []
-    monkeypatch.setattr(amtlich.requests, "get", lambda url, **k: gefragt.append(url) or _Antwort(200, feed if url == amtlich.BEA else seite))
-    pce, bip = amtlich.bea_zahlen(date(2026, 12, 23))
-    assert [g.split("?")[0] for g in gefragt] == [amtlich.BEA, "https://amt.example/0"], "nur die Seite von heute"
-    amtlich.bea_zahlen(date(2026, 12, 23))
-    assert gefragt[1] != gefragt[3], "die Seite kommt nie aus dem Zwischenspeicher"
-    assert pce.titel.startswith("US core PCE m/m 0.4%") and bip.titel == "US GDP q/q 4.4%" and pce.quelle == bip.quelle == "US-Statistikamt"
-    assert amtlich.bea_zahlen(date(2026, 12, 24)) == []
-    monkeypatch.setattr(amtlich.requests, "get", lambda url, **k: _Antwort(200, feed) if url == amtlich.BEA else _Antwort(404))
-    assert [m.titel for m in amtlich.bea_zahlen(date(2026, 12, 23))] == ["US GDP q/q 4.4%"], "die Seite zur Inflation fehlt noch: Das BIP wartet nicht darauf"
+TAG, SEITE = date(2026, 12, 23), "https://www.bea.gov/news/2026/personal-income-and-outlays-november-2026"
+BIP = "Real gross domestic product (GDP) increased at an annual rate of {} percent in the third quarter of 2026, according to the updated estimate released today."
+UEBERSICHT = f"<h2>Gross Domestic Product</h2><p>{BIP}</p><ul><li>Current release: {{}}</li><li>Next release: January 28, 2027</li></ul>"
+INFLATION = PCE.format(alles="increased 0.3 percent", kern="increased 0.4 percent")
+
+
+@pytest.fixture
+def bea(monkeypatch):
+    """Die Seiten des BEA zum Nachbauen: Was hier nicht steht, gibt es noch nicht."""
+    seiten, gefragt = {}, []
+
+    def get(url, **k):
+        gefragt.append(url)
+        inhalt = seiten.get(url.split("?")[0], 404)
+        return _Antwort(inhalt) if isinstance(inhalt, int) else _Antwort(200, inhalt)
+    monkeypatch.setattr(amtlich.requests, "get", get)
+    return seiten, gefragt
+
+
+def _titel(meldungen: list[Meldung]) -> list[str]:
+    return [m.titel for m in meldungen]
+
+
+def test_bip_steht_im_feed_oder_auf_der_uebersicht(bea):
+    seiten, gefragt = bea
+    seiten[amtlich.BEA] = _feed(("Personal Income and Outlays, November 2026", "Wed, 23 Dec 2026 08:30:00 EST", "<p>Personal income increased $201.8 billion (0.7 percent at a monthly rate) in November.</p>"),
+                                ("GDP by State, 2nd Quarter 2026", "Wed, 23 Dec 2026 10:00:00 -0500", "<p>Real gross domestic product (GDP) increased in 47 states, with the percent change ranging from 7.9 percent in Texas.</p>"),
+                                ("GDP (Updated Estimate), 3rd Quarter 2026", "Wed, 23 Dec 2026 08:30:00 -0500", f"<p>{BIP.format('4.4')}</p>"),
+                                ("GDP, (Second Estimate) and Corporate Profits, 3rd Quarter 2026", "Wed, 25 Nov 2026 08:30:00 -0500", f"<p>{BIP.format('4.3')}</p>"))
+    m, = amtlich.bip(TAG)
+    assert (m.titel, m.quelle, m.link) == ("US GDP q/q 4.4%", "US-Statistikamt", "https://amt.example/2") and gefragt == [amtlich.BEA], "mehr braucht es nicht"
+    # Im Feed fehlt manche Veröffentlichung. Die Übersicht zeigt vor dem Termin noch die alte Zahl.
+    for feed in (_feed(), "<html><p>Wartung</body>", 503):
+        seiten[amtlich.BEA] = feed
+        seiten[amtlich.BEA_BIP] = UEBERSICHT.format("4.3", "November 25, 2026")
+        assert amtlich.bip(TAG) == [], "die Zahl vom letzten Mal"
+        seiten[amtlich.BEA_BIP] = UEBERSICHT.format("4.4", "December 23, 2026")
+        assert _titel(amtlich.bip(TAG)) == ["US GDP q/q 4.4%"], feed
+    seiten[amtlich.BEA_BIP] = 503
+    with pytest.raises(amtlich.requests.HTTPError):  # beide Wege fallen aus: Das soll im Protokoll stehen
+        amtlich.bip(TAG)
+
+
+def test_inflation_steht_auf_der_seite_der_veroeffentlichung(bea):
+    seiten, gefragt = bea
+    seiten[amtlich.BEA] = _feed()
+    assert amtlich.pce(TAG) == [] and gefragt[0].startswith(SEITE + "?"), "noch nicht online"
+    seiten[SEITE] = 403
+    assert amtlich.pce(TAG) == [], "angelegt, aber noch gesperrt"
+    seiten[SEITE] = f"<html><head><title>x</title></head><body>{INFLATION}</body></html>"
+    gefragt.clear()
+    m, = amtlich.pce(TAG)
+    amtlich.pce(TAG)
+    assert m.titel == "US core PCE m/m 0.4%; US PCE m/m 0.3%; US core PCE y/y 2.9%; US PCE y/y 2.7%" and (m.quelle, m.link) == ("US-Statistikamt", SEITE)
+    assert len(set(gefragt)) == 2, "jedes Mal eine andere Adresse, sonst käme die Antwort aus dem Zwischenspeicher"
+    # Heißt die Seite einmal anders, nennt der Feed die Adresse
+    del seiten[SEITE]
+    seiten[amtlich.BEA] = _feed(("Personal Income and Outlays, October and November 2026", "Wed, 23 Dec 2026 08:30:00 EST", "<p>Personal income increased.</p>"))
+    seiten["https://amt.example/0"] = INFLATION
+    assert _titel(amtlich.pce(TAG)) == [m.titel] and amtlich.pce(date(2026, 12, 24)) == []
+    # Im Januar geht es um den Dezember des alten Jahres
+    seiten.clear()
+    seiten["https://www.bea.gov/news/2027/personal-income-and-outlays-december-2026"] = INFLATION
+    assert _titel(amtlich.pce(date(2027, 1, 29))) == [m.titel]
+
+
+def test_amtliche_werte_mit_prognose_aus_dem_kalender():
     prognosen = {"Kerninflation (PCE) zum Vormonat": ("0.2%", "0.3%"), "Wirtschaftswachstum (BIP, aufs Jahr gerechnet)": ("4.3%", "4.3%")}
-    assert [z.text for m in (pce, bip) for z in konjunktur.lesen(m.titel, prognosen)] == [
+    titel = (amtlich.pce_werte(amtlich.seitentext(INFLATION)), amtlich.bip_wert(BIP.format("4.4")))
+    assert [z.text for t in titel for z in konjunktur.lesen(t, prognosen)] == [
         "Kerninflation (PCE) zum Vormonat: 0,4 %, erwartet 0,2 %, zuletzt 0,3 % → höher als erwartet",
         "Wirtschaftswachstum (BIP, aufs Jahr gerechnet): 4,4 %, erwartet 4,3 %, zuletzt 4,3 % → höher als erwartet"]
 
@@ -153,7 +203,7 @@ def test_nur_was_heute_veroeffentlicht_wurde(monkeypatch):
 def test_unlesbarer_feed_faellt_auf(monkeypatch):
     monkeypatch.setattr(amtlich.requests, "get", lambda url, **k: _Antwort(200, "<html><p>Wartung</body>"))
     with pytest.raises(ValueError):
-        amtlich.bea_zahlen()
+        amtlich.census_zahlen()
 
 
 def _reihe(kennung: str, werte: dict) -> dict:

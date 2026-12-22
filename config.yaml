@@ -92,7 +92,8 @@ news:
     - {name: US-Notenbank, url: "https://www.federalreserve.gov/feeds/press_all.xml", sekunden: 60}
     # Direkt vom Amt, nur in den ersten vier Minuten nach dem passenden Termin (nur_bei = Wort im Namen des Termins)
     - {name: US-Notenbank, amt: fed, nur_bei: Zinsentscheid, sekunden: 3}
-    - {name: US-Statistikamt BEA, amt: bea, nur_bei: "PCE|Bruttoinlandsprodukt", sekunden: 4}
+    - {name: US-Statistikamt BIP, amt: bip, nur_bei: Bruttoinlandsprodukt, sekunden: 4}
+    - {name: US-Statistikamt PCE, amt: pce, nur_bei: PCE, sekunden: 4}
     - {name: US-Statistikamt Census, amt: census, nur_bei: "Einzelhandelsumsatz|Durable Goods", sekunden: 4}
     - {name: US-Arbeitsministerium CPI, amt: inflation, nur_bei: CPI, sekunden: 11}            # höchstens 25 Abfragen am Tag erlaubt
     - {name: US-Arbeitsministerium Jobs, amt: jobs, nur_bei: Arbeitsmarktbericht, sekunden: 11}
