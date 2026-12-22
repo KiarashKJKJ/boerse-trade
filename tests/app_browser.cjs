@@ -288,7 +288,8 @@ function attrappen({ standalone, push }) {
   await browser.close();
   u.befehl("ende");
   // Für Bildschirmfotos schiebt Playwright in WebKit selbst einen <style> in die Seite. Den lehnt unsere Seite zu Recht ab.
-  const echte = fehler.filter((f) => !/ERR_INTERNET_DISCONNECTED|Failed to load resource|offline|network connection was lost|TypeError: (Load failed|Failed to fetch)/i.test(f)
+  // „access control checks“: So meldet WebKit eine Verbindung, die beim Neuladen der Seite gerade noch offen war
+  const echte = fehler.filter((f) => !/ERR_INTERNET_DISCONNECTED|Failed to load resource|offline|network connection was lost|TypeError: (Load failed|Failed to fetch)|EventSource cannot load .*access control checks/i.test(f)
     && !(art === "webkit" && f.startsWith("Refused to apply a stylesheet")));
   pruefe("Keine Fehler im Browser", !echte.length, echte.join("\n   "));
   console.log(`${pruefungen.filter(Boolean).length} von ${pruefungen.length} Prüfungen bestanden`);
