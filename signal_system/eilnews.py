@@ -57,6 +57,9 @@ _MUELL = re.compile("|".join((
     r"\b(class action|law (firm|group|offices)|shareholder (alert|rights)|investor (alert|deadline|notice)|lead plaintiff)\b",
     r"\b(securities (fraud|law) (violations?|lawsuit|investigation))\b", r"\b(pomerantz|rosen|levi & korsinsky|bragar|glancy|faruqi|hagens berman|kirby mcinerney)\b",
     r"\breminds investors\b", r"\bsued for securities\b",
+    # Erklär- und Hintergrundstücke: Das Ereignis selbst kam schon vorher („Explainer-How a new US bill aims to …“)
+    r"^(?:explainer|factbox|analysis|timeline|breakingviews|column|commentary|instant view|newsmaker|insight|focus|q&a|analyse|hintergrund|"
+    r"chronologie|faktencheck)\s*[-–—:|]", r"^(?:why|how|warum|wieso|weshalb|wie)\b",
     # Kursseiten und Sonderangebote
     r"\bstock (?:forecasts?|quote)$", r"\b(?:all-time low|lowest) price\b", r"\blimited-time (?:deal|offer)\b",
 )), re.IGNORECASE)

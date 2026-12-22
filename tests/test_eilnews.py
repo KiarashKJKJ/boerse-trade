@@ -119,6 +119,18 @@ def test_richtung_wird_nicht_geraten():
     assert e.stimmung == 0, "abgelehnte Lockerung ist keine gute Nachricht"
 
 
+@pytest.mark.parametrize("titel", [
+    "Explainer-How a new US bill aims to limit chip access for China's AI giants",
+    "Analysis-Nvidia faces new hurdles in China after export bill",
+    "FACTBOX: Nvidia chips affected by the new export rules",
+    "Why Nvidia stock is falling today",
+    "Warum die Nvidia-Aktie heute fällt",
+])
+def test_hintergrund_ist_keine_eilmeldung(titel):
+    assert ist_muell(titel, "Reuters")
+    assert not ist_muell("Exclusive-Nvidia halts H20 chip production, sources say", "Reuters"), "exklusive Nachrichten sind echte Nachrichten"
+
+
 def test_chipregeln_treffen_nvidia_auch_ohne_namen():
     alle = list(AKTIEN.values())
 
