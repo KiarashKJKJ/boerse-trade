@@ -21,26 +21,12 @@ self.addEventListener("activate", (e) => e.waitUntil((async () => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
-  if (url.pathname.endsWith("/konfig.json")) e.respondWith(erstNetz(e.request));
-  else if (PFADE.has(url.pathname) || url.pathname.endsWith("/index.html")) e.respondWith(ausLager(e.request, PFADE.get(url.pathname) || "./"));
+  if (PFADE.has(url.pathname) || url.pathname.endsWith("/index.html")) e.respondWith(ausLager(e.request, PFADE.get(url.pathname) || "./"));
 });
 
 async function ausLager(anfrage, datei) {
   const lager = await caches.open("app-" + VERSION);
   return (await lager.match(new URL(datei, registration.scope).href, { ignoreSearch: true })) || fetch(anfrage);
-}
-
-async function erstNetz(anfrage) {
-  const lager = await caches.open("konfig");
-  try {
-    const antwort = await fetch(anfrage, { signal: AbortSignal.timeout(5000) });
-    if (antwort.ok) await lager.put("konfig.json", antwort.clone());
-    return antwort;
-  } catch (fehler) {
-    const alt = await lager.match("konfig.json");
-    if (alt) return alt;
-    throw fehler;
-  }
 }
 
 self.addEventListener("push", (e) => e.waitUntil(annehmen(e)));

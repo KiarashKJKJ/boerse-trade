@@ -74,6 +74,11 @@ def app_adresse(cfg: dict, umgebung=None) -> str:
     return eintrag.rstrip("/") + "/" if eintrag.startswith("https://") else ""
 
 
+def app_relays(cfg: dict) -> list[str]:
+    """Server, über die Anmeldungen und Fragen aus der App ankommen (siehe rueckweg.py)."""
+    return [str(r) for r in (cfg.get("benachrichtigung") or {}).get("app_relays") or []]
+
+
 def _bytes(text: str) -> int:
     return len(text.encode("utf-8"))
 

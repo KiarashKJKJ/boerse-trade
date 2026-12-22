@@ -16,6 +16,7 @@ import json
 import os
 import re
 import statistics
+import subprocess
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +27,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from signal_system import konsole_utf8
-from signal_system.config import lade_config
+from signal_system.config import PROJEKT, lade_config
 from signal_system.data import USER_AGENT
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -403,6 +404,44 @@ def strom_aus_der_app(herkunft: str) -> None:
         print(f"Kurs-Strom mit Herkunft der App: {type(e).__name__}: {str(e)[:200]}")
 
 
+# Fragt dreimal genau so wie die App auf dem Handy (mit deren eigenem Programm) und nennt die Absende-Zeiten
+FRAGEN_AUS_DER_APP = """
+import { schluesselAusCode } from "./krypto.js";
+import { Kanal } from "./kanal.js";
+const [code, ...relays] = process.env.APP_PROBE.split(" ");
+const kanal = new Kanal("", relays, await schluesselAusCode(code), {});
+for (let i = 0; i < 3; i++) {
+  const t = Date.now();
+  await kanal.senden("frage/probe", { typ: "frage", id: "probe", name: "jetzt" });
+  console.log(t);
+  await new Promise((r) => setTimeout(r, 2500));
+}
+process.exit(0);
+"""
+
+
+def fragen_aus_der_app(app, code: str) -> list[float]:
+    """Wie lange ist eine Frage vom Handy bis hierher unterwegs? Liefert die Sekunden für jede, die ankam."""
+    ende = time.monotonic() + 6
+    while len(app.rueckweg.verbunden) < len(app.rueckweg.relays) and time.monotonic() < ende:
+        time.sleep(0.1)
+    print(f"Rückweg der App: mit {len(app.rueckweg.verbunden)} von {len(app.rueckweg.relays)} Relays verbunden")
+    try:
+        handy = subprocess.Popen(["node", "--input-type=module", "-e", FRAGEN_AUS_DER_APP], cwd=PROJEKT / "app", text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, "APP_PROBE": " ".join([code, *app.rueckweg.relays])})
+    except FileNotFoundError:
+        print("Node ist nicht installiert, Fragen aus der App nicht geprüft")
+        return []
+    ankunft = []
+    while len(ankunft) < 3 and app.weckruf.wait(20):
+        ankunft.append(time.time())
+        app.fragen()
+    aus, fehler = handy.communicate(timeout=40)
+    if handy.returncode:
+        print(f"App-Programm: {fehler[-600:]}")
+    return [round(da - int(ab) / 1000, 2) for ab, da in zip(aus.split(), ankunft)]
+
+
 def probelauf(cfg: dict, minuten: float = 1.0) -> int:
     """Der ganze Dauerlauf mit echten Kursen und Nachrichten. Alle Meldungen gehen an ein zufälliges,
     einmaliges ntfy-Thema (nicht an dich). Danach wird nachgelesen, was wirklich angekommen ist."""
@@ -433,14 +472,8 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
     # Eine Frage „aus der App“: Wie schnell ist sie hier?
     app, dauer = engine.app, []
     if app is not None:
-        time.sleep(3)
-        for _ in range(3):
-            frage = push.b64(push.einpacken({"typ": "frage", "t": time.time(), "id": "probe", "name": "jetzt"}, app.s.kanal, "eingang"))
-            app.weckruf.clear()
-            t1 = time.monotonic()
-            requests.post(ntfy_server(cfg), json={"topic": app.s.thema_eingang, "message": frage, "priority": 1}, timeout=15)
-            dauer.append(round(time.monotonic() - t1, 2) if app.weckruf.wait(20) else None)
-            app.fragen()
+        dauer = fragen_aus_der_app(app, thema)
+        print(f"Fragen aus der App kamen an nach (s): {dauer}")
         app.stand(engine.stand_daten(jetzt))
 
     # Wie lange dauern die großen Texte mit echten Daten? (werden hier nur berechnet, nicht verschickt)
@@ -471,13 +504,12 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
     print(f"{len(pulse)} Pulse, im Mittel {1000 * sum(pulse) / len(pulse):.0f} ms, längster {1000 * max(pulse):.0f} ms")
     meldungen = engine.ticker.letzte(24 * 60)
     print(f"Nachrichten im Ticker: {len(meldungen)} aus {len({m.quelle for m in meldungen})} Quellen")
-    print(f"Frage aus der App kam an nach (s): {dauer}")
     dienste_beenden(engine)
     if adresse := app_adresse(cfg):
         strom_aus_der_app("/".join(adresse.split("/")[:3]))
 
     # Nachlesen, was angekommen ist
-    fehler = 0
+    fehler = int(app is not None and len(dauer) < 3)
     for name, t in [("Meldungen", thema)] + ([("App-Verlauf", app.s.thema_daten)] if app else []):
         zeilen = requests.get(f"{ntfy_server(cfg)}/{t}/json", params={"poll": "1", "since": "all"}, timeout=20).text.splitlines()
         nachrichten = [d for d in map(json.loads, zeilen) if d.get("event") == "message"]

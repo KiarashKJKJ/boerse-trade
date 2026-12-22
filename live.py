@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 from signal_system import konsole_utf8
 from signal_system.config import kostenlos, lade_config
 from signal_system.live_engine import LiveEngine
-from signal_system.notify import app_adresse, empfaenger, kanaele, ntfy_server, ntfy_thema, telegram_aktiv
+from signal_system.notify import app_adresse, app_relays, empfaenger, kanaele, ntfy_server, ntfy_thema, telegram_aktiv
 from signal_system.quellen import finnhub_aktiv, x_aktiv
 from signal_system.telegram_bot import verarbeite
 
@@ -100,7 +100,7 @@ def live_dienste(cfg: dict, engine: LiveEngine) -> None:
 
     if (code := ntfy_thema(cfg)) and (adresse := app_adresse(cfg)):
         from signal_system.app_kanal import AppKanal
-        engine.app = AppKanal(code, adresse, ntfy_server(cfg), log=engine.log)
+        engine.app = AppKanal(code, adresse, ntfy_server(cfg), app_relays(cfg), log=engine.log)
         engine.app.starten()
 
 

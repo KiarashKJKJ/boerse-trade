@@ -1,11 +1,11 @@
-// Datenkanal zum System über ntfy: verpasste Meldungen nachladen, live mitlesen, Fragen stellen.
-// Alles ist verschlüsselt; der ntfy-Server sieht nur Zeichensalat.
+// Datenkanal zum System: verpasste Meldungen nachladen und live mitlesen (über ntfy), Fragen stellen (rueckweg.js).
+// Alles ist verschlüsselt; die Server dazwischen sehen nur Zeichensalat.
 import { auspacken, b64, einpacken, unb64 } from "./krypto.js";
 
 export class Kanal {
   /** beiDaten(meldungen, kennung), beiStand(stand), beiVerbindung(an): werden aufgerufen, sobald etwas ankommt. */
-  constructor(server, schluessel, { beiDaten, beiStand, beiVerbindung, letzte }) {
-    Object.assign(this, { server: server.replace(/\/$/, ""), s: schluessel, beiDaten, beiStand, beiVerbindung });
+  constructor(server, relays, schluessel, { beiDaten, beiStand, beiVerbindung, letzte }) {
+    Object.assign(this, { server: server.replace(/\/$/, ""), relays, s: schluessel, beiDaten, beiStand, beiVerbindung });
     this.letzte = letzte || "12h"; // ab hier nachladen (ntfy hebt Nachrichten 12 Stunden auf)
     this.teile = new Map();
     this.strom = null;
@@ -81,10 +81,10 @@ export class Kanal {
     if (Array.isArray(liste)) await this.beiDaten(liste, e.id);
   }
 
-  async senden(daten) {
-    const message = b64(await einpacken({ t: Math.floor(Date.now() / 1000), ...daten }, this.s.kanal, "eingang"));
-    // Direkt ans Thema und ohne eigene Kopfzeilen: So braucht der Browser keine Voranfrage. Als JSON an „/“ lehnt ntfy.sh ihn ab.
-    const r = await fetch(`${this.server}/${this.s.eingang}?priority=1&firebase=no`, { method: "POST", body: message });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  /** Nachricht an das System. Je Fach liegt nur die neueste bereit, bis das System sie liest (höchstens `gueltig` Sekunden). */
+  async senden(fach, daten, gueltig = 600) {
+    const { ablegen } = await import("./rueckweg.js"); // wird erst hier gebraucht: Die App startet dadurch schneller
+    const inhalt = b64(await einpacken({ t: Math.floor(Date.now() / 1000), ...daten }, this.s.kanal, "eingang"));
+    await ablegen(this.relays, this.s.rueckweg, fach, inhalt, gueltig);
   }
 }

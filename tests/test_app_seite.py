@@ -36,16 +36,36 @@ def test_gleiche_schluessel_und_gegenseitig_lesbar():
     e = js("""
         import { schluesselAusCode, auspacken, einpacken, unb64, b64, kennungAus } from "./krypto.js";
         const s = await schluesselAusCode(d.code);
-        gib({ daten: s.daten, stand: s.stand, eingang: s.eingang, pruefwert: s.pruefwert,
+        gib({ daten: s.daten, stand: s.stand, pruefwert: s.pruefwert,
               gelesen: await auspacken(unb64(d.paket), s.kanal, "daten"), falsch: await auspacken(unb64(d.paket), s.kanal, "stand"),
               kaputt: await auspacken(unb64(d.paket).fill(0, 20, 21), s.kanal, "daten"),
               paket: b64(await einpacken({ typ: "frage", name: "Größe 🚀" }, s.kanal, "eingang")), kennung: await kennungAus("https://web.push.apple.com/abc") });
     """, code=CODE, paket=vom_system)
-    assert (e["daten"], e["stand"], e["eingang"], e["pruefwert"]) == (s.thema_daten, s.thema_stand, s.thema_eingang, s.pruefwert)
+    assert (e["daten"], e["stand"], e["pruefwert"]) == (s.thema_daten, s.thema_stand, s.pruefwert)
     assert e["gelesen"] == [{"h": "🟢 Hallo äöü €", "x": "Zeile\nZwei"}] and e["falsch"] is None
     assert push.auspacken(push.unb64(e["paket"]), s.kanal, "eingang") == {"typ": "frage", "name": "Größe 🚀"}
     import hashlib
     assert e["kennung"] == hashlib.sha256(b"https://web.push.apple.com/abc").hexdigest()[:12]
+
+
+@node
+def test_app_unterschreibt_wie_ein_relay_es_verlangt():
+    """Kennung und Unterschrift prüft jedes Relay. Der Absender muss der sein, den das System aus dem Code berechnet."""
+    sys.path.insert(0, str(WURZEL / "tests"))
+    from relay_nachbau import grund_zur_ablehnung, unterschrift_stimmt
+    vektor = [bytes.fromhex(x) for x in ("F9308A019258C31049344F85F89D5229B531C845836F99B08601F113BCE036F9",  # BIP 340, Beispiel 0
+              "E907831F80848D1069A5371B402410364BDF1C5F8307B0084C55F1CE2DCA821525F66A4A85EA8B71E482A74F382D2CE5EBEEE8FDB2172F477DF4900D310536C0")]
+    assert unterschrift_stimmt(bytes(32), *vektor) and not unterschrift_stimmt(bytes(31) + b"\1", *vektor)
+    e = js("""
+        import { schluesselAusCode } from "./krypto.js";
+        import { eintrag } from "./rueckweg.js";
+        const s = await schluesselAusCode(d.code);
+        gib([await eintrag(s.rueckweg, "abo/x", "Inhalt-1", 600), await eintrag(s.rueckweg, "abo/x", "Inhalt_2", 600)]);
+    """, code=CODE)
+    assert [grund_zur_ablehnung(x) for x in e] == ["", ""] and {x["pubkey"] for x in e} == {push.schluessel_aus_code(CODE).absender}
+    assert e[0]["tags"][0] == ["d", "abo/x"] and int(e[0]["tags"][1][1]) == e[0]["created_at"] + 600
+    assert e[1]["created_at"] > e[0]["created_at"], "auch in derselben Sekunde ersetzt der neue Eintrag den alten"
+    assert grund_zur_ablehnung({**e[0], "content": "x"}) and grund_zur_ablehnung({**e[0], "sig": e[1]["sig"]})
 
 
 @node
@@ -99,9 +119,10 @@ def test_alle_dateien_da_und_eingetragen():
     offline = re.findall(r'"([^"]+)"', sw[sw.index("const DATEIEN"):sw.index("];")])
     for datei in [d for d in offline if d != "./"] + re.findall(r'(?:href|src)="([^":]+)"', seite):
         assert (APP / datei).is_file(), f"{datei} fehlt"
-    for datei in APP.glob("*.js"):
-        assert datei.name == "sw.js" or datei.name in offline, f"{datei.name} fehlt in sw.js – die App würde ohne Netz nicht starten"
-        for modul in re.findall(r'from "\./([^"]+)"', datei.read_text(encoding="utf-8")):
+    for datei in APP.rglob("*.js"):
+        name = datei.relative_to(APP).as_posix()
+        assert name == "sw.js" or name in offline, f"{name} fehlt in sw.js – die App würde ohne Netz nicht starten"
+        for modul in re.findall(r'(?:from |import\()"\./([^"]+)"', datei.read_text(encoding="utf-8")):
             assert (APP / modul).is_file()
     m = json.loads((APP / "manifest.webmanifest").read_text(encoding="utf-8"))
     assert m["display"] == "standalone" and m["start_url"] == "./"
@@ -110,23 +131,25 @@ def test_alle_dateien_da_und_eingetragen():
         assert f"{struct.unpack('>II', kopf[16:24])[0]}x{struct.unpack('>II', kopf[16:24])[1]}" == bild["sizes"]
 
 
-def test_seite_laesst_nur_bekannte_adressen_zu():
-    seite = (APP / "index.html").read_text(encoding="utf-8")
+def test_seite_laesst_nur_bekannte_adressen_zu(tmp_path):
+    from app_bauen import bauen
+    bauen(tmp_path / "s", CODE, "https://ntfy.sh", ["wss://relay-a.example", "wss://relay-b.example"])
+    seite = (tmp_path / "s" / "index.html").read_text(encoding="utf-8")
     regel = re.search(r'Content-Security-Policy" content="([^"]+)"', seite)[1]
     assert "unsafe" not in regel and "script-src 'self';" in regel
     adressen = {a for a in re.findall(r"(?:https|wss)://[\w.-]+", regel)}
-    assert adressen == {"https://ntfy.sh", "wss://streamer.finance.yahoo.com", "https://s.tradingview.com", "https://www.tradingview.com",
-                        "https://www.tradingview-widget.com"}
+    assert adressen == {"https://ntfy.sh", "wss://relay-a.example", "wss://relay-b.example", "wss://streamer.finance.yahoo.com",
+                        "https://s.tradingview.com", "https://www.tradingview.com", "https://www.tradingview-widget.com"}
     assert "innerHTML" not in "".join(p.read_text(encoding="utf-8") for p in APP.glob("*.js")), "fremder Text nur über textContent"
 
 
 def test_bauen_ohne_geheimnis(tmp_path):
     from app_bauen import bauen
-    k = bauen(tmp_path / "seite", CODE, "https://ntfy.sh")
+    k = bauen(tmp_path / "seite", CODE, "https://ntfy.sh", ["wss://relay-a.example"])
     s = push.schluessel_aus_code(CODE)
-    assert k["vapid"] == s.vapid_oeffentlich and k["pruefwert"] == s.pruefwert and k["server"] == "https://ntfy.sh"
+    assert k["vapid"] == s.vapid_oeffentlich and k["pruefwert"] == s.pruefwert and k["server"] == "https://ntfy.sh" and k["relays"] == ["wss://relay-a.example"]
     alles = b"".join(p.read_bytes() for p in (tmp_path / "seite").rglob("*") if p.is_file())
-    for geheim in (CODE, s.thema_daten, s.thema_stand, s.thema_eingang, push.b64(s.kanal)):
+    for geheim in (CODE, s.thema_daten, s.thema_stand, s.absender, push.b64(s.kanal)):
         assert geheim.encode() not in alles
-    assert b"__VERSION__" not in alles and k["version"].encode() in (tmp_path / "seite" / "sw.js").read_bytes()
-    assert bauen(tmp_path / "noch-einmal", CODE, "https://ntfy.sh")["version"] == k["version"], "gleiche Dateien, gleiche Version"
+    assert b"__VERSION__" not in alles and b"__SERVER__" not in alles and k["version"].encode() in (tmp_path / "seite" / "sw.js").read_bytes()
+    assert bauen(tmp_path / "noch-einmal", CODE, "https://ntfy.sh", [])["version"] == k["version"], "gleiche Dateien, gleiche Version"

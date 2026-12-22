@@ -14,6 +14,7 @@ const HANDY = APPLE || /Android/.test(navigator.userAgent);
 const NYSE = new Set(["ORCL", "LLY", "JPM", "DIS"]);
 const MAERKTE = [["Nasdaq 100", null, "QQQ"], ["S&P 500", null, "SPY"]]; // ETFs auf die Indizes: kommen auch vor der Börse live
 const ZEITEN = "Mo–Fr von 6:30 bis 22:20 Uhr";
+const ABO_GUELTIG = 45 * 86400; // Sekunden: so lange liegt die Anmeldung bereit (jedes Öffnen erneuert sie)
 
 const FILTER = {
   alle: ["Alle"], signale: ["Signale", "kauf", "verkauf", "bald"], alarme: ["Alarme", "alarm"], news: ["News", "news"],
@@ -26,7 +27,7 @@ const ARTEN = {
 
 // ---------------------------------------------------------------- Zustand
 const z = {
-  konfig: null, reg: null, abo: null, schluessel: null, kanal: null, kennung: "", aus: [],
+  konfig: null, reg: null, abo: null, schluessel: null, kanal: null, kennung: "", angemeldet: "", aus: [],
   meldungen: [], stand: null, kurse: new Map(), live: new Set(), geaendert: new Set(), fragen: new Map(),
   filter: "alle", anzahl: 25, verbunden: false, gescrollt: {}, neue: 0, schritte: 0, installieren: null, frischSeit: 0,
 };
@@ -212,7 +213,7 @@ async function frage(name, arg = "") {
   z.fragen.set(name + arg, f);
   neuZeichnen("fragen");
   try {
-    await z.kanal.senden({ typ: "frage", id: z.kennung, name, arg, offen: name !== "test" });
+    await z.kanal.senden("frage/" + z.kennung, { typ: "frage", id: z.kennung, name, arg, offen: name !== "test" });
   } catch {
     f.zustand = "fehler";
     return neuZeichnen("fragen");
@@ -356,7 +357,8 @@ function ansichtMehr() {
   if (z.abo) {
     const bestaetigt = z.stand?.d?.includes(z.kennung.slice(0, 6));
     mitteilungen.append(el("p", null, bestaetigt ? "✅ Eingeschaltet auf diesem Gerät. Das bekommst du:"
-      : `⏳ Erlaubt. Das System bestätigt es, sobald es läuft (${ZEITEN}) und du die App dann einmal öffnest.`),
+      : z.angemeldet === z.kennung ? `⏳ Angemeldet. Das System übernimmt es, sobald es läuft (${ZEITEN}). Das bekommst du dann:`
+      : "⚠️ Erlaubt, aber das System weiß es noch nicht. Öffne die App noch einmal, wenn du online bist."),
       el("div", { class: "schalter" }, Object.entries(ARTEN).filter(([k]) => !["info", "antwort"].includes(k)).map(([k, name]) => el("label", null, el("span", null, name),
         el("input", { type: "checkbox", role: "switch", checked: !z.aus.includes(k), onchange: (e) => artSchalten(k, e.target.checked) })))),
       el("button", { class: "knopf breit", onclick: (e) => { frage("test"); melde("Test angefordert – schließ die App, dann siehst du die Mitteilung."); e.target.disabled = true; } }, symbol("glocke"), "Testmitteilung schicken"));
@@ -591,9 +593,9 @@ async function sichtbar() {
   z.frischSeit = jetzt() - 5;
   stromStarten();
   meldungenLaden();
+  hallo().catch(() => {}); // klappt es nicht, dann beim nächsten Öffnen
   try {
     await z.kanal.verbinden();
-    await hallo();
   } catch {
     z.verbunden = false;
     kopfZeichnen();
@@ -607,11 +609,17 @@ function versteckt() {
   for (const m of z.meldungen) m.gelesen = 1;
 }
 
-/** Dem System sagen, dass die App offen ist: Es schickt dann sofort einen frischen Stand. */
+/** Dem System sagen, dass die App offen ist: Es schickt dann sofort einen frischen Stand. Sind Mitteilungen an, ist das
+ *  zugleich die Anmeldung. Sie liegt wochenlang bereit, falls das System gerade nicht läuft. */
 async function hallo(neu = false) {
-  if (!z.abo) return z.kanal.senden({ typ: "hallo", id: z.kennung });
+  if (!z.abo) return z.kanal.senden("hallo/" + z.kennung, { typ: "hallo", id: z.kennung });
   const j = z.abo.toJSON();
-  return z.kanal.senden({ typ: "abo", neu, aus: z.aus, abo: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } });
+  await z.kanal.senden("abo/" + z.kennung, { typ: "abo", neu, aus: z.aus, abo: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } }, ABO_GUELTIG);
+  if (z.angemeldet !== z.kennung) {
+    z.angemeldet = z.kennung;
+    S.setze("angemeldet", z.kennung);
+    neuZeichnen("abo");
+  }
 }
 
 // ---------------------------------------------------------------- Mitteilungen
@@ -630,7 +638,7 @@ function pushEinschalten() {
     melde("✅ Mitteilungen sind an.");
     z.reg.showNotification("✅ Mitteilungen sind an", { body: "Ab jetzt kommen Signale, Alarme und News direkt hier an.", icon: "icons/icon-192.png", tag: "einrichtung", data: { url: "./#start" } }).catch(() => {});
     neuZeichnen("abo");
-    await hallo(true);
+    await hallo(true).catch(() => melde("Mitteilungen sind erlaubt. Die Anmeldung schicke ich ab, sobald du wieder online bist."));
   }).catch(async (e) => {
     if (e.name === "InvalidStateError") { // alte Anmeldung mit anderem Schlüssel
       await (await z.reg.pushManager.getSubscription())?.unsubscribe();
@@ -663,10 +671,19 @@ async function schluesselPruefen(eingabe) {
   return null;
 }
 
+/** Adressen der Server und öffentliche Schlüssel. Ohne Netz gelten die zuletzt geladenen. */
 async function konfigLaden() {
-  const r = await fetch("konfig.json", { cache: "no-cache" });
-  if (!r.ok) throw new Error("konfig");
-  return r.json();
+  try {
+    const r = await fetch("konfig.json", { cache: "no-cache", signal: AbortSignal.timeout(6000) });
+    if (!r.ok) throw new Error("konfig");
+    const konfig = await r.json();
+    await S.setze("konfig", konfig);
+    return konfig;
+  } catch (fehler) {
+    const alt = await S.wert("konfig").catch(() => null);
+    if (alt) return alt;
+    throw fehler;
+  }
 }
 
 async function starten(schluessel, neu = false) {
@@ -677,7 +694,7 @@ async function starten(schluessel, neu = false) {
   }
   const letzte = await S.wert("letzte");
   z.erstesMal = !letzte; // beim allerersten Start ist der ganze Verlauf unbekannt, aber nicht „neu“
-  z.kanal = new Kanal(z.konfig?.server || "https://ntfy.sh", schluessel, {
+  z.kanal = z.konfig && new Kanal(z.konfig.server, z.konfig.relays, schluessel, {
     letzte, beiDaten: aufnehmen, beiStand: standAnnehmen, beiVerbindung: (an) => { if (z.verbunden !== an) { z.verbunden = an; kopfZeichnen(); } },
   });
   await S.aufraeumen();
@@ -690,7 +707,7 @@ async function starten(schluessel, neu = false) {
 async function abmelden() {
   if (!confirm("App auf diesem Gerät abmelden? Du brauchst dann wieder den Code.")) return;
   if (z.abo) {
-    await z.kanal.senden({ typ: "ab", id: z.kennung }).catch(() => {});
+    await z.kanal.senden("abo/" + z.kennung, { typ: "ab", id: z.kennung }, ABO_GUELTIG).catch(() => {});
     await z.abo.unsubscribe().catch(() => {});
   }
   versteckt();
@@ -730,8 +747,8 @@ async function los() {
   };
   hier = location.hash;
 
-  const [schluessel, stand, aus, kennung] = await Promise.all(["schluessel", "stand", "aus", "kennung"].map((n) => S.wert(n).catch(() => null)));
-  Object.assign(z, { stand: stand || null, aus: aus || [], kennung: kennung || "" });
+  const [schluessel, stand, aus, kennung, angemeldet] = await Promise.all(["schluessel", "stand", "aus", "kennung", "angemeldet"].map((n) => S.wert(n).catch(() => null)));
+  Object.assign(z, { stand: stand || null, aus: aus || [], kennung: kennung || "", angemeldet: angemeldet || "" });
   if (schluessel) z.schluessel = schluessel; // sofort den letzten Stand zeigen
   z.meldungen = schluessel ? (await S.alle()).filter((m) => m.h) : [];
   zeichne();

@@ -1,8 +1,8 @@
-"""Alles, was die App zum Testen im Browser braucht, ohne Internet: fertige Seite, ntfy-Nachbau und ein System, das
-Meldungen schickt und Fragen beantwortet. Die Kurse sind ausgedacht (Zufallszahlen).
+"""Alles, was die App zum Testen im Browser braucht, ohne Internet: fertige Seite, Nachbauten von ntfy und einem Relay
+und ein System, das Meldungen schickt und Fragen beantwortet. Die Kurse sind ausgedacht (Zufallszahlen).
 
     python tests/app_umgebung.py [Port] [Daten.json]
-    python tests/app_umgebung.py 0 --echt     # echter ntfy-Server und echte Push-Dienste, mit einmaligem Zufalls-Code
+    python tests/app_umgebung.py 0 --echt     # echter ntfy-Server, echte Relays und Push-Dienste, mit einmaligem Zufalls-Code
 
 Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "stand" (frische Startseite), "ende".
 Ausgabe: "BEREIT <Adresse> <Code>", danach für jede Push-Mitteilung "PUSH <Inhalt>".
@@ -88,14 +88,17 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
     os.environ["SIGNAL_ARBEITSORDNER"] = str(ordner)
     from app_bauen import bauen
     from ntfy_nachbau import Nachbau, server
+    from relay_nachbau import Relay
     from signal_system import app_kanal
+    from signal_system.config import lade_config
     from signal_system.nachricht import Nachricht
+    from signal_system.notify import app_relays
 
     seite = ordner / "seite"
     nachbau = Nachbau(str(seite))
     adresse = f"http://localhost:{server(nachbau, port).server_address[1]}"
-    ntfy = "https://ntfy.sh" if echt else adresse
-    bauen(seite, code, ntfy)
+    ntfy, relays = ("https://ntfy.sh", app_relays(lade_config())) if echt else (adresse, [Relay().adresse])
+    bauen(seite, code, ntfy, relays)
     if vorspann:
         (seite / "vorspann.js").write_text(vorspann, encoding="utf-8")
         html = (seite / "index.html").read_text(encoding="utf-8")
@@ -108,7 +111,7 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
 
     if not echt:
         app_kanal.push.push_senden = push_senden
-    kanal = app_kanal.AppKanal(code, adresse + "/", server=ntfy, log=lambda t: print("# " + t, flush=True))
+    kanal = app_kanal.AppKanal(code, adresse + "/", ntfy, relays, log=lambda t: print("# " + t, flush=True))
     kanal.starten()
     nr = [0]
 

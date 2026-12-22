@@ -25,31 +25,6 @@ async function bis(tun, sekunden, pause = 100) {
   }
 }
 
-/** Welche Wege zu ntfy erlaubt der Server einem Browser? Zeigt Status und Kopfzeilen, die JavaScript sonst nicht sieht. */
-async function schreibwege(k, s) {
-  const thema = "probe-" + Math.random().toString(36).slice(2) + Date.now(), n = "https://ntfy.sh/", j = JSON.stringify({ topic: thema, message: "x", priority: 1 });
-  const wege = [["lesen", `${n}${thema}/json?poll=1`, { method: "GET" }], ["Thema", `${n}${thema}?priority=1&firebase=no`, { method: "POST", body: "x" }],
-    ["Thema mit Kopfzeilen", n + thema, { method: "POST", headers: { Priority: "1", Firebase: "no" }, body: "x" }],
-    ["JSON POST", n, { method: "POST", body: j }], ["JSON PUT", n, { method: "PUT", body: j }], ["GET publish", `${n}${thema}/publish?message=x&priority=1`, { method: "GET" }]];
-  const kurz = (h) => JSON.stringify(Object.fromEntries(Object.entries(h).filter(([x]) => /^(access-control-allow-origin|server|content-type|location|retry-after)$/i.test(x))));
-  for (const herkunft of ["", "http://localhost:5000", "https://example.github.io"]) {
-    for (const [name, url, o] of wege) {
-      const r = await fetch(url, { ...o, headers: { ...o.headers, ...(herkunft ? { Origin: herkunft } : {}) } }).catch((e) => ({ status: String(e), headers: new Map(), text: async () => "" }));
-      console.log(`   ohne Browser, Herkunft „${herkunft}“, ${name}: ${r.status} ${kurz(Object.fromEntries(r.headers))} ${(await r.text()).slice(0, 90).replace(/\s+/g, " ")}`);
-    }
-  }
-  const cdp = await k.newCDPSession(s), wer = new Map();
-  cdp.on("Network.requestWillBeSent", (e) => wer.set(e.requestId, `${e.request.method} ${new URL(e.request.url).pathname.slice(0, 9)}`));
-  cdp.on("Network.responseReceivedExtraInfo", (e) => console.log(`   im Browser: ${wer.get(e.requestId) || "?"} ${e.statusCode} ${kurz(e.headers)}`));
-  cdp.on("Network.loadingFailed", (e) => console.log(`   im Browser gescheitert: ${wer.get(e.requestId) || "?"} ${e.errorText} ${JSON.stringify(e.corsErrorStatus || {})}`));
-  await cdp.send("Network.enable");
-  for (const [name, url, o] of wege) {
-    const r = await s.evaluate(([u, x]) => fetch(u, x).then((a) => a.status, (e) => "abgelehnt: " + e.message), [url, o]);
-    console.log(`   ${name}: ${r}`);
-  }
-  await cdp.detach();
-}
-
 (async () => {
   const kind = spawn("python3", [path.join(__dirname, "app_umgebung.py"), "0", "--echt"], { stdio: ["pipe", "pipe", "inherit"] });
   const zeilen = [];
@@ -77,9 +52,6 @@ async function schreibwege(k, s) {
   };
 
   await s.goto(adresse);
-  await schreibwege(k, s);
-  fehler.length = 0;
-
   await s.getByLabel("Dein Code").fill(code);
   await s.getByRole("button", { name: "Weiter" }).click();
   await s.getByRole("heading", { name: "Passt!" }).waitFor();

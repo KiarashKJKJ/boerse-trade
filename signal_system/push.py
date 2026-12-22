@@ -33,6 +33,7 @@ SALZ = b"boersen-signal/app/v1"
 RUNDEN = 600_000
 KURVE = ec.SECP256R1()
 ORDNUNG = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+ORDNUNG_K1 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141  # Kurve secp256k1 (Rückweg)
 # Kontaktangabe, die der Standard verlangt – bewusst allgemein, keine persönlichen Daten
 KONTAKT = "mailto:noreply@example.com"
 PUSH_GRENZE = 3990  # Klartext je Push-Nachricht (4096 minus Verschlüsselung)
@@ -62,20 +63,20 @@ class Schluessel:
     vapid_oeffentlich: str
     thema_daten: str        # ntfy-Thema: System -> App (Verlauf)
     thema_stand: str        # ntfy-Thema: System -> App (Startseite, nur der neueste Stand zählt)
-    thema_eingang: str      # ntfy-Thema: App -> System (Anmeldung, Fragen)
+    absender: str           # damit unterschreibt die App ihre Einträge für das System (Anmeldung, Fragen)
     pruefwert: str          # damit die App einen Tippfehler im Code sofort erkennt
 
 
 @lru_cache(maxsize=4)
 def schluessel_aus_code(code: str) -> Schluessel:
     haupt = hashlib.pbkdf2_hmac("sha256", code.encode(), SALZ, RUNDEN)
-    skalar = int.from_bytes(_hkdf(haupt, "vapid", 48), "big") % (ORDNUNG - 1) + 1
-    vapid = ec.derive_private_key(skalar, KURVE)
+    vapid = ec.derive_private_key(int.from_bytes(_hkdf(haupt, "vapid", 48), "big") % (ORDNUNG - 1) + 1, KURVE)
+    app = ec.derive_private_key(int.from_bytes(_hkdf(haupt, "rueckweg", 48), "big") % (ORDNUNG_K1 - 1) + 1, ec.SECP256K1())
     return Schluessel(kanal=_hkdf(haupt, "kanal"), speicher=_hkdf(haupt, "speicher"), vapid=vapid,
                       vapid_oeffentlich=b64(_punkt(vapid.public_key())),
                       thema_daten="bs-" + b64(_hkdf(haupt, "thema-daten", 18)),
                       thema_stand="bs-" + b64(_hkdf(haupt, "thema-stand", 18)),
-                      thema_eingang="bs-" + b64(_hkdf(haupt, "thema-eingang", 18)),
+                      absender=f"{app.public_key().public_numbers().x:064x}",
                       pruefwert=b64(_hkdf(haupt, "pruefwert", 9)))
 
 

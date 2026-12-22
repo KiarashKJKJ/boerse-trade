@@ -28,7 +28,7 @@ export async function schluesselAusCode(code) {
     kanal: await s.importKey("raw", await ab("kanal", 32), "AES-GCM", false, ["encrypt", "decrypt"]),
     daten: await thema("thema-daten"),
     stand: await thema("thema-stand"),
-    eingang: await thema("thema-eingang"),
+    rueckweg: new Uint8Array(await ab("rueckweg", 48)), // damit unterschreibt die App ihre Einträge für das System
     pruefwert: b64(await ab("pruefwert", 9)),
   };
 }

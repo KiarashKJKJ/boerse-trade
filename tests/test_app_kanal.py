@@ -1,4 +1,4 @@
-"""Verbindung zur eigenen App: Verschlüsselung, Push, Datenkanal, Anmeldung – mit gefälschtem ntfy und Push-Dienst."""
+"""Verbindung zur eigenen App: Verschlüsselung, Push, Datenkanal, Rückweg, Anmeldung – mit gefälschten Diensten."""
 from __future__ import annotations
 
 import base64
@@ -39,8 +39,8 @@ def test_schluessel_haengen_nur_am_code():
     push.schluessel_aus_code.cache_clear()
     c = push.schluessel_aus_code(CODE)
     assert (a.kanal, a.thema_daten, a.vapid_oeffentlich, a.pruefwert) == (c.kanal, c.thema_daten, c.vapid_oeffentlich, c.pruefwert)
-    assert len({a.kanal, a.speicher, b.kanal}) == 3 and a.thema_daten != a.thema_eingang != b.thema_eingang
-    assert CODE not in a.thema_daten + a.thema_eingang + a.pruefwert + a.vapid_oeffentlich
+    assert len({a.kanal, a.speicher, b.kanal}) == 3 and a.thema_daten != a.thema_stand and a.absender != b.absender
+    assert CODE not in a.thema_daten + a.thema_stand + a.absender + a.pruefwert + a.vapid_oeffentlich
     assert len(a.thema_daten) <= 64 and len(push.unb64(a.vapid_oeffentlich)) == 65
 
 
@@ -119,16 +119,18 @@ class Netz:
 def aufbau(tmp_path, monkeypatch):
     monkeypatch.setenv("SIGNAL_ARBEITSORDNER", str(tmp_path))
     netz, protokoll = Netz(monkeypatch), []
-    k = AppKanal(CODE, ADRESSE, "https://ntfy.sh", log=protokoll.append)
+    k = AppKanal(CODE, ADRESSE, log=protokoll.append)
     return SimpleNamespace(k=k, netz=netz, protokoll=protokoll, pfad=tmp_path)
 
 
-def zeile(k: AppKanal, inhalt: dict, kennung: str = "n1") -> str:
-    return json.dumps({"id": kennung, "event": "message", "message": push.b64(push.einpacken(inhalt, k.s.kanal, "eingang"))})
+def eintrag(k: AppKanal, inhalt: dict, kennung: str = "n1", fach: str = "x") -> dict:
+    """Was die App bei den Relays ablegt (ohne Unterschrift)."""
+    return {"id": kennung, "pubkey": k.s.absender, "created_at": int(inhalt.get("t", 0)), "kind": 30078, "tags": [["d", fach]],
+            "content": push.b64(push.einpacken(inhalt, k.s.kanal, "eingang"))}
 
 
 def anmelden(a, handy: Handy, kennung: str = "n1", **k) -> str:
-    a.k._aufnehmen(zeile(a.k, {"typ": "abo", "t": time.time(), "abo": handy.abo, "aus": [], **k}, kennung))
+    a.k._aufnehmen(eintrag(a.k, {"typ": "abo", "t": time.time(), "abo": handy.abo, "aus": [], **k}, kennung))
     a.k.fragen()
     return next(iter(a.k.abos))
 
@@ -151,7 +153,7 @@ def test_anmelden_bestaetigen_und_verschluesselt_merken(aufbau):
     d = h.lesen(paket)
     assert d["web_push"] == 8030 and d["mutable"] is True and d["notification"]["title"] == "✅ Verbunden!"
     assert d["notification"]["navigate"].startswith(ADRESSE + "#m=")
-    datei = (aufbau.pfad / "data" / "app_abos.json").read_text(encoding="utf-8")
+    datei = (aufbau.pfad / "data" / "app_handys.json").read_text(encoding="utf-8")
     assert "apple.com" not in datei and h.abo["p256dh"] not in datei, "steht nur verschlüsselt auf der Platte"
     neu = AppKanal(CODE, ADRESSE, log=lambda t: None)
     assert neu.abos[kennung]["endpoint"] == h.abo["endpoint"], "nach einem Neustart noch da"
@@ -160,22 +162,22 @@ def test_anmelden_bestaetigen_und_verschluesselt_merken(aufbau):
 
 def test_fremde_und_kaputte_nachrichten_fallen_weg(aufbau):
     k = aufbau.k
-    for text in ("kein json", "[]", json.dumps({"event": "open"}), json.dumps({"id": "1", "event": "message", "message": "Hallo"}),
-                 json.dumps({"id": "2", "event": "message", "message": push.b64(push.einpacken({"typ": "frage"}, b"x" * 32, "eingang"))})):
-        k._aufnehmen(text)
+    for fremd in ({}, [], None, {"id": "1"}, {"id": "1", "content": "Hallo"}, {"id": "3", "content": 7},
+                  {"id": "2", "content": push.b64(push.einpacken({"typ": "frage"}, b"x" * 32, "eingang"))}):
+        k._aufnehmen(fremd)
     assert k.fragen() == []
     boese = Handy("https://boese.example.com/push")          # nur echte Push-Dienste
-    k._aufnehmen(zeile(k, {"typ": "abo", "t": time.time(), "abo": boese.abo}))
+    k._aufnehmen(eintrag(k, {"typ": "abo", "t": time.time(), "abo": boese.abo}))
     alt = Handy()
-    k._aufnehmen(zeile(k, {"typ": "abo", "t": time.time() - 13 * 3600, "abo": alt.abo}, "n2"))
+    k._aufnehmen(eintrag(k, {"typ": "abo", "t": time.time() - 46 * 86400, "abo": alt.abo}, "n2"))
     assert k.fragen() == [] and k.abos == {} and aufbau.netz.pushes == []
 
 
 def test_fragen_aus_der_app(aufbau):
     k = aufbau.k
-    k._aufnehmen(zeile(k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "aktie", "arg": "NVDA"}, "a"))
-    k._aufnehmen(zeile(k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "aktie", "arg": "NVDA"}, "a"))   # doppelt geliefert
-    k._aufnehmen(zeile(k, {"typ": "frage", "t": time.time() - 3600, "id": "h1", "name": "news"}, "b"))              # zu alt
+    k._aufnehmen(eintrag(k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "aktie", "arg": "NVDA"}, "a"))
+    k._aufnehmen(eintrag(k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "aktie", "arg": "NVDA"}, "a"))   # doppelt geliefert
+    k._aufnehmen(eintrag(k, {"typ": "frage", "t": time.time() - 3600, "id": "h1", "name": "news"}, "b"))              # zu alt
     assert k.weckruf.is_set()
     assert k.fragen() == [{"von": "h1", "name": "aktie", "arg": "NVDA", "offen": False}] and not k.weckruf.is_set() and k.fragen() == []
     assert k.gebraucht() and k.gerade_geoeffnet, "jemand hat die App offen: gleich eine frische Startseite schicken"
@@ -183,7 +185,7 @@ def test_fragen_aus_der_app(aufbau):
 
 def test_dauerfeuer_an_fragen_wird_gebremst(aufbau):
     for i in range(40):
-        aufbau.k._aufnehmen(zeile(aufbau.k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "jetzt"}, f"f{i}"))
+        aufbau.k._aufnehmen(eintrag(aufbau.k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "jetzt"}, f"f{i}"))
     assert len(aufbau.k.fragen()) == 15
 
 
@@ -201,7 +203,7 @@ def test_antwort_bei_offener_app_ohne_push(aufbau):
 
 def test_abmelden(aufbau):
     kennung = anmelden(aufbau, Handy())
-    aufbau.k._aufnehmen(zeile(aufbau.k, {"typ": "ab", "id": kennung}, "z"))
+    aufbau.k._aufnehmen(eintrag(aufbau.k, {"typ": "ab", "id": kennung}, "z"))
     aufbau.k.fragen()
     assert aufbau.k.abos == {}
 
@@ -262,13 +264,62 @@ def test_kategorien_abschalten_und_kurze_stoerung(aufbau):
 
 
 def test_neuer_lauf_begruesst_nicht_noch_einmal(aufbau):
-    """Jeder neue Lauf liest die Anmeldungen der letzten 12 Stunden noch einmal."""
+    """Jeder neue Lauf bekommt die abgelegten Anmeldungen noch einmal."""
     h = Handy()
-    kennung = anmelden(aufbau, h, neu=True)
-    anmelden(aufbau, h, "n2", neu=True, t=time.time() - 3 * 3600, aus=["markt"])
-    assert len(aufbau.netz.pushes) == 1 and aufbau.k.abos[kennung]["aus"] == ["markt"]
-    anmelden(aufbau, h, "n3", neu=True)
-    assert len(aufbau.netz.pushes) == 2, "in der App gerade neu eingeschaltet: noch einmal bestätigen"
+    t = time.time()
+    kennung = anmelden(aufbau, h, neu=True, t=t - 5)
+    anmelden(aufbau, h, "n2", neu=True, t=t - 5)
+    assert len(aufbau.netz.pushes) == 1, "schon bekannt"
+    anmelden(aufbau, h, "n3", neu=True, t=t, aus=["markt"])
+    assert len(aufbau.netz.pushes) == 2 and aufbau.k.abos[kennung]["aus"] == ["markt"], "in der App gerade neu eingeschaltet: noch einmal bestätigen"
+    aufbau.k.abos.clear()
+    anmelden(aufbau, h, "n4", neu=True, t=t - 3 * 86400)
+    assert len(aufbau.netz.pushes) == 2 and kennung in aufbau.k.abos, "vor Tagen angemeldet: übernehmen, aber nicht mehr begrüßen"
+
+
+def test_veraltete_anmeldung_von_einem_anderen_relay(aufbau):
+    """War ein Relay beim Abmelden nicht erreichbar, liegt dort noch die alte Anmeldung."""
+    h, t = Handy(), time.time()
+    kennung = anmelden(aufbau, h, "neu", t=t - 50, aus=["markt"])
+    anmelden(aufbau, h, "alt", t=t - 900)
+    assert aufbau.k.abos[kennung]["aus"] == ["markt"], "die neuere gilt"
+    aufbau.k._aufnehmen(eintrag(aufbau.k, {"typ": "ab", "id": kennung, "t": t - 20}, "ab"))
+    aufbau.k.fragen()
+    neu = AppKanal(CODE, ADRESSE, log=lambda t: None)               # auch nach einem Neustart
+    neu._aufnehmen(eintrag(neu, {"typ": "abo", "abo": h.abo, "t": t - 50}, "neu"))
+    assert neu.fragen() == [] and neu.abos == {}, "abgemeldet bleibt abgemeldet"
+    neu._aufnehmen(eintrag(neu, {"typ": "abo", "abo": h.abo, "t": t}, "wieder"))
+    assert neu.fragen() == [] and list(neu.abos) == [kennung], "später wieder angemeldet"
+    aufbau.netz.antworten = {h.abo["endpoint"]: [410]}
+    neu.senden(Nachricht("📈 Test", "markt"))
+    neu._aufnehmen(eintrag(neu, {"typ": "abo", "abo": h.abo, "t": t}, "noch mal von einem anderen Relay"))
+    assert neu.fragen() == [] and neu.abos == {}, "Mitteilungen abgeschaltet: nicht bei jedem Start neu versuchen"
+
+
+def test_rueckweg_liest_bei_mehreren_relays_mit(aufbau):
+    """Ein Relay fehlt, eines hat die Anmeldung schon liegen, danach kommt eine Frage bei beiden an."""
+    from relay_nachbau import Relay
+    a, b = Relay(), Relay()
+    h = Handy()
+    k = AppKanal(CODE, ADRESSE, relays=["ws://localhost:9", a.adresse, b.adresse], log=aufbau.protokoll.append)
+    a.ablegen(eintrag(k, {"typ": "abo", "t": time.time() - 2 * 86400, "abo": h.abo}, "e1", "abo"))
+    fremd = push.schluessel_aus_code("anderer code").absender
+    a.ablegen({**eintrag(k, {"typ": "frage", "t": time.time(), "id": "h", "name": "news"}, "e0"), "pubkey": fremd})
+    k.starten()
+    try:
+        assert k.weckruf.wait(5) and k.fragen() == [] and len(k.abos) == 1, "am Wochenende angemeldet, am Montag dabei"
+        ende = time.monotonic() + 5
+        while len(k.rueckweg.verbunden) < 2 and time.monotonic() < ende:
+            pass
+        frage = eintrag(k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "jetzt"}, "e2", "frage")
+        for relay in (a, b):
+            relay.ablegen(frage)
+        assert k.weckruf.wait(5)
+        gefragt = k.fragen()
+        k.weckruf.wait(0.3)
+        assert [f["name"] for f in gefragt + k.fragen()] == ["jetzt"], "von zwei Relays, aber nur einmal"
+    finally:
+        k.beenden(); a.beenden(); b.beenden()
 
 
 def test_startseite_nur_im_datenkanal(aufbau):
