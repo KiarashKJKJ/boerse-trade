@@ -96,22 +96,23 @@ function attrappen({ standalone, push }) {
   await s0.goto("about:blank");
   await s0.goto(u.adresse + "#code=" + u.code);
   await s0.getByRole("heading", { name: "Hol dir die App" }).waitFor();
-  const manifest = await s0.evaluate(() => JSON.parse(decodeURIComponent(document.querySelector("link[rel=manifest]").href.replace(/^data:[^,]*,/, ""))));
-  pruefe("Der Code aus dem Link kommt mit aufs Handy", manifest.start_url === `${u.adresse}#code=${u.code}` && manifest.display === "standalone" && u.adresse === manifest.scope, JSON.stringify(manifest));
+  const cookies = await s0.context().cookies(u.adresse);
+  pruefe("Der Code aus dem Link kommt mit aufs Handy", cookies.length === 1 && cookies[0].value === u.code && cookies[0].expires < Date.now() / 1000 + 86500, JSON.stringify(cookies));
   await s0.getByRole("button", { name: "Erst mal nur hier ansehen" }).click();
   await s0.getByRole("heading", { name: "Passt!" }).waitFor();
   await s0.context().close();
 
-  // Neue App vom Home-Bildschirm mit dem Code in der Startadresse: niemand muss tippen, auch beim zweiten Start nicht
+  // Neue App vom Home-Bildschirm: Safari gibt ihr nur die Cookies mit. Niemand muss tippen, auch beim zweiten Start nicht
   const sl = await seite("dark", { standalone: true, push: false });
-  await sl.goto(manifest.start_url);
+  await sl.context().addCookies(cookies);
+  await sl.goto(u.adresse);
   await sl.getByRole("heading", { name: "Passt!" }).waitFor();
   await sl.getByRole("button", { name: /Später|Los geht/ }).click();
   await sl.locator(".meldung").first().waitFor();
   await sl.goto("about:blank");
-  await sl.goto(manifest.start_url);
+  await sl.goto(u.adresse);
   await sl.locator(".meldung").first().waitFor();
-  pruefe("Neue App kennt den Code schon", !sl.url().includes("code=") && (await sl.getByRole("heading", { name: "Passt!" }).count()) === 0, sl.url());
+  pruefe("Neue App kennt den Code schon", (await sl.context().cookies(u.adresse)).length === 0 && (await sl.getByRole("heading", { name: "Passt!" }).count()) === 0, sl.url());
   await sl.evaluate(() => { location.hash = "code=falsch"; });
   await sl.waitForTimeout(1500);
   pruefe("Alter Link stört die eingerichtete App nicht", (await sl.locator(".meldung").count()) > 0 && !sl.url().includes("code="), sl.url());

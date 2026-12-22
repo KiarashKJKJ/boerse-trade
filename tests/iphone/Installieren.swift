@@ -112,9 +112,8 @@ final class Installieren: XCTestCase {
             let feld = app.textFields.firstMatch
             guard feld.waitForExistence(timeout: 10) else { return XCTFail("Code-Feld") }
             feld.tap()
-            feld.typeText(umgebung["CODE"]!)
+            feld.typeText(umgebung["CODE"]! + "\n")   // die Pfeil-Taste schickt ab. „Weiter“ rutscht mit der Tastatur an eine andere Stelle
             foto("code")
-            guard tippe("Weiter", in: app, schritt: "Code eingegeben") else { return XCTFail("Weiter") }
             guard finde(["Passt!"], in: app, frist: 90) != nil else { foto("code_falsch"); return XCTFail("Code nicht angenommen") }
         }
         foto("passt")

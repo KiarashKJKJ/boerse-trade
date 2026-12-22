@@ -14,7 +14,8 @@ const HANDY = APPLE || /Android/.test(navigator.userAgent);
 const NYSE = new Set(["ORCL", "LLY", "JPM", "DIS"]);
 const MAERKTE = [["Nasdaq 100", null, "QQQ"], ["S&P 500", null, "SPY"]]; // ETFs auf die Indizes: kommen auch vor der Börse live
 const ZEITEN = "Mo–Fr von 6:30 bis 22:20 Uhr";
-const LINKCODE = location.hash.match(/^#code=([\w-]{1,64})$/)?.[1] || ""; // der Code kann im Link mitkommen, dann muss ihn niemand eintippen
+// Der Code kann im Link mitkommen, dann muss ihn niemand eintippen. Auf dem iPhone reist er mit einem Cookie weiter (codeMitgeben).
+const LINKCODE = location.hash.match(/^#code=([\w-]{1,64})$/)?.[1] || (INSTALLIERT && document.cookie.match(/(?:^|; )einrichten=([\w-]{1,64})(?:;|$)/)?.[1]) || "";
 const ABO_GUELTIG = 45 * 86400; // Sekunden: so lange liegt die Anmeldung bereit (jedes Öffnen erneuert sie)
 
 const FILTER = {
@@ -718,7 +719,7 @@ async function schluesselPruefen(eingabe) {
   for (const c of new Set([code, code.toLowerCase()])) {
     const s = await schluesselAusCode(c);
     if (s.pruefwert !== z.konfig.pruefwert) continue;
-    codeInsSymbol(c);
+    codeMitgeben(c);
     return s;
   }
   return null;
@@ -779,16 +780,14 @@ async function teilen() {
   } catch { /* abgebrochen */ }
 }
 
-/** Safari auf dem iPhone: Das Symbol auf dem Home-Bildschirm öffnet die Startadresse aus dem Manifest. Steht der Code darin,
- *  kennt ihn die neue App schon, und niemand muss ihn (noch einmal) eintippen. */
-function codeInsSymbol(code) {
-  if (!APPLE || INSTALLIERT) return;
-  const start = new URL("./", location.href).href;
-  document.querySelector("link[rel=manifest]").href = "data:application/manifest+json," + encodeURIComponent(JSON.stringify({
-    id: "./", name: "Börsen-Signale", short_name: "Signale", lang: "de", display: "standalone", orientation: "portrait",
-    scope: start, start_url: `${start}#code=${code}`, background_color: "#0b1020", theme_color: "#0b1020",
-  }));
+/** iPhone: Die App auf dem Home-Bildschirm hat einen eigenen, leeren Speicher. Nur die Cookies der Seite gibt Safari ihr beim
+ *  Hinzufügen mit (seit iOS 17.2). So kennt sie den Code schon, und niemand muss ihn eintippen. Sie löscht ihn dann gleich. */
+function codeMitgeben(code) {
+  if (APPLE && !INSTALLIERT) cookie(code, 86400);
 }
+const cookie = (code, sekunden) => {
+  document.cookie = `einrichten=${code}; max-age=${sekunden}; path=${new URL("./", location.href).pathname}; samesite=strict` + (location.protocol === "https:" ? "; secure" : "");
+};
 
 /** Die Schlüssel zum Code aus dem Link, null = er stimmt nicht (oder das Netz fehlt). */
 const ausLink = () => (z.ausLink ??= schluesselPruefen(LINKCODE).catch(() => null));
@@ -797,6 +796,7 @@ const ausLink = () => (z.ausLink ??= schluesselPruefen(LINKCODE).catch(() => nul
 async function linkUebernehmen(veraltet) {
   const s = await ausLink();
   z.linkPruefen = false;
+  if (INSTALLIERT && z.konfig) cookie("", 0); // geprüft, also nicht mehr nötig
   if (z.schluessel && !veraltet) return true; // inzwischen schon auf „Erst mal nur hier ansehen“ getippt
   if (s && (!HANDY || INSTALLIERT)) return starten(s, true).then(() => true);
   z.schluessel = null; // im Browser auf dem Handy: zuerst installieren
@@ -807,7 +807,7 @@ async function linkUebernehmen(veraltet) {
 }
 
 async function los() {
-  if (LINKCODE) codeInsSymbol(LINKCODE);
+  if (LINKCODE) codeMitgeben(LINKCODE);
   if (LINKCODE && (!APPLE || INSTALLIERT)) history.replaceState(null, "", new URL("./", location.href)); // sonst bliebe er in der Adresse stehen
   history.scrollRestoration = "manual"; // wohin gescrollt wird, merkt sich die App selbst (wechsel)
   for (const art of ["touchstart", "wheel", "keydown"]) addEventListener(art, () => { sprung += 1; }, { passive: true });

@@ -341,7 +341,8 @@ neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Wer nur die Adresse
 **der geheime Name deines ntfy-Themas** (Secret `NTFY_THEMA`). Auf Android genauso, in Chrome mit „App installieren“.
 
 - *Sicherheit:* Die Seite ist öffentlich, ihr Inhalt nicht. Alles ist mit einem Schlüssel aus deinem Code
-  verschlüsselt (AES-256), auch unterwegs. Die Adresse allein nützt niemandem etwas.
+  verschlüsselt (AES-256), auch unterwegs. Die Adresse allein nützt niemandem etwas. Auf dem iPhone nimmt ein Cookie
+  den Code aus dem Link mit in die neue App (etwas anderes gibt Safari nicht weiter). Er verfällt nach einem Tag.
 - *Wege:* Mitteilungen gehen vom System direkt an Apple bzw. Google, der Verlauf liegt 12 Stunden bei ntfy.sh.
   Deine Anmeldung und deine Fragen nehmen einen anderen Weg, weil ntfy.sh fremde Webseiten nicht schreiben lässt:
   über mehrere öffentliche Nostr-Relays gleichzeitig (`benachrichtigung → app_relays`). Dort liegt die Anmeldung
