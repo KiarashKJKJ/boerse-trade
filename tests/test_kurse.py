@@ -43,6 +43,17 @@ def test_andere_kerzenlaengen_fuer_den_grossen_chart(speicher):
     speicher.lange_laden(); speicher.lange_laden()
     assert abfragen[1:] == [(("NVDA", "LEER"), "60m"), (("NVDA", "LEER"), "1d")], "nur Aktien, und einmal am Tag genügt"
 
+    # Stolpert eine Aktie, wird nur sie noch einmal geholt: sofort, danach alle 10 Minuten. Die anderen haben ihren Chart trotzdem
+    speicher._lang_tag, speicher._lang_ab, speicher._lang_heute = None, 0.0, (None, {})
+    abfragen.clear()
+    speicher._laden_lang = lambda symbole, *a: {s: d for s, d in lang(symbole, *a).items() if s != "LEER" or len(abfragen) > 5}
+    speicher.lange_laden(); speicher.lange_laden()
+    beide, eine = ("NVDA", "LEER"), ("LEER",)
+    assert abfragen == [(beide, "60m"), (beide, "1d"), (eine, "60m"), (eine, "1d")] and speicher._lang_tag is None
+    speicher._lang_ab = 0.0
+    speicher.lange_laden(); speicher._lang_ab = 0.0; speicher.lange_laden()
+    assert abfragen[4:] == [(eine, "60m"), (eine, "1d"), (eine, "60m")] and speicher._lang_tag == um(17, 1).date()
+
     speicher.neuer_kurs("NVDA", 103.0, um(17, 1, 5))
     speicher.neuer_kurs("NVDA", 102.0, um(17, 1, 9))
     tag, stunde, viertel = (speicher.reihe("NVDA", m) for m in (1440, 60, 15))

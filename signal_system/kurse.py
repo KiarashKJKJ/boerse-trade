@@ -96,6 +96,7 @@ class Kursspeicher:
         self._mit_strom = strom
         self._laden_lang = laden_lang           # für die anderen Kerzenlängen im großen Chart der App
         self._lang: dict[int, dict[str, pd.DataFrame]] = {}
+        self._lang_heute: tuple = (None, {})    # (Tag, was davon heute schon geladen ist)
         self._lang_tag, self._lang_ab = None, 0.0
         self._minuten: dict[str, tuple[float, pd.DataFrame]] = {}
         self._sperre = threading.RLock()
@@ -147,19 +148,27 @@ class Kursspeicher:
 
     # ------------------------------------------------------------ Andere Kerzenlängen (großer Chart der App)
     def lange_laden(self) -> None:
-        """Stunden- und Tageskerzen: einmal am Tag genügt, die letzten Tage kommen aus den laufenden 5-Minuten-Kerzen."""
+        """Stunden- und Tageskerzen: einmal am Tag genügt, die letzten Tage kommen aus den laufenden 5-Minuten-Kerzen.
+        Beim Start stolpern oft einzelne Aktien: Die werden sofort noch einmal geholt, notfalls in 10 Minuten wieder."""
         heute = self._uhr().date()
         if self._lang_tag == heute or time.monotonic() < self._lang_ab:
             return
-        self._lang_ab = time.monotonic() + 600  # klappt es nicht, dann in 10 Minuten noch einmal
-        aktien = [s for s in self.symbole if not s.startswith("^") and not rund_um_die_uhr(s)]
+        self._lang_ab = time.monotonic() + 600
+        if self._lang_heute[0] != heute:
+            self._lang_heute = (heute, {minuten: {} for minuten in LANG})
+        da, aktien = self._lang_heute[1], [s for s in self.symbole if not s.startswith("^") and not rund_um_die_uhr(s)]
+        grund = ""
         try:
-            neu = {minuten: self._laden_lang(aktien, *abfrage) for minuten, abfrage in LANG.items()}
+            for minuten in (*LANG, *LANG):
+                if offen := [s for s in aktien if s not in da[minuten]]:
+                    da[minuten].update(self._laden_lang(offen, *LANG[minuten]))
         except Exception as e:  # yfinance wirft sehr unterschiedliche Fehler
-            self.log(f"Kurse: Stunden- und Tageskerzen fehlen ({type(e).__name__}: {str(e)[:120]})")
-            return
-        if all(neu.values()):
-            self._lang, self._lang_tag = neu, heute
+            grund = f" ({type(e).__name__}: {str(e)[:120]})"
+        self._lang = {minuten: {**self._lang.get(minuten, {}), **da[minuten]} for minuten in LANG}
+        if fehlen := sorted({s for s in aktien for minuten in LANG if s not in da[minuten]}):
+            self.log(f"Kurse: Stunden- und Tageskerzen fehlen noch bei {', '.join(fehlen)}{grund}")
+        else:
+            self._lang_tag = heute
 
     def reihe(self, symbol: str, minuten: int) -> pd.DataFrame | None:
         """Kerzen mit 15 Minuten, 1 Stunde oder 1 Tag Länge. Die letzte ist immer aktuell, deshalb zählen heute auch Vor- und Nachbörse."""
