@@ -255,8 +255,11 @@ function hinweisMitteilungen() {
   if (!("PushManager" in window)) {
     return HANDY && !INSTALLIERT ? el("a", { class: "karte tipp", href: "#installieren" }, symbol("dazu"), el("div", null, el("b", null, "Als App aufs Handy holen"), el("p", null, "Erst dann kommen die Mitteilungen direkt aufs Handy."))) : null;
   }
-  return el("button", { class: "karte tipp", onclick: pushEinschalten }, symbol("glocke"),
-    el("div", null, el("b", null, "Mitteilungen einschalten"), el("p", null, z.fragt ? "Einen Moment …" : Notification.permission === "denied" ? "Sie sind in den Einstellungen deines Handys ausgeschaltet." : "Damit Signale und Alarme sofort auf deinem Handy erscheinen.")));
+  const fast = !z.fragt && Notification.permission === "granted"; // erlaubt, aber Apple oder Google hat die Anmeldung noch nicht bestätigt
+  return el("button", { class: "karte tipp", onclick: () => pushEinschalten() }, symbol("glocke"),
+    el("div", null, el("b", null, fast ? "Fast geschafft" : "Mitteilungen einschalten"), el("p", null, z.fragt ? "Einen Moment …"
+      : fast ? `Erlaubt sind die Mitteilungen schon, nur die Anmeldung bei ${APPLE ? "Apple" : "Google"} fehlt noch. Tippe hier.`
+        : Notification.permission === "denied" ? "Sie sind in den Einstellungen deines Handys ausgeschaltet." : "Damit Signale und Alarme sofort auf deinem Handy erscheinen.")));
 }
 
 function ansichtStart() {
@@ -657,6 +660,7 @@ async function sichtbar() {
   stromStarten();
   meldungenLaden();
   hallo().catch(() => {}); // klappt es nicht, dann beim nächsten Öffnen
+  pushNachholen();
   aktieFragen(); // war die App länger zu, fehlen im Chart sonst Kerzen
   try {
     await z.kanal.verbinden();
@@ -694,8 +698,16 @@ async function erlaubt() {
   while (z.fragt && Notification.permission !== "granted") await warte(300);
 }
 
+/** Erlaubt, aber nicht angemeldet: Das Handy hat die Anmeldung verloren, du hast Mitteilungen erst in den Einstellungen erlaubt oder
+ *  Apple hat beim ersten Mal nicht geantwortet. Das holt die App beim Öffnen selbst nach (ohne Frage braucht es dafür kein Antippen). */
+async function pushNachholen() {
+  if (z.abo || z.fragt || !z.konfig || !z.reg?.pushManager || ort()[0] === "fertig" || Notification.permission !== "granted" || Date.now() - (z.nachgeholt || 0) < 60000) return;
+  z.nachgeholt = Date.now();
+  await pushEinschalten(true);
+}
+
 // Wichtig: subscribe() muss ohne Umweg direkt aus dem Antippen heraus aufgerufen werden, sonst lehnt das iPhone ab.
-function pushEinschalten() {
+function pushEinschalten(still = false) {
   if (z.fragt) return z.fragt; // die Frage steht noch auf dem Bildschirm (das iPhone meldet so lange schon „denied“)
   if (Notification.permission === "denied") {
     melde(APPLE ? "iPhone-Einstellungen → Mitteilungen → „Signale“ → erlauben" : "Erlaube Mitteilungen in den Einstellungen deines Browsers.");
@@ -708,15 +720,16 @@ function pushEinschalten() {
   const fertig = () => { if (z.fragt === frage) { z.fragt = null; neuZeichnen("abo"); } };
   const frage = z.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64(z.konfig.vapid) }).then(async (abo) => {
     await aboMerken(abo);
-    melde("✅ Mitteilungen sind an.");
-    z.reg.showNotification("✅ Mitteilungen sind an", { body: "Ab jetzt kommen Signale, Alarme und News direkt hier an.", icon: "icons/icon-192.png", tag: "einrichtung", data: { url: "./#start" } }).catch(() => {});
+    if (!still) melde("✅ Mitteilungen sind an.");
+    if (!still) z.reg.showNotification("✅ Mitteilungen sind an", { body: "Ab jetzt kommen Signale, Alarme und News direkt hier an.", icon: "icons/icon-192.png", tag: "einrichtung", data: { url: "./#start" } }).catch(() => {});
     neuZeichnen("abo");
-    await hallo(true).catch(() => melde("Mitteilungen sind erlaubt. Die Anmeldung schicke ich ab, sobald du wieder online bist."));
+    await hallo(!still || !z.angemeldet).catch(() => melde("Mitteilungen sind erlaubt. Die Anmeldung schicke ich ab, sobald du wieder online bist."));
   }).catch(async (e) => {
+    if (still) return; // der Hinweis zum Antippen steht noch da
     if (e.name === "InvalidStateError") { // alte Anmeldung mit anderem Schlüssel
       await (await z.reg.pushManager.getSubscription())?.unsubscribe();
       melde("Bitte noch einmal tippen.");
-    } else melde(e.name === "NotAllowedError" ? "Mitteilungen wurden nicht erlaubt." : "Das hat nicht geklappt. Bist du online?");
+    } else melde(e.name === "NotAllowedError" ? "Mitteilungen wurden nicht erlaubt." : `Das hat nicht geklappt (${e.name}). Bist du online?`);
   }).finally(fertig);
   z.fragt = frage;
   erlaubt().then(() => warte(45000)).then(fertig); // keine Antwort von Apple oder Google: Dann geht es mit neuem Antippen weiter

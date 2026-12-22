@@ -46,7 +46,7 @@ function attrappen({ standalone, push }) {
     const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     PushManager.prototype.getSubscription = async () => abo;
     PushManager.prototype.subscribe = async function subscribe(wahl) {
-      if (!navigator.userActivation?.isActive) throw new DOMException("ohne Antippen", "NotAllowedError");
+      if (!navigator.userActivation?.isActive && !window.schonErlaubt) throw new DOMException("ohne Antippen", "NotAllowedError"); // die Frage gibt es nur nach einem Antippen
       const k = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
       window.pushWahl = { sichtbar: wahl.userVisibleOnly, laenge: wahl.applicationServerKey.length };
       const daten = { endpoint: "https://web.push.apple.com/Test" + Date.now(), keys: { p256dh: b64(await crypto.subtle.exportKey("raw", k.publicKey)), auth: b64(crypto.getRandomValues(new Uint8Array(16))) } };
@@ -75,7 +75,7 @@ function attrappen({ standalone, push }) {
     const s = await k.newPage();
     s.setDefaultTimeout(9000);
     s.on("pageerror", (e) => fehler.push(String(e)));
-    s.on("console", (m) => { if (m.type() === "error") fehler.push(m.text()); });
+    s.on("console", (m) => { if (m.type() === "error" && !m.text().includes("incognito mode")) fehler.push(m.text()); }); // Testfenster sind „inkognito“, dort gibt es kein Push
     return s;
   };
   let nr = 0;
@@ -150,11 +150,20 @@ function attrappen({ standalone, push }) {
     const tipp = sw.locator("button.karte.tipp");
     pruefe("Erlaubt, aber Apple braucht lange: Es geht schon mal weiter", (await tipp.innerText()).includes("Einen Moment"), await tipp.innerText());
     await sw.clock.runFor(45000);
-    pruefe("Keine Antwort von Apple: noch einmal antippen geht", (await tipp.innerText()).includes("sofort auf deinem Handy"), await tipp.innerText());
+    pruefe("Keine Antwort von Apple: Die App sagt es und lässt noch einmal antippen", (await tipp.innerText()).includes("nur die Anmeldung bei Apple fehlt noch"), await tipp.innerText());
     await tipp.click();
     await sw.evaluate(() => window.ablehnen());
     await sw.clock.runFor(1000);
     pruefe("Abgelehnt: Die App sagt, wo man es wieder einschaltet", (await tipp.innerText()).includes("Einstellungen deines Handys"), await tipp.innerText());
+    // Später doch erlaubt, in den Einstellungen des iPhones: Beim nächsten Öffnen meldet sich die App von selbst an
+    await sw.clock.resume();
+    await sw.context().addInitScript(() => { window.schonErlaubt = true; });
+    const wieder = await sw.context().newPage(), vorher = u.pushes.length;
+    wieder.setDefaultTimeout(9000);
+    await wieder.goto(u.adresse);
+    await wieder.locator(".meldung").first().waitFor();
+    await u.naechsterPush(vorher).catch(() => {});
+    pruefe("Erst in den Einstellungen erlaubt: Die App meldet sich beim Öffnen selbst an", u.pushes.length > vorher && (await wieder.locator("button.karte.tipp").count()) === 0, `${vorher} → ${u.pushes.length}`);
     await sw.context().close();
   }
 
