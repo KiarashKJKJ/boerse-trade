@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import traceback
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, time, timedelta, timezone
@@ -179,6 +180,7 @@ class LiveEngine(Sofort, Bedienung):
         self._stand_zeit, self._stand_sofort = -1e9, False
         # Knöpfe unter den ntfy-Meldungen (siehe bedienung.py)
         self.mitleser = None
+        self.weckruf = threading.Event()  # gesetzt, sobald jemand getippt hat (in ntfy oder in der App)
         self._tipp_zeit: dict[str, datetime] = {}
         self._fokus_vorlage: dict | None = None
         self._jetzt = datetime.now(BERLIN)
@@ -449,6 +451,11 @@ class LiveEngine(Sofort, Bedienung):
         if len(self.protokoll) > start:
             self.speichern()
         return self.protokoll[start:]
+
+    def warten(self, sekunden: float) -> None:
+        """Bis zum nächsten Puls. Tippt jemand auf einen Knopf, geht es sofort weiter."""
+        if self.weckruf.wait(sekunden):
+            self.weckruf.clear()  # vor dem Puls: Was währenddessen kommt, weckt noch einmal
 
     def _ausfuehren(self, schritte: tuple, jetzt: datetime):
         for schritt in schritte:

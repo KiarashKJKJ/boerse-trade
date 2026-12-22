@@ -71,7 +71,7 @@ def push_inhalt(n: Nachricht, adresse: str, ungelesen: int = 1) -> bytes:
 
 class AppKanal:
     def __init__(self, code: str, adresse: str, server: str = "https://ntfy.sh", relays: Iterable[str] = (),
-                 log: Callable[[str], None] = print):
+                 log: Callable[[str], None] = print, weckruf: threading.Event | None = None):
         self.s = push.schluessel_aus_code(code)
         self.adresse, self.server, self.log = adresse.rstrip("/") + "/", server.rstrip("/"), log
         self._pfad = ordner("data") / "app_handys.json"
@@ -84,7 +84,7 @@ class AppKanal:
         self._gesehen: dict[str, bool] = {}
         self._pool = ThreadPoolExecutor(max_workers=12, thread_name_prefix="push")
         self._sitzung = requests.Session()
-        self.weckruf = threading.Event()  # gesetzt, sobald etwas aus der App ankommt
+        self.weckruf = weckruf or threading.Event()  # gesetzt, sobald etwas aus der App ankommt
         self._fragezeiten: deque[float] = deque(maxlen=FRAGEN_JE_MINUTE)
         self.zuletzt_offen = 0.0          # wann zuletzt jemand die App geöffnet hat
         self.gerade_geoeffnet = False     # dann gleich eine frische Startseite schicken

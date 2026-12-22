@@ -459,7 +459,7 @@ function ansichtMehr() {
       el("button", { class: "knopf breit", onclick: teilen }, symbol("teilen"), "Link zur App teilen")),
     el("div", { class: "karte" }, el("h2", null, "Hilfe"),
       el("details", null, el("summary", null, "Es kommen keine Mitteilungen"), el("p", null, "iPhone: Einstellungen → Mitteilungen → „Signale“ → „Mitteilungen erlauben“ einschalten. Prüfe auch, ob ein Fokus wie „Nicht stören“ an ist. Danach hier eine Testmitteilung schicken.")),
-      el("details", null, el("summary", null, "Ich bekomme alles doppelt"), el("p", null, "Dann meldet sich auch noch die ntfy-App. Wenn hier alles klappt, kannst du das Thema dort stummschalten.")),
+      el("details", null, el("summary", null, "Ich bekomme alles doppelt"), el("p", null, "Dann meldet sich auch noch die ntfy-App. Wenn hier alles klappt, schalte ihre Mitteilungen aus. iPhone: Einstellungen → Mitteilungen → „ntfy“. Android: das Thema in der ntfy-App stummschalten.")),
       el("details", null, el("summary", null, "Woher kommen die Kurse?"), el("p", null, "Direkt live von Yahoo. Nur der große Chart von TradingView hinkt etwa 15 Minuten hinterher. Vor einem Kauf immer den Kurs in Trade Republic prüfen.")),
       el("details", null, el("summary", null, "Wie riskant ist das?"), el("p", null, "Sehr. Bei 30- bis 150-fachem Hebel sind die 50 € oft in Minuten weg. Setz nur Geld ein, das du ganz verlieren kannst."))),
     el("button", { class: "knopf breit leise", onclick: abmelden }, "Von diesem Gerät abmelden"),

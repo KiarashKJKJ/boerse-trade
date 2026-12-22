@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import itertools
 import json
+import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -11,6 +13,7 @@ import requests
 from hilfen import FakeAntwort
 from ntfy_nachbau import Nachbau, server
 from signal_system import knoepfe, live_engine, notify
+from signal_system.app_kanal import AppKanal
 from signal_system.bedienung import andere_hebel
 from signal_system.knoepfe import Knopf, Mitleser
 from signal_system.nachricht import Nachricht
@@ -508,6 +511,44 @@ def test_position_uebersteht_den_wechsel_zum_naechsten_lauf(buehne):
 def test_hebel_zur_auswahl():
     assert [andere_hebel(h) for h in (30, 48, 62, 75, 100, 125, 150, 210)] == \
         [[50, 75, 100], [30, 75, 100], [50, 75, 100], [50, 100, 150], [50, 75, 150], [75, 100, 150], [50, 75, 100], [75, 100, 150]]
+
+
+def test_ein_tipp_weckt_den_dauerlauf_sofort(buehne, monkeypatch):
+    """Zwischen zwei Pulsen liegen 4 Sekunden. Wer tippt, wartet darauf nicht: weder in ntfy noch in der App."""
+    import live
+    from signal_system import eilnews, kurse, push
+
+    b = buehne()
+    e = b.engine
+    monkeypatch.setenv("NTFY_THEMA", THEMA)
+    b.cfg["benachrichtigung"]["app_adresse"] = "https://example.com/app/"
+    for art in (Mitleser, AppKanal, eilnews.NewsTicker, kurse.Kursspeicher):  # aufbauen wie im echten Lauf, aber ohne Netz
+        monkeypatch.setattr(art, "starten", lambda self, *a: None)
+    live.live_dienste(b.cfg, e)
+    b.zeit = um(17, 1).replace(year=2027)  # der echte Mitleser nimmt nur frische Tipps
+    e.mitleser._uhr = lambda: b.zeit.timestamp()
+
+    def dauer(tun=None, sekunden=5.0) -> float:
+        if tun:
+            threading.Timer(0.05, tun).start()
+        t0 = time.monotonic()
+        e.warten(sekunden)
+        return time.monotonic() - t0
+
+    frage = {"id": "n1", "tags": [], "content": push.b64(push.einpacken({"typ": "frage", "t": time.time(), "id": "h1", "name": "jetzt"}, e.app.s.kanal, "eingang"))}
+    assert dauer(lambda: tipp(b, "stand")) < 2 and [t.name for t in e.mitleser.neue()] == ["stand"]
+    assert dauer(sekunden=0.2) >= 0.2, "danach wird wieder normal gewartet"
+    assert dauer(lambda: e.app._aufnehmen(frage)) < 2 and [f["name"] for f in e.app.fragen()] == ["jetzt"]
+    assert dauer(lambda: e.mitleser.annehmen(b'{"event": "keepalive"}'), 0.3) >= 0.3, "ein Lebenszeichen weckt nicht"
+
+    # Der Dauerlauf wartet genau so (und nicht mit time.sleep)
+    pausen, zeit = [], [um(22, 18)]
+    engine = SimpleNamespace(zustand={"begruesst": "x"}, tick=lambda: None, puls=lambda: None, speichern=lambda: None, senden=lambda t: None,
+                             warten=lambda s: (pausen.append(s), zeit.__setitem__(0, zeit[0] + live.timedelta(seconds=s))))
+    monkeypatch.setattr(live, "verarbeite", lambda e, warten_s=0: 0)
+    monkeypatch.setattr(live, "empfaenger", lambda cfg: "x")
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert live.dauerlauf({}, engine, 120, 60, uhr=lambda: zeit[0]) == 0 and len(pausen) == 30 and f"{zeit[0]:%H:%M}" == "22:20"
 
 
 def test_tipps_aus_der_eigenen_app_wirken_wie_die_knoepfe(buehne):

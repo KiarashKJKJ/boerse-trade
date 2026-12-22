@@ -646,7 +646,7 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
         for s in [a["symbol"] for a in cfg["watchlist"]] + ["QQQ", "SPY"]:
             v = engine.speicher.verlauf(s, 10)
             kurse[s] = len(v)
-        time.sleep(4)
+        engine.warten(4)
     print(f"Live-Strom an: {engine.speicher.live} · Kurse je Wert in 10 Min: {kurse}")
     print(messung.result(timeout=60))
     print(f"{len(pulse)} Pulse, im Mittel {1000 * sum(pulse) / len(pulse):.0f} ms, längster {1000 * max(pulse):.0f} ms")

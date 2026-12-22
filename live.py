@@ -107,12 +107,13 @@ def live_dienste(cfg: dict, engine: LiveEngine) -> None:
     if (code := ntfy_thema(cfg)) and (cfg.get("benachrichtigung") or {}).get("knoepfe", True):
         from signal_system.knoepfe import Mitleser
         from signal_system.notify import _ntfy_kopf
-        engine.mitleser = Mitleser(ntfy_server(cfg), code, log=engine.log, stand=engine.zustand.get("knoepfe"), kopf=_ntfy_kopf)
+        engine.mitleser = Mitleser(ntfy_server(cfg), code, log=engine.log, stand=engine.zustand.get("knoepfe"), kopf=_ntfy_kopf,
+                                   weckruf=engine.weckruf)
         engine.mitleser.starten()
 
     if (code := ntfy_thema(cfg)) and (adresse := app_adresse(cfg)):
         from signal_system.app_kanal import AppKanal
-        engine.app = AppKanal(code, adresse, ntfy_server(cfg), app_relays(cfg), log=engine.log)
+        engine.app = AppKanal(code, adresse, ntfy_server(cfg), app_relays(cfg), log=engine.log, weckruf=engine.weckruf)
         engine.app.starten()
 
 
@@ -131,11 +132,12 @@ def dienste_beenden(engine: LiveEngine) -> None:
 
 
 def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: float,
-              uhr=lambda: datetime.now(BERLIN), schlafen=time.sleep, sofort: bool = False, takt: float = 4) -> int:
+              uhr=lambda: datetime.now(BERLIN), schlafen=None, sofort: bool = False, takt: float = 4) -> int:
     """Für GitHub: läuft während der Handelszeit, höchstens `dauer_minuten` (rund um den US-Start länger).
-    Alle `takt` Sekunden, was eilt (puls), alle `intervall` Sekunden der ganze Durchlauf (tick).
+    Alle `takt` Sekunden und nach jedem Tipp auf einen Knopf, was eilt (puls), alle `intervall` Sekunden der ganze Durchlauf (tick).
     Danach weiter=true, wenn der nächste Lauf direkt anschließen soll (noch Handelszeit).
     sofort=True: nach dem ersten Durchlauf „📍 Stand jetzt“ und die neuesten Nachrichten schicken."""
+    schlafen = schlafen or engine.warten
     begruessen(cfg, engine)
     if sofort and not handelszeit(uhr()):
         engine.ueberblick_senden()
@@ -229,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
             engine.tick()
             ende = time.monotonic() + intervall
             while time.monotonic() < ende:
-                time.sleep(takt)
+                engine.warten(takt)
                 engine.puls()
     except KeyboardInterrupt:
         dienste_beenden(engine)

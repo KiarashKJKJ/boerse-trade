@@ -71,8 +71,9 @@ class Mitleser:
     """Liest das zweite Thema dauerhaft mit. `neue()` gibt die Tipps seit dem letzten Aufruf."""
 
     def __init__(self, server: str, thema: str, log: Callable[[str], None] = print, stand: dict | None = None,
-                 kopf: Callable[[], dict] = dict, uhr: Callable[[], float] = time.time):
+                 kopf: Callable[[], dict] = dict, uhr: Callable[[], float] = time.time, weckruf: threading.Event | None = None):
         stand = stand or {}
+        self._weckruf = weckruf or threading.Event()  # gesetzt bei jedem Tipp, dann wartet der Dauerlauf nicht auf den nächsten Puls
         self._url, self.log, self._kopf, self._uhr = f"{server}/{tipp_thema(thema)}/json", log, kopf, uhr
         # Beim Wechsel zum nächsten Lauf fehlt knapp eine Minute: Ab dem letzten Stand nachlesen, Bekanntes überspringen
         self.seit = max(float(stand.get("seit") or uhr() - 600), uhr() - NACHLESEN_S)
@@ -116,6 +117,7 @@ class Mitleser:
                 return
             self._zeiten.append(t.zeit)
             self._neu.append(t)
+        self._weckruf.set()
 
     def _mitlesen(self) -> None:
         pause = 3.0
