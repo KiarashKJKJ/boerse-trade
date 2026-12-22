@@ -61,7 +61,7 @@ final class Installieren: XCTestCase {
     func testAufDenHomeBildschirm() throws {
         continueAfterFailure = true
         XCUIDevice.shared.system.open(URL(string: umgebung["ADRESSE"]!)!)
-        XCTAssertNotNil(finde(["Hol dir die App"], in: safari, frist: 90), "Seite nicht geladen")
+        XCTAssertNotNil(finde(["Hol dir die App"], in: safari, frist: 180), "Seite nicht geladen")
         warte(25)   // bis die Seite ganz fertig ist, sonst geht das Menü wieder zu
         if let hinweis = finde(["Schließen", "Close"], in: safari, frist: 3) { antippen(hinweis.mitte) }
         warte(2)

@@ -104,11 +104,15 @@ jobs:
         run: python tests/bilder_protokoll.py bilder
 
   iphone:
-    name: Echtes Safari im iPhone-Simulator
+    name: Echtes Safari im iPhone-Simulator (${{ matrix.teil }})
     if: inputs.iphone   # nur auf Wunsch
     runs-on: macos-15-intel   # langsam, aber frei: Auf die anderen Macs wartet man vergeblich
     timeout-minutes: 60
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        teil: [durchlauf, einrichten]   # beides gleichzeitig: halbe Wartezeit
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -117,18 +121,19 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - name: XcodeGen (feste Version, Prüfsumme kontrolliert)
+        if: matrix.teil == 'einrichten'
         run: |
-          curl -sSfLo "$RUNNER_TEMP/xg.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          curl -sSfL --retry 8 --retry-delay 5 --retry-all-errors -o "$RUNNER_TEMP/xg.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xg.zip" | shasum -a 256 -c
           unzip -q "$RUNNER_TEMP/xg.zip" -d "$RUNNER_TEMP" && echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-      - run: mkdir bilder && python -u tests/app_iphone.py bilder
+      - run: mkdir bilder && python -u tests/app_iphone.py bilder --teil=${{ matrix.teil }}
       - name: Bilder ins Protokoll
         if: always() && inputs.bilder
         run: python tests/bilder_protokoll.py bilder
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: bilder-iphone
+          name: bilder-iphone-${{ matrix.teil }}
           path: bilder
           retention-days: 5
 
