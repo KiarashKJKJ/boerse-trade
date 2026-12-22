@@ -324,9 +324,10 @@ function pruefung(s) {
     const weg = k ? (grenze / k.kurs - 1) * (art === "hoch" ? 1 : -1) : 0;
     e.replaceChildren(el("span", null, wort), el("b", null, `${zahl(grenze)} $`), el("small", null, weg > 0 ? `noch ${zahl(weg * 100, 1)} %` : "schon durch"));
   });
+  if (w.nur === "-") return el("div", { class: "karte" }, el("h2", null, "Kaufsignal"), el("p", { class: "leise" }, "Heute kommt hier kein Kaufsignal mehr."));
   return el("div", { class: "karte" }, el("h2", null, "Ab wann es ein Signal gibt"),
-    el("div", { class: "grenzen" }, feld("hoch", w.l, "Long über"), feld("runter", w.h, "Short unter")),
-    w.f && el("p", null, `${w.r === "SHORT" ? "🔴 Short" : "🟢 Long"}: ${w.f}`),
+    el("div", { class: "grenzen" }, w.nur !== "SHORT" && feld("hoch", w.l, "Long über"), w.nur !== "LONG" && feld("runter", w.h, "Short unter")),
+    w.f && (!w.nur || w.nur === w.r) && el("p", null, `${w.r === "SHORT" ? "🔴 Short" : "🟢 Long"}: ${w.f}`),
     w.x && el("p", { class: "leise" }, `Passender Hebel heute: ca. ${w.x}x`));
 }
 

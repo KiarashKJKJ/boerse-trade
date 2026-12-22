@@ -757,6 +757,10 @@ WATCHLIST = {a["symbol"]: a for a in lade_config(str(ORDNER / "config.yaml"))["w
     # echte Schlagzeilen vom 21./22.12.2026
     ("NVDA", "US passes bill to restrict AI chip exports after Nvidia scandal", "The Times", ("Exportregeln und Verbote", 2, 3, -1)),
     ("NVDA", "US Congress unanimously passes 'sweeping' AI chip export controls amid Nvidia scandal fallout", "LBC", ("Exportregeln und Verbote", 2, 3, -1)),
+    ("NVDA", "Democrats' agenda takes shape: Obamacare, DEI and Nvidia's $13B deal", "Fox Business", ("Nachricht", 0, 0, None)),
+    ("NVDA", "Senators question Nvidia's $13 billion deal with OpenAI", "Reuters", ("Nachricht", 0, 1, None)),
+    ("NVDA", "Lawmakers approve Nvidia's $13B deal with Saudi Arabia", "Reuters", ("Auftrag oder Partnerschaft", 2, 2, 1)),
+    ("NVDA", "Nvidia signs $13B deal with xAI", "CNBC", ("Auftrag oder Partnerschaft", 2, 2, 1)),
     ("PLTR", "Michael Burry exits Nvidia position, reopens Palantir short", "SeekingAlpha", ("Wette auf fallende Kurse", 2, 2, -1)),
     ("NVDA", "Michael Burry exits Nvidia position, reopens Palantir short", "SeekingAlpha", ("Großanleger steigt aus", 1, 2, -1)),
     ("NVDA", "‘Biggest Bear’ Burry Flips to Bullish on Nvidia, Buys Long-Dated Calls", "Reuters", ("*", 0, 2, None)),

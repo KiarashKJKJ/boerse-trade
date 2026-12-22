@@ -353,6 +353,12 @@ _HACKER_BERICHT = re.compile(r"^(?:microsoft|google|amazon|mandiant)\b(?! (?:hac
                              r"(?!.*\b(?:its (?:own )?(?:systems?|network|servers?|cloud|employees|customers|source code)|outages?)\b).*\b(?:hack\w*|breach\w*|cyber ?attack\w*|ransomware)\b", re.IGNORECASE)
 
 
+# „Democrats' agenda takes shape: Obamacare, DEI and Nvidia's $13B deal“: Politiker reden über einen Vertrag, sie schließen keinen
+_POLITIKER = re.compile(r"^(?:(?:us|u\.s\.|top|key|some|more|two|three|several|house|senate) )*(?:democrat\w*|republicans?|gop|senators?|lawmakers?|congress\w*|"
+                        r"sen\.|rep\.|elizabeth warren|warren|hawley)\b|\bagenda\b", re.IGNORECASE)
+_POLITIK_HILFT = re.compile(r"\b(?:approv\w+|back(?:s|ed)?|support\w*|clear(?:s|ed)?|praise\w*|welcome\w*|award\w*)\b", re.IGNORECASE)
+
+
 def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
     treffer = [k for k in klassen if k.muster.search(titel)]
     if re.search(_ABFINDUNG, titel, re.IGNORECASE):  # „Voluntary Buyout“ meint hier die Mitarbeiter, nicht eine Firma
@@ -361,6 +367,8 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
         treffer = [k for k in treffer if not k.name.startswith("Exportregeln")]  # „$52 billion chip subsidies bill“ ist Geld, kein Verbot
     if _EIGENE_KONTROLLE.search(titel) and not _STAAT.search(titel):
         treffer = [k for k in treffer if not k.name.startswith("Exportregeln")]  # „Huang details compliance overhaul to curb export-control leaks“
+    if _POLITIKER.search(titel) and not _POLITIK_HILFT.search(titel):
+        treffer = [k for k in treffer if k.name != "Auftrag oder Partnerschaft"]
     if _TECHNIK_UPGRADE.search(titel) and not _ANALYST.search(titel):
         treffer = [k for k in treffer if k.name != "Hochgestuft"]
     if _HACKER_BERICHT.search(titel):

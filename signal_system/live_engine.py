@@ -426,8 +426,8 @@ class LiveEngine(Sofort, Bedienung):
         self._neuer_tag(jetzt)
         self._fokus_anwenden(jetzt)
         self._markt_ik = {}
-        schritte = (self._tipps, self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._makro_danach, self._markt_check,
-                    self._us_eroeffnung, self._fokus_zugang, self._boersenstart, self._eilnews if self.ticker is not None else self._news,
+        schritte = (self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._makro_danach, self._markt_check,
+                    self._tipps, self._us_eroeffnung, self._fokus_zugang, self._boersenstart, self._eilnews if self.ticker is not None else self._news,
                     self._positionen, self._eigene_positionen, self._einstiege, self._marktupdate, self._abendbilanz, self._knoepfe_erklaeren, self._app_stand)
         if self.fokus_aktiv(jetzt):
             # Fokus: nur die eigenen Werte (jede Minute) und Markt-Schocks – der Rest holt danach auf
@@ -788,7 +788,7 @@ class LiveEngine(Sofort, Bedienung):
         if satz := self._signal_stand(sym, jetzt, ik["kurs"]):
             z.append("   → " + satz)
         elif ik["or_fertig"]:
-            z.append("   → " + self._marken_text(sym, ik, w))
+            z.append("   → " + self._marken_text(sym, ik, w, jetzt))
         return z
 
     @staticmethod
@@ -805,13 +805,19 @@ class LiveEngine(Sofort, Bedienung):
             return "🔴", "unter dem Tagesdurchschnitt, Trend abwärts"
         return "➖", "keine klare Richtung"
 
-    def _marken_text(self, sym: str, ik: dict, w: str) -> str:
-        """„Long über 184,10 $ · Short unter 179,90 $“ – ist eine Marke schon durchbrochen, steht hier, was zum Kaufsignal noch fehlt."""
-        if ik["or_tief"] <= ik["kurs"] <= ik["or_hoch"]:
-            return f"Long über {eur(ik['or_hoch'], symbol=w)} · Short unter {eur(ik['or_tief'], symbol=w)}"
+    def _marken_text(self, sym: str, ik: dict, w: str, jetzt: datetime) -> str:
+        """„Long über 184,10 $ · Short unter 179,90 $“ oder nur die Seite, auf der heute ein Kaufsignal kommen kann.
+        Ist diese Marke schon durchbrochen, steht hier, was noch fehlt."""
+        kann = self._richtungen(sym, jetzt)
+        marken = {"LONG": f"Long über {eur(ik['or_hoch'], symbol=w)}", "SHORT": f"Short unter {eur(ik['or_tief'], symbol=w)}"}
+        if not kann:
+            return "heute kommt hier kein Kaufsignal mehr"
         hoch = ik["kurs"] > ik["or_hoch"]
+        durch = "LONG" if hoch else "SHORT" if ik["kurs"] < ik["or_tief"] else ""
+        if durch not in kann:
+            return " · ".join(marken[r] for r in sorted(kann)) if len(kann) == 2 else f"heute nur {marken[next(iter(kann))]}"
         b = self.zustand.get("beobachtet", {}).get(sym) or {}
-        satz = fehlt_kurz(b.get("fehlt") or []) if b.get("richtung") == ("LONG" if hoch else "SHORT") else ""
+        satz = fehlt_kurz(b.get("fehlt") or []) if b.get("richtung") == durch else ""
         return ((f"Über der Long-Marke ({eur(ik['or_hoch'], symbol=w)})" if hoch else f"Unter der Short-Marke ({eur(ik['or_tief'], symbol=w)})")
                 + f" · {satz or 'noch kein Kaufsignal'}")
 
@@ -1121,6 +1127,27 @@ class LiveEngine(Sofort, Bedienung):
                 and s.get("atr") and erlaubt(s)]
         return res
 
+    def _kandidaten(self, jetzt: datetime) -> list[dict]:
+        """Alles, was gerade auf einen Einstieg geprüft wird: Signale des Tages, Aktien im Sog des Markts und der Schwerpunkt."""
+        signale = self.signale(jetzt) or []
+        kandidaten = self._live_kandidaten(signale)
+        kandidaten += self._trend_kandidaten(signale, kandidaten, self._markt_ik)
+        return self._schwerpunkt_kandidaten(signale, kandidaten, jetzt)
+
+    def _richtungen(self, symbol: str, jetzt: datetime) -> set[str]:
+        """In welche Richtung zu dieser Aktie heute noch ein Kaufsignal kommen kann. Leer = gar nicht mehr:
+        Es gab schon eins, bis Börsenschluss bliebe zu wenig Zeit oder die Aktie ist gesperrt (z. B. vor Quartalszahlen)."""
+        if symbol in self.zustand["einstiege"] or self._keine_kaeufe_mehr(jetzt):
+            return set()
+        if not self.signale(jetzt):
+            return {"LONG", "SHORT"}  # noch kein Tagesbericht
+        r = {k["_richtung"] for k in self._kandidaten(jetzt) if k["symbol"] == symbol}
+        return {"LONG", "SHORT"} if "AUTO" in r else r
+
+    def _keine_kaeufe_mehr(self, jetzt: datetime) -> bool:
+        """Tages-Trades brauchen Zeit bis zum Verkauf vor Börsenschluss: ab 20:30 kommen keine neuen Kaufsignale mehr."""
+        return zock_haupt(self.cfg) and schlussphase("US", jetzt, int(self.cfg["live"].get("zock", {}).get("letzter_einstieg_vor_schluss_minuten", 90)))
+
     def _einstiege(self, jetzt: datetime):
         if self.zustand["pause"]:
             return
@@ -1141,14 +1168,20 @@ class LiveEngine(Sofort, Bedienung):
         # Tages-Trades mit hohem Hebel brauchen Zeit bis zum Verkauf vor Börsenschluss
         spaet = int(self.cfg["live"].get("zock", {}).get("letzter_einstieg_vor_schluss_minuten", 90)) \
             if zock_haupt(self.cfg) else 0
-        kandidaten = self._live_kandidaten(signale)
-        kandidaten += self._trend_kandidaten(signale, kandidaten, self._markt_ik)
-        kandidaten = self._schwerpunkt_kandidaten(signale, kandidaten, jetzt)
+        kandidaten, gesehen = self._kandidaten(jetzt), set()
         bald, hoechstens = [], int(self.cfg["live"].get("max_gleiche_in_10_minuten", 2))
 
         def voll(richtung: str) -> bool:  # Rutscht der ganze Markt, wären fünf Shorts auf einmal fünfmal dieselbe Wette
             return sum(t.richtung == richtung and jetzt - datetime.fromisoformat(t.zeit) < timedelta(minutes=10)
                        for t in self.depot.trades[-20:]) >= hoechstens
+
+        def merken(sig: dict, richtung: str, fehlt: list[str], **mehr) -> None:
+            """Morgens Long, dann fällt der ganze Markt: Solche Aktien werden in beide Richtungen geprüft. Es zählt die, die näher dran ist."""
+            sym = sig["symbol"]
+            if sym in gesehen and (gesperrt(alt := beobachtet[sym]["fehlt"]), len(alt)) <= (gesperrt(fehlt), len(fehlt)):
+                return
+            gesehen.add(sym)
+            beobachtet[sym] = {"name": sig["name"], "richtung": richtung, **mehr, "fehlt": fehlt, "zeit": jetzt.isoformat(timespec="minutes")}
 
         for sig in self._schwerpunkt_zuerst(kandidaten, jetzt):
             if frei <= 0:
@@ -1168,22 +1201,18 @@ class LiveEngine(Sofort, Bedienung):
                 # Nach der US-Eröffnung zieht Amerika auch deutsche Aktien mit: nicht gegen den US-Markt handeln
                 vz = 1 if richtung == "LONG" else -1
                 if vz * us_markt["veraenderung"] < -self.cfg["live"]["markt_filter_prozent"] / 100:
-                    beobachtet[sym] = {"name": sig["name"], "richtung": richtung,
-                                       "fehlt": [f"US-Markt dagegen ({_pm_prozent(us_markt['veraenderung'])})"],
-                                       "zeit": jetzt.isoformat(timespec="minutes")}
+                    merken(sig, richtung, [f"US-Markt dagegen ({_pm_prozent(us_markt['veraenderung'])})"])
                     continue
             news = self._news_dagegen(sym, richtung)
             if news:
-                beobachtet[sym] = {"name": sig["name"], "richtung": richtung, "fehlt": [f"Nachricht dagegen: {news['titel']}"],
-                                   "zeit": jetzt.isoformat(timespec="minutes")}
+                merken(sig, richtung, [f"Nachricht dagegen: {news['titel']}"])
                 continue
             ik = ik or self._intraday(sym, jetzt)
             if ik is None:
                 continue
             ok, erfuellt, fehlt = pruefe_einstieg(richtung, ik, sig["atr"], self._markt_ik.get(region), self.cfg,
                                                   kandidat, sig.get("waehrung", "€"))
-            beobachtet[sym] = {"name": sig["name"], "richtung": richtung, "kurs": ik["kurs"], "fehlt": fehlt,
-                               "zeit": jetzt.isoformat(timespec="minutes")}
+            merken(sig, richtung, fehlt, kurs=ik["kurs"])
             if not ok:
                 self._reif.pop(sym, None)
                 if not voll(richtung) and (vorwarnung := self._fast_so_weit(sig, richtung, ik, fehlt)):
@@ -1456,8 +1485,8 @@ class LiveEngine(Sofort, Bedienung):
         return z + ([] if vor_start else self._wichtig_zeilen(jetzt, wichtig))
 
     def _wichtig_zeilen(self, jetzt: datetime, symbole: list[str]) -> list[str]:
-        """„⭐ Nvidia 182,40 $ · Long über 184,10 $, Short unter 179,90 $ · fehlt noch: …“ – wo die
-        Kaufsignale der wichtigen Werte auslösen (Spanne der ersten 30 Minuten) und was noch fehlt."""
+        """„⭐ Nvidia 182,40 $ · Long über 184,10 $ · Short unter 179,90 $“ – wo die Kaufsignale der wichtigen Werte
+        auslösen (Spanne der ersten 30 Minuten) oder was noch fehlt."""
         aktien = {a["symbol"]: a for a in self.cfg["watchlist"]}
         z = []
         for sym in symbole:
@@ -1471,9 +1500,7 @@ class LiveEngine(Sofort, Bedienung):
             elif not ik["or_fertig"]:
                 teile.append("Auslöse-Kurse nach den ersten 30 Minuten")
             else:
-                teile.append(f"Long über {eur(ik['or_hoch'], symbol=w)}, Short unter {eur(ik['or_tief'], symbol=w)}")
-                if satz := fehlt_kurz([f for f in (self.zustand.get("beobachtet", {}).get(sym) or {}).get("fehlt", []) if "Ausbruch" not in f]):
-                    teile.append(satz)
+                teile.append(self._marken_text(sym, ik, w, jetzt))
             z.append(" · ".join(teile))
         return z
 
@@ -1523,6 +1550,8 @@ class LiveEngine(Sofort, Bedienung):
         elif jetzt < ab:
             z.append(f"🛒 Noch kein Kaufsignal – US-Aktien kaufe ich frühestens ab {ab:%H:%M}, wenn der Kursverlauf "
                      "das Signal bestätigt. Dann kommt sofort „🟢 JETZT LONG KAUFEN“ bzw. „🔴 JETZT SHORT KAUFEN“.")
+        elif self._keine_kaeufe_mehr(jetzt):
+            z.append("🛒 Heute kommt kein neues Kaufsignal mehr: Bis zum Börsenschluss bliebe zu wenig Zeit.")
         else:
             z.append("🛒 Gerade kein Kaufsignal – bei keinem Kandidaten passt schon alles. Sobald es so weit ist, "
                      "kommt sofort „🟢 JETZT …“.")
@@ -1531,14 +1560,16 @@ class LiveEngine(Sofort, Bedienung):
         if erledigt:
             z.append("Heute schon erledigt: " + ", ".join(f"{t.name} {t.richtung.title()} {_pm_eur(t.ergebnis_eur)}"
                                                           for t in erledigt[:6]))
-        kand = self._schwerpunkt_zuerst([s for s in self._live_kandidaten(self.signale(jetzt) or [])
-                                         if not self.depot.offen_fuer(s["symbol"])], jetzt)
+        kand = [] if self._keine_kaeufe_mehr(jetzt) else self._schwerpunkt_zuerst(
+            [s for s in self._live_kandidaten(self.signale(jetzt) or []) if not self.depot.offen_fuer(s["symbol"])], jetzt)
         if kand:
             z += ["", "🎯 Kandidaten – kaufen erst beim JETZT-Signal:"]
             wort = "vorbörslich" if jetzt.astimezone(NEW_YORK).hour >= 4 else "über Nacht"
             for s in kand[:8]:
-                lang = s["_richtung"] == "LONG"
-                teile = [f"{'🟢' if lang else '🔴'} {s['name']} {s['_richtung'].title()}"]
+                b = self.zustand.get("beobachtet", {}).get(s["symbol"]) or {}  # fällt der Markt, ist inzwischen vielleicht Short näher dran
+                richtung = b.get("richtung") or s["_richtung"]
+                lang = richtung == "LONG"
+                teile = [f"{'🟢' if lang else '🔴'} {s['name']} {richtung.title()}"]
                 if zock_haupt(self.cfg) and s.get("atr") and s.get("kurs"):
                     p = zock_plan(lang, float(s["kurs"]), float(s["atr"]) / float(s["kurs"]), self.cfg)
                     teile.append(f"{eur(p['einsatz'], 0)} · ca. {p['hebel']:g}x")
@@ -1552,13 +1583,12 @@ class LiveEngine(Sofort, Bedienung):
                 elif s["symbol"] in self.zustand.get("einstiege", {}):
                     teile.append("heute schon gemeldet")
                 else:
-                    if satz := fehlt_kurz((self.zustand.get("beobachtet", {}).get(s["symbol"]) or {}).get("fehlt") or []):
+                    if satz := fehlt_kurz(b.get("fehlt") or []):
                         teile.append(satz)
                 z.append(" · ".join(teile))
         chips = self._schwerpunkt_zeilen(jetzt, vor_start=jetzt < auf)
         if chips:
-            z += [""] + chips + ["   → Hier kommt ein Kaufsignal schon beim bestätigten Ausbruch (nach oben Long, "
-                                 "nach unten Short)."]
+            z += [""] + chips + ([] if self._keine_kaeufe_mehr(jetzt) else ["   → Hier genügt für ein Kaufsignal schon der bestätigte Ausbruch."])
         if jetzt < auf and self.cfg["markt"].get("update_vorboerse"):
             werte = self._futures_werte(jetzt)
             if werte:

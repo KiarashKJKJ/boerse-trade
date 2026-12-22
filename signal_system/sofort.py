@@ -694,9 +694,11 @@ class Sofort:
         elif symbol in self.zustand.get("einstiege", {}):
             z.append("Heute gab es schon ein Kaufsignal, es ist abgeschlossen.")
         elif ik and ik["or_fertig"] and einstiegsfenster("US", jetzt):
-            z.append(f"🟢 Long über {eur(ik['or_hoch'], symbol=w)} · 🔴 Short unter {eur(ik['or_tief'], symbol=w)}")
-            if satz := fehlt_kurz((self.zustand.get("beobachtet", {}).get(symbol) or {}).get("fehlt") or [], 3):
-                z.append(satz[0].upper() + satz[1:])
+            kann, b = self._richtungen(symbol, jetzt), self.zustand.get("beobachtet", {}).get(symbol) or {}
+            marken = {"LONG": f"🟢 Long über {eur(ik['or_hoch'], symbol=w)}", "SHORT": f"🔴 Short unter {eur(ik['or_tief'], symbol=w)}"}
+            z.append(("" if len(kann) == 2 else "Heute nur ") + " · ".join(marken[r] for r in sorted(kann)) if kann else "Heute kommt hier kein Kaufsignal mehr.")
+            if b.get("richtung") in kann and (satz := fehlt_kurz(b.get("fehlt") or [], 3)):
+                z.append(f"Für {b['richtung'].title()} {satz}")
         else:
             z.append("Kaufsignale gibt es erst nach den ersten Minuten der US-Börse, wenn der Kurs die Richtung bestätigt.")
         if s := self._schlagzeile(symbol, jetzt):
@@ -730,7 +732,8 @@ class Sofort:
             s = signale.get(sym) or {}
             eintrag = {"s": sym, "n": a["name"], "k": round(x[0], 2), "v": round(x[1], 4), "m": mini}
             if ik and ik["or_fertig"]:
-                eintrag |= {"l": round(ik["or_hoch"], 2), "h": round(ik["or_tief"], 2)}
+                kann = self._richtungen(sym, jetzt)
+                eintrag |= {"l": round(ik["or_hoch"], 2), "h": round(ik["or_tief"], 2), **({"nur": min(kann, default="-")} if len(kann) < 2 else {})}
             if s.get("atr") and zock_haupt(self.cfg):
                 eintrag["x"] = zock_plan(True, x[0], float(s["atr"]) / float(s["kurs"]), self.cfg)["hebel"]
             b = self.zustand.get("beobachtet", {}).get(sym) or {}

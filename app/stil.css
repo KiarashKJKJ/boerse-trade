@@ -164,6 +164,7 @@ table.werte th:first-child, table.werte td:first-child { text-align: left; }
 @keyframes blitz-hoch { from { color: var(--hoch-text); } }
 @keyframes blitz-runter { from { color: var(--runter-text); } }
 .grenzen { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin-bottom: .6rem; }
+.grenzen > :only-child { grid-column: 1 / -1; }
 .grenze { border-radius: .8rem; padding: .6rem .75rem; background: var(--karte2); border-left: 4px solid var(--hoch); }
 .grenze.runter { border-color: var(--runter); }
 .grenze span, .grenze small { display: block; font-size: .82rem; color: var(--text2); }

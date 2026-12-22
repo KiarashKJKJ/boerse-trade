@@ -634,8 +634,7 @@ def test_schwerpunkt_chip_block_in_bericht_update_und_stand_jetzt(umgebung):
     assert "Nasdaq-Future +0,4 % seit US-Schluss\n🤖 KI-Chips vorbörslich: Nvidia +2,5 %\n" in text
     assert "🌅" not in text and "📰 Nvidia: Nvidia erhält Großauftrag" in text
     stand = e.jetzt_text(_um(11, 5))
-    assert "\n🤖 KI-Chips vorbörslich: Nvidia +2,5 %\n   → Hier kommt ein Kaufsignal schon beim bestätigten " \
-           "Ausbruch (nach oben Long, nach unten Short)." in stand
+    assert "\n🤖 KI-Chips vorbörslich: Nvidia +2,5 %\n   → Hier genügt für ein Kaufsignal schon der bestätigte Ausbruch." in stand
 
     # Während der US-Börse: Halbleiter-Index und jede Chip-Aktie seit gestern
     _index_intraday(u.pfad, "NVDA", NEW_YORK, "09:30", 100.0, aenderung=0.02)
@@ -675,8 +674,7 @@ def test_schwerpunkt_wichtiger_wert_trotz_starker_schwankung(umgebung, monkeypat
     assert zeilen[0].startswith("🤖 KI-Chips: Nvidia ") and zeilen[1].endswith("Auslöse-Kurse nach den ersten 30 Minuten")
     ik = e._intraday("NVDA", _um(16, 1))
     zeilen = e._schwerpunkt_zeilen(_um(16, 1), vor_start=False)
-    assert zeilen[1] == (f"⭐ Nvidia {eur(ik['kurs'], symbol='$')} · Long über {eur(ik['or_hoch'], symbol='$')}, "
-                         f"Short unter {eur(ik['or_tief'], symbol='$')}")
+    assert zeilen[1] == f"⭐ Nvidia {eur(ik['kurs'], symbol='$')} · Über der Long-Marke ({eur(ik['or_hoch'], symbol='$')}) · noch kein Kaufsignal"
 
     # Ausbruch nach oben: JETZT LONG – gegen die Tagesanalyse (eher Short) und mit deutlicher Warnung
     e._markt_ik = {}
@@ -687,6 +685,53 @@ def test_schwerpunkt_wichtiger_wert_trotz_starker_schwankung(umgebung, monkeypat
     assert "⚠️ Sonst gesperrt: Nvidia schwankt gerade extrem (126% pro Jahr) – nur heute als wichtiger Wert dabei." in kauf
     zeile = e._schwerpunkt_zeilen(_um(16, 25), vor_start=False)[1]
     assert " · 💼 Long seit 16:21 (100,70 $): ca. " in zeile and "Ziel" in zeile and "Stop" in zeile, zeile
+
+
+def test_marken_nur_auf_der_seite_auf_der_ein_signal_kommen_kann(umgebung, monkeypatch):
+    """Morgens Long markiert: „Short unter …“ wäre ein leeres Versprechen, solange der Markt nicht deutlich fällt."""
+    u, e = umgebung, umgebung.engine
+    _hebel_stil(u.cfg)
+    amzn = {"symbol": "NVDA", "name": "Nvidia", "region": "US", "waehrung": "$", "aktion": "ABWARTEN", "score": 0.3,
+            "konfidenz": 0.0, "atr": 2.0, "kurs": 100.0, "position": None}
+    monkeypatch.setattr(e, "signale", lambda j: [amzn])
+    um, tief = _um(17, 0), {"kurs": 98.0, "or_hoch": 101.0, "or_tief": 99.0, "or_fertig": True}
+    e._markt_ik = {"US": {"veraenderung": -0.002}}
+    assert e._richtungen("NVDA", um) == {"LONG"}
+    assert e._marken_text("NVDA", tief, "$", um) == e._marken_text("NVDA", {**tief, "kurs": 100.0}, "$", um) == "heute nur Long über 101,00 $"
+    assert e._marken_text("NVDA", {**tief, "kurs": 101.5}, "$", um) == "Über der Long-Marke (101,00 $) · noch kein Kaufsignal"
+    e._markt_ik = {"US": {"veraenderung": -0.015}}   # der ganze Markt rutscht: jetzt zählt auch Short
+    assert e._marken_text("NVDA", {**tief, "kurs": 100.0}, "$", um) == "Long über 101,00 $ · Short unter 99,00 $"
+    assert e._marken_text("NVDA", tief, "$", um) == "Unter der Short-Marke (99,00 $) · noch kein Kaufsignal"
+    assert e._marken_text("NVDA", tief, "$", _um(20, 45)) == "heute kommt hier kein Kaufsignal mehr", "ab 20:30 zu spät"
+    e.zustand["einstiege"]["NVDA"] = _um(16, 5).isoformat()
+    assert e._richtungen("NVDA", um) == set(), "jede Aktie höchstens einmal am Tag"
+    monkeypatch.setattr(e, "signale", lambda j: [])
+    assert e._richtungen("AMD", um) == {"LONG", "SHORT"}, "noch kein Tagesbericht: nichts ausschließen"
+
+
+def test_beide_richtungen_geprueft_die_naehere_steht_in_stand_jetzt(umgebung, monkeypatch):
+    """22.12.2026: „🟢 Tesla Long · fehlt noch: Ausbruch unter 382,68 $“ – Richtung und Bedingung gehörten zu verschiedenen Prüfungen."""
+    u, e = umgebung, umgebung.engine
+    _hebel_stil(u.cfg)
+    sig = {"symbol": "NVDA", "name": "Nvidia", "region": "US", "waehrung": "$", "aktion": "ABWARTEN", "score": 0.3,
+           "konfidenz": 0.0, "atr": 2.0, "kurs": 100.0, "position": None}
+    monkeypatch.setattr(e, "signale", lambda j: [sig])
+    e._markt_ik = {"US": {"veraenderung": -0.015}}
+
+    def lage(preise):
+        schreibe_intraday(u.pfad, "NVDA", tagesbalken(VORTAG, "09:30", 78, [100.0] * 78) + tagesbalken(TAG, "09:30", len(preise), preise, volumen=2000), vortag=100.0)
+        e._einstiege(_um(17, 0))
+        e.depot.trades.clear(), e.zustand["einstiege"].clear()
+        return e.zustand["beobachtet"].get("NVDA"), e.jetzt_text(_um(17, 0))
+
+    b, text = lage([100.0, 100.4, 99.6, 100.2, 99.8, 100.0] + [100.0 - 0.02 * i for i in range(12)])
+    assert b["richtung"] == "SHORT" and b["fehlt"][0].startswith("Ausbruch unter")
+    assert "🔴 Nvidia Short · " in text and "fehlt noch: Ausbruch unter" in text and "Nvidia Long" not in text
+    b, text = lage([100.0, 100.4, 99.6, 100.2, 99.8, 100.0] + [100.0 + 0.02 * i for i in range(12)])
+    assert b["richtung"] == "LONG" and "🟢 Nvidia Long · " in text and "Ausbruch über" in text and "Ausbruch unter" not in text
+
+    abends = e.jetzt_text(_um(20, 45))
+    assert "Heute kommt kein neues Kaufsignal mehr" in abends and "🎯 Kandidaten" not in abends
 
 
 def test_richtung_im_zwischenstand_behauptet_nicht_zu_viel():
@@ -746,11 +791,11 @@ def test_schwerpunkt_boersenstart_vorher_zum_start_und_danach(umgebung):
     assert f"   → Über der Long-Marke ({eur(ik['or_hoch'], symbol='$')}) · " in u.gesendet[-1] and ik["or_fertig"]
     assert "kommt sofort „🟢 JETZT LONG KAUFEN“" in u.gesendet[-1], "die Erklärung steht einmal dabei"
     ruhig = {**ik, "kurs": (ik["or_hoch"] + ik["or_tief"]) / 2}
-    assert e._marken_text("NVDA", ruhig, "$").startswith("Long über ") and "Short unter" in e._marken_text("NVDA", ruhig, "$")
+    assert e._marken_text("NVDA", ruhig, "$", _um(16, 5)).startswith("Long über ") and "Short unter" in e._marken_text("NVDA", ruhig, "$", _um(16, 5))
     e.zustand["beobachtet"] = {"NVDA": {"richtung": "LONG", "fehlt": ["mehr Volumen"]}}
-    assert e._marken_text("NVDA", ik, "$").endswith("· fehlt noch: mehr Volumen")
+    assert e._marken_text("NVDA", ik, "$", _um(16, 5)).endswith("· fehlt noch: mehr Volumen")
     e.zustand["beobachtet"]["NVDA"]["richtung"] = "SHORT"
-    assert e._marken_text("NVDA", ik, "$").endswith("· noch kein Kaufsignal"), "fehlt für die andere Richtung: hier ohne Belang"
+    assert e._marken_text("NVDA", ik, "$", _um(16, 5)).endswith("· noch kein Kaufsignal"), "fehlt für die andere Richtung: hier ohne Belang"
     n = len(u.gesendet)
     e._boersenstart(_um(16, 31))
     assert len(u.gesendet) == n, "nach 60 Minuten Schluss"
