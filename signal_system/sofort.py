@@ -298,7 +298,7 @@ class Sofort:
             self.ticker.sofort(symbol)  # jetzt gleich nachsehen, nicht erst beim nächsten Takt
         aktie, beste, punkte_beste = (self._aktie(symbol) if symbol else None), None, 0.0
         for m in self.ticker.letzte(45):
-            titel_passt = aktie is not None and eilnews.nennt(m.titel, aktie)
+            titel_passt = aktie is not None and aktie in eilnews.betroffen(m.titel, self.cfg["watchlist"])
             e = eilnews.einordnen(m, aktie) if titel_passt else eilnews.einordnen(m, None)
             if e is None or (e.wirkung == 0 and not eilnews.serioes(m.quelle)):
                 continue
@@ -314,8 +314,8 @@ class Sofort:
             return
         nc = self.cfg.get("news") or {}
         for m in self.ticker.neue():
-            m.titel = eilnews.saeubern(m.titel)
-            treffer = [a for a in self.cfg["watchlist"] if eilnews.nennt(m.titel, a)]
+            m.titel = eilnews.saeubern(m.titel, self.cfg["watchlist"])
+            treffer = eilnews.betroffen(m.titel, self.cfg["watchlist"])
             if len(treffer) > 3:
                 treffer = []  # Sammelmeldung („Apple, Nvidia, Tesla und …“)
             for a in treffer or [None]:
@@ -392,6 +392,10 @@ class Sofort:
                                             if seit else "", ("Nasdaq " if not a and not seit else "") + f"{seit_wort(jetzt)} {pm_prozent(heute[1])}") if t))
         if gegenlaeufig:
             z.append("Achtung: Der Kurs läuft genau andersherum als erwartet. Es zählt der Kurs.")
+        if a and eilnews.chipregel(m.titel):
+            andere = [b["name"] for b in self.cfg["watchlist"] if b["symbol"] in ("NVDA", "AMD", "AVGO", "MU") and b is not a]
+            if andere:
+                z.append("Kann auch " + ", ".join(andere) + " bewegen.")
         t = self.depot.offen_fuer(symbol) if a else None
         if t:
             z.append(self._position_zeile(symbol, dagegen=stimmung != 0 and (stimmung > 0) != (t.richtung == "LONG")))

@@ -243,6 +243,20 @@ def nennt(titel: str, aktie: dict) -> bool:
     return not (aktie["symbol"] == "JPM" and _BANK_ALS_ANALYST.search(titel))
 
 
+_CHIPREGEL = re.compile(r"^(?=.*(?:\b(?:chips?|semiconductors?|gpus?|h20|h200)\b|halbleiter)).*\b(?:u\.?s\.?|usa|america\w*|trump|white house|commerce|congress|kongress|senate?|house|"
+                        r"lawmakers?|china|chinese|beijing|netherlands|dutch|eu)\b", re.IGNORECASE)
+
+
+def chipregel(titel: str) -> bool:
+    """Neue oder gelockerte Exportregeln für Chips: Das trifft zuerst Nvidia, auch wenn kein Firmenname dasteht."""
+    return bool(_CHIPREGEL.search(titel)) and any(k.muster.search(titel) for k in KLASSEN if k.name.startswith("Exportregeln"))
+
+
+def betroffen(titel: str, watchlist: list[dict]) -> list[dict]:
+    """Die Aktien, um die es in einer Schlagzeile geht."""
+    return [a for a in watchlist if nennt(titel, a)] or [a for a in watchlist if a["symbol"] == "NVDA" and chipregel(titel)]
+
+
 _KONKURRENZ = re.compile(r"\b(?:tak(?:es?|ing) on|challeng(?:es?|ing)|to rival|rival+ing|compet(?:es?|ing) with|threat to|tak(?:es?|ing) aim at|undercut(?:s|ting)?|"
                          r"alternatives? to|(?:reliance|dependence) on|instead of|replac(?:es?|ing))\s+"
                          r"((?:(?!(?:for|with|in|at|by|from|as|after|amid|to|on|over)\b)[\w'’.&-]+,?(?:\s+|$)){1,6})", re.IGNORECASE)
@@ -267,7 +281,7 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
         return None
     if aktie is None:
         return _aus_klassen(m.titel, MARKT_KLASSEN) if _SCHNELL_MARKT.search(m.quelle) else None
-    if not nennt(m.titel, aktie):
+    if not nennt(m.titel, aktie) and not (aktie["symbol"] == "NVDA" and _SCHNELL_MARKT.search(m.quelle) and chipregel(m.titel)):
         return None
     if _gegen(m.titel, aktie):
         return Einordnung("Konkurrenz", 1, -0.45, False)
@@ -389,9 +403,11 @@ def lies_telegram(text: str, name: str) -> list[Meldung]:
 _ANHANG = re.compile(r"\s+(?:By|von) Investing\.com$|\s+[-–] [^()]{2,60}\((?:NASDAQ|NYSE)\w*: ?[\w.]+\)$|\s*\.\.\.$|\s+\$[A-Z]{1,5}(?=\s|$)")
 
 
-def saeubern(titel: str) -> str:
-    """„… By Investing.com“ und angehängte Kürzel wie „$META“ weglassen."""
-    return re.sub(r"\s+", " ", _ANHANG.sub("", titel)).strip()
+def saeubern(titel: str, watchlist: list[dict] = ()) -> str:
+    """„… By Investing.com“ und angehängte Kürzel wie „$META“ weglassen. Steht der Firmenname sonst nirgends, kommt er dazu."""
+    kurz = re.sub(r"\s+", " ", _ANHANG.sub("", titel)).strip()
+    fehlt = [a["name"] for a in watchlist if re.search(rf"\${re.escape(a['symbol'])}\b", titel) and not nennt(kurz, a)]
+    return f"{kurz} ({', '.join(fehlt[:3])})" if fehlt else kurz
 
 
 def _schreibweise(titel: str) -> str:
@@ -494,8 +510,8 @@ def aktuelle_lage(quellen: list[Quelle], watchlist: list[dict], stunden: float =
                  if -0.2 <= m.alter_stunden(jetzt) <= stunden]
     treffer = []
     for m in meldungen:
-        m.titel = saeubern(m.titel)
-        aktien = [a for a in watchlist if nennt(m.titel, a)]
+        m.titel = saeubern(m.titel, watchlist)
+        aktien = betroffen(m.titel, watchlist)
         for a in aktien[:3] if len(aktien) <= 3 else []:
             if (e := einordnen(m, a)) is not None and (serioes(m.quelle) or e.wirkung >= 3):
                 treffer.append((a["symbol"], m, e))

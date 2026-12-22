@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from signal_system.eilnews import (NewsGedaechtnis, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, ist_muell,
+from signal_system.eilnews import (NewsGedaechtnis, betroffen, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, ist_muell,
                                    konjunktur_deutsch, lies_telegram, marktrelevant, nennt, quellen_aus_config, saeubern, serioes)
 from signal_system.news import Meldung
 
@@ -119,6 +119,22 @@ def test_richtung_wird_nicht_geraten():
     assert e.stimmung == 0, "abgelehnte Lockerung ist keine gute Nachricht"
 
 
+def test_chipregeln_treffen_nvidia_auch_ohne_namen():
+    alle = list(AKTIEN.values())
+
+    def lage(titel, quelle="CNBC"):
+        x = betroffen(titel, alle)
+        return [a["symbol"] for a in x], einordnen(m(titel, quelle), x[0]) if x else None
+
+    wer, e = lage("Trump signs AI chip export control bills into law")
+    assert wer == ["NVDA"] and e.wirkung == 3 and e.stimmung < -0.5
+    wer, e = lage("Trump vetoes chip export bill")
+    assert wer == ["NVDA"] and e.stimmung > 0.5
+    assert lage("Trump signs AI chip export control bills into law", "Irgendein Blog") == (["NVDA"], None), "ohne Namen nur aus schnellen Quellen"
+    assert lage("Snack maker recalls potato chips across the US") == ([], None)
+    assert lage("Apple hit by US export curbs on AI chips")[0] == ["AAPL"], "steht ein Name da, zählt der"
+
+
 def test_unbekannte_quelle_braucht_den_kurs_als_bestaetigung():
     assert einordnen(m("Apple raises outlook for holiday quarter", "Reuters"), AKTIEN["AAPL"]).wirkung == 3
     assert einordnen(m("Apple raises outlook for holiday quarter", "Irgendein Blog"), AKTIEN["AAPL"]).wirkung == 2
@@ -176,6 +192,8 @@ def test_firmennamen_und_saeubern():
     assert saeubern("Oracle slides on capex By Investing.com") == "Oracle slides on capex"
     assert saeubern("Analyst backs chipmaker - NVIDIA (NASDAQ:NVDA)") == "Analyst backs chipmaker"
     assert saeubern("Fed holds rates - what now (live)") == "Fed holds rates - what now (live)"
+    assert saeubern("CEO sees strong demand into 2027. $META $XYZ", list(AKTIEN.values())) == "CEO sees strong demand into 2027. (Meta)"
+    assert saeubern("Meta launches Muse Network for agents. $META", list(AKTIEN.values())) == "Meta launches Muse Network for agents."
     assert _schreibweise("NVIDIA CEO SAYS US EXPORT CURBS HURT Q4 SALES") == "Nvidia CEO says US export curbs hurt Q4 sales"
     assert ist_muell("Kurz") and ist_muell("엔비디아 주가 상승 소식 전해드립니다", "한국경제")
     assert ist_muell("Netflix’s 8-Episode Crime Thriller Beats ‘Ozark’ at Its Own Game", "Collider")

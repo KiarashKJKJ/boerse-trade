@@ -29,7 +29,7 @@ from .bilder import HOCH, RUNTER, Linie, Marke
 from .claude_news import ClaudeAnalyse
 from .config import ordner, regionen, schwerpunkt
 from .data import KeineDaten, lade_kurse
-from .eilnews import NewsGedaechtnis, aehnlich, aktuelle_lage, einordnen, nennt, serioes
+from .eilnews import NewsGedaechtnis, aehnlich, aktuelle_lage, betroffen, einordnen, serioes
 from .indicators import berechne_alle
 from .intraday import ausserboerslich, kennzahlen, lade_intraday
 from .kalender import Kalender
@@ -1240,7 +1240,7 @@ class LiveEngine(Sofort):
         zeilen, schon = [], []
         treffer = []
         for m in self.ticker.letzte(minuten):
-            aktie = next((a for a in self.cfg["watchlist"] if nennt(m.titel, a)), None)
+            aktie = next(iter(betroffen(m.titel, self.cfg["watchlist"])), None)
             e = einordnen(m, aktie)
             if e is not None and e.wirkung and (serioes(m.quelle) or e.wirkung >= 3):
                 treffer.append((e.wirkung, m, e, aktie))

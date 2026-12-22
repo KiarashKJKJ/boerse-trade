@@ -217,6 +217,16 @@ def test_kurs_laeuft_gegen_die_nachricht(buehne):
     assert b.engine._news_dagegen("AAPL", "LONG") and not b.engine._news_dagegen("AAPL", "SHORT"), "der Kurs entscheidet"
 
 
+def test_chipregel_ohne_firmennamen_kommt_sofort(buehne):
+    b = buehne()
+    b.cfg["watchlist"] += [{"symbol": s, "name": n, "region": "US", "suche": [n]} for s, n in (("AMD", "AMD"), ("MU", "Micron"))]
+    b.weiter(20, NVDA=100.0)
+    b.meldung("Trump signs AI chip export control bills into law", quelle="CNBC")
+    texte = b.weiter(8, NVDA=100.0)
+    assert len(texte) == 1 and texte[0].startswith("📰 Nvidia: Exportregeln und Verbote – eher schlecht 📉"), texte
+    assert "Kann auch AMD, Micron bewegen." in texte[0]
+
+
 def test_konjunkturdaten_werden_gebuendelt(buehne):
     b = buehne(um(14, 30, 20))
     for t in ("US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)", "US Core CPI MoM Actual 0.4% (Forecast 0.2%, Previous 0.2%)"):
