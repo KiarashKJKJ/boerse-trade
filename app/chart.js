@@ -2,6 +2,7 @@
 import { unb64 } from "./krypto.js";
 
 const SVG = "http://www.w3.org/2000/svg";
+const ZEICHNER = new WeakMap(); // Zeichenfläche → „passe dich an deine Breite an“
 const uhr = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
 const tagKurz = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", weekday: "short", day: "2-digit", month: "2-digit" });
 const nyTeile = new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit" });
@@ -222,11 +223,18 @@ export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
   }
 
   let breite = 0;
-  new ResizeObserver(([e]) => {
-    const neu = Math.floor(e.contentRect.width);
+  const anpassen = () => {
+    const neu = Math.floor(flaeche.getBoundingClientRect().width);
     if (neu > 80 && neu !== breite) zeichnen((breite = neu));
-  }).observe(flaeche);
+  };
+  ZEICHNER.set(flaeche, anpassen);
+  new ResizeObserver(anpassen).observe(flaeche); // Handy gedreht, Schrift vergrößert
   return huelle;
+}
+
+/** Alle Charts in einem Element sofort zeichnen – nicht erst, wenn der Browser das nächste Bild malt. */
+export function chartsZeichnen(element) {
+  for (const f of element.querySelectorAll(".chart-flaeche")) ZEICHNER.get(f)?.();
 }
 
 /** Tabelle zum Chart (zum Nachlesen und für Vorlese-Programme). */

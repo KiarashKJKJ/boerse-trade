@@ -239,6 +239,37 @@ def teste_strom(symbole: list[str], sekunden: float) -> None:
         print(f"Verzug: Mitte {statistics.median(verzug):.1f} s, 90 % unter {verzug[int(len(verzug) * 0.9)]:.1f} s")
 
 
+def marktwerte_im_strom(sekunden: float = 50) -> str:
+    """Welche Marktwerte liefert der Live-Strom wirklich, mit welchem Verzug, und wie alt sind ihre letzten Kerzen?"""
+    from websockets.sync.client import connect
+    from yfinance.pricing_pb2 import PricingData
+    from signal_system.kurse import lade_alle
+    symbole = ["QQQ", "SPY", "NQ=F", "ES=F", "^NDX", "^IXIC", "^GSPC", "^VIX", "SMH", "NVDA"]
+    zeilen, verzug, letzte = [f"Marktwerte im Live-Strom ({sekunden:g} s):"], {s: [] for s in symbole}, {}
+    try:
+        kerzen = {s: (datetime.now(timezone.utc) - d.index[-1]).total_seconds() / 60 for s, d in lade_alle(symbole, "1m", "1d").items()}
+        start = time.time()
+        with connect(STROM_URL, open_timeout=15) as ws:
+            ws.send(json.dumps({"subscribe": symbole}))
+            while time.time() - start < sekunden:
+                try:
+                    roh = json.loads(ws.recv(timeout=5))
+                except TimeoutError:
+                    continue
+                p = PricingData()
+                p.ParseFromString(base64.b64decode(roh.get("message", "")))
+                if p.id in verzug:
+                    verzug[p.id].append(time.time() - p.time / 1000)
+                    letzte[p.id] = f"{p.price:.2f} (Phase {p.market_hours})"
+    except Exception as e:  # nur eine Messung
+        return f"Marktwerte im Live-Strom: {type(e).__name__}: {str(e)[:200]}"
+    for s in symbole:
+        v = sorted(verzug[s])
+        zeilen.append(f"  {s:6} {len(v):4} Kurse" + (f" · Verzug Mitte {statistics.median(v):.1f} s, höchstens {v[-1]:.0f} s · {letzte[s]}" if v else "")
+                      + (f" · letzte 1-Minuten-Kerze {kerzen[s]:.0f} Min alt" if s in kerzen else " · keine Kerzen"))
+    return "\n".join(zeilen)
+
+
 def teste_last(symbole: list[str], abstand: float = 5, mal: int = 8) -> None:
     """Verträgt Yahoo eine Abfrage aller Werte alle paar Sekunden?"""
     print(f"\n== Alle Werte {mal}x im Abstand von {abstand:g} s")
@@ -425,6 +456,7 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
             text = f"FEHLER {type(e).__name__}: {e}"
         print(f"\n### {name}: {time.monotonic() - t1:.1f} s, {len(text)} Zeichen\n{text[:1500]}")
 
+    messung = ThreadPoolExecutor(1).submit(marktwerte_im_strom, max(20.0, minuten * 60 - 8))
     pulse, kurse, t0 = [], {}, time.monotonic()
     while time.monotonic() - t0 < minuten * 60:
         t1 = time.perf_counter()
@@ -435,6 +467,7 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
             kurse[s] = len(v)
         time.sleep(4)
     print(f"Live-Strom an: {engine.speicher.live} · Kurse je Wert in 10 Min: {kurse}")
+    print(messung.result(timeout=60))
     print(f"{len(pulse)} Pulse, im Mittel {1000 * sum(pulse) / len(pulse):.0f} ms, längster {1000 * max(pulse):.0f} ms")
     meldungen = engine.ticker.letzte(24 * 60)
     print(f"Nachrichten im Ticker: {len(meldungen)} aus {len({m.quelle for m in meldungen})} Quellen")

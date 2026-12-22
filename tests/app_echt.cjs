@@ -14,6 +14,7 @@ const bilder = process.argv[2] || "";
 const ergebnis = [];
 const pruefe = (was, ok, info = "") => { ergebnis.push(ok); console.log(`${ok ? "✅" : "❌"} ${was}${info ? "  " + info : ""}`); };
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
+let notfall = async () => {};
 async function bis(tun, sekunden, pause = 100) {
   const ende = Date.now() + sekunden * 1000;
   for (;;) {
@@ -43,6 +44,12 @@ async function bis(tun, sekunden, pause = 100) {
   s.on("pageerror", (e) => fehler.push(String(e)));
   s.on("console", (m) => { if (m.type() === "error") fehler.push(m.text()); });
   const bild = async (name) => { if (bilder) await s.screenshot({ path: path.join(bilder, name + ".jpg"), type: "jpeg", quality: 60 }).catch(() => {}); };
+
+  notfall = async () => {
+    console.log("Zu sehen war:\n" + (await s.locator("body").innerText()).slice(0, 600));
+    console.log("Fehler im Browser: " + (fehler.join(" | ") || "keine"));
+    await bild("abbruch");
+  };
 
   await s.goto(adresse);
   await s.getByLabel("Dein Code").fill(code);
@@ -98,4 +105,8 @@ async function bis(tun, sekunden, pause = 100) {
   kind.stdin.write("ende\n");
   console.log(`${ergebnis.filter(Boolean).length} von ${ergebnis.length} Prüfungen bestanden`);
   process.exit(ergebnis.every(Boolean) ? 0 : 1);
-})().catch((e) => { console.error("ABBRUCH", e); process.exit(2); });
+})().catch(async (e) => {
+  console.error("ABBRUCH", e);
+  await Promise.race([notfall().catch(() => {}), warte(10000)]);
+  process.exit(2);
+});

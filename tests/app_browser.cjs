@@ -102,6 +102,8 @@ function attrappen({ standalone, push }) {
   await s.getByText("Der Code stimmt nicht").waitFor();
   await bild(s, "code");
   await s.getByLabel("Dein Code").fill("  https://ntfy.sh/" + u.code.toUpperCase() + " ");
+  await s.evaluate(() => dispatchEvent(new Event("beforeinstallprompt", { cancelable: true }))); // Chrome bietet das Installieren an
+  pruefe("Getippter Code bleibt stehen, wenn Chrome das Installieren anbietet", (await s.getByLabel("Dein Code").inputValue()).includes(u.code.toUpperCase()));
   await s.getByRole("button", { name: "Weiter" }).click();
   await s.getByRole("heading", { name: "Passt!" }).waitFor();
   pruefe("Code angenommen (auch als Link und groß geschrieben)", true);
@@ -117,6 +119,8 @@ function attrappen({ standalone, push }) {
   // 3. Startseite mit Verlauf, offenem Trade und Live-Kurs
   await s.locator(".trade").first().waitFor();
   await s.locator(daten ? ".meldung" : ".meldung.runter, .meldung.hoch").first().waitFor();
+  const sofort = await s.evaluate(() => { const f = [...document.querySelectorAll(".chart-flaeche")]; return [f.length, f.filter((x) => x.firstChild).length, getComputedStyle(document.getElementById("inhalt")).opacity]; });
+  pruefe("Inhalt und Charts sind sofort da", sofort[0] > 0 && sofort[0] === sofort[1] && sofort[2] === "1", sofort.join(" / "));
   await s.waitForTimeout(400);
   pruefe("Meldungen im Verlauf", (await s.locator(".meldung").count()) >= 4);
   pruefe("Kerzen-Chart gezeichnet", (await s.locator(".meldung svg .kerze-hoch").count()) >= 2);
@@ -245,7 +249,9 @@ function attrappen({ standalone, push }) {
   pruefe("Nichts ragt seitlich heraus", breite <= 0, `${breite} px`);
   await browser.close();
   u.befehl("ende");
-  const echte = fehler.filter((f) => !/ERR_INTERNET_DISCONNECTED|Failed to load resource|offline|network connection was lost|TypeError: (Load failed|Failed to fetch)/i.test(f));
+  // Für Bildschirmfotos schiebt Playwright in WebKit selbst einen <style> in die Seite. Den lehnt unsere Seite zu Recht ab.
+  const echte = fehler.filter((f) => !/ERR_INTERNET_DISCONNECTED|Failed to load resource|offline|network connection was lost|TypeError: (Load failed|Failed to fetch)/i.test(f)
+    && !(art === "webkit" && f.startsWith("Refused to apply a stylesheet")));
   pruefe("Keine Fehler im Browser", !echte.length, echte.join("\n   "));
   console.log(`${pruefungen.filter(Boolean).length} von ${pruefungen.length} Prüfungen bestanden`);
   process.exit(pruefungen.every(Boolean) ? 0 : 1);

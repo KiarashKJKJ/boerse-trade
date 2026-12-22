@@ -1,7 +1,7 @@
 // Börsen-Signale: die App. Zeigt Meldungen, Kerzen-Charts, Live-Kurse und offene Trades,
 // nimmt Push-Mitteilungen an und stellt dem System Fragen.
 import { el, mitEmoji, sicherer, symbol, textbild } from "./ansicht.js";
-import { anteil, entpacke, kerzenChart, kerzenTabelle, kurslinie, prozent, zahl } from "./chart.js";
+import { anteil, chartsZeichnen, entpacke, kerzenChart, kerzenTabelle, kurslinie, prozent, zahl } from "./chart.js";
 import { Kanal } from "./kanal.js";
 import { b64, kennungAus, schluesselAusCode, unb64 } from "./krypto.js";
 import { LiveKurse } from "./kurse.js";
@@ -52,7 +52,8 @@ const waehrung = (s) => (/\.DE$/.test(s) ? "€" : "$");
 function kursVon(s) {
   const aktie = z.stand?.w.find((w) => w.s === s), index = z.stand?.i.find((i) => i[2] === s), live = z.kurse.get(s);
   const alt = aktie ? { kurs: aktie.k, v: aktie.v } : index ? { kurs: index[3], v: index[1] } : null;
-  if (!live || (alt && live.zeit / 1000 < z.stand.t)) return alt;
+  // Der Stand trägt die Zeit des Absendens, seine Kurse können ein paar Sekunden älter sein: im Zweifel zählt der Live-Kurs
+  if (!live || (alt && live.zeit / 1000 < z.stand.t - 15)) return alt;
   const v = alt?.kurs && standFrisch() ? ((1 + alt.v) * live.kurs) / alt.kurs - 1 : (live.prozent || 0) / 100;
   return { kurs: live.kurs, v, live: true };
 }
@@ -320,6 +321,7 @@ function ansichtAktie(s) {
     check.replaceChildren(...[pruefung(s)].filter(Boolean));
     const f = z.fragen.get("aktie" + s);
     antworten.replaceChildren(...[antwort(f, { gross: true }), (!f || f.zustand !== "laeuft") && el("button", { class: "knopf breit", onclick: () => frage("aktie", s) }, symbol("lupe"), f ? "Noch einmal prüfen" : `Was sagt das System zu ${name}?`)].filter(Boolean));
+    chartsZeichnen(antworten);
   };
   z.aktieAuffrischen();
   const dazu = z.meldungen.filter((m) => m.s === s && m.a !== "antwort").slice(0, 8);
@@ -473,6 +475,7 @@ function zeichne() {
   leisteZeichnen();
   $("inhalt").replaceChildren((TABS[name]?.[2] || EXTRA[name])(wert));
   $("inhalt").dataset.ort = name;
+  chartsZeichnen($("inhalt"));
 }
 
 /** Nach neuen Daten auffrischen, ohne den Leser zu stören. */
@@ -701,11 +704,15 @@ async function teilen() {
 
 async function los() {
   addEventListener("hashchange", wechsel);
-  addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); z.installieren = e; if (!z.schluessel) zeichne(); });
+  addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    z.installieren = e;
+    if (ort()[0] === "installieren") zeichne(); // sonst verschwindet der Code, der gerade getippt wird
+  });
   document.addEventListener("visibilitychange", () => (document.hidden ? versteckt() : sichtbar()));
   addEventListener("online", sichtbar);
   $("neues").addEventListener("click", () => { scrollTo({ top: 0 }); zeichne(); });
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => zeichne());
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (ort()[0] !== "code") zeichne(); });
   setInterval(() => {
     if (!z.schluessel || document.hidden) return;
     kopfZeichnen();

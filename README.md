@@ -1,18 +1,19 @@
 # Börsen-Signal-System
 
-Sagt dir jeden Tag, **welche Aktie LONG, SHORT oder ABWARTEN**, mit **Hebel, Knock-out-Schwelle,
-Stop-Loss, Kursziel und Einsatz in Euro**, passend für Knock-outs bei Trade Republic. Im
-**Live-Modus** beobachtet es den Handelstag und schickt dir eine **Push-Nachricht aufs Handy**
-(kostenlose App ntfy, auf Wunsch zusätzlich Telegram), sobald etwas zu tun ist:
+Sagt dir, **wann du bei welcher Aktie LONG oder SHORT kaufen und wieder verkaufen kannst**, mit **Hebel,
+Knock-out-Schwelle, Stop, Ziel und Einsatz in Euro**, passend für Knock-outs bei Trade Republic. Es
+beobachtet die Kurse live und liest über 20 Nachrichtenquellen mit. Alles Wichtige kommt sofort **aufs
+Handy: in die eigene App** (Ordner `app/`, kostenlos für den Home-Bildschirm) und/oder in die App ntfy.
+Zu fast jeder Meldung gibt es einen **Kerzen-Chart**.
 
 ```
 📊 Börsen-Signale Mi 09.12.2026                 ← jeden Morgen der Tagesbericht
 ⏰ In 40 Min (14:30 Uhr): USA: Inflationsdaten  ← Vorwarnung vor wichtigen Terminen
-🟢 JETZT LONG KAUFEN: Nvidia (NVDA)                  ← wenn der Kursverlauf das Signal bestätigt
-📰 Nvidia: Gewinnwarnung …                      ← wichtige Nachrichten
-   ⚠️ Widerspricht deinem LONG
-🔴 JETZT LONG VERKAUFEN (Stop erreicht): Nvidia ← Ausstiege: Stop, Ziel, Zahlen, News
-🌙 Bilanz Mi 09.12. (Papierdepot): −45 €        ← abends: was hat es gebracht?
+🟢 JETZT LONG KAUFEN: Nvidia (NVDA)             ← wenn der Kursverlauf es bestätigt
+⚡ Nvidia −1,2 % in 4 Minuten                   ← Kurssprung, mit möglichem Grund
+📰 Nvidia: Exportregeln und Verbote – eher schlecht 📉
+🛑 JETZT LONG VERKAUFEN (Stop erreicht): Nvidia ← Ausstiege: Stop, Ziel, Zahlen, News
+🌙 Bilanz Mi 09.12. (Papierdepot): −45 €        ← abends: Was hat es gebracht?
 ```
 
 So arbeitet es:
@@ -25,7 +26,7 @@ Markt (DAX, S&P, VIX)  ───┘   Momentum kritische News,                  
                               News     Panik           KI-Recherche (Claude über dein Abo, optional)
                               Markt                                              │
                                                                                  ▼
-                         Tagesbericht ─► Live-Modus (Einstieg/Ausstieg/News/Termine) ─► Handy (ntfy/Telegram)
+                         Tagesbericht ─► Live-Modus (Einstieg/Ausstieg/News/Termine) ─► Handy (App/ntfy/Telegram)
                                                                                   └──► Papierdepot
 ```
 
@@ -41,9 +42,10 @@ Markt (DAX, S&P, VIX)  ───┘   Momentum kritische News,                  
   weg, wenn die Schwelle berührt wird, auch nachts durch eine Kurslücke. Bei CFDs, den engsten
   Verwandten der Knock-outs, müssen Anbieter in der EU offenlegen, wie viele Privatkunden Geld
   verlieren: meist zwischen 70 und 80 %.
-- **Deshalb ist das System absichtlich vorsichtig:** höchstens 1 % des Kapitals Verlust pro Trade
-  bis zum Stop, höchstens 4 % bei einem Knock-out, höchstens Hebel 5, kein Trade vor
-  Quartalszahlen, bei kritischen News, in Panikphasen oder bei Risiko über 7/10.
+- **Eingestellt ist der riskante Stil:** immer 50 € mit 30- bis 150-fachem Hebel, noch am selben Tag
+  wieder raus (`live: zock:`). Ein Verlust kostet etwa 28 €, ein Gewinn bringt etwa 22 €. Um nur bei null
+  zu landen, müssen also rund 56 % der Trades klappen. Der vorsichtige Plan (Hebel bis 5, höchstens 1 %
+  des Kapitals Verlust pro Trade) ist auch eingebaut: `haupt: false`.
 - **Genau für deine Frage „Funktioniert das theoretisch?“ gibt es das Papierdepot:** Der
   Live-Modus kauft und verkauft jedes Signal automatisch auf dem Papier, mit Hebel,
   Knock-out, Spread, Gebühren und Haltekosten. Nach 4 bis 8 Wochen siehst du schwarz auf weiß
@@ -56,7 +58,7 @@ Markt (DAX, S&P, VIX)  ───┘   Momentum kritische News,                  
 
 In `config.yaml` steht `kostenlos: true`. Dann kostet nichts extra: Kurse von Yahoo, Nachrichten aus
 RSS-Feeds (Google News, Yahoo, tagesschau), Termine (Nasdaq, Wirtschaftskalender), Push-Nachrichten
-über ntfy oder Telegram, auf
+über die eigene App, ntfy oder Telegram, auf
 Wunsch Finnhub (kostenloser Schlüssel) und **Claude über dein Claude-Abo** (Pro oder Max, Abschnitt 7).
 **Die Claude-API und X kosten Geld und bleiben aus**, selbst wenn irgendwo ein Schlüssel eingetragen ist.
 
@@ -174,39 +176,38 @@ Dateien: `ausgabe/aktuell.html` (fürs Handy, kommt mit Telegram auch als Datei)
 python live.py
 ```
 
-Läuft dauerhaft und prüft alle 5 Minuten:
+Läuft den ganzen Handelstag. Die Kurse kommen live (etwa 2 Sekunden alt), Nachrichten je nach Quelle
+alle 20 bis 60 Sekunden. Was eilt (Einstiege, Ausstiege, Kurssprünge, Eilmeldungen), wird **alle 4 Sekunden**
+geprüft, alles Übrige einmal pro Minute.
 
 | Meldung | Wann |
 |---|---|
-| 📊 Tagesbericht | Mo–Fr ab 7:45 Uhr |
+| 📊 Tagesbericht, 🗓 Fahrplan | Mo–Fr ab 7:45 Uhr, danach: Wann wird heute was wichtig? |
+| 🟢 JETZT LONG KAUFEN / 🔴 JETZT SHORT KAUFEN | Der Kursverlauf passt (siehe unten) und hält 20 Sekunden |
+| 🛑 Stop, ✅ Gewinn mitnehmen, 💥 Knock-out, ⏱ Tagesende | Sofort, wenn der Kurs die Marke erreicht |
+| ⚡ Kurssprung | Ruhige Aktien ab 0,8 % in 5 Minuten, wilde ab 35 % ihrer üblichen Tagesschwankung, der Nasdaq-Future ab 0,45 %. Mit möglichem Grund. Springen viele zugleich, kommt eine gemeinsame Meldung |
+| 📰 🚨 Nachricht | Sehr große Meldungen sofort. Mittelgroße nur, wenn der Kurs innerhalb von 12 Minuten darauf reagiert. Werbung, Ratgeber und Wiederholungen fallen weg |
 | ⏰ Vorwarnung | 45 Min vor Zinsentscheiden, Inflations- und Arbeitsmarktdaten. 30 Min davor bis 30 Min danach keine neuen Einstiege |
-| 🟢 JETZT LONG KAUFEN / 🔴 JETZT SHORT KAUFEN | Tagessignal **und** Kursverlauf passen (siehe unten) |
-| 🔴 JETZT LONG/SHORT VERKAUFEN, 💥 KNOCK-OUT | Stop, Ziel oder KO-Schwelle erreicht |
-| 🔒 Stop auf Einstand | Trade liegt 1 R im Plus (so weit, wie der Stop entfernt war): Stop auf den Kaufkurs ziehen |
 | 📅 Vor den Zahlen schließen | Quartalszahlen morgen früh oder heute Abend |
-| ⏱ Jetzt schließen | Maximale Haltedauer erreicht |
-| 📰 News | Neue Meldung mit starker Wirkung, mit Hinweis, wenn sie deiner Position widerspricht. Bei offener Position: Ausstieg im Papierdepot |
-| 🇺🇸 US-Start | 30 Min vor der US-Eröffnung (meist 15:30) Ausblick über den Nasdaq-Future, danach die Start-Bilanz. Von der Eröffnung bis 15 Min danach keine neuen Einstiege; danach keine deutschen Einstiege gegen einen klar laufenden US-Markt |
-| 🗓 Fahrplan, 👀 Gleich interessant | Morgens nach dem Bericht: wann was wichtig wird. Tagsüber: Einstieg steht kurz bevor |
-| 🚨 Markt-Schock | DAX oder S&P 500 heute ±1,5 % oder VIX +15 % |
-| 🌙 Bilanz | Abends 22:15 Uhr, freitags mit Wochenbilanz und Terminen der nächsten Woche |
+| 📈 Marktupdate | Stündlich: Indizes, stärkste und schwächste Aktien, was kurz vor einem Signal steht |
+| 🇺🇸 US-Start | 15:00 Uhr Ausblick, danach die Start-Bilanz mit den Auslöse-Kursen |
+| 👀 Gleich interessant | Ein Einstieg steht kurz bevor |
+| 🌙 Bilanz | Abends 21:40 Uhr, freitags mit Wochenbilanz und Terminen der nächsten Woche |
 
-### Wann kommt „JETZT LONG“?
+### Wann kommt „JETZT LONG KAUFEN“?
 
-Das Tagessignal allein reicht nicht. Der Einstieg kommt erst, wenn der Handelstag es bestätigt
-(für Short spiegelbildlich):
+Alle Punkte müssen passen (für Short spiegelbildlich):
 
-1. Die ersten 30 Minuten nach Börsenstart sind vorbei (dann schwankt es am wildesten)
+1. Die ersten 30 Minuten nach dem US-Start sind vorbei (dann schwankt es am wildesten)
 2. Der Kurs bricht über das Hoch dieser ersten 30 Minuten aus
 3. Er liegt über dem Tagesdurchschnittspreis (VWAP)
 4. Der 5-Minuten-Trend zeigt nach oben (EMA 9 über EMA 21)
-5. Nicht hinterherlaufen: höchstens 1 Tagesschwankung (ATR) über dem VWAP
+5. Nicht hinterherlaufen: höchstens 1,5 Tagesschwankungen (ATR) über dem VWAP
 6. Der Gesamtmarkt fällt nicht stärker als 0,6 %
-7. Keine Gegen-Nachricht in den letzten 6 Stunden, keine Quartalszahlen bis morgen, kein Termin in der Sperrzeit
+7. Keine Gegen-Nachricht, keine Quartalszahlen bis morgen, kein Termin in der Sperrzeit
 
-Zusätzlich beobachtet der Live-Modus **Kandidaten**: Aktien mit schwächerem Tagessignal. Die
-kommen nur mit deutlich erhöhtem Volumen (1,5-fach) und nur mit kleinem Hebel. Pro Aktie gibt es
-höchstens einen Einstieg pro Tag, insgesamt höchstens 5 offene Positionen.
+Beobachtet werden nicht nur Aktien mit klarem Tagessignal, sondern auch **Kandidaten** mit schwächerem.
+An starken Markttagen geht das System auch gegen das Morgensignal mit dem Markt (`live: trend:`).
 
 ### Tages-Schwerpunkt (z. B. KI-Chips)
 
@@ -303,26 +304,45 @@ Stop: SAP unter 190,00 € (Zertifikat ca. −22 %), Ziel 215,00 €*
 6. **Spätestens nach der angegebenen Haltedauer** schließen. Das System erinnert dich.
 
 Für US-Aktien stehen Kurse, Stop und KO-Schwelle in **Dollar**, weil die Knock-outs in der
-Währung der Aktie notieren. Der Einsatz ist immer in Euro. **Prüfe den Kurs in der App:** Die
-kostenlosen Kursdaten sind je nach Börse bis zu 15 Minuten verzögert.
+Währung der Aktie notieren. Der Einsatz ist immer in Euro. **Prüfe vor dem Kauf immer den Kurs in
+Trade Republic.**
 
 ## 6. Benachrichtigung aufs Handy (kostenlos)
 
-### ntfy: am einfachsten
+### Die eigene App
 
-ntfy ist eine kostenlose Push-App, ohne Konto, ohne Token, ohne Chat-ID.
+Eine Web-App für den Home-Bildschirm, ohne App Store. Sie zeigt alle Meldungen mit Kerzen-Charts zum
+Antippen, offene Trades mit laufendem Gewinn und Verlust, Live-Kurse und zu jeder Aktie, ab welchem Kurs es
+ein Signal gibt. Du kannst dem System Fragen stellen („Stand jetzt“, „News“, „Bilanz“ oder eine einzelne Aktie).
+Mitteilungen kommen direkt von Apple bzw. Google, etwa eine Sekunde nach dem Absenden.
+
+**Einmal online stellen** (nur mit Variante B aus Abschnitt 11): im Repository **Settings → Pages → Source:
+„GitHub Actions“** wählen. Den Rest erledigt der Workflow `app.yml`: Er testet die App und veröffentlicht sie
+unter `https://<dein-name>.github.io/<repository>/`.
+
+**Auf dem iPhone:** die Adresse in **Safari** öffnen → **Teilen** → **Zum Home-Bildschirm** → **Hinzufügen**. Dann das neue
+Symbol „Signale“ öffnen, den Code eingeben und Mitteilungen erlauben. Der **Code ist der geheime Name
+deines ntfy-Themas** (Secret `NTFY_THEMA`). Auf Android genauso, in Chrome mit „App installieren“.
+
+- *Sicherheit:* Die Seite ist öffentlich, ihr Inhalt nicht. Alles ist mit einem Schlüssel aus deinem Code
+  verschlüsselt (AES-256), auch auf dem Weg über ntfy. Die Adresse allein nützt niemandem etwas.
+- *Bilder:* In der Mitteilung selbst zeigt das iPhone bei Web-Apps nur Text. Der Chart ist da, sobald du sie
+  antippst. In der ntfy-App siehst du das Bild schon in der Mitteilung.
+- *Beides zusammen* geht auch, dann kommt aber alles doppelt. In der App lässt sich unter „Mehr“ jede Art von
+  Meldung einzeln abschalten.
+
+### ntfy
+
+Eine kostenlose Push-App, ohne Konto, ohne Token.
 
 1. App **ntfy** installieren (iPhone: App Store, Android: Google Play oder F-Droid).
-2. In der App auf **+** tippen, das **Thema** aus `config.yaml` (Abschnitt `benachrichtigung`,
-   Eintrag `ntfy_thema`) eintragen und abonnieren. Fertig.
+2. In der App auf **+** tippen, dein **Thema** eintragen und abonnieren. Fertig.
 
-Jede Meldung kommt als Push-Nachricht, die erste Zeile fett als Überschrift. Einstiege, Ausstiege,
-Knock-outs und Markt-Schocks kommen mit hoher Priorität (langes Vibrieren). Das Thema ist ein
-zufälliger Name und wirkt wie ein Passwort: Wer es kennt, kann mitlesen. Also nicht öffentlich
-teilen und das GitHub-Repository privat lassen. Neues Thema: in `config.yaml` einen anderen
-zufälligen Namen eintragen (Buchstaben, Ziffern, `-` und `_`, höchstens 64 Zeichen) und in der App
-neu abonnieren. Statt in `config.yaml` geht auch die Umgebungsvariable bzw. das GitHub-Secret
-`NTFY_THEMA`. `ntfy_thema: ""` schaltet ntfy ab.
+Das Thema steht im Secret `NTFY_THEMA` (GitHub), in der Umgebungsvariable `NTFY_THEMA` oder in `config.yaml`
+(`benachrichtigung → ntfy_thema`). Kerzen-Charts und Übersichten hängen als Bild an der Meldung, Einstiege,
+Ausstiege und Alarme kommen mit hoher Priorität. Das Thema wirkt wie ein Passwort: Wer es kennt, kann
+mitlesen. Also einen langen, zufälligen Namen wählen (Buchstaben, Ziffern, `-` und `_`, höchstens
+64 Zeichen) und **nie in ein öffentliches Repository schreiben**.
 
 ### Telegram: zusätzlich mit Befehlen
 
@@ -427,10 +447,15 @@ springt automatisch ein anderes ein (Server-Fallback).
 In beiden Wegen gilt: Klappt etwas nicht, arbeitet das System mit Wortliste und Chartanalyse
 weiter. `/status` zeigt, ob die KI läuft. `ki: modus: aus` schaltet sie ganz ab.
 
-## 8. Schnellere Nachrichten: Finnhub und X
+## 8. Nachrichtenquellen
 
-Ohne Zusatz liest das System Google News, Yahoo Finance und tagesschau.de. Das ist kostenlos, aber
-oft einige Minuten bis eine Stunde hinter den schnellsten Quellen.
+Im Live-Modus liest das System über 20 kostenlose Quellen nebeneinander, die schnellsten alle 20 bis
+60 Sekunden (`news: schnelle_quellen` in `config.yaml`). Gemessen am 22.12.2026, von der Veröffentlichung bis
+zum Eintreffen: marketfeed (Telegram) 0,5 Min, PR Newswire 1,3 Min, FinancialJuice 1,5 Min, SeekingAlpha 2,6 Min,
+CNBC 4,4 Min. Die allgemeine Google-News-Suche hinkt 3 bis 16 Stunden hinterher und dient deshalb nur noch
+für den Tagesbericht. Welche Quelle wie schnell ist, misst **Run workflow → quellentest**.
+
+Das lässt sich noch erweitern:
 
 **Finnhub** (kostenlos): Schlüssel auf [finnhub.io](https://finnhub.io) holen und als
 `FINNHUB_API_KEY` in `.env` eintragen. Bringt schnelle Unternehmensnachrichten für US-Aktien,
@@ -483,7 +508,7 @@ Minimum (2) gesenkt, über 7 gibt es keinen Trade.
 
 ### Variante A: Raspberry Pi, alter PC oder kleiner Server (echtes Live)
 
-Nur so prüft das System wirklich alle 5 Minuten und beantwortet Befehle sofort.
+Ohne die kurzen Pausen, die GitHub alle paar Stunden braucht (Variante B).
 
 ```bash
 # auf dem Gerät (Linux), Projektordner z. B. nach /home/pi/boersen-signal kopieren
@@ -502,19 +527,20 @@ Startet nach einem Absturz oder Neustart von selbst wieder.
 
 ### Variante B: GitHub (kostenlos, kein Gerät nötig, geht komplett mit dem Handy)
 
-1. Kostenloses Konto auf [github.com](https://github.com) und ein neues **privates** Repository
+1. Kostenloses Konto auf [github.com](https://github.com) und ein neues **öffentliches** Repository
    anlegen ([github.com/new](https://github.com/new), Name z. B. `boersen-signal`, sonst nichts ankreuzen).
+   Öffentlich, weil es nur dann unbegrenzte Gratis-Minuten gibt. Geheimes kommt nie in Dateien, nur in Secrets.
 2. Code hochladen. Nur mit dem Handy: GitHub unter
    [claude.ai/connect-github](https://claude.ai/connect-github) mit Claude verbinden, der
    Claude-App das Repository erlauben und Claude bitten, den Code hochzuladen. Vom PC: diesen
    Ordner hochladen (ohne `.env`!).
-3. App **ntfy** installieren und das Thema aus `config.yaml` abonnieren (Abschnitt 6).
-4. Nach dem Hochladen startet GitHub sofort einen ersten Lauf: Nach 2 bis 4 Minuten kommen
-   „✅ Verbunden!“ und der Tagesbericht aufs Handy. Ab dann läuft alles von selbst: Mo–Fr von 6:30 bis 22:20 Uhr ein Dauerlauf,
-   der alle 3 Minuten prüft (morgens Tagesbericht mit Fahrplan, stündlich Marktupdate, abends Bilanz).
-   Er läuft jeweils bis zu 2 Stunden und startet dann den nächsten. Sonntags der Backtest.
-   Dafür das Repository **öffentlich** machen (unbegrenzte Gratis-Minuten) und das ntfy-Thema nicht in
-   `config.yaml`, sondern als Secret `NTFY_THEMA` eintragen.
+3. Einen langen, zufälligen Namen für dein Thema ausdenken und als Secret eintragen: **Settings → Secrets and
+   variables → Actions → New repository secret**, Name `NTFY_THEMA`.
+4. App **ntfy** installieren und genau dieses Thema abonnieren, und/oder die eigene App online stellen
+   (beides Abschnitt 6).
+5. **Actions → Börsen-Signale → Run workflow.** Ab dann läuft alles von selbst: Mo–Fr von 6:30 bis 22:20 Uhr.
+   Ein Lauf dauert rund 2 Stunden (rund um den US-Start bis zu 5, damit dort keine Pause entsteht) und startet
+   dann den nächsten. Beim Wechsel ist knapp eine Minute Pause. Sonntags läuft der Backtest.
 
 Klappt etwas nicht, im Repository unter **Actions** den letzten Lauf öffnen: „Benachrichtigung
 prüfen“ zeigt, wohin die Meldungen gehen. Bericht sofort: **Actions → Börsen-Signale → Run
@@ -533,15 +559,14 @@ Optionale Secrets: `FINNHUB_API_KEY` (kostenlos, Abschnitt 8) und `CLAUDE_CODE_O
 Computer, Abschnitt 7). `ANTHROPIC_API_KEY` und `X_BEARER_TOKEN` wirken nur mit `kostenlos: false`
 und kosten Geld.
 
-Einschränkungen: Einstiege, Ausstiege und Antworten auf Befehle kommen nur alle 12 Minuten, und
-GitHub startet geplante Läufe teils mit Verspätung. Kommt plötzlich nichts mehr, unter
-**Actions** nachsehen. Nach 60 Tagen ohne Änderungen am Repository kann GitHub Zeitpläne abschalten.
+Einschränkungen: GitHub startet den ersten Lauf am Morgen teils mit Verspätung (eine Stunde kommt vor).
+Kommt plötzlich nichts mehr, unter **Actions** nachsehen. Nach 60 Tagen ohne Änderungen am Repository kann
+GitHub Zeitpläne abschalten. GitHub Actions ist eigentlich zum Bauen und Testen von Software gedacht, nicht als
+Dauer-Server. Es kann also sein, dass GitHub das irgendwann einschränkt. Dann ist Variante A der Ersatz.
 
-Kosten: Das kostenlose GitHub-Konto enthält für private Repositories 2.000 Minuten im Monat
-([GitHub-Doku](https://docs.github.com/en/billing/concepts/product-billing/github-actions)). Ein
-Durchlauf dauert meist unter einer Minute, das ergibt grob 1.700 Minuten im Monat, also
-innerhalb des Kontingents. Hinterleg bei GitHub keine Zahlungsmethode, dann kann auch nichts
-abgebucht werden. Den Verbrauch siehst du unter **Settings → Billing**.
+Kosten: Für öffentliche Repositories sind die Minuten gratis. In einem privaten gibt es nur 2.000 Minuten im
+Monat ([GitHub-Doku](https://docs.github.com/en/billing/concepts/product-billing/github-actions)), das reicht für den
+Dauerlauf nicht. Hinterleg bei GitHub keine Zahlungsmethode, dann kann auch nichts abgebucht werden.
 
 ### Variante C: Windows-PC
 
@@ -595,22 +620,25 @@ Eigene Kursdaten (z. B. falls Yahoo nicht erreichbar ist): CSV mit den Spalten
 
 ```bash
 pip install pytest
-python -m pytest tests
+python -m pytest                                 # alles in Python, dazu die App-Module mit Node
+node tests/app_browser.cjs chromium bilder/      # die App im Browser durchspielen, mit Bildschirmfotos
 ```
 
-64 Tests, alle ohne Internet: Indikatoren, Signale, Positionsgröße, Kalender, Risikomodell,
-Finnhub/X (inkl. Budget), Kostenlos-Modus, KI über API und Abo (mit gefälschtem Claude Code,
-das echte wird nie gestartet), Papierdepot, ntfy (es geht nie eine echte Push-Nachricht raus),
-Telegram-Bot, Telegram-Einrichtung, Starter und ein
-komplett simulierter Handelstag (Bericht → Vorwarnung → JETZT LONG → Stop → Bilanz).
+Über 200 Tests, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,
+Verschlüsselung (auch gegen das Beispiel aus dem Web-Push-Standard), ntfy (es geht nie eine echte Nachricht
+raus) und ein komplett simulierter Handelstag. Bei jeder Änderung prüft der Workflow `app.yml` das alles auf
+GitHub, dazu die App in Chromium, im Kern von Safari und im iPhone-Simulator sowie einen echten Push.
+
+**Run workflow → quellentest** probiert das ganze System mit echten Kursen und Nachrichten aus. Die
+Meldungen gehen dabei an ein zufälliges Thema, nicht an dich.
 
 ## Ehrliche Grenzen
 
-- **Verzögerte Kurse:** Kostenlose Yahoo-Daten sind je nach Börse bis zu 15 Minuten alt. Gerade
-  bei schnellen Bewegungen kann der Kurs in der App schon woanders stehen.
-- **News kommen nicht vor den Profis an.** Kostenlose RSS-Feeds hängen oft Minuten bis eine Stunde
-  hinterher. Auch X-Squawks (kostenpflichtig) sind Sekunden bis Minuten hinter
-  Bloomberg-Terminals. Das System reagiert schnell für einen Privatanleger, nicht für einen Hochfrequenzhändler.
+- **Kurse:** Sie kommen live von Yahoo, ohne Garantie. Fällt der Strom aus, lädt das System die Kerzen alle
+  20 Sekunden neu. Im Zweifel zählt der Kurs in Trade Republic.
+- **News kommen nicht vor den Profis an.** Die schnellsten kostenlosen Quellen liegen eine halbe bis fünf Minuten
+  hinter der Veröffentlichung. Der Kurs hat dann oft schon reagiert.
+- **Mitteilungen** laufen über Apple, Google und ntfy. Meist dauert das eine Sekunde, versprechen kann es niemand.
 - **Die KI kann sich irren**, Quellen falsch einordnen oder etwas übersehen. Deshalb ist sie nur
   zweite Meinung und Filter, nie alleiniger Grund für einen Trade.
 - **Nachrichten, Termine und Live-Einstiege sind nicht rückwirkend getestet.** Das macht das Papierdepot ab jetzt.

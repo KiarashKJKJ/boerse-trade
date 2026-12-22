@@ -21,10 +21,6 @@ on:
         type: boolean
         default: false
 
-concurrency:
-  group: app
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
@@ -93,7 +89,10 @@ jobs:
 
   iphone:
     name: Echtes Safari im iPhone-Simulator
-    runs-on: macos-latest
+    runs-on: macos-latest   # auf einen Mac wartet man bei GitHub manchmal lange, deshalb wartet niemand auf diesen Job
+    concurrency:
+      group: app-iphone
+      cancel-in-progress: true
     timeout-minutes: 25
     continue-on-error: true
     steps:
@@ -131,7 +130,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null)" = workflow ]; then
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$GITHUB_SHA" ]; then
+            echo "an=false" >> "$GITHUB_OUTPUT"
+            echo "Es gibt schon eine neuere Fassung – die geht online, nicht diese."
+          elif [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null)" = workflow ]; then
             echo "an=true" >> "$GITHUB_OUTPUT"
           else
             echo "an=false" >> "$GITHUB_OUTPUT"
@@ -155,6 +157,9 @@ jobs:
     name: Veröffentlichen
     needs: bauen
     if: needs.bauen.outputs.an == 'true'
+    concurrency:
+      group: app-veroeffentlichen
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
