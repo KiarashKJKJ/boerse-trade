@@ -37,7 +37,7 @@ on:
         default: nein
 
 concurrency:
-  group: boersen-signale
+  group: boersen-signale${{ inputs.aufgabe == 'quellentest' && '-messung' || '' }}   # messen geht neben dem Dauerlauf
   cancel-in-progress: false
 
 permissions:
@@ -138,14 +138,14 @@ jobs:
 
       - name: Quellentest (echte Schlagzeilen und Probelauf an ein zufälliges Thema)
         if: inputs.aufgabe == 'quellentest'
-        run: python quellentest.py --auswahl --probelauf
+        run: python quellentest.py --auswahl --probelauf --minuten 12
 
       - name: Ist die App online?
         if: always()
         run: cat app_online.txt || true
 
       - name: Zustand speichern (auch bei Abbruch)
-        if: always()
+        if: always() && inputs.aufgabe != 'quellentest'
         uses: actions/cache/save@v4
         with:
           path: |

@@ -552,6 +552,8 @@ def main() -> int:
     print(f"Quellentest {datetime.now(timezone.utc):%d.%m.%Y %H:%M} UTC")
     if args.auswahl:
         zeige_auswahl(cfg)
+        if args.minuten > 0:
+            teste_nachrichten(cfg, args.minuten)
     if args.probelauf:
         return probelauf(cfg)
     if args.auswahl:

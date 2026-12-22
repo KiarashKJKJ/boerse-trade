@@ -74,7 +74,7 @@ _ANBIETER_WEG = re.compile(r"motley fool|zacks|simply wall|24/7 wall|insider mon
                            r"collider|screen ?rant|\bcbr\b|movieweb|cinemablend|what'?s on netflix|gamesradar", re.IGNORECASE)
 _ANBIETER_GUT = re.compile(r"reuters|bloomberg|cnbc|wall street journal|wsj|barron|marketwatch|mt newswires|associated press|\bap\b|"
                            r"financial times|seekingalpha|seeking alpha|business wire|globenewswire|pr newswire|benzinga|investing\.com|"
-                           r"financialjuice|marketfeed|yahoo finance|handelsblatt|dpa|tagesschau|the information|axios|new york times|"
+                           r"financialjuice|marketfeed|investinglive|yahoo finance|handelsblatt|dpa|tagesschau|the information|axios|new york times|"
                            r"notenbank|federal reserve|nikkei|^fortune|politico", re.IGNORECASE)
 # „JPMorgan hebt Kursziel für Tesla“ ist keine Nachricht über JPMorgan
 _BANK_ALS_ANALYST = re.compile(
@@ -195,7 +195,7 @@ MARKT_KLASSEN = (
 )
 _MARKT_WORTE = re.compile(r"\b(?:trump|white house|fed|powell|treasury|tariffs?|china|beijing|taiwan|iran|israel|russia|ukraine|opec|crude|missiles?|strikes?|war|"
                           r"nasdaq|s&p|futures?|wall street|yields?|inflation|cpi|payrolls|nvidia|openai|deepseek|ai|chips?|semiconductors?|shutdown|supreme court)\b", re.IGNORECASE)
-_SCHNELL_MARKT = re.compile(r"financialjuice|marketfeed|notenbank|cnbc|reuters|bloomberg|trump|marketwatch", re.IGNORECASE)
+_SCHNELL_MARKT = re.compile(r"financialjuice|marketfeed|investinglive|notenbank|cnbc|reuters|bloomberg|trump|marketwatch", re.IGNORECASE)
 
 
 @dataclass

@@ -77,6 +77,7 @@ news:
     - {name: marketfeed, telegram: marketfeed, sekunden: 20}
     - {name: FinancialJuice, url: "https://www.financialjuice.com/feed.ashx?xy=rss", sekunden: 30}
     - {name: SeekingAlpha, url: "https://seekingalpha.com/market_currents.xml", sekunden: 30}
+    - {name: investingLive, url: "https://investinglive.com/feed/news", sekunden: 30}
     - {name: CNBC, url: "https://www.cnbc.com/id/100003114/device/rss/rss.html", sekunden: 45}
     - {name: CNBC, url: "https://www.cnbc.com/id/19854910/device/rss/rss.html", sekunden: 60}
     - {name: MarketWatch, url: "https://feeds.content.dowjones.io/public/rss/mw_bulletins", sekunden: 45}
