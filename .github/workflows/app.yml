@@ -7,13 +7,7 @@ name: App
 
 on:
   push:
-    branches: [main]
-    paths:
-      - "app/**"
-      - "werkzeuge/**"
-      - "tests/**"
-      - "signal_system/**"
-      - ".github/workflows/app.yml"
+    branches: [main]   # jede Änderung, auch an der config.yaml: Daraus kommen Einstellungen in die App
   workflow_dispatch:
     inputs:
       bilder:
