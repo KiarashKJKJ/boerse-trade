@@ -370,8 +370,9 @@ kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die A
   anderes. `node werkzeuge/relays_messen.mjs --alle` zeigt, welche gerade taugen.
 - *Charts:* Der große Kerzen-Chart auf der Aktien-Seite läuft live mit, mit Kerzen von 1 Minute bis 1 Tag. Darunter
   lässt sich der Chart von TradingView aufklappen, zum Zoomen und Zeichnen. Er hinkt 15 Minuten hinterher, denn für
-  Live-Kurse in eingebauten Charts verlangen die Börsen Geld von jeder einzelnen Website. Er springt auch ein, wenn das
-  System gerade schläft.
+  Live-Kurse in eingebauten Charts verlangen die Börsen Geld von jeder einzelnen Website. Zum Feierabend legt das System
+  von jeder Aktie die Charts in die App, damit sie auch nachts da sind (öffne die App dafür bis zum nächsten Vormittag
+  einmal). Nur wenn ein eigener Chart fehlt, springt TradingView ein.
 - *Bilder:* In der Mitteilung selbst zeigt das iPhone bei Web-Apps nur Text. Der Chart ist da, sobald du sie
   antippst. In der ntfy-App siehst du das Bild schon in der Mitteilung.
 - *Beides zusammen* geht auch, dann kommt aber alles doppelt. In der App lässt sich unter „Mehr“ jede Art von

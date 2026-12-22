@@ -237,9 +237,10 @@ async function frage(name, arg = "") {
   setTimeout(() => { if (f.zustand === "laeuft") { f.zustand = "stumm"; neuZeichnen("fragen"); } }, 25000);
 }
 
-/** Die letzte Antwort zu einer Aktie, wenn sie von heute ist (nach einem Neustart der App). */
+/** Die letzte Antwort zu einer Aktie (nach einem Neustart der App). Zum Feierabend legt das System zu jeder eine in den Verlauf:
+ *  So ist der eigene Chart auch da, während es schläft. */
 function gemerkt(s) {
-  const m = z.meldungen.find((x) => x.an && x.fr === "aktie" && x.s === s && jetzt() - x.t < 6 * 3600);
+  const m = z.meldungen.find((x) => x.fr === "aktie" && x.s === s && x.c && jetzt() - x.t < (systemLaeuft() ? 6 : 96) * 3600);
   return m ? { name: "aktie", arg: s, t: m.t * 1000, zustand: "da", id: m.i } : null;
 }
 
@@ -256,7 +257,7 @@ function antwort(f, { gross = false, laedt = false } = {}) {
   if (!m) return null;
   if (!gross) return karte(m);
   const [, titel] = mitEmoji(m.h); // der Chart dazu steht groß darüber
-  return el("div", { class: "karte" }, el("header", null, el("h2", null, titel), laedt ? el("span", { class: "dreher" }) : el("time", null, uhr.format(m.t * 1000))), textbild(m.x));
+  return el("div", { class: "karte" }, el("header", null, el("h2", null, titel), laedt ? el("span", { class: "dreher" }) : el("time", null, wann(m.t))), textbild(m.x));
 }
 
 // ---------------------------------------------------------------- Fokus und eigene Käufe
@@ -398,7 +399,7 @@ function tvAufWunsch(s) {
 /** Der große Live-Chart mit allen Kerzenlängen. Auch die gerade nicht sichtbaren laufen mit, so fehlt beim Umschalten nichts. */
 function grosserChart(s, m) {
   const charts = new Map(), karte = el("div", { class: "karte chartkarte" });
-  const warten = el("p", { class: "warten", role: "status" }), schlaeft = el("p", { class: "leise" }, `Stand ${wann(m.t)}. Live geht es weiter, sobald das System läuft: ${ZEITEN}.`);
+  const warten = el("p", { class: "warten", role: "status" }), schlaeft = el("p", { class: "leise" }, `Stand: ${wann(m.t)}. Live geht es weiter, sobald das System läuft: ${ZEITEN}.`);
   const dazu = (c) => {
     charts.get(c.m)?.remove();
     charts.set(c.m, kerzenChart({ ...c, l: [] }, { hoehe: 320, fassbar: true }));
@@ -461,6 +462,8 @@ function ansichtAktie(s) {
   const kopf = el("header", { class: "aktie" }), chart = el("div"), check = el("div"), antworten = el("div"), mehr = TRADINGVIEW ? tvAufWunsch(s) : el("div");
   const sonst = { warten: el("div", { class: "karte chartkarte warten", role: "status" }, el("span", { class: "dreher" }), "Der Live-Chart kommt …") };
   z.aktieAuffrischen = () => { // direkt geöffnet kommen Name und Kurs erst mit dem Stand
+    const alt = !systemLaeuft() && !z.fragen.has("aktie" + s) && gemerkt(s);
+    if (alt) z.fragen.set("aktie" + s, alt);
     const name = z.stand?.w.find((x) => x.s === s)?.n || z.meldungen.find((m) => m.s === s)?.c?.n || s;
     kopf.replaceChildren(el("div", null, el("h1", null, name), el("p", { class: "leise" }, s)), el("div", { class: "was" }, preis(s, "preis gross"), pille(s)));
     const oben = chartKarte(s, sonst);

@@ -646,7 +646,7 @@ class Sofort:
                     if (sym := arg.split()[0] if arg else "") in self.namen and self.speicher is not None:
                         self._app_pool.submit(self._sicher_senden, lambda n, f=f: self.app.antworten(f, self._minuten_chart(n)), sym)
                     continue
-                chart, liste, symbol, rahmen = None, None, "", []
+                chart, liste, symbol = None, None, ""
                 if name == "jetzt":
                     with self._nur_fuer(f["von"]):
                         text, liste = self.jetzt_text(jetzt), self._uebersicht(jetzt, "Alle Aktien")
@@ -655,20 +655,37 @@ class Sofort:
                 elif name == "bilanz":
                     text = self.bilanz_text(jetzt, woche=True)
                 elif name == "aktie" and any(a["symbol"] == arg for a in self.cfg["watchlist"]):
-                    symbol = arg
                     with self._nur_fuer(f["von"]):
-                        text = self.aktie_kurz_text(arg, jetzt)
-                    if chart := self._chart(arg, jetzt, linien=self._ausloeser_linien(arg, jetzt)):
-                        rahmen = self._rahmen(chart)
+                        self._app_pool.submit(self.app.antworten, f, self._aktie_nachricht(arg, jetzt))
+                    continue
                 elif name == "test":
                     text = "🔔 Test: So kommen deine Meldungen an.\nTippe drauf, dann öffnet sich die App."
                     erste = self.cfg["watchlist"][0]["symbol"]
                     symbol, chart = erste, self._chart(erste, jetzt)
                 else:
                     continue
-                self._app_pool.submit(self.app.antworten, f, Nachricht(text, "antwort", symbol, chart, liste=liste, rahmen=rahmen))
+                self._app_pool.submit(self.app.antworten, f, Nachricht(text, "antwort", symbol, chart, liste=liste))
             except Exception as e:  # eine Frage darf den Lauf nicht stören
                 self.log(f"App-Frage {name}: {type(e).__name__}: {e}")
+
+    def _aktie_nachricht(self, symbol: str, jetzt: datetime) -> Nachricht:
+        """Kurzer Stand zu einer Aktie, dazu der Chart in allen Kerzenlängen: für die Aktien-Seite der App."""
+        chart = self._chart(symbol, jetzt, linien=self._ausloeser_linien(symbol, jetzt))
+        return Nachricht(self.aktie_kurz_text(symbol, jetzt), "antwort", symbol, chart, rahmen=self._rahmen(chart) if chart else [])
+
+    def charts_fuer_die_nacht(self, jetzt: datetime) -> None:
+        """Zum Feierabend von jeder Aktie Stand und Charts in den Verlauf der App legen, ohne Mitteilung.
+        So hat sie ihren eigenen Chart auch dann, wenn das System schläft."""
+        if self.app is None:
+            return
+        da = 0
+        for a in self.cfg["watchlist"]:
+            try:
+                n = self._aktie_nachricht(a["symbol"], jetzt)
+                da += bool(n.chart and self.app.verlauf([{**n.fuer_app(), "fr": "aktie"}], n.id))
+            except Exception as e:  # Feierabend ist trotzdem
+                self.log(f"Chart für die Nacht {a['symbol']}: {type(e).__name__}: {e}")
+        self.log(f"Charts für die Nacht: {da} von {len(self.cfg['watchlist'])}")
 
     def _rahmen(self, chart: Chart) -> list[Chart]:
         """Derselbe Chart mit längeren Kerzen, für den großen Chart der App."""

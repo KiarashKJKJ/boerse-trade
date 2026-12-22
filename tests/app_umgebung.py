@@ -209,6 +209,9 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             ausgeben(f"GESENDET {kanal.senden(n)} {n.id} {t:.3f} {time.time() - t:.2f}")
         elif wort == "stand":
             senden_stand()
+        elif wort == "nacht":  # zum Feierabend legt das System zu jeder Aktie Stand und Charts in den Verlauf
+            n = Nachricht("🔎 Meta +1,3 %\nKurs 641,10 $ (heute)", "antwort", "META", chart("META"), rahmen=[chart("META", m, 110) for m in (15, 60, 1440)])
+            kanal.verlauf([{**n.fuer_app(), "fr": "aktie"}], n.id)
 
     return adresse + "/", code, befehl, nachbau
 

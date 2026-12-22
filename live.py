@@ -145,6 +145,7 @@ def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: fl
     while rest := zu_frueh(uhr()):  # GitHub startet nach Zeitplan mal früher, mal später: lieber warten als verpassen
         schlafen(min(rest, 60))
     beginn = naechster = uhr()
+    gelaufen = None
     while handelszeit(jetzt := uhr()):
         gelaufen = jetzt - beginn
         if gelaufen >= timedelta(minutes=dauer_minuten) and (uebergabe_moeglich(jetzt) or gelaufen >= LAENGSTENS):
@@ -160,9 +161,11 @@ def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: fl
             engine.puls()
         gebraucht = (uhr() - jetzt).total_seconds()
         schlafen(max(0.5, min(takt, (naechster - jetzt).total_seconds()) - gebraucht))
+    weiter = handelszeit(uhr())
+    if gelaufen and not weiter and (nacht := getattr(engine, "charts_fuer_die_nacht", None)):
+        nacht(uhr())
     dienste_beenden(engine)
     engine.speichern()
-    weiter = handelszeit(uhr())
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
             f.write(f"weiter={'true' if weiter else 'false'}\n")

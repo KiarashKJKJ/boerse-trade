@@ -442,6 +442,22 @@ function attrappen({ standalone, push }) {
     await h.goto(u.adresse + "#aktie=AAPL");
     pruefe("Nach langer Pause holt die Aktien-Seite von selbst frische Kerzen", await h.locator(".ganz .chart svg:visible").first().waitFor().then(() => true, () => false));
   }
+  if (!daten) { // nachts schläft das System: Dann stehen die eigenen Charts vom Feierabend da und nicht der verzögerte von TradingView
+    u.befehl("nacht");
+    const n = await seite("dark", { standalone: true, push: false });
+    await n.addInitScript(() => { const uhr = Date.now; Date.now = () => uhr() + 3 * 3600e3; });
+    await n.goto(u.adresse + "#code=" + u.code);
+    await n.getByRole("button", { name: /Später|Los geht/ }).click();
+    await n.locator(".meldung").first().waitFor();
+    await n.evaluate(() => { location.hash = "aktie=META"; });
+    await sichtbar(n).first().waitFor();
+    await takt(n, "1 Tag").click();
+    const satz = await n.locator(".chartkarte > p.leise").innerText();
+    pruefe("Nachts steht der eigene Chart vom Feierabend da", /^Stand: .*Live geht es weiter, sobald das System läuft/.test(satz) && (await n.locator(".tv").count()) === 0
+      && /Tages-Kerzen/.test(await sichtbar(n).first().getAttribute("aria-label")), satz);
+    await bild(n, "nacht");
+    await n.context().close();
+  }
   const breite = await h.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   pruefe("Nichts ragt seitlich heraus", breite <= 0, `${breite} px`);
   await browser.close();
