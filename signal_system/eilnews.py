@@ -23,8 +23,9 @@ from urllib.parse import quote_plus
 
 import requests
 
-from .data import USER_AGENT
 from . import amtlich, firmenzahlen, konjunktur, marktnews
+from .config import schwerpunkt
+from .data import USER_AGENT
 from .news import Meldung, _passt, ist_feed, parse_rss
 from .sentiment import KRITISCH, bewerte_titel
 
@@ -110,7 +111,10 @@ _ERWARTET = r"(?:estimates?|expectations?|consensus|views?|forecasts?|erwartunge
 # Regeln: „beschließt Exportkontrollen“ ist schlecht, „lockert Exportkontrollen“ und „genehmigt Exporte“ sind gut
 _REGEL = r"(?:bills?|acts?|laws?|legislation|crackdown|curbs?|controls?|restrict\w*|ban|limits?|rules?|requir\w*)"
 _NAMENWORTE = r"(?:(?!(?:amid|as|after|over|due|because|on|under|to|with|in|for|ahead|and|but|of|at|by|from|lower|higher)\b)[\w'’.&-]+\s+){0,5}"
-_CHIPGESETZ = r"(?:match|gain ai|chip security|ai overwatch) act"  # die US-Gesetze gegen Chip-Verkäufe nach China
+_CHIPGESETZ = r"(?:(?:match|gain ai|chip security|ai overwatch) act|export controls? moderni[sz]ation (?:act|bill|law))"  # die US-Gesetze gegen Chip-Verkäufe nach China
+_GEGENMASSNAHME = r"(?:retaliat\w*|counter-?measures?|hits? back|gegenma(?:ß|ss)nahmen?|vergeltung\w*)"
+_UEBERSTIMMT = r"\boverr(?:id|od)\w*\b.{0,60}\bveto|\bveto override\b|\bveto\b.{0,40}\büberstimm\w*|\büberstimm\w*\b.{0,40}\bveto\b"
+_CHEF = r"(?:ceo|cfo|chief executive|chief financial officer|finanzchef\w*|konzernchef\w*|vorstandschef\w*)"
 _ERLAUBT = r"(?:(?:allow|permit|clear|green-?light|restart)(?:s|ted|ed|ing|ting)?|(?:approv|resum|authori[sz])(?:es?|ed|ing))"
 _ABFINDUNG = (r"(?:\b(?:voluntary|employee|staff|worker|retirement) (?:buyout|exit|separation)s?\b|\bbuyouts?\b.{0,60}\b(?:employees|staff|workers|memo|packages?)\b|"
               r"\b(?:employees|staff|workers)\b.{0,60}\bbuyouts?\b)")
@@ -135,13 +139,17 @@ KLASSEN = (
                                                rf"{_ERWARTET}\b.{{0,15}}\bverfehl\w+|\b(?:zahlen|umsatz|gewinn|auslieferungen|absatz)\b.{{0,20}}\benttäusch\w+"),
     _k("Zahlen besser als erwartet", 3, 1, rf"\b(?:beat|top|exceed|surpass|crush|smash)(?:s|es|ed|ped|ing)?\b.{{0,50}}{_ERWARTET}|(?:earnings|results|revenue|sales|profit|eps|q[1-4]).{{0,30}}\bbeats?\b|"
                                            rf"\bbetter[- ]than[- ]expected\b|übertr\w+.{{0,40}}{_ERWARTET}|über (?:den )?erwartungen|besser als erwartet|\brecord (?:revenue|profit|quarter|sales)\b|rekordgewinn|rekordumsatz|{_ERWARTET}\b.{{0,15}}\bübertr\w+"),
-    _k("Exportregeln und Verbote", 3, -1, r"\bexport\w*.{0,25}\b(?:controls?|curbs?|restrict\w+|ban(?:s|ned)?|licen[cs]\w+|rules?|limits?|bills?|crackdown)\b(?! compliance)|\bchip (?:curbs?|controls?|restrictions?|ban)\b|\b(?:ban(?:s|ned)?|bar(?:s|red)|block(?:s|ed)?)\b.{0,40}\b(?:chips?|sales?|exports?|imports?|app|iphones?|purchases?|deal)\b|"
+    _k("Exportregeln und Verbote", 3, -1, r"\bexport\w*.{0,25}\b(?:controls?|curbs?|restrict\w+|ban(?:s|ned)?|licen[cs]\w+|rules?|limits?|bills?|crackdown)\b(?! compliance)|\bexport (?:law|act|legislation|package)\b|\bchip (?:curbs?|controls?|restrictions?|ban)\b|\b(?:ban(?:s|ned)?|bar(?:s|red)|block(?:s|ed)?)\b.{0,40}\b(?:chips?|sales?|exports?|imports?|app|iphones?|purchases?|deal)\b|"
                                           r"\bblacklist\w*|\bsanction\w*|(?:export|ausfuhr)(?:verbot|kontroll|beschränk|regel|auflage|gesetz)\w*|\bverbietet\b|"
                                           r"\b(?:sign|pass|approv|clear|adopt|enact|advanc)\w*\b.{0,50}(?:\bchips? (?:[\w-]+ ){0,2}(?:bills?|legislation|laws?|crackdown)|\bexport (?:law|act|legislation)|"
                                           rf"\b{_CHIPGESETZ})\b|"
                                           r"\b(?:halt|stop|suspend|prohibit|restrict)\w*\b.{0,40}\b(?:exports?|shipments?|sales)\b.{0,30}\bchina\b|"
                                           r"\b(?:restrict|limit|curb|tighten|ban|block|halt|prohibit)\w*\s+(?:\w+\s+){0,2}(?:chips?|gpus?|semiconductors?)\s+(?:exports?|sales|shipments?)\b|"
                                           r"\brequir\w+\b.{0,30}\blicen[cs]\w+|\blicen[cs]\w+ (?:requirements?|rules?)\b|"
+                                          r"\b(?:halt|stop|suspend|revok|rescind|cancel|freez|paus|den(?:y|ie[sd])|reject|pull)\w*\b.{0,40}\blicen[cs]es?\b|"
+                                          rf"{_UEBERSTIMMT}|"
+                                          rf"\b(?:trump|white house|president|weißes haus)\b.{{0,80}}\b(?:chips? (?:[\w-]+ ){{0,2}}(?:bills?|legislation|laws?|package)|{_CHIPGESETZ})\b|"
+                                          rf"\b(?:china\w*|beijing|peking)\b.{{0,70}}\b{_GEGENMASSNAHME}|\b{_GEGENMASSNAHME}\b.{{0,60}}\b(?:china|beijing|peking)\b|"
                                           r"\b(?:new|tight\w+|strict\w+|weigh\w*|mull\w*|consider\w*|plan\w*|propos\w+)\b.{0,40}\b(?:curbs?|restrictions?|limits?|controls?|ban)\b.{0,40}\b(?:chips?|sales|exports?|china|ai)\b|"
                                           r"\bchina\w*\b.{0,40}\b(?:bans?|blocks?|halts?|bars?|discourag\w+|(?:urges?|tells?|orders?|asks?|warns?)\b.{0,40}\b(?:avoid|stop|halt|not to|against|cancel|limit|suspend|refrain|away from)\w*)\b.{0,50}"
                                           r"\b(?:chips?|purchas\w+|buying|h20|h200|gpus?|iphones?)\b"),
@@ -173,6 +181,16 @@ KLASSEN = (
     _k("Studie oder Zulassung gescheitert", 3, -1, r"\b(?:trial|study|drug|studie)\b.{0,40}\b(?:fail(?:s|ed)?|halt(?:s|ed)?|disappoint\w*|gescheitert|abgebrochen)\b|\b(?:fda|ema)\b.{0,40}\b(?:reject\w*|declin\w+|warn\w*)"),
     _k("Handel ausgesetzt", 3, 0, r"\b(?:shares?|stock|trading|aktie)\b.{0,20}\b(?:halted|suspended|paused|ausgesetzt)\b|\btrading halt\b"),
     _k("Panne, Rückruf oder Hackerangriff", 2, -1, r"\brecall(?:s|ed|ing)?\b|rückruf\w*|\boutages?\b|\bservice disruption\b|\b(?:goes|go|went) down\b|\bhacked\b|\bhackers? (?:breach|st[eo]al|stole|attack|access|hit|leak)\w*|\bdata breach\b|\bcyber ?attack\b|datenleck|großstörung|\bhalts? production\b|\bproduction (?:halt|delay|cut)\w*|produktionsstopp|\bdelay(?:s|ed)?\b.{0,30}\b(?:launch|chip|product|shipment|rollout)\b"),
+    _k("Bilanzprobleme gelöst", 2, 1, r"\bregain\w* (?:\w+ ){0,2}compliance\b|\bfil(?:es|ed|ing)\b.{0,20}\b(?:delayed|overdue|late)\b.{0,20}\b(?:10-?[kq]|reports?|filings?|results)\b|"
+                                      r"\bremediat\w+\b.{0,30}\bweakness|\b(?:clears?|cleared)\b.{0,30}\baccounting\b"),
+    _k("Probleme mit der Bilanz", 3, -1, r"\bmaterial weakness(?:es)?\b|\b(?:delay|postpon|push)\w*\b.{0,30}\b(?:10-?[kq]\b|annual report|quarterly (?:report|filing|results)|earnings (?:report|release)|financial (?:report|statements?|results))|"
+                                         r"\b(?:late|overdue|miss\w*)\b.{0,20}\b(?:10-?[kq]\b|filing deadline|annual report|quarterly (?:report|filing))|\brestat(?:es?|ed|ing|ements?)\b.{0,40}\b(?:results?|earnings|financials?|accounts|revenues?|10-?[kq])\b|"
+                                         r"\baccounting (?:irregularit\w+|probe|fraud|scandal|errors?|problems?|issues?|review)\b|\bauditors?\b.{0,30}\b(?:resign\w*|quits?|steps? down|dismiss\w*|walks? away)\b|\b(?:resigns?|quits?) as (?:\w+ ){0,3}auditor\b|"
+                                         r"\bdelisting (?:notice|warning|risk)\b|\bnon-?compliance (?:notice|letter)\b|\bbilanz(?:fälsch|skandal|problem|betrug|korrektur|unregelmäßig)\w*|"
+                                         r"\bverschiebt\b.{0,30}\b(?:quartalsbericht|jahresbericht|geschäftsbericht|quartalszahlen|bilanz)\b"),
+    _k("Vorläufige Zahlen", 3, 0, r"\bpreliminary\b.{0,40}\b(?:results|revenues?|earnings|sales)\b|\bpre-?announc\w+\b|\bvorläufige\w*\b.{0,30}\b(?:zahlen|ergebnisse|umsatz)\b"),
+    _k("Chef kehrt zurück", 2, 1, rf"\b(?:reinstat|rehir)\w*\b.{{0,50}}\b{_CHEF}\b|\b{_CHEF}\b.{{0,40}}\b(?:reinstated|returns?|is back|kehrt zurück)\b|\b(?:returns?|back) as {_CHEF}\b|\bbrings? back\b.{{0,40}}\b{_CHEF}\b"),
+    _k("Neue Führung", 2, 0, rf"\b(?:names?|appoints?|taps|hires?|picks?|ernennt|beruft)\b.{{0,50}}\b(?:as |to be |zum |zur )?(?:new |interim |next |neuen? )?{_CHEF}\b"),
     _k("Wechsel an der Spitze", 2, -1, r"\b(?:ceo|cfo|chief executive|chief financial|chairman|finanzchef\w*|konzernchef\w*|vorstandschef\w*|(?<=-)chef(?:in)?)\b.{0,60}\b(?:steps? down|stepping down|resign\w*|quits?|to leave|leaves?|leaving|ousted|fired|depart\w*|retir\w+|tritt zurück|verlässt|rücktritt|abgelöst)\b"),
     _k("Aktienverkauf oder Kapitalerhöhung", 2, -1, r"\b(?:share|stock|secondary|equity) (?:sale|offering)\b|kapitalerhöhung|\bconvertible (?:notes?|bonds?)\b|"
                                                    r"\b(?:sells?|sold|dumps?|offloads?|exits?)\b.{0,15}(?:\b(?:entire|whole|its)\b|\$[\d.,]+ ?(?:billion|bn)\b).{0,25}\b(?:stake|shares|holding|position)\b"),
@@ -191,13 +209,15 @@ KLASSEN = (
     _k("Weniger Aufträge, Absatz oder Produktion", 2, -1, rf"\b{_ABSATZ}\b.{{0,12}}\b(?:drop(?:s|ped)?|falls?|fell|plunge[sd]?|slump(?:s|ed)?|slides?|slid|tumble[sd]?|sinks?|sank|declin(?:es?|ed)|shr[ia]nks?)\b(?! short)|"
                                                           rf"\babsatz\b.{{0,20}}\b(?:sinkt|fällt|bricht ein|einbricht|schrumpft|eingebrochen)\b|"
                                                           rf"\b(?:cut(?:s|ting)?|lower(?:s|ed)?|slash(?:es|ed)?|trim(?:s|med)?|reduc(?:es?|ed)|scal(?:es?|ed) back|halv(?:es?|ed)|cancel(?:s|led)?)\b.{{0,45}}\b(?:production|orders?|output|shipments?|sales (?:targets?|quotas?|goals?)|deliver(?:y|ies) targets?)\b|"
+                                                          r"\b(?:halts?|halted|stops?|stopped|paus(?:es|ed)|suspend(?:s|ed))\s+(?:[\w.-]+\s+){0,3}(?:production|output|shipments?|deliver(?:y|ies))\b|"
                                                           r"\b(?:weak|slowing|sluggish|falling|softer|poor) (?:demand|sales|orders)\b|\b(?:drosselt|kürzt|streicht)\b.{0,30}\b(?:produktion|aufträge|bestellungen)\b|\bschwache nachfrage\b|"
                                                           r"\b(?:stoppt|pausiert|unterbricht)\b.{0,40}\b(?:produktion|fertigung|bänder|werk|model [3sxy]|cybertruck)\b"),
     _k("Abgang im Management", 1, -1, r"\b(?:chief|head of|president|co-?founder|executive|top engineer|manager)\b.{0,60}\b(?:steps? down|step down|stepping down|resign\w*|quits?|to leave|leaves?|leaving|depart\w*|retir\w+)\b"),
     _k("Stellenabbau", 1, 0, r"\blayoffs?\b|\blay(?:s|ing)? off\b|\bjob cuts?\b|\b(?:cut|shrink|slash|reduc|trim)\w*\b.{0,30}\b(?:jobs|workforce|staff|employees|headcount)\b|stellenabbau|streicht .{0,20}(?:stellen|jobs)|" + _ABFINDUNG),
     _k("Kurs bewegt sich", 1, 1, r"\b(?:stock|shares?|aktie)\b.{0,30}\b(?:surg\w+|soar\w*|jump\w*|rall(?:y|ies)|climb\w*|spring\w*|zieh\w* an|steig\w*|record high|rekordhoch|allzeithoch)\b|(?<!prices )(?<!price )\b(?:surges?|soars?|jumps?|rallies)\b"),
     _k("Kurs bewegt sich", 1, -1, r"\b(?:stock|shares?|aktie)\b.{0,30}\b(?:plung\w+|plummet\w*|tumbl\w+|slump\w*|sink\w*|slid\w*|slip\w*|drop\w*|fall(?:s|en|ing)?|wavers?|bricht ein|rutscht|sackt|fällt|verliert)\b|\b(?:plunges?|plummets?|tumbles?|slumps?)\b"),
-    _k("Neues Produkt", 1, 1, r"\b(?:unveil|launch|introduc|debut|roll)(?:s|es|ed)?\b(?: out)?|\bannounces?\b.{0,40}\b(?:new|next[- ]gen\w*|platform|chip|model)\b|\bstellt\b.{0,40}\bvor\b|\bkündigt\b.{0,40}\ban\b"),
+    _k("Neues Produkt", 1, 1, r"\b(?:unveil|launch|introduc|debut|roll)(?:s|es|ed)?\b(?: out)?|\bannounces?\b.{0,40}\b(?:new|next[- ]gen\w*|platform|chip|model)\b|\bstellt\b.{0,40}\bvor\b|"
+                                r"\bkündigt\b(?!.{0,40}\b(?:gegenma|vergeltung|klage|zölle|straf|sanktion|stellen|entlass|rücktritt|rückruf|verbot|widerstand|untersuchung|prüfung)).{0,40}\ban\b"),
 )
 
 _MARKT_WORTE = re.compile(r"\b(?:trump|white house|fed|powell|treasury|tariffs?|china|beijing|taiwan|iran|israel|russia|ukraine|opec|crude|missiles?|strikes?|war|"
@@ -220,7 +240,7 @@ class Einordnung:
 _STAERKE = {0: 0.0, 1: 0.45, 2: 0.7, 3: 0.9}
 _OFFEN = {k.name for k in KLASSEN if k.richtung == 0}
 # „USA lockern Exportregeln“ enthält auch die Wörter der strengeren Meldung – die genauere gewinnt
-_GENAUER = {"Exportregeln und Verbote": "Exportregeln gelockert"}
+_GENAUER = {"Exportregeln und Verbote": "Exportregeln gelockert", "Probleme mit der Bilanz": "Bilanzprobleme gelöst", "Wechsel an der Spitze": "Chef kehrt zurück"}
 # Prüft die Behörde einen Kauf oder ist eine Klage erledigt, zählt das – nicht der Kauf oder die Klage an sich
 _ZUERST = (("Klage oder Ermittlung vom Tisch", ("Kartell, Klage oder Ermittlung",)),
            ("Kartell, Klage oder Ermittlung", ("Übernahme oder Beteiligung", "Auftrag oder Partnerschaft")),
@@ -228,6 +248,13 @@ _ZUERST = (("Klage oder Ermittlung vom Tisch", ("Kartell, Klage oder Ermittlung"
 _VERKLAGT = re.compile(r"\b(?:sue[sd]?|lawsuit|fine[sd]?|charge[sd]?|antitrust|verklagt|klage)\b", re.IGNORECASE)
 # „Senat lehnt Exportgesetz ab“: Widerstand gegen eine strengere Regel ist nicht schlecht
 _GEGEN_REGEL = re.compile(rf"\b(?:block|reject|oppos|refus|fail|stall|criticiz|slam)\w*\s+{_NAMENWORTE}(?:{_REGEL}|(?:executive|trump(?:['’]s)?) order)\b", re.IGNORECASE)
+_NOCH_OFFEN = re.compile(rf"\b(?:review\w*|undecided|declin\w+ to (?:comment|say)|no decision|weigh\w*|studying|looking at|considers? whether|yet to decide|(?:not|n['’]t|noch nicht) (?:yet )?(?:decided|said|entschieden))\b.{{0,60}}\b(?:bills?|legislation|package|{_CHIPGESETZ})\b|"
+                         rf"\b(?:bills?|legislation|package|{_CHIPGESETZ})\b.{{0,60}}\b(?:undecided|under review|(?:not|n['’]t) (?:yet )?(?:decided|said))\b", re.IGNORECASE)
+# „Trump says chip bill goes too far“, „Senator urges Trump to sign“: Entschieden ist nichts, die Richtung zeigt erst der Kurs
+_PRAESIDENT_SPRICHT = re.compile(rf"^(?=.*\b(?:trump|white house|weißes haus)\b)(?=.*\b(?:chips? (?:[\w-]+ ){{0,2}}(?:bills?|legislation|laws?|package)|{_CHIPGESETZ})\b)"
+                                 r"(?!.*\b(?:sign|signs|signed|signing|veto\w*|approv\w*|enact\w*|pass(?:es|ed)?|clear(?:s|ed)|vote[sd]?|adopt\w*|back(?:s|ed)|support\w*|endors\w*|heads? to|sen[dt]s?|awaits?)\b)", re.IGNORECASE)
+_AUFFORDERUNG = re.compile(r"\b(?:urg(?:es?|ed|ing)|calls? on|asks?|press(?:es)?|push(?:es)?|wants?|tells?|begs?|fordert)\b.{0,30}\b(?:trump|president|congress|senate|house)\b.{0,20}\b(?:to|not to) \w+", re.IGNORECASE)
+_FIRMA_SPRICHT = re.compile(r"\b(?:nvidia|amd|broadcom|micron|huang)\b(?:['’]s)?\s+(?:\w+\s+){0,3}?(?:responds?|says?|sees|expects?|comments?|reacts?|calls?)\b", re.IGNORECASE)
 _WIDERSTAND = re.compile(r"\b(?:block\w*|reject\w*|oppos\w*|refus\w*|against|fail\w*|unless)\b", re.IGNORECASE)
 _VERNEINT = re.compile(r"\b(?:not|no|never|denies|denied|unlikely to|rules out|without|kein\w*|nicht|dementiert)\b", re.IGNORECASE)
 
@@ -247,12 +274,20 @@ def serioes(anbieter: str) -> bool:
     return bool(_ANBIETER_GUT.search(anbieter))
 
 
+_SUBVENTION = re.compile(r"\b(?:subsid\w*|grants?|tax credits?|funding|subvention\w*|förder\w*)\b", re.IGNORECASE)
+
+
 def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
     treffer = [k for k in klassen if k.muster.search(titel)]
     if re.search(_ABFINDUNG, titel, re.IGNORECASE):  # „Voluntary Buyout“ meint hier die Mitarbeiter, nicht eine Firma
         treffer = [k for k in treffer if not k.name.startswith("Übernahme")]
+    if _SUBVENTION.search(titel) and not re.search(r"export|curb|\bban|china", titel, re.IGNORECASE):
+        treffer = [k for k in treffer if not k.name.startswith("Exportregeln")]  # „$52 billion chip subsidies bill“ ist Geld, kein Verbot
     if not treffer:
         return None
+    if re.search(_UEBERSTIMMT, titel, re.IGNORECASE) and any(k.name.startswith("Exportregeln") for k in treffer):
+        haelt = re.search(r"\b(?:fails?|failed|failing|falls? short|unable|lacks?)\b", titel, re.IGNORECASE)  # „fails to override“: Das Veto hält
+        treffer = [k for k in klassen if k.name == ("Exportregeln gelockert" if haelt else "Exportregeln und Verbote")]
     if not _WIDERSTAND.search(titel):
         namen = {k.name for k in treffer}
         treffer = [k for k in treffer if _GENAUER.get(k.name) not in namen]
@@ -263,9 +298,11 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
         treffer = [k for k in treffer if not k.name.startswith("Kartell")]  # „outage under investigation“ ist keine Ermittlung gegen die Firma
     k = max(treffer, key=lambda x: x.wirkung)  # bei Gleichstand zählt die Reihenfolge oben
     richtung, wirkung = k.richtung, k.wirkung
+    if k.name.startswith("Exportregeln") and _AUFFORDERUNG.search(titel):
+        wirkung = 1  # „Senator urges Trump to sign chip bill“
     # „hebt Prognose, verfehlt aber Erwartungen“ oder „bestreitet Rückruf“: Richtung nicht raten
     unklar = any(x.wirkung == wirkung and x.richtung * richtung < 0 for x in treffer) or bool(_VERNEINT.search(titel)) \
-        or (k.name == "Exportregeln und Verbote" and bool(_GEGEN_REGEL.search(titel)))
+        or (k.name == "Exportregeln und Verbote" and any(x.search(titel) for x in (_GEGEN_REGEL, _NOCH_OFFEN, _PRAESIDENT_SPRICHT, _AUFFORDERUNG, _FIRMA_SPRICHT)))
     if richtung == 0 or unklar:
         wort = bewerte_titel(titel).stimmung
         stimmung = 0.0 if unklar or abs(wort) < 0.3 else max(-0.5, min(0.5, wort))
@@ -440,7 +477,7 @@ _TEILER = re.compile(r"[\s,]+(?:even\s+)?(?:as|while|whereas|after|following|ami
 # Hier handelt die Firma selbst („cuts outlook“) …
 _SELBST = {"Gewinnwarnung", "Prognose erhöht", "Ausblick besser als erwartet", "Ausblick schlechter als erwartet", "Zahlen schlechter als erwartet", "Zahlen besser als erwartet", "Zulassung", "Studie oder Zulassung gescheitert",
            "Panne, Rückruf oder Hackerangriff", "Wechsel an der Spitze", "Aktienverkauf oder Kapitalerhöhung", "Neue Schulden", "Aktienrückkauf, Split oder Dividende",
-           "Genehmigung", "Preissenkung", "Preiserhöhung", "Mehr Absatz", "Weniger Aufträge, Absatz oder Produktion", "Investitionsplan geändert", "Abgang im Management", "Stellenabbau",
+           "Genehmigung", "Probleme mit der Bilanz", "Bilanzprobleme gelöst", "Vorläufige Zahlen", "Chef kehrt zurück", "Neue Führung", "Preissenkung", "Preiserhöhung", "Mehr Absatz", "Weniger Aufträge, Absatz oder Produktion", "Investitionsplan geändert", "Abgang im Management", "Stellenabbau",
            "Neues Produkt", "Kurs bewegt sich"}
 # … hier urteilt jemand über die Firma, die im selben Satzteil steht („upgrades AMD, cautious on Nvidia“) …
 _URTEIL = {"Hochgestuft", "Herabgestuft", "Kursziel erhöht", "Kursziel gesenkt", "Wette auf fallende Kurse", "Großanleger steigt aus"}
@@ -604,18 +641,35 @@ def aehnlich(a: str, b: str) -> bool:
 # Eine Geschichte läuft oft den ganzen Tag weiter. Neu ist sie erst beim nächsten Schritt: „Trump unterschreibt“, „Veto“, „Nvidia stoppt Lieferungen“
 _SCHRITTE = tuple((name, re.compile(muster, re.IGNORECASE)) for name, muster in (
     ("beschlossen", r"\b(?:pass(?:es|ed)?|approv\w*|clear(?:s|ed)|back(?:s|ed)|adopt\w*|beschließ\w*|beschlossen|genehmig\w*)\b"),
-    ("unterschrieben", r"\b(?:signs?|signed|signing|enact\w*|into law|takes? effect|unterschreib\w*|unterzeichne\w*|in kraft)\b"),
-    ("abgelehnt", r"\b(?:veto\w*|reject\w*|blocks?|blocked|fails?|failed|strikes? down|ablehn\w*|abgelehnt|lehnt)\b"),
+    # Ankündigung und Vollzug sind zwei Meldungen wert: erst „Trump says he will sign“, dann „Trump signs“
+    ("will unterschreiben", r"(?:\b(?:will|shall)|['’]ll|\b(?:vows?|plans?|intends?|agrees?|promises?|ready|trump|president) to)\s+(?:\w+\s+)?sign\b|\bwill\b.{0,30}\bunterschreiben\b"),
+    ("unterschrieben", r"\b(?:signs|(?<!be )signed|enacts|enacted|takes? effect|unterschreibt|unterschrieben|unterzeichnet|in kraft)\b"),
+    ("Veto überstimmt", r"\boverrid(?:e|es|ing|den)\b|\boverrode\b|\büberstimm\w*"),
+    ("Veto droht", r"(?:\b(?:will|may|might|could|shall|to)|['’]ll)\s+(?:\w+\s+)?veto\b|\bveto threat\b|\bdroht\b.{0,30}\bveto\b"),
+    ("abgelehnt", r"\b(?:vetoe[sd]|vetoing|reject\w*|blocks?|blocked|fails?|failed|strikes? down|ablehn\w*|abgelehnt|lehnt)\b"),
+    ("Trump spricht", r"\b(?:trump|white house)\b:?\s+(?:\w+\s+)?(?:says?|tells?|calls?|signals?|considers?|weighs?|reviews?|slams?|blasts?|praises?|criticiz\w*|questions?|likes?|dislikes?|hints?|meets?|declines?|undecided|looking|reviewing|i|we)\b"),
+    ("China handelt", r"\b(?:china|beijing|peking)\b.{0,50}\b(?:bans?|banned|blocks?|blocked|imposes?|imposed|restricts?|launch(?:es|ed)|opens?|orders?|verbietet|verhängt)\b"),
     ("gestoppt", r"\b(?:halts?|halted|stops?|stopped|suspend\w*|paus(?:es|ed)|stoppt|gestoppt|ausgesetzt)\b"),
     ("geeinigt", r"\b(?:agrees?|agreed|reach(?:es|ed)|settl\w*|complet\w*|clos(?:es|ed) deal|einig\w*)\b"),
-    ("Antwort", r"\b(?:retaliat\w*|countermeasures?|respond\w*|hits? back|vergeltung\w*)\b"),
+    ("Antwort", rf"\b{_GEGENMASSNAHME}"),
+    ("Firma spricht", r"\b(?:nvidia|amd|broadcom|micron|huang)\b(?:['’]s)?\s+(?:\w+\s+){0,3}?(?:responds?|says?|sees|expects?|comments?|reacts?|calls?|warns?)\b"),
     ("zurückgezogen", r"\b(?:withdraw\w*|scrap\w*|drops? (?:bid|plan|case|suit)|abandon\w*|cancel\w*|walks? away|zurückgezogen)\b"),
 ))
 
 
 def _schritte(titel: str, klasse: str) -> set[str]:
     zahlen = re.findall(r"\d+(?:\.\d+)? ?%", titel) if klasse.startswith("Zölle") else []  # „erhöht Zölle auf 50 %“ ist nach „25 %“ neu
-    return {name for name, muster in _SCHRITTE if muster.search(titel)} | {z.replace(" ", "") for z in zahlen}
+    titel = _AUFFORDERUNG.sub(" ", titel)
+    schritte = {name for name, muster in _SCHRITTE if muster.search(titel)}
+    if len(schritte) > 1:
+        schritte.discard("Trump spricht")  # „Trump says he'll veto“ ist dasselbe wie „Trump vows to veto“
+    return schritte | {z.replace(" ", "") for z in zahlen}
+
+
+def wiederholt(titel: str, klasse: str, andere: str) -> bool:
+    """Erzählt `titel` nur, was schon in der anderen Schlagzeile stand? „Trump signs chip bill“ klingt fast wie
+    „Trump says he will sign chip bill“, ist aber der nächste Schritt."""
+    return aehnlich(titel, andere) and not _schritte(titel, klasse) - _schritte(andere, klasse)
 
 
 class NewsGedaechtnis:
@@ -634,10 +688,14 @@ class NewsGedaechtnis:
         return bool(alte) and not _schritte(titel, klasse) - set().union(*(_schritte(t, klasse) for t in alte))
 
     def bekannt(self, titel: str, symbol: str, klasse: str, jetzt: datetime, wirkung: int = 1) -> bool:
-        if any(aehnlich(titel, e["titel"]) for e in self.eintraege if jetzt - datetime.fromisoformat(e["zeit"]) <= timedelta(hours=18)):
+        if any(wiederholt(titel, klasse, e["titel"]) for e in self.eintraege if jetzt - datetime.fromisoformat(e["zeit"]) <= timedelta(hours=18)):
             return True
         # dieselbe Geschichte aus einer anderen Quelle, anders formuliert
         return self.erzaehlt(titel, symbol, klasse, jetzt, 60) if wirkung >= 3 else bool(self._gleiche(symbol, klasse, jetzt, 120))
+
+    def gezeigt(self, titel: str, symbol: str, klasse: str, jetzt: datetime, wirkung: int) -> bool:
+        """Für laufende Stände: Stand diese Schlagzeile dort schon, bei großen Themen auch mit anderen Worten?"""
+        return any(wiederholt(titel, klasse, e["titel"]) for e in self.eintraege) or (wirkung >= 3 and self.erzaehlt(titel, symbol, klasse, jetzt))
 
     def merken(self, titel: str, symbol: str, klasse: str, jetzt: datetime) -> None:
         self.eintraege.append({"titel": titel[:200], "symbol": symbol, "klasse": klasse, "zeit": jetzt.isoformat()})
@@ -795,8 +853,10 @@ def quellen_aus_config(cfg: dict) -> list[Quelle]:
     ergebnis = [Quelle(f"Telegram {q['telegram']}" if q.get("telegram") else q["name"], float(q.get("sekunden", 45)), zugang(q),
                        eilig=float(q.get("eilig", 0)), aufsparen=bool(q.get("aufsparen")), nur_bei=q.get("nur_bei", ""))
                 for q in n.get("schnelle_quellen") or []]
-    takt_yahoo, takt_google = float(n.get("yahoo_sekunden", 60)), float(n.get("google_sekunden", 300))
+    sp = schwerpunkt(cfg) or {"symbole": []}
     for a in cfg["watchlist"]:
+        oefter = (sp.get("nachrichten") or {}) if a["symbol"] in sp["symbole"] else {}  # Aktie des Tages
+        takt_yahoo, takt_google = (float({**n, **oefter}.get(f"{name}_sekunden", sonst)) for name, sonst in (("yahoo", 60), ("google", 300)))
         if a.get("region") == "US" and takt_yahoo > 0:
             ergebnis.append(Quelle(f"Yahoo {a['symbol']}", takt_yahoo, lambda s=a["symbol"]: yahoo_aktiennews(s)))
         if takt_google > 0:
@@ -810,7 +870,7 @@ def quellen_aus_config(cfg: dict) -> list[Quelle]:
 def aktuelle_lage(quellen: list[Quelle], watchlist: list[dict], stunden: float = 12, je_aktie: int = 2, budget: float = 20,
                   jetzt: datetime | None = None) -> list[tuple[str, Meldung, Einordnung]]:
     """Alle schnellen Quellen einmal abfragen: (Symbol oder "_MARKT", Meldung, Einordnung), das Wichtigste zuerst.
-    Dieselbe Geschichte steht nur einmal darin, je Aktie höchstens `je_aktie` Meldungen."""
+    Dieselbe Geschichte steht nur einmal darin (jeder ihrer Schritte zählt einzeln), je Aktie höchstens `je_aktie` Meldungen."""
     jetzt = jetzt or datetime.now(timezone.utc)
     pool = ThreadPoolExecutor(max_workers=12)
     laufend = [pool.submit(q.aktuell, 90) for q in quellen if not q.nur_bei]
@@ -825,7 +885,8 @@ def aktuelle_lage(quellen: list[Quelle], watchlist: list[dict], stunden: float =
     treffer.sort(key=lambda x: (x[2].wirkung, serioes(x[1].quelle), x[1].zeit), reverse=True)
     ergebnis: list[tuple[str, Meldung, Einordnung]] = []
     for symbol, m, e in treffer:
-        gleich = any(aehnlich(m.titel, x.titel) or (s == symbol and y.klasse == e.klasse and e.wirkung) for s, x, y in ergebnis)
+        erzaehlt = {schritt for s, x, y in ergebnis if s == symbol and y.klasse == e.klasse for schritt in {"", *_schritte(x.titel, y.klasse)}}
+        gleich = any(wiederholt(m.titel, e.klasse, x.titel) for _, x, _ in ergebnis) or (bool(e.wirkung and erzaehlt) and not _schritte(m.titel, e.klasse) - erzaehlt)
         if not gleich and sum(s == symbol for s, _, _ in ergebnis) < je_aktie:
             ergebnis.append((symbol, m, e))
     return ergebnis

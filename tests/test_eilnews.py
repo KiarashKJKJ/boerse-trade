@@ -568,3 +568,90 @@ def test_dieselbe_geschichte_erst_beim_naechsten_schritt_wieder_wichtig():
     assert not g.erzaehlt("Broad chips export-control bill clears US House", "NVDA", klasse, JETZT + timedelta(hours=13)), "am nächsten Tag zählt es wieder"
     g.merken("Trump imposes 25% tariffs on China", "_MARKT", "Zölle", JETZT)
     assert g.erzaehlt("Trump hits China with 25 % tariffs", "_MARKT", "Zölle", spaeter) and not g.erzaehlt("Trump raises China tariffs to 50%", "_MARKT", "Zölle", spaeter)
+
+
+# ---------------------------------------------------------------- Der Nvidia-Tag (22.12.2026): Chip-Gesetz, Chinas Antwort, Bilanz, Chefwechsel
+@pytest.mark.parametrize("titel, klasse, vorzeichen", [
+    ("Trump signs Export Controls Modernization Act into law", "Exportregeln und Verbote", -1),
+    ("Trump vetoes Export Controls Modernization Act", "Exportregeln gelockert", 1),
+    ("Senate leaders say they have votes to override chip bill veto", "Exportregeln und Verbote", -1),
+    ("Congress overrides Trump's veto of chip export controls", "Exportregeln und Verbote", -1),
+    ("Senate fails to override Trump veto of chip export bill", "Exportregeln gelockert", 1),
+    ("TRUMP SAYS HE WILL VETO CHIP EXPORT BILL", "Exportregeln gelockert", 1),
+    ("WHITE HOUSE: TRUMP WILL REVIEW EXPORT CONTROLS MODERNIZATION ACT", "Exportregeln und Verbote", 0),
+    ("White House says Trump has not decided on chip export bill", "Exportregeln und Verbote", 0),
+    ("Trump says chip export bill 'goes too far'", "Exportregeln und Verbote", 0),
+    ("Sen. Warren urges Trump to sign chip export bill", "Exportregeln und Verbote", 0),
+    ("Nvidia says chip export law will have limited impact on revenue", "Exportregeln und Verbote", 0),
+    ("China calls new US chip export restrictions 'egregious', vows countermeasures", "Exportregeln und Verbote", -1),
+    ("Nvidia-Aktie: China kündigt Gegenmaßnahmen an", "Exportregeln und Verbote", -1),
+    ("China bans purchases of Nvidia chips in response to US law", "Exportregeln und Verbote", -1),
+    ("Commerce Department halts Nvidia H200 licenses for China", "Exportregeln und Verbote", -1),
+    ("Commerce Department approves Nvidia H200 licenses for China", "Exportregeln gelockert", 1),
+    ("Nvidia halts H200 production for China", "Weniger Aufträge, Absatz oder Produktion", -1),
+    ("Nvidia delays filing of quarterly report, cites material weakness in internal controls", "Probleme mit der Bilanz", -1),
+    ("Nvidia auditor PwC resigns", "Probleme mit der Bilanz", -1),
+    ("Nvidia to restate fiscal 2026 results", "Probleme mit der Bilanz", -1),
+    ("Nvidia files delayed 10-Q, says internal review complete", "Bilanzprobleme gelöst", 1),
+    ("Nvidia CEO Jensen Huang resigns", "Wechsel an der Spitze", -1),
+    ("Nvidia reinstates Jensen Huang as CEO", "Chef kehrt zurück", 1),
+    ("Nvidia names Colette Kress as interim CEO", "Neue Führung", 0),
+    ("NVIDIA Announces Preliminary Fourth Quarter Results", "Vorläufige Zahlen", 0),
+])
+def test_nvidia_schlagzeilen(titel, klasse, vorzeichen):
+    treffer = [(a, e) for a, e in einordnungen(Meldung(titel, "", "Reuters", JETZT), list(AKTIEN.values())) if a and a["symbol"] == "NVDA"]
+    assert treffer, titel
+    e = treffer[0][1]
+    assert e.klasse == klasse and e.wirkung >= 1, (e.klasse, e.wirkung)
+    assert (e.stimmung > 0.15) - (e.stimmung < -0.15) == vorzeichen, (titel, e.stimmung)
+
+
+def test_kuendigt_an_ist_nur_bei_produkten_ein_neues_produkt():
+    def klasse(titel):
+        return einordnungen(Meldung(titel, "", "Reuters", JETZT), list(AKTIEN.values()))[0][1].klasse
+    assert klasse("Apple kündigt neues iPhone an") == "Neues Produkt"
+    assert klasse("Apple kündigt Klage gegen Patentamt an") != "Neues Produkt"
+
+
+def test_chip_subventionen_sind_kein_verbot():
+    treffer = einordnungen(Meldung("House approves $52 billion chip subsidies bill", "", "Reuters", JETZT), list(AKTIEN.values()))
+    assert not any(e.klasse.startswith("Exportregeln") for _, e in treffer)
+
+
+def test_chipgesetz_jeder_schritt_zaehlt_einmal():
+    """Ankündigung, Entscheidung und Chinas Antwort sind je eine Meldung wert, die Wiederholungen dazwischen nicht."""
+    g, zeit, gesendet = NewsGedaechtnis([]), JETZT, []
+    for titel in ("Congress passes AI chip export controls amid fallout from Nvidia scandal",
+                  "Chip export bill heads to Trump for signing after 331-0 vote",
+                  "China vows countermeasures over US chip law",
+                  "China threatens to retaliate against tighter U.S. chip export restrictions",
+                  "TRUMP SAYS HE WILL SIGN CHIP EXPORT BILL",
+                  "Trump says he'll sign chip export bill into law this afternoon",
+                  "Trump signs chip export bill into law, Nvidia shares fall",
+                  "Trump signs Export Controls Modernization Act into law",
+                  "China bans purchases of Nvidia chips in response to US law",
+                  "Trump vows to veto chip export controls bill",
+                  "Trump says he'll veto chip export bill, sending Nvidia shares higher"):
+        (_, e), = [x for x in einordnungen(Meldung(titel, "", "Reuters", zeit), list(AKTIEN.values())) if x[0] and x[0]["symbol"] == "NVDA"]
+        if not g.bekannt(titel, "NVDA", e.klasse, zeit, e.wirkung) and not g.erzaehlt(titel, "NVDA", e.klasse, zeit):
+            gesendet.append(titel.split()[0] + " " + titel.split()[1])
+            g.merken(titel, "NVDA", e.klasse, zeit)
+        zeit += timedelta(minutes=20)
+    assert gesendet == ["Congress passes", "China vows", "TRUMP SAYS", "Trump signs", "China bans", "Trump vows"]
+
+
+def test_ueberblick_zeigt_jeden_schritt_einer_geschichte():
+    liste = [Meldung(t, "", q, JETZT - timedelta(minutes=m)) for m, q, t in (
+        (60, "Reuters", "White House says Trump has not decided on chip export bill"),
+        (120, "CNBC", "China calls new US chip export restrictions 'egregious', vows countermeasures"),
+        (150, "Reuters", "China threatens to retaliate against tighter U.S. chip export restrictions"),
+        (700, "CNBC", "House passes AI export control bills, sending them to Trump amid Nvidia scandal fallout"))]
+    lage = aktuelle_lage([Quelle("q", 60, lambda: liste)], list(AKTIEN.values()), 18, 4, jetzt=JETZT)
+    assert [m.titel.split()[0] for s, m, _ in lage if s == "NVDA"] == ["White", "China", "House"]
+
+
+def test_quellen_zur_aktie_des_tages_oefter_fragen():
+    cfg = {"news": {"yahoo_sekunden": 60, "google_sekunden": 300}, "watchlist": [{"symbol": s, "name": s, "region": "US", "suche": [s]} for s in ("NVDA", "AAPL")],
+           "live": {"schwerpunkt": {"symbole": ["NVDA"], "bis": "2999-01-01", "nachrichten": {"yahoo_sekunden": 20, "google_sekunden": 120}}}}
+    assert {q.name: q.takt for q in quellen_aus_config(cfg)} == {
+        "Yahoo NVDA": 20, "Google NVDA de": 120, "Google NVDA en": 120, "Yahoo AAPL": 60, "Google AAPL de": 300, "Google AAPL en": 300}

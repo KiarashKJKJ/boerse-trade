@@ -16,6 +16,7 @@ from signal_system import live_engine, newsalarm, tageslauf  # noqa: E402
 from signal_system.config import lade_config  # noqa: E402
 from signal_system.kalender import Kalender, Termin  # noqa: E402
 from signal_system.news import Meldung  # noqa: E402
+from signal_system.report import eur  # noqa: E402
 
 TAG = datetime(2026, 12, 9)  # Mittwoch
 VORTAG = datetime(2026, 12, 8)
@@ -649,7 +650,6 @@ def test_schwerpunkt_chip_block_in_bericht_update_und_stand_jetzt(umgebung):
 
 def test_schwerpunkt_wichtiger_wert_trotz_starker_schwankung(umgebung, monkeypatch):
     """Nvidia „wichtig“: kommt trotz extremer Schwankung (mit Warnung), steht vorn im Chip-Block mit Auslöse-Kursen."""
-    from signal_system.report import eur
     u, e = umgebung, umgebung.engine
     _hebel_stil(u.cfg)
     p0, atr, jetzt = 100.0, 2.0, _um(16, 21)
@@ -702,7 +702,7 @@ def test_schwerpunkt_boersenstart_vorher_zum_start_und_danach(umgebung):
     assert len(u.gesendet) == n, "noch zu früh"
     e._boersenstart(_um(15, 20))
     vorab = u.gesendet[-1]
-    assert vorab.startswith("⏰ Gleich US-Start (15:30) – Dein Fokus vorbörslich:\n• Nvidia 102,50 $ (+2,5 % seit gestern)")
+    assert vorab.startswith("⏰ Gleich US-Start (15:30) – Nvidia vorbörslich:\n• Nvidia 102,50 $ (+2,5 % seit gestern)"), "eine Aktie: ihr Name"
     assert "alle 5 Minuten kommt ein Zwischenstand" in vorab
     e._boersenstart(_um(15, 24))
     assert len(u.gesendet) == n + 1, "Überblick nur einmal"
@@ -717,21 +717,44 @@ def test_schwerpunkt_boersenstart_vorher_zum_start_und_danach(umgebung):
     assert len(u.gesendet) == n, "erste Minute: offiziellen Eröffnungskurs abwarten"
     e._boersenstart(_um(15, 32))
     start = u.gesendet[-1]
-    assert start.startswith("🔔 US-Start 15:32 · Dein Fokus:\n• Nvidia eröffnet bei 101,00 $ (+1,0 % zu gestern)")
+    assert start.startswith("🔔 US-Start 15:32 · Nvidia:\n• Nvidia eröffnet bei 101,00 $ (+1,0 % zu gestern)")
     assert "Nächster Zwischenstand um 15:35" in start and "Bis 16:00 keine Käufe" in start
     for m in (33, 34):
         e._boersenstart(_um(15, m))
     assert u.gesendet[-1] == start, "bis 15:35 nichts Neues"
     e._boersenstart(_um(15, 35))
     zwischen = u.gesendet[-1]
-    assert zwischen.startswith("📊 Zwischenstand 15:35 – Dein Fokus\n🟢 Nvidia 101,10 $ · +1,1 % heute · seit Eröffnung (101,00 $) +0,1 %")
+    assert zwischen.startswith("📊 Zwischenstand 15:35 – Nvidia\n🟢 Nvidia 101,10 $ · +1,1 % heute · seit Eröffnung (101,00 $) +0,1 %")
     assert "Long über" not in zwischen and "Kaufsignale frühestens ab 16:00" in zwischen
     e._boersenstart(_um(16, 2))   # erste 30 Minuten vorbei: Auslöse-Kurse
     ik = e._intraday("NVDA", _um(16, 2))
-    assert "   → Long über " in u.gesendet[-1] and ik["or_fertig"]
+    assert f"   → Über der Long-Marke ({eur(ik['or_hoch'], symbol='$')}) · " in u.gesendet[-1] and ik["or_fertig"]
+    assert "kommt sofort „🟢 JETZT LONG KAUFEN“" in u.gesendet[-1], "die Erklärung steht einmal dabei"
+    ruhig = {**ik, "kurs": (ik["or_hoch"] + ik["or_tief"]) / 2}
+    assert e._marken_text("NVDA", ruhig, "$").startswith("Long über ") and "Short unter" in e._marken_text("NVDA", ruhig, "$")
+    e.zustand["beobachtet"] = {"NVDA": {"richtung": "LONG", "fehlt": ["mehr Volumen"]}}
+    assert e._marken_text("NVDA", ik, "$").endswith("· fehlt noch: mehr Volumen")
+    e.zustand["beobachtet"]["NVDA"]["richtung"] = "SHORT"
+    assert e._marken_text("NVDA", ik, "$").endswith("· noch kein Kaufsignal"), "fehlt für die andere Richtung: hier ohne Belang"
     n = len(u.gesendet)
     e._boersenstart(_um(16, 31))
     assert len(u.gesendet) == n, "nach 60 Minuten Schluss"
     # minütliche Prüfung zwischen den Durchläufen übernimmt das auch ohne offene Trades
     e.zustand["boersenstart"]["takt"] = 5
     assert e.puls(_um(16, 30)) and u.gesendet[-1].startswith("📊 Zwischenstand 16:30")
+    # Mit `danach_minuten` geht es seltener weiter; zur vollen Stunde reicht das Marktupdate
+    u.cfg["live"]["schwerpunkt"]["boersenstart"]["danach_minuten"] = 30
+    u.cfg["live"]["marktupdate_stunden"] = [17, 18]
+    n = len(u.gesendet)
+    for h, m in ((16, 31), (16, 34), (16, 59), (17, 0), (17, 1), (17, 29)):
+        e._boersenstart(_um(h, m))
+        assert len(u.gesendet) == n, (h, m)
+    e._boersenstart(_um(17, 30))
+    assert len(u.gesendet) == n + 1 and u.gesendet[-1].startswith("📊 Zwischenstand 17:30 – Nvidia")
+    e._boersenstart(_um(17, 45))
+    e._boersenstart(_um(18, 2))
+    assert len(u.gesendet) == n + 1
+    e._boersenstart(_um(19, 3))   # um 19 Uhr kommt hier kein Marktupdate
+    assert len(u.gesendet) == n + 2
+    e._boersenstart(_um(22, 0))
+    assert len(u.gesendet) == n + 2, "Börse zu"

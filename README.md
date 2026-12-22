@@ -236,6 +236,8 @@ live:
     symbole: [NVDA, AMD, AVGO, MU, TSM, MRVL, ARM, QCOM, INTC, ASML, SMCI]
     index: {Halbleiter-Index: "^SOX"}
     wichtig: [NVDA]              # ⭐ besonders wichtig (siehe unten)
+    nachrichten: {yahoo_sekunden: 20, google_sekunden: 120}   # Quellen zu diesen Aktien öfter fragen
+    sprung_faktor: 0.6           # Kurssprünge schon ab 60 % der üblichen Schwelle melden
 ```
 
 - **Mehr Kaufsignale:** Bei diesen Aktien entscheidet ohne klares Tagessignal der Kursverlauf die
@@ -247,11 +249,16 @@ live:
   („Long über …, Short unter …“ = Spanne der ersten 30 Minuten) und dem, was noch fehlt. Sie bekommen
   auch dann Kaufsignale, wenn die Aktie gerade extrem schwankt. Dann steht eine deutliche Warnung dabei.
   Quartalszahlen sperren weiterhin.
-- **`boersenstart: {vorher_minuten: 10, takt_minuten: 5, bis_minuten: 60}`:** Rund um den US-Start
-  kommen eigene Meldungen zu den Schwerpunkt-Werten: 10 Minuten vorher „⏰ Gleich US-Start“ mit den
-  vorbörslichen Kursen, zum Start „🔔 US-Start“ mit den Eröffnungskursen, danach bis 60 Minuten nach
-  dem Start alle 5 Minuten „📊 Zwischenstand“ (ab 16:00 mit Long-/Short-Marken). In dieser Zeit prüft
-  der Dauerlauf jede Minute.
+- **Nachrichten zuerst:** Mittelgroße Meldungen zu diesen Aktien kommen sofort, ohne erst eine
+  Kursreaktion abzuwarten, und zählen nicht ins Stundenlimit. Kurssprünge meldet das System früher
+  (`sprung_faktor`) und je Richtung alle 15 statt 30 Minuten.
+- **`boersenstart: {vorher_minuten: 10, takt_minuten: 5, bis_minuten: 60, danach_minuten: 30}`:** Rund um
+  den US-Start kommen eigene Meldungen zu den Schwerpunkt-Werten: 10 Minuten vorher „⏰ Gleich US-Start“
+  mit den vorbörslichen Kursen und den wichtigsten Nachrichten seit dem letzten US-Schluss, zum Start
+  „🔔 US-Start“ mit den Eröffnungskursen, danach bis 60 Minuten nach dem Start alle 5 Minuten
+  „📊 Zwischenstand“ (ab 16:00 mit Long-/Short-Marken) mit allem, was an Schlagzeilen dazukam, auch
+  kleineren. Mit `danach_minuten` geht es bis zum Börsenschluss alle 30 Minuten weiter; zur vollen
+  Stunde reicht das Marktupdate.
 - `zeichen: "⭐"` ändert das Symbol vor dem Block (Standard 🤖).
 - Aktien, die nur für den Schwerpunkt auf der Watchlist stehen, bekommen dort ebenfalls `bis: "…"`.
   Danach fallen sie automatisch wieder heraus.

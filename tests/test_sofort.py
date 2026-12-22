@@ -693,3 +693,76 @@ def test_wer_selten_antwortet_wird_fuer_den_termin_aufgespart():
     t.termin(300)
     q.zuletzt, q.faellig = jetzt, jetzt + 95
     assert t._dran(q, jetzt + 96), "bis dahin ist noch genug Zeit"
+
+
+# ---------------------------------------------------------------- Aktie des Tages (live → schwerpunkt)
+def _fokus(b, **k):
+    b.cfg["live"]["schwerpunkt"] = {"name": "Dein Fokus", "zeichen": "⭐", "bis": "2026-12-09", "symbole": ["NVDA"], "wichtig": ["NVDA"], "index": {},
+                                    "sprung_faktor": 0.6, "boersenstart": {"vorher_minuten": 10, "start_ab_minuten": 2, "takt_minuten": 5, "bis_minuten": 60}, **k}
+
+
+def test_aktie_des_tages_mittelgrosse_meldung_kommt_sofort(buehne):
+    for fokus in (False, True):
+        b = buehne()
+        if fokus:
+            _fokus(b)
+        b.weiter(240, NVDA=100.0, AAPL=100.0)
+        b.meldung("Nvidia halts H200 production for China")
+        b.meldung("Apple halts Vision Pro production", link="https://example.com/b")
+        texte = b.weiter(20)
+        assert len(texte) == (1 if fokus else 0), texte
+        if fokus:
+            assert "Nvidia" in texte[0] and "halts H200 production" in texte[0] and "Weniger Aufträge" in texte[0]
+            assert b.engine.nachrichten[-1].eilig, "klingelt durch"
+            b.meldung("Nvidia halts production of H200 chips for China", quelle="CNBC", link="https://example.com/c")
+            assert b.weiter(20) == [], "dieselbe Geschichte nicht noch einmal"
+
+
+def test_aktie_des_tages_meldet_kleinere_spruenge(buehne):
+    for fokus in (False, True):
+        b = buehne()
+        if fokus:
+            _fokus(b)
+        b.engine._atr = lambda sym, jetzt: 0.05          # schwankt 5 % am Tag: üblich wären 1,75 %
+        b.weiter(240, NVDA=100.0, AAPL=100.0)
+        texte = b.weiter(80, NVDA=98.7, AAPL=98.7) + b.weiter(24)       # −1,3 %
+        assert [t.split(" −")[0] for t in texte] == (["⚡ Nvidia"] if fokus else []), texte
+
+
+def test_nachrichten_im_ueberblick_und_in_jedem_zwischenstand(buehne):
+    b = buehne(um(15, 19))
+    _fokus(b)
+    jetzt = b.zeit.astimezone(timezone.utc)
+
+    def feed(titel, quelle, minuten):
+        return Meldung(titel, f"https://example.com/{minuten}", quelle, jetzt - timedelta(minutes=minuten))
+    b.ticker.quellen = [
+        Quelle("CNBC", 60, lambda: [feed("China vows countermeasures over US chip export law", "CNBC", 90),
+                                feed("Apple raises iPhone prices in Europe", "CNBC", 80)]),
+        Quelle("Google NVDA en", 120, lambda: [feed("Congress passes chip export controls bill amid Nvidia scandal", "Bloomberg", 600)]),
+        Quelle("Google AAPL en", 300, lambda: pytest.fail("Quellen anderer Aktien kosten nur Zeit")),
+    ]
+    b.engine._boersenstart(um(15, 20))
+    vorab = b.texte[-1]
+    assert "Das Wichtigste zu Nvidia seit dem letzten US-Schluss:" in vorab, vorab
+    assert "📉 Exportregeln und Verbote: China vows countermeasures over US chip export law (CNBC, 13:49)" in vorab
+    assert "📉 Exportregeln und Verbote: Congress passes chip export controls bill amid Nvidia scandal (Bloomberg, 05:19)" in vorab
+    assert "iPhone" not in vorab
+
+    def stand(m):
+        b.zeit = um(15, m)
+        b.speicher.aktualisieren(0)
+        b.engine._boersenstart(b.zeit)
+        assert b.texte[-1].startswith(f"📊 Zwischenstand 15:{m} – Nvidia"), b.texte[-1]
+    b.zeit = um(15, 36)
+    b.meldung("China vows countermeasures over US chip export law", vor_sekunden=1200, quelle="CNBC")
+    stand(36)
+    assert "📰 Nichts Neues zu Nvidia." in b.texte[-1], b.texte[-1]
+    b.meldung("Trump says he will veto the chip export bill", vor_sekunden=60, link="https://example.com/v")
+    b.meldung("Nvidia CEO Huang to speak at CES on January 5", vor_sekunden=90, link="https://example.com/w")
+    stand(41)
+    zeilen = [z for z in b.texte[-1].splitlines() if z[0] in "📈📉📰"]
+    assert zeilen == ["📈 Exportregeln gelockert: Trump says he will veto the chip export bill (Reuters, 15:35)",
+                      "📰 Nvidia CEO Huang to speak at CES on January 5 (Reuters, 15:34)"], b.texte[-1]
+    stand(46)
+    assert "📰 Nichts Neues zu Nvidia." in b.texte[-1], "jede Schlagzeile nur einmal"

@@ -236,14 +236,15 @@ class Sofort:
             return bool(n) and jetzt - n[0] < timedelta(minutes=4) and n[1] * bewegung > 0 and abs(bewegung) < 1.5 * abs(n[1])
 
         markt, viertelstunde = str(sc.get("markt_symbol", "QQQ")), timedelta(minutes=15)
+        sp = schwerpunkt(self.cfg, jetzt.date()) or {"symbole": []}
         for sym in [a["symbol"] for a in self.cfg["watchlist"] if a.get("region") == "US"] + [markt]:
             if self.zustand["pause"] and not self.depot.offen_fuer(sym):
                 continue
             schwelle = (float(sc.get("markt_prozent", 0.45)) / 100 * faktor if sym == markt else
-                        sprung_schwelle(self._atr(sym, jetzt), faktor, float(sc.get("mindestens_prozent", 0.8)) / 100,
-                                        float(sc.get("atr_faktor", 0.35))))
+                        sprung_schwelle(self._atr(sym, jetzt), faktor * (float(sp.get("sprung_faktor", 1)) if sym in sp["symbole"] else 1),
+                                        float(sc.get("mindestens_prozent", 0.8)) / 100, float(sc.get("atr_faktor", 0.35))))
             sprung = finde_sprung(self.speicher.verlauf(sym, float(sc.get("fenster_minuten", 5))), schwelle)
-            if sprung is None or vor_kurzem(sym, sprung.bewegung, ruhe):
+            if sprung is None or vor_kurzem(sym, sprung.bewegung, ruhe / 2 if sym in sp["symbole"] else ruhe):
                 continue
             t = self.depot.offen_fuer(sym)
             if t and (t.richtung == "LONG") == (sprung.bewegung > 0):  # läuft in deine Richtung: Ziel und Stop melden sich selbst
@@ -393,6 +394,8 @@ class Sofort:
         atr = self._atr(kurs_symbol, jetzt)
         # Dieselbe Geschichte wie vorhin, nur von einer anderen Quelle: lohnt nur, wenn der Kurs noch einmal deutlich reagiert
         wirkung = 1 if self._gedaechtnis.erzaehlt(m.titel, symbol, e.klasse, jetzt) else e.wirkung
+        if wirkung == 2 and self._im_fokus(symbol, jetzt) and e.klasse not in ("Chip-Branche", "Neues KI-Modell aus China"):
+            wirkung = 3  # Aktie des Tages: nicht erst abwarten, ob der Kurs reagiert
         reagiert = bestaetigt(r, wirkung, atr)
         offen_grund = self._grund_offen.get(symbol)
         erklaert = bool(offen_grund and jetzt < offen_grund[0] and e.stimmung * offen_grund[1] >= 0)
@@ -508,7 +511,49 @@ class Sofort:
                     "stimmung": stimmung, "kritisch": e.kritisch and stimmung < 0, "titel": m.titel}
         marke = Marke(m.zeit, f"Nachricht {m.zeit.astimezone(BERLIN):%H:%M}")
         self.senden("\n".join(z), art="news", symbol="" if a is None else symbol, chart=self._chart(kurs_symbol, jetzt, marken=[marke]),
-                    foto=m.bild, link=m.link, dringend=e.wirkung >= 3 or e.kritisch)
+                    foto=m.bild, link=m.link, dringend=e.wirkung >= 3 or e.kritisch or (e.wirkung == 2 and self._im_fokus(symbol, jetzt)))
+
+    def _im_fokus(self, symbol: str, jetzt: datetime) -> bool:
+        """Aktie des Tages (live → schwerpunkt)?"""
+        return symbol in (schwerpunkt(self.cfg, jetzt.date()) or {"symbole": []})["symbole"]
+
+    def _fokus_zeile(self, sp: dict, symbol: str, m, e) -> str:
+        """„📉 Exportregeln und Verbote: Congress passes … (Bloomberg, 12:09)“, bei mehreren Aktien mit Namen davor."""
+        name = "" if len(sp["symbole"]) == 1 else self._aktie(symbol)["name"]
+        thema = "" if not e.wirkung or e.klasse in ("Nachricht", "Kurs bewegt sich") else e.klasse
+        kopf = " – ".join(t for t in (name, thema) if t)
+        return (f"{'📈' if e.stimmung > 0.15 else '📉' if e.stimmung < -0.15 else '📰'} {kopf + ': ' if kopf else ''}{m.titel} "
+                f"({m.quelle}, {m.zeit.astimezone(BERLIN):%H:%M})")
+
+    def _fokus_lage(self, sp: dict, jetzt: datetime, stunden: float, anzahl: int = 4) -> list[str]:
+        """Die wichtigsten Nachrichten zu den Aktien des Tages, jedes Thema einmal."""
+        if self.ticker is None:
+            return []
+        quellen = [q for q in self.ticker.quellen if not q.name.startswith(("Yahoo ", "Google ")) or q.name.split()[1] in sp["symbole"]]
+        lage = [x for x in eilnews.aktuelle_lage(quellen, self.cfg["watchlist"], stunden, anzahl, budget=8, jetzt=jetzt) if x[0] in sp["symbole"]]
+        for symbol, m, e in lage[:anzahl]:
+            self._fokus_gezeigt().merken(m.titel, symbol, e.klasse, jetzt)
+        return [self._fokus_zeile(sp, *x) for x in lage[:anzahl]]
+
+    def _fokus_gezeigt(self) -> eilnews.NewsGedaechtnis:
+        """Schlagzeilen, die schon in einem Stand zu den Aktien des Tages standen."""
+        return eilnews.NewsGedaechtnis(self.zustand.setdefault("fokus_gezeigt", []))
+
+    def _fokus_neu(self, sp: dict, jetzt: datetime, minuten: float, anzahl: int = 3) -> list[str]:
+        """Was seit dem letzten Stand dazukam, auch kleinere Meldungen seriöser Quellen. Das Wichtigste zuerst."""
+        if self.ticker is None:
+            return []
+        neu, gezeigt = [], self._fokus_gezeigt()
+        for m in self.ticker.letzte(minuten):
+            for a, e in eilnews.einordnungen(m, self.cfg["watchlist"]):
+                if a and a["symbol"] in sp["symbole"] and e.klasse != "Kurs bewegt sich" and (e.wirkung >= 2 or eilnews.serioes(m.quelle)):
+                    neu.append((a["symbol"], m, e))
+        z = []
+        for symbol, m, e in sorted(neu, key=lambda x: (x[2].wirkung, x[1].zeit), reverse=True):
+            if len(z) < anzahl and not gezeigt.gezeigt(m.titel, symbol, e.klasse, jetzt, e.wirkung):
+                gezeigt.merken(m.titel, symbol, e.klasse, jetzt)
+                z.append(self._fokus_zeile(sp, symbol, m, e))
+        return z
 
     def _schlagzeile(self, symbol: str, jetzt: datetime, stunden: float = 18) -> str:
         """Letzte wichtige Schlagzeile zu einer Aktie (für Marktupdates)."""
