@@ -368,10 +368,10 @@ def test_kein_fehlalarm(titel):
     assert ist_muell(titel, "FinancialJuice") or marktnews.lesen(titel) is None
 
 @pytest.mark.parametrize("titel, text, wirkung", [
-    ("US November CPI +2.7% y/y vs +3.1% expected", "Inflation (Verbraucherpreise) zum Vorjahr: 2,7 %, erwartet 3,1 % → niedriger als erwartet", 1),
-    ("US November core CPI 0.3% m/m versus 0.2% estimate", "Inflation ohne Energie und Essen zum Vormonat: 0,3 %, erwartet 0,2 % → höher als erwartet", -1),
-    ("US initial jobless claims 224K vs 225K expected", "Neue Anträge auf Arbeitslosenhilfe: 224 Tsd., erwartet 225 Tsd. → niedriger als erwartet", 0),
-    ("US December non-farm payrolls -20K vs +50K expected", "Neue Jobs: −20 Tsd., erwartet 50 Tsd. → niedriger als erwartet", 0),
+    ("US November CPI +2.7% y/y vs +3.1% expected", "Inflation (CPI) zum Vorjahr: 2,7 %, erwartet 3,1 % → niedriger als erwartet", 1),
+    ("US November core CPI 0.3% m/m versus 0.2% estimate", "Kerninflation (CPI) zum Vormonat: 0,3 %, erwartet 0,2 % → höher als erwartet", -1),
+    ("US initial jobless claims 224K vs 225K expected", "Neue Anträge auf Arbeitslosenhilfe: 224 Tsd., erwartet 225 Tsd. → weniger als erwartet", 0),
+    ("US December non-farm payrolls -20K vs +50K expected", "Neue Jobs: −20 Tsd., erwartet 50 Tsd. → weniger als erwartet", 0),
     ("US Dec. Consumer Confidence 89.1, Exp. 91.7", "Verbrauchervertrauen: 89,1, erwartet 91,7 → niedriger als erwartet", 0),
     ("US Q3 GDP (second reading) 4.3% vs 3.3% expected", "Wirtschaftswachstum (BIP, aufs Jahr gerechnet): 4,3 %, erwartet 3,3 % → höher als erwartet", 0),
     ("US CPI preview: Economists see 3.1% vs 3.0% previously", None, 0),
@@ -386,3 +386,18 @@ def test_marktmeldung_nur_aus_schnellen_quellen():
     assert (e.klasse, e.wirkung) == ("Krieg und Angriffe", 3) and e.stimmung < -0.8
     m.quelle = "Irgendein Blog"
     assert einordnen(m, None) is None
+
+
+@pytest.mark.parametrize("titel, text", [
+    ("Fed leaves rates unchanged at 3.50%-3.75%, as expected", "Fed lässt die Zinsen unverändert bei 3,50 bis 3,75 %, wie erwartet"),
+    ("Fed holds rates steady, signals one cut in 2027", "Fed lässt die Zinsen unverändert"),
+    ("*FED CUTS RATES BY 25 BPS TO 3.25%-3.50%", "Fed senkt die Zinsen um 0,25 Punkte auf 3,25 bis 3,50 %"),
+    ("Federal Reserve cuts interest rates by a quarter point", "Fed senkt die Zinsen um 0,25 Punkte"),
+    ("Fed cuts rates by half a percentage point in surprise move", "Fed senkt die Zinsen um 0,50 Punkte, überraschend"),
+    ("Fed raises rates by 25 basis points", "Fed erhöht die Zinsen um 0,25 Punkte"),
+    ("Fed delivers third straight rate cut", "Fed senkt die Zinsen"),
+    ("Fed Interest Rate Decision Actual 3.75% (Forecast 3.75%, Previous 3.75%)", "Fed lässt die Zinsen unverändert"),
+    ("Fed Interest Rate Decision Actual 3.50% (Forecast 3.50%, Previous 3.75%)", "Fed senkt die Zinsen um 0,25 Punkte"),
+])
+def test_zinsentscheid_auf_deutsch(titel, text):
+    assert marktnews.lesen(titel) == ("Zinsentscheid", 3, 0) and marktnews.zinsentscheid(titel) == text

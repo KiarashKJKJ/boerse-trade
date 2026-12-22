@@ -57,11 +57,25 @@ def _zeit(text: str | None) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
-def parse_rss(xml_text: str, quelle: str) -> list[Meldung]:
-    """Liest RSS 2.0 und Atom. Google-News-Titel enthalten ' - Quelle' am Ende."""
+def lies_xml(roh: bytes | str) -> ET.Element | None:
+    """Am besten die Rohdaten übergeben: Die Kodierung steht im Feed selbst. Als Text rät `requests` sie oft falsch, dann fehlen
+    Umlaute, oder der Feed ist gar nicht lesbar (US-Notenbank: 0 statt 20 Meldungen)."""
     try:
-        root = ET.fromstring(xml_text)
+        return ET.fromstring(roh.strip())
     except ET.ParseError:
+        return None
+
+
+def ist_feed(roh: bytes | str) -> bool:
+    """Ein lesbarer Feed, auch wenn er gerade leer ist? Eine Fehlerseite ist keiner."""
+    root = lies_xml(roh)
+    return root is not None and root.tag.rsplit("}", 1)[-1].lower() in ("rss", "feed", "rdf")
+
+
+def parse_rss(roh: bytes | str, quelle: str) -> list[Meldung]:
+    """Liest RSS 2.0 und Atom. Google-News-Titel enthalten ' - Quelle' am Ende."""
+    root = lies_xml(roh)
+    if root is None:
         return []
     meldungen: list[Meldung] = []
     atom = "{http://www.w3.org/2005/Atom}"
@@ -102,7 +116,7 @@ def hole_feed(url: str, quelle: str, timeout: float = 20, versuche: int = 2) -> 
         try:
             r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
             r.raise_for_status()
-            return parse_rss(r.text, quelle)
+            return parse_rss(r.content, quelle)
         except requests.RequestException:
             time.sleep(1 + versuch)
     return []

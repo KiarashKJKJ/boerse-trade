@@ -8,7 +8,8 @@ Zu fast jeder Meldung gibt es einen **Kerzen-Chart**.
 
 ```
 📊 Börsen-Signale Mi 09.12.2026                 ← jeden Morgen der Tagesbericht
-⏰ In 40 Min (14:30 Uhr): USA: Inflationsdaten  ← Vorwarnung vor wichtigen Terminen
+⏰ In 45 Min (14:30 Uhr): 2 wichtige US-Zahlen   ← Vorwarnung mit Prognosen
+🌍 US-Zahlen: Kerninflation höher als erwartet – eher schlecht 📉
 🟢 JETZT LONG KAUFEN: Nvidia (NVDA)             ← wenn der Kursverlauf es bestätigt
 ⚡ Nvidia −1,2 % in 4 Minuten                   ← Kurssprung, mit möglichem Grund
 📰 Nvidia: Exportregeln und Verbote – eher schlecht 📉
@@ -200,7 +201,8 @@ geprüft, alles Übrige einmal pro Minute.
 | 🛑 Stop, ✅ Gewinn mitnehmen, 💥 Knock-out, ⏱ Tagesende | Sofort, wenn der Kurs die Marke erreicht |
 | ⚡ Kurssprung | Ruhige Aktien ab 0,8 % in 5 Minuten, wilde ab 35 % ihrer üblichen Tagesschwankung, der Nasdaq 100 ab 0,45 %. Außerhalb der US-Börsenzeit (ab 6:30 Uhr früh) ab dem 1,5-Fachen. Mit möglichem Grund. Springen viele zugleich, kommt eine gemeinsame Meldung |
 | 📰 🚨 Nachricht | Sehr große Meldungen sofort. Mittelgroße nur, wenn der Kurs innerhalb von 12 Minuten darauf reagiert und sie höchstens 35 Minuten alt sind. Nennt eine Schlagzeile zwei Firmen, zählt nur, was über deine Aktie gesagt wird. Werbung, Ratgeber und Wiederholungen fallen weg |
-| ⏰ Vorwarnung | 45 Min vor Zinsentscheiden, Inflations- und Arbeitsmarktdaten. 30 Min davor bis 30 Min danach keine neuen Einstiege |
+| ⏰ Vorwarnung | 45 Min vor Zinsentscheiden, Inflations- und Arbeitsmarktdaten, mit Prognose und letztem Wert. Mehrere Zahlen zur selben Uhrzeit kommen in einer Meldung. 30 Min davor bis 30 Min danach keine neuen Einstiege |
+| 🌍 US-Zahlen | Sobald sie da sind: Wert, Prognose, letzter Wert und ob das für Aktien eher gut oder schlecht ist. Drei Minuten später die Reaktion des Marktes, falls es eine gibt |
 | 📅 Vor den Zahlen schließen | Quartalszahlen morgen früh oder heute Abend |
 | 📈 Marktupdate | Stündlich: Indizes, stärkste und schwächste Aktien, was kurz vor einem Signal steht |
 | 🇺🇸 US-Start | 15:00 Uhr Ausblick, danach die Start-Bilanz mit den Auslöse-Kursen |
@@ -481,10 +483,13 @@ weiter. `/status` zeigt, ob die KI läuft. `ki: modus: aus` schaltet sie ganz ab
 ## 8. Nachrichtenquellen
 
 Im Live-Modus liest das System über 20 kostenlose Quellen nebeneinander, die schnellsten alle 20 bis
-60 Sekunden (`news: schnelle_quellen` in `config.yaml`). Gemessen am 22.12.2026, von der Veröffentlichung bis
-zum Eintreffen: marketfeed (Telegram) 0,5 Min, PR Newswire 1,3 Min, FinancialJuice 1,5 Min, SeekingAlpha 2,6 Min,
-CNBC 4,4 Min. Die allgemeine Google-News-Suche hinkt 3 bis 16 Stunden hinterher und dient deshalb nur noch
-für den Tagesbericht. Welche Quelle wie schnell ist, misst **Run workflow → quellentest**.
+60 Sekunden (`news: schnelle_quellen` in `config.yaml`), rund um wichtige US-Zahlen alle 8 bis 15 Sekunden.
+Gemessen am 22.12.2026, von der Veröffentlichung bis zum Eintreffen: marketfeed (Telegram) 0,5 bis 1 Min, CNBC 0,5 bis 4 Min,
+FinancialJuice 1,5 Min, SeekingAlpha 1 bis 3 Min, PR Newswire 1 bis 3 Min. FinancialJuice antwortet über den Feed höchstens
+etwa alle 100 Sekunden, deshalb hebt sich das System die Abfrage für den Moment auf, in dem US-Zahlen kommen. Der
+Telegram-Kanal von FinancialJuice ist die Reserve: Er bringt nur eine Auswahl, und die einige Minuten später.
+investingLive brachte Neues erst nach Stunden und wird nur nebenbei gefragt. Die allgemeine Google-News-Suche hinkt 3 bis 16 Stunden hinterher und dient
+nur noch für den Tagesbericht. Welche Quelle wie schnell ist, misst **Run workflow → quellentest**.
 
 Das lässt sich noch erweitern:
 
@@ -513,7 +518,8 @@ Kostenschutz (`config.yaml` → `x:`):
   - Zahlen im Haltezeitraum: Haltedauer endet am Vortag
   - Offene Positionen: Meldung „📅 Vor den Zahlen schließen“ in der letzten Handelsstunde davor
 - **Wirtschaftsdaten** mit hoher Bedeutung für USA und Euroraum (Zinsentscheide, Inflation,
-  Arbeitsmarkt …): Vorwarnung 45 Minuten vorher, keine neuen Einstiege 30 Minuten davor bis danach
+  Arbeitsmarkt …): Vorwarnung 45 Minuten vorher, danach die Werte im Vergleich zur Prognose und die Reaktion
+  des Marktes, keine neuen Einstiege 30 Minuten davor bis danach
 - **Eigene Termine**, falls eine Quelle etwas nicht kennt, in `config.yaml` unter `termine: manuell`
 
 Die Quellen sind kostenlos, aber nicht offiziell für so etwas gedacht und können sich ändern.

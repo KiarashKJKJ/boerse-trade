@@ -74,10 +74,11 @@ news:
   yahoo_sekunden: 60            # Yahoo Finance je Aktie (Reuters, Bloomberg, MT Newswires …), 0 = aus
   google_sekunden: 300          # Google News je Aktie, nur Meldungen der letzten Stunde, 0 = aus
   schnelle_quellen:
-    # eilig = Abstand der Abfragen, wenn gerade wichtige US-Zahlen kommen
+    # eilig = Abstand der Abfragen, wenn gerade wichtige US-Zahlen kommen. aufsparen = antwortet nur selten: kurz vor den
+    # Zahlen nicht mehr fragen, dafür genau in dem Moment, in dem sie da sind
     - {name: marketfeed, telegram: marketfeed, sekunden: 20, eilig: 8}
     - {name: FinancialJuice, telegram: financialjuice, sekunden: 20, eilig: 8}
-    - {name: FinancialJuice, url: "https://www.financialjuice.com/feed.ashx?xy=rss", sekunden: 45}  # lehnt zwei von drei Anfragen ab
+    - {name: FinancialJuice, url: "https://www.financialjuice.com/feed.ashx?xy=rss", sekunden: 95, aufsparen: true}  # lehnt häufigere Anfragen ab
     - {name: SeekingAlpha, url: "https://seekingalpha.com/market_currents.xml", sekunden: 30}
     - {name: investingLive, url: "https://investinglive.com/feed/news", sekunden: 120}  # gemessen: neue Meldungen erst nach Stunden
     - {name: CNBC, url: "https://www.cnbc.com/id/100003114/device/rss/rss.html", sekunden: 45, eilig: 15}
@@ -96,14 +97,10 @@ news:
       url: https://news.google.com/rss/search?q=Wall+Street+Nasdaq+when:1d&hl=de&gl=DE&ceid=DE:de
     - name: Google News Stock Market
       url: https://news.google.com/rss/search?q=stock+market+when:1d&hl=en-US&gl=US&ceid=US:en
-    - name: finanzen.net
-      url: https://www.finanzen.net/rss/news
     - name: CNBC
       url: https://www.cnbc.com/id/100003114/device/rss/rss.html
     - name: MarketWatch
       url: https://feeds.content.dowjones.io/public/rss/mw_topstories
-    - name: Yahoo Finance
-      url: https://finance.yahoo.com/news/rssindex
     - name: Investing.com
       url: https://www.investing.com/rss/news_25.rss
   # Reddit: nur Stimmungsbild im stündlichen Marktupdate („Reddit spricht über …“), nie Grundlage für Signale

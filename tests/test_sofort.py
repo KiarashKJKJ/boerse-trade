@@ -326,9 +326,9 @@ def test_konjunkturdaten_werden_gebuendelt(buehne):
     for t in ("US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)", "US Core CPI MoM Actual 0.4% (Forecast 0.2%, Previous 0.2%)"):
         b.meldung(t, vor_sekunden=10, quelle="FinancialJuice", link=f"https://example.com/{len(t)}")
     texte = b.weiter(60, takt=5, QQQ=100.0)
-    assert len(texte) == 1 and texte[0].startswith("🌍 Markt: US-Konjunkturdaten – eher schlecht 📉\n"), texte
-    assert "• Inflation (Verbraucherpreise) zum Vorjahr: 3,1 %, erwartet 2,9 %, zuletzt 2,8 % → höher als erwartet" in texte[0]
-    assert "• Inflation ohne Energie und Essen zum Vormonat: 0,4 %, erwartet 0,2 %" in texte[0]
+    assert len(texte) == 1 and texte[0].startswith("🌍 US-Zahlen: Kerninflation höher als erwartet – eher schlecht 📉\n"), texte
+    assert "• Inflation (CPI) zum Vorjahr: 3,1 %, erwartet 2,9 %, zuletzt 2,8 % → höher als erwartet" in texte[0]
+    assert "• Kerninflation (CPI) zum Vormonat: 0,4 %, erwartet 0,2 %" in texte[0]
 
 
 # ---------------------------------------------------------------- Offene Trades mit Live-Kursen
@@ -514,7 +514,7 @@ def test_ohne_werte_wenigstens_die_reaktion(buehne, werte_kamen):
     b.engine._makro_danach(b.zeit + timedelta(minutes=2))
     danach = [t for t in b.texte if t.startswith("🌍 Die Zahlen von 14:30")]
     if werte_kamen:
-        assert danach == [] and "• Inflation (PCE) ohne Energie und Essen zum Vormonat: 0,4 %, erwartet 0,2 %, zuletzt 0,3 % → höher als erwartet" in texte[0], b.texte
+        assert danach == [] and "• Kerninflation (PCE) zum Vormonat: 0,4 %, erwartet 0,2 %, zuletzt 0,3 % → höher als erwartet" in texte[0], b.texte
     else:
         assert danach == ["🌍 Die Zahlen von 14:30 sind raus: Kerninflation (PCE), Bruttoinlandsprodukt\nDer Markt nimmt sie schlecht auf: Nasdaq seitdem −0,5 %\n"
                           "Die genauen Werte habe ich noch nicht. Sie kommen, sobald eine Quelle sie meldet."], b.texte
@@ -528,13 +528,75 @@ def test_kurssprung_nennt_den_termin_als_grund(buehne):
     assert any("📰 Wahrscheinlicher Grund: Kerninflation (PCE), Bruttoinlandsprodukt (um 14:30)" in t for t in texte), texte
 
 
+def test_nachzuegler_zu_den_zahlen_klingeln_nicht_noch_einmal(buehne):
+    b = buehne(um(14, 25))
+    _termine_1430(b)
+    b.weiter(304, QQQ=100.0, NVDA=100.0, TSLA=100.0)
+    b.meldung("US GDP Growth Rate QoQ Final Actual 4.4% (Forecast 4.3%, Previous 4.3%)", quelle="FinancialJuice", vor_sekunden=3, link="1")
+    b.meldung("US Core PCE Price Index MoM Actual 0.4% (Forecast 0.2%, Previous 0.3%)", quelle="FinancialJuice", vor_sekunden=2, link="2")
+    texte = b.weiter(20, QQQ=100.0)
+    assert len(texte) == 1 and texte[0].startswith("🌍 US-Zahlen: Kerninflation höher als erwartet – eher schlecht 📉\n• Kerninflation (PCE) zum Vormonat: 0,4 %"), texte
+    b.meldung("US Durable Goods Orders Actual -0.8% (Forecast -1.0%, Previous 0.7%)", quelle="FinancialJuice", vor_sekunden=2, link="3")
+    b.meldung("Fed's preferred inflation gauge rose 3.0% in November, higher than expected", quelle="CNBC", vor_sekunden=2, link="4")
+    assert b.weiter(120, QQQ=99.6, NVDA=98.9, TSLA=99.5) == [], "Beiwerk und der Artikel dazu"
+    b.engine._makro_danach(b.zeit + timedelta(seconds=40))
+    assert b.texte[-1] == ("🌍 Schlechte Reaktion auf die US-Zahlen von 14:30: Nasdaq −0,4 %\nAm stärksten: Nvidia −1,1 % · Tesla −0,5 %"), b.texte[-1]
+    b.meldung("US Core PCE Price Index YoY Actual 3.0% (Forecast 2.8%, Previous 2.8%)", quelle="FinancialJuice", vor_sekunden=2, link="5")
+    assert len(b.weiter(20, QQQ=99.6)) == 1, "eine wichtige Zahl mit Prognose kommt auch später noch"
+
+
+def test_reaktion_kommt_noch_einmal_wenn_sie_viel_groesser_wird(buehne):
+    b = buehne(um(14, 25))
+    _termine_1430(b)
+    b.weiter(304, QQQ=100.0)
+    b.meldung("US Core PCE Price Index MoM Actual 0.4% (Forecast 0.2%, Previous 0.3%)", quelle="FinancialJuice", vor_sekunden=2)
+    texte = b.weiter(16, QQQ=99.7)
+    assert len(texte) == 1 and "Nasdaq seit der Meldung −0,3 %" in texte[0], texte
+    b.weiter(140, QQQ=99.7)
+    kopie = {**b.engine.zustand, "gewarnt": list(b.engine.zustand["gewarnt"])}
+    b.engine._makro_danach(b.zeit + timedelta(seconds=30))
+    assert len(b.texte) == 1, "steht schon in der ersten Meldung"
+    b.engine.zustand["gewarnt"] = [x for x in kopie["gewarnt"] if not x.startswith("danach")]
+    b.weiter(20, QQQ=99.3)
+    b.engine._makro_danach(b.zeit + timedelta(seconds=10))
+    assert b.texte[-1].startswith("🌍 Schlechte Reaktion auf die US-Zahlen von 14:30: Nasdaq −0,7 %"), b.texte
+
+
+def test_kurssprung_nennt_das_ergebnis_der_zahlen(buehne):
+    b = buehne(um(14, 25))
+    _termine_1430(b)
+    b.weiter(304, QQQ=100.0)
+    b.meldung("US Core PCE Price Index MoM Actual 0.4% (Forecast 0.2%, Previous 0.3%)", quelle="FinancialJuice", vor_sekunden=2)
+    b.weiter(16, QQQ=100.0)
+    texte = b.weiter(100, QQQ=98.8)
+    assert len(texte) == 1 and "📰 Wahrscheinlicher Grund: Kerninflation höher als erwartet (um 14:30)" in texte[0], texte
+
+
 def test_rund_um_den_termin_fragen_schnelle_quellen_oefter(buehne):
     schnell, normal = Quelle("marketfeed", 20, list, eilig=8), Quelle("CNBC", 45, list)
     t = NewsTicker([schnell, normal], log=lambda t: None)
     t.abfragen(schnell), t.abfragen(normal)
     in_neun = time.monotonic() + 9
     assert not t._dran(schnell, in_neun) and not t._dran(normal, in_neun)
-    t.eilig(-5, 240)
+    t.termin(3)
     assert t._dran(schnell, in_neun) and not t._dran(schnell, in_neun - 4) and not t._dran(normal, in_neun)
-    schnell.fehler = 1
+    schnell.fehler, schnell.faellig = 1, in_neun + 60
+    assert t._dran(schnell, in_neun), "nur das Netz hat gehakt: gleich noch einmal"
+    schnell.abgelehnt = True
     assert not t._dran(schnell, in_neun), "wer gerade blockt, wird nicht noch öfter gefragt"
+
+
+def test_wer_selten_antwortet_wird_fuer_den_termin_aufgespart():
+    q = Quelle("FinancialJuice", 95, list, aufsparen=True)
+    t = NewsTicker([q], log=lambda t: None)
+    jetzt = time.monotonic()
+    q.zuletzt, q.faellig = jetzt - 200, jetzt
+    assert t._dran(q, jetzt), "ohne Termin ganz normal"
+    t.termin(60)
+    assert not any(t._dran(q, jetzt + s) for s in (0, 30, 59, 65)), "kurz vor dem Termin nicht mehr fragen"
+    assert t._dran(q, jetzt + 71), "zehn Sekunden danach genau einmal"
+    q.zuletzt, q.faellig = jetzt + 71, jetzt + 166
+    assert not t._dran(q, jetzt + 80) and not t._dran(q, jetzt + 100) and t._dran(q, jetzt + 167), "danach im erlaubten Abstand"
+    t.termin(300)
+    q.zuletzt, q.faellig = jetzt, jetzt + 95
+    assert t._dran(q, jetzt + 96), "bis dahin ist noch genug Zeit"

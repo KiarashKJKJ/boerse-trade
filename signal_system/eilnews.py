@@ -25,7 +25,7 @@ import requests
 
 from .data import USER_AGENT
 from . import firmenzahlen, konjunktur, marktnews
-from .news import Meldung, _passt, parse_rss
+from .news import Meldung, _passt, ist_feed, parse_rss
 from .sentiment import KRITISCH, bewerte_titel
 
 # ---------------------------------------------------------------- 1. Aussortieren
@@ -67,6 +67,7 @@ _MUELL = re.compile("|".join((
     r"\bsold (?:at|on|by|through|via|in)\b.{0,50}\brecall|\brecall\w*\b.{0,80}\bsold (?:at|on|by|through|via|in)\b",
     # Kursseiten und Sonderangebote
     r"\bstock (?:forecasts?|quote)$", r"\b(?:all-time low|lowest) price\b", r"\blimited-time (?:deal|offer)\b",
+    r"\b(?:price (?:cut|drop|slash)|discount(?:ed|s)?|on sale|cheaper)\b.{0,30}\b(?:on|at) amazon\b",
 )), re.IGNORECASE)
 # „Warren Buffett loves this stock“ ist Unterhaltung, „Michael Burry bets against Palantir“ bewegt den Kurs
 _PROMI = re.compile(r"\b(?:warren buffett|cathie wood|jim cramer|cramer|michael burry)\b", re.IGNORECASE)
@@ -150,7 +151,7 @@ KLASSEN = (
                                          r"\b(?:china|beijing)\b.{0,40}\b(?:approv\w+|clear(?:s|ed)|allow\w*|permit\w*|green[- ]?light\w*|(?:gives?|gave) .{0,15}\b(?:go-ahead|nod)|(?:can|may) (?:now )?(?:buy|order|import|prepare))\b"
                                          rf"{_NICHT_REGEL}{{0,60}}\b(?:imports?|importing|purchases?|buy(?:ing)?|orders?|sales?)\b.{{0,50}}\b(?:chips?|h20|h200|gpus?|semiconductors?)\b|"
                                          rf"^(?=.*\bchina\b).*\b(?:export|ausfuhr|verkauf|lieferung)\w*\b.{{0,60}}\b(?:erlaubt|genehmigt|freigegeben|gelockert)\b"),
-    _k("Kartell, Klage oder Ermittlung", 2, -1, r"\bantitrust\b|\b(?:doj|ftc|sec|eu|european commission|justice department)\b.{0,40}\b(?:sues?|sued|probes?|investigat\w+|charges?|fines?|fined|case|complaint|penalt\w+|scrutin\w+)\b|\bunder .{0,20}(?:safety review|investigation)\b|"
+    _k("Kartell, Klage oder Ermittlung", 2, -1, r"\bantitrust\b|\b(?:doj|ftc|sec|eu|european commission|justice department|federal reserve(?: board)?|occ|fdic|cfpb|cftc|finra)\b.{0,40}\b(?:sues?|sued|probes?|investigat\w+|examin(?:e|es|ed|ing)|cease[- ]and[- ]desist|charges?|fines?|fined|case|complaint|penalt\w+|scrutin\w+)\b|\bunder .{0,20}(?:safety review|investigation)\b|"
                                                r"\b(?:sues|sued (?:by|over)|lawsuit|investigat(?:es?|ed|ion)|probe[sd]?|subpoena\w*|indict\w*|fined|raided)\b|kartell\w*|wettbewerbs(?:behörde|hüter)\w*|\bermittel\w+|\bermittlung\w*|\bklagt\b|\bverklagt\b|\bklage\b|razzia|\bbußgeld\b|milliardenstrafe|"
                                                r"\bfac(?:es|ed|ing)\b.{0,30}\b(?:review|scrutiny|probe|fine|charges|lawsuits?)\b|\b(?:senators?|lawmakers?|regulators?)\b.{0,50}\b(?:review|scrutini[sz]e|block)\b.{0,50}\b(?:deal|acquisition|purchase|merger)\b"),
     _k("Klage oder Ermittlung vom Tisch", 2, 1, rf"\b(?:dismiss(?:es|ed)|toss(?:es|ed)|throws? out|drops?|dropped|ends?|clos(?:es|ed)|settl(?:es|ed))\s+{_NAMENWORTE}(?:lawsuit|suit|case|probe|investigation)\b|"
@@ -499,6 +500,20 @@ def _nur_eigenes(e: Einordnung | None, eigen: str, rest: list[str], titel: str, 
     return e
 
 
+# „Nvidia stock falls 3.9% premarket“ ist keine Nachricht: Den Kurs kennt das System selbst, und zwar schneller. Mit Grund („… after …“) zählt es.
+_PROZENT_BEWEGT = re.compile(r"\b(?:falls?|fell|drops?|dropped|sinks?|sank|declines?|slides?|slips?|loses?|lost|tumbles?|plunges?|gains?|rises?|rose|jumps?|climbs?|adds?|surges?|soars?|"
+                             r"up|down|fällt|steigt|verliert|gewinnt|gibt|legt)\b[^,;]{0,14}?\d(?:[.,]\d+)?\s?(?:%|percent\b|prozent\b)", re.IGNORECASE)
+_AKTIENWORT = re.compile(r"\b(?:stocks?|shares?|premarket|pre-market|after-hours|\w*aktien?)\b", re.IGNORECASE)
+_KURS_GRUND = re.compile(r"\b(?:after|following|amid|over|because|due to|despite|nach|wegen|weil|trotz|angesichts|während)\b|\bon (?!(?:mon|tues|wednes|thurs|fri)day\b)|"
+                         r"\b(?:as|while) (?!(?:[\w'’&]+ ){0,3}(?:stocks?|shares?|markets?|sector|futures|nasdaq|nvidia|broadcom)\b)", re.IGNORECASE)
+
+
+def _nur_kurs(titel: str, klasse: str) -> bool:
+    if klasse not in ("Kurs bewegt sich", "Nachricht") or _KURS_GRUND.search(titel):
+        return False
+    return bool(_PROZENT_BEWEGT.search(titel) or (klasse == "Kurs bewegt sich" and _AKTIENWORT.search(titel)))
+
+
 def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     """None = uninteressant. aktie None = Meldung zum Gesamtmarkt."""
     if aktie and (serioes(m.quelle) or _SCHNELL_MARKT.search(m.quelle)) and (zahlen := firmenzahlen.lesen(m.titel)) and nennt(firmenzahlen.beginn(m.titel), aktie):
@@ -524,6 +539,8 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
         e = _aus_klassen(teil, KLASSEN) if teil != m.titel else None
         if e is None or _nicht_gemeint(teil, aktie, e.klasse):
             return Einordnung("Nachricht", 1, 0.0, False)
+    if _nur_kurs(m.titel, e.klasse if e else "Nachricht"):
+        return None
     if e is None:
         b = bewerte_titel(m.titel)
         return Einordnung("Nachricht", 1 if abs(b.stimmung) >= 0.45 else 0, max(-0.5, min(0.5, b.stimmung)), b.kritisch)
@@ -629,7 +646,7 @@ def lies_telegram(text: str, name: str) -> list[Meldung]:
         if not inhalt or not zeit:
             continue
         zeilen = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", "\n", inhalt.group(1)))).strip().split("\n")
-        zeilen = [z for z in (re.sub(r"\s+", " ", z).strip(" *•-–") for z in zeilen) if len(z) >= 15]
+        zeilen = [z for z in (re.sub(r"\s+", " ", re.sub(r"\s*\|\s*FJ\w*\s*$", "", z)).strip(" *•-–") for z in zeilen) if len(z) >= 15]
         if zeilen:  # die erste Zeile ist die Schlagzeile – außer ein Beitrag enthält mehrere Zahlen untereinander
             zeile = "; ".join(zeilen[:6]) if any(zahlenzeilen(z) for z in zeilen[1:6]) else zeilen[0]
             ergebnis.append(Meldung(_schreibweise(zeile), f"https://t.me/{post.group(1)}" if post else "", name,
@@ -700,9 +717,11 @@ class Quelle:
     takt: float                                  # Sekunden zwischen zwei Abfragen
     holen: Callable[[], list[Meldung]]
     eilig: float = 0.0                           # Takt, wenn gerade wichtige Zahlen kommen (0 = wie sonst)
+    aufsparen: bool = False                      # Antwortet nur alle `takt` Sekunden: vor wichtigen Zahlen nicht mehr fragen, dafür genau dann
     faellig: float = 0.0
     zuletzt: float = 0.0
     fehler: int = 0                              # Fehler in Folge
+    abgelehnt: bool = False                      # Der letzte Fehler kam von der Quelle selbst (HTTP 429, 403 …), nicht vom Netz
     gut: int = 0                                 # Antworten und Ausfälle seit dem letzten Protokoll (siehe NewsTicker.bericht)
     ausfaelle: dict[str, int] = field(default_factory=dict)
     antwort: tuple[float, list[Meldung]] | None = None
@@ -740,8 +759,8 @@ def quellen_aus_config(cfg: dict) -> list[Quelle]:
         def holen() -> list[Meldung]:
             r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=8)
             r.raise_for_status()  # ein Fehler muss auffallen: Der Ticker wartet dann länger und protokolliert ihn
-            meldungen = parse_rss(r.text, name)
-            if not meldungen and not re.search(r"<(?:rss|feed|rdf:rdf)\b", r.text[:3000], re.IGNORECASE):
+            meldungen = parse_rss(r.content, name)
+            if not meldungen and not ist_feed(r.content):
                 raise KeinFeed
             for m in meldungen:
                 m.titel = re.sub(rf"^{re.escape(name)}:\s*", "", m.titel)
@@ -759,7 +778,7 @@ def quellen_aus_config(cfg: dict) -> list[Quelle]:
 
     n = cfg.get("news") or {}
     ergebnis = [Quelle(f"Telegram {q['telegram']}" if q.get("telegram") else q["name"], float(q.get("sekunden", 45)),
-                       telegram(q["telegram"], q["name"]) if q.get("telegram") else feed(q["url"], q["name"]), float(q.get("eilig", 0)))
+                       telegram(q["telegram"], q["name"]) if q.get("telegram") else feed(q["url"], q["name"]), float(q.get("eilig", 0)), bool(q.get("aufsparen", False)))
                 for q in n.get("schnelle_quellen") or []]
     takt_yahoo, takt_google = float(n.get("yahoo_sekunden", 60)), float(n.get("google_sekunden", 300))
     for a in cfg["watchlist"]:
@@ -810,14 +829,17 @@ class NewsTicker:
         self._letzte: deque[Meldung] = deque(maxlen=400)   # für „mögliche Gründe“ und den Überblick
         self._ende = threading.Event()
         self._faden: threading.Thread | None = None
-        self._eilig = (0.0, 0.0)
+        self._termin = float("-inf")
 
-    def eilig(self, ab: float, bis: float) -> None:
-        """Gleich kommen wichtige Zahlen: In dieser Zeit (Sekunden ab jetzt) fragen die geeigneten Quellen öfter nach."""
-        self._eilig = (time.monotonic() + ab, time.monotonic() + bis)
+    def termin(self, sekunden: float) -> None:
+        """In so vielen Sekunden kommen wichtige Zahlen: Ab dann fragen die geeigneten Quellen vier Minuten lang öfter nach."""
+        self._termin = time.monotonic() + sekunden
 
     def _dran(self, q: Quelle, jetzt: float) -> bool:
-        eilig = q.eilig and not q.fehler and self._eilig[0] <= jetzt < self._eilig[1]
+        seit = jetzt - self._termin
+        if q.aufsparen and -q.takt <= seit < 30:  # zehn Sekunden danach stehen die Zahlen im Feed: Genau dann muss die Antwort klappen
+            return seit >= 10 and q.zuletzt < self._termin
+        eilig = q.eilig and not (q.fehler and q.abgelehnt) and -5 <= seit < 240
         return q.faellig <= jetzt or bool(eilig and q.zuletzt + q.eilig <= jetzt)
 
     def merke_gesehen(self, kennungen) -> None:
@@ -880,6 +902,7 @@ class NewsTicker:
         except Exception as e:  # jede Quelle kann einmal ausfallen
             grund = _fehlername(e)
             q.fehler, q.ausfaelle[grund] = q.fehler + 1, q.ausfaelle.get(grund, 0) + 1
+            q.abgelehnt = getattr(e, "response", None) is not None or isinstance(e, KeinFeed)
             q.faellig = time.monotonic() + _wartezeit(e, q.takt, q.fehler)
             if q.fehler in (1, 5):
                 self.log(f"News {q.name}: {grund} (Versuch {q.fehler})")

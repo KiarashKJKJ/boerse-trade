@@ -9,7 +9,7 @@ import pytest
 import requests
 
 from signal_system.config import lade_config
-from signal_system.eilnews import (NewsGedaechtnis, betroffen, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, einordnungen, ist_muell,
+from signal_system.eilnews import (KeinFeed, NewsGedaechtnis, betroffen, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, einordnungen, ist_muell,
                                    lies_telegram, marktrelevant, nennt, quellen_aus_config, saeubern, serioes, zahlenzeilen)
 from signal_system.news import Meldung
 
@@ -266,13 +266,13 @@ def test_marktnachrichten(titel, klasse, vorzeichen):
 
 @pytest.mark.parametrize("titel, text, wirkung", [
     ("US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)",
-     "Inflation (Verbraucherpreise) zum Vorjahr: 3,1 %, erwartet 2,9 %, zuletzt 2,8 % → höher als erwartet", -1),
+     "Inflation (CPI) zum Vorjahr: 3,1 %, erwartet 2,9 %, zuletzt 2,8 % → höher als erwartet", -1),
     ("US Core CPI MoM Actual 0.2% (Forecast 0.3%, Previous 0.2%)",
-     "Inflation ohne Energie und Essen zum Vormonat: 0,2 %, erwartet 0,3 %, zuletzt 0,2 % → niedriger als erwartet", 1),
+     "Kerninflation (CPI) zum Vormonat: 0,2 %, erwartet 0,3 %, zuletzt 0,2 % → niedriger als erwartet", 1),
     ("US Non-Farm Payrolls Actual 64K (Forecast 50K, Previous -105K)",
-     "Neue Jobs: 64 Tsd., erwartet 50 Tsd., zuletzt −105 Tsd. → höher als erwartet", 0),
+     "Neue Jobs: 64 Tsd., erwartet 50 Tsd., zuletzt −105 Tsd. → mehr als erwartet", 0),
     ("US Continuing Jobless Claims Actual 1,923K (Forecast 1,923K)",
-     "Arbeitslose mit laufender Hilfe: 1.923 Tsd., erwartet 1.923 Tsd. → wie erwartet", 0),
+     "Arbeitslose mit laufender Hilfe: 1,923 Mio., erwartet 1,923 Mio. → wie erwartet", 0),
     ("US GDP growth surprises economists", None, 0), ("German CPI Actual 2.0% (Forecast 2.1%)", None, 0),
 ])
 def test_konjunkturdaten_auf_deutsch(titel, text, wirkung):
@@ -339,11 +339,29 @@ def test_ticker_nimmt_nur_neues_und_frisches():
 
 class _Antwort:
     def __init__(self, status=200, text="", kopf=None):
-        self.status_code, self.text, self.headers = status, text, kopf or {}
+        self.status_code, self.text, self.content, self.headers = status, text, text.encode(), kopf or {}
 
     def raise_for_status(self):
         if self.status_code >= 400:
             raise requests.HTTPError(response=self)
+
+
+def test_feed_in_jeder_kodierung_lesbar(monkeypatch):
+    """Die US-Notenbank schickt ihren Feed mit einer Markierung am Anfang (BOM). Als Text gelesen, kam davon keine einzige Meldung an."""
+    def feed(kodierung: str) -> str:
+        return (f'<?xml version="1.0" encoding="{kodierung}"?><rss><channel><item><title><![CDATA[Fed‑Chef: „Zinsen bleiben vorerst“]]></title>'
+                "<link>l</link><pubDate><![CDATA[Mon, 21 Dec 2026 14:00:00 GMT]]></pubDate></item></channel></rss>")
+    antwort = _Antwort()
+    monkeypatch.setattr("signal_system.eilnews.requests.get", lambda *a, **k: antwort)
+    q, = quellen_aus_config({"news": {"schnelle_quellen": [{"name": "US-Notenbank", "url": "https://x/feed", "sekunden": 60}]}, "watchlist": []})
+    for roh in (b"\xef\xbb\xbf" + feed("utf-8").encode(), b"\r\n" + feed("utf-8").encode(), feed("windows-1252").replace("‑", "-").encode("windows-1252")):
+        antwort.content, antwort.text = roh, roh.decode("latin-1")  # so rät requests, wenn der HTTP-Kopf nichts sagt
+        assert [m.titel.replace("‑", "-") for m in q.holen()] == ["Fed-Chef: „Zinsen bleiben vorerst“"]
+    antwort.content = b"<rss><channel></channel></rss>"
+    assert q.holen() == [], "leer ist kein Fehler (bei Google heißt das: nichts Neues in der letzten Stunde)"
+    antwort.content = b"<rss><channel><item>abgeschnitten"
+    with pytest.raises(KeinFeed):
+        q.holen()
 
 
 def test_ausgefallene_quelle_faellt_auf_und_bekommt_eine_pause(monkeypatch):
@@ -398,7 +416,8 @@ def test_telegram_vorschau():
     assert x.zeit == datetime(2026, 12, 21, 14, 59, 30, tzinfo=timezone.utc)
     x, = lies_telegram(seite.replace("*NVIDIA HALTS H20 PRODUCTION &amp; TELLS SUPPLIERS<br/>second line", "🇺🇸 US GDP QoQ Final Actual 4.3% (Forecast 3.3%)<br/>"
                                      "US Core PCE Price Index MoM Actual 0.2% (Forecast 0.2%)"), "FinancialJuice")
-    assert [z.name for z in zahlenzeilen(x.titel)] == ["Wirtschaftswachstum (BIP, aufs Jahr gerechnet)", "Inflation (PCE) ohne Energie und Essen zum Vormonat"]
+    assert lies_telegram(seite.replace("*NVIDIA HALTS H20 PRODUCTION &amp; TELLS SUPPLIERS", "UK GDP QoQ Actual 0.6% (Forecast 0.7%, Previous 0.7%)|FJ"), "FJ")[0].titel.endswith("0.7%)")
+    assert [z.name for z in zahlenzeilen(x.titel)] == ["Wirtschaftswachstum (BIP, aufs Jahr gerechnet)", "Kerninflation (PCE) zum Vormonat"]
 
 
 def test_quellen_aus_der_config():
@@ -429,7 +448,7 @@ WATCHLIST = {a["symbol"]: a for a in lade_config(str(ORDNER / "config.yaml"))["w
     ("AMZN", "Granola bars sold at Walmart & Amazon recalled over choking and dental risks", "Reuters", "weg"),
     ("AMZN", "Portable chargers sold on Amazon recalled after 16 reports of fires", "Reuters", "weg"),
     ("AMZN", "Amazon recalls 1 million Fire TV Sticks over overheating risk", "Reuters", ("Panne, Rückruf oder Hackerangriff", 2, 2, -1)),
-    ("TSLA", "Used Cybertruck asking prices jump 18% since Tesla set the end of production", "MLQ.ai", ("*", 0, 1, None)),
+    ("TSLA", "Used Cybertruck asking prices jump 18% since Tesla set the end of production", "MLQ.ai", "weg"),
     ("AVGO", "Broadcom: Forget Margin Fears, The Real Story Is Just Beginning (Rating Upgrade)", "Seeking Alpha", "weg"),
     ("AAPL", "Garden of Europe Campaign Highlights Responsible Pest Management in European Apple and Kiwifruit Production", "Business Wire", "weg"),
     ("AAPL", "Smartphone-guided pruning: European researchers bring AI into apple orchards", "Business Wire", "weg"),
@@ -502,6 +521,15 @@ WATCHLIST = {a["symbol"]: a for a in lade_config(str(ORDNER / "config.yaml"))["w
     ("LLY", "Eli Lilly sees 2027 profit above estimates on strong weight-loss drug demand", "Reuters", ("Ausblick besser als erwartet", 3, 3, 1)),
     ("AAPL", "Analysts expect Apple revenue above estimates", "Reuters", ("*", 0, 3, None)),
     ("JPM", "JPMorgan Q4 adj. EPS $5.23, est. $4.92", "marketfeed", ("Neue Zahlen", 3, 3, 1)),
+    # Nur der Kurs, ohne Grund: Den kennt das System selbst, und zwar schneller
+    ("NVDA", "Nvidia Stock (NVDA) Falls 3.9% Premarket, a $133B Drop", "FourWeekMBA", "weg"),
+    ("NVDA", "Nvidia Shares Fall 3.82% as Chip Stocks Slide in Premarket Trading", "TokenPost", "weg"),
+    ("AMD", "Chip stocks slide as Nvidia falls 3.9%, Broadcom drops 3.3%, AMD sinks 4.5%", "marketfeed", "weg"),
+    ("NVDA", "Nvidia-Aktie verliert am Dienstag 4,1 Prozent", "dpa", "weg"),
+    ("AVGO", "Broadcom stock wavers after report reveals deeper financial ties to OpenAI", "Yahoo Finance", ("Kurs bewegt sich", 1, 1, -1)),
+    ("NVDA", "Nvidia shares drop 4% as Congress passes export controls", "Reuters", ("*", 1, 3, -1)),
+    ("NVDA", "U.S. and EU examine Nvidia’s multi-billion acquisition", "Techzine Global", ("Kartell, Klage oder Ermittlung", 1, 2, -1)),
+    ("AMZN", "Samsung's popular 50\" 2025 The Frame TV sees a solid price cut on Amazon in the run-up to Christmas", "PC Guide", "weg"),
 ])
 def test_pruefliste(symbol, titel, quelle, soll):
     meldung = m(saeubern(titel, list(WATCHLIST.values())), quelle)

@@ -138,7 +138,7 @@ jobs:
 
       - name: Quellentest (echte Schlagzeilen und Probelauf an ein zufälliges Thema)
         if: inputs.aufgabe == 'quellentest'
-        run: python quellentest.py --auswahl --probelauf --minuten 12
+        run: python quellentest.py --auswahl --probelauf --minuten 8
 
       - name: Ist die App online?
         if: always()

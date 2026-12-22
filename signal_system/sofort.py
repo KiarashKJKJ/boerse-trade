@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import eilnews, intraday
+from . import eilnews, intraday, konjunktur
 from .alarme import Sprung, bestaetigt, finde_sprung, reaktion, sprung_schwelle
 from .bilder import Linie, Marke
 from .config import ordner, schwerpunkt
@@ -180,7 +180,9 @@ class Sofort:
         return termine
 
     def _termin_eben(self, jetzt: datetime, minuten: float = 12) -> str:
-        """„Kerninflation (PCE), Bruttoinlandsprodukt (um 14:30)“, wenn gerade wichtige Zahlen kamen – sonst ""."""
+        """Kamen gerade wichtige Zahlen? „Kerninflation höher als erwartet (um 14:30)“, ohne Werte „Kerninflation (PCE), Bruttoinlandsprodukt (um 14:30)“."""
+        if self._zahlen_thema and jetzt - self._zahlen_thema[0] <= timedelta(minutes=minuten):
+            return f"{self._zahlen_thema[1]} (um {self._zahlen_thema[0].astimezone(BERLIN):%H:%M})"
         for zp, termine in self._makro_termine(jetzt).items():
             if timedelta(0) <= jetzt - zp <= timedelta(minutes=minuten):
                 return ", ".join(t.titel.removeprefix("USA: ") for t in termine) + f" (um {zp:%H:%M})"
@@ -287,6 +289,8 @@ class Sofort:
 
     def _markt_sprung(self, jetzt: datetime, s: Sprung | None, aktien: dict[str, Sprung], markt: str):
         bewegung = s.bewegung if s else sum(x.bewegung for x in aktien.values()) / len(aktien)
+        if s:
+            self._news_reaktion["_MARKT"] = (jetzt, bewegung)
         verb = "steigt" if bewegung > 0 else "fällt"
         kopf = (f"⚡ Der Markt {verb}: Nasdaq {pm_prozent(s.bewegung)} in {round(s.minuten)} Minuten" if s else
                 f"⚡ Viele Aktien {'steigen' if bewegung > 0 else 'fallen'} gerade gleichzeitig")
@@ -298,11 +302,11 @@ class Sofort:
                        key=lambda x: -abs(x[1]))
         if werte:
             z.append("Am stärksten: " + " · ".join(f"{n} {pm_prozent(r)}" for n, r in werte[:5]))
-        grund = self._moeglicher_grund(None, bewegung, jetzt)
-        if grund:
-            z.append(f"📰 Möglicher Grund: „{grund.titel}“ ({grund.quelle}, {vor_minuten(grund.zeit, jetzt)})")
-        elif termin := self._termin_eben(jetzt):
+        grund, termin = self._moeglicher_grund(None, bewegung, jetzt), self._termin_eben(jetzt)
+        if termin and (grund is None or eilnews.zahlenzeilen(grund.titel)):
             z.append(f"📰 Wahrscheinlicher Grund: {termin}")
+        elif grund:
+            z.append(f"📰 Möglicher Grund: „{grund.titel}“ ({grund.quelle}, {vor_minuten(grund.zeit, jetzt)})")
         elif davor := self._kurz_davor(jetzt):
             z.append("📰 Kurz davor gemeldet: " + " · ".join(f"„{m.titel}“ ({m.quelle}, {vor_minuten(m.zeit, jetzt)})" for m in davor))
         else:
@@ -409,15 +413,22 @@ class Sofort:
         self.zustand["zahlen"] = schon | {f"{symbol}|{name}": jetzt.isoformat() for name in neu}
         if not neu:
             return False
+        if x["a"] is None:
+            neu = {z.name: z for z in konjunktur.geordnet(list(neu.values()))}
+            if letzte and jetzt - letzte < timedelta(minutes=20) and not any(konjunktur.wichtig(z) for z in neu.values()):
+                return False  # Nachzügler und Artikel zu den Zahlen von eben: kein zweites Klingeln
         self._zahlen_zeit[symbol] = jetzt
-        x["e"].stimmung = 0.6 * eilnews.firmenzahlen.richtung(list(neu.values()))
+        x["e"].stimmung = 0.6 * (eilnews.firmenzahlen if x["a"] else konjunktur).richtung(list(neu.values()))
         teile = self._kerzen(symbol if x["a"] else self._markt_symbol(jetzt), jetzt)
-        self._news_senden(x, reaktion(teile[0], x["m"].zeit) if teile else None, jetzt, [z.text for z in neu.values()][:6])
+        thema = "" if x["a"] else konjunktur.ueberschrift(list(neu.values()))
+        if thema:
+            self._zahlen_thema = (x["m"].zeit, thema)
+        self._news_senden(x, reaktion(teile[0], x["m"].zeit) if teile else None, jetzt, [z.text for z in neu.values()][:6], thema and f"US-Zahlen: {thema}")
         for klasse in ("Zahlen besser als erwartet", "Zahlen schlechter als erwartet") if x["a"] else ():  # die Artikel dazu wiederholen nur
             self._gedaechtnis.merken(x["m"].titel, symbol, klasse, jetzt)
         return False
 
-    def _news_senden(self, x: dict, r: float | None, jetzt: datetime, zeilen: list[str] | None = None):
+    def _news_senden(self, x: dict, r: float | None, jetzt: datetime, zeilen: list[str] | None = None, thema: str = ""):
         m, a, e = x["m"], x["a"], x["e"]
         symbol, name = (a["symbol"], a["name"]) if a else ("_MARKT", "Markt")
         kurs_symbol = symbol if a else self._markt_symbol(jetzt)
@@ -428,10 +439,13 @@ class Sofort:
         if reagiert and (stimmung == 0 or gegenlaeufig):
             stimmung = 0.5 if r > 0 else -0.5  # der Kurs entscheidet
         zeichen = "🚨" if e.kritisch else "📰" if a else "🌍"
+        if a is None and e.klasse == "Zinsentscheid":
+            thema = eilnews.marktnews.zinsentscheid(m.titel)
+            self._zahlen_thema = (m.zeit, thema)
         if e.klasse in ("Nachricht", "Kurs bewegt sich") and reagiert:
             kopf = f"{zeichen} {name} reagiert auf eine Nachricht: {pm_prozent(r)}"
         else:
-            kopf = f"{zeichen} {name}: {e.klasse}" + (f" – {e.lage}" if e.stimmung else "")
+            kopf = f"{zeichen} {thema or f'{name}: {e.klasse}'}" + (f" – {e.lage}" if e.stimmung else "")
         z = [kopf] + ([f"• {t}" for t in zeilen] if zeilen else [f"„{m.titel}“"])
         z.append(f"{m.quelle}, {vor_minuten(m.zeit, jetzt)}")
         heute = self._tagesbewegung(kurs_symbol, jetzt)

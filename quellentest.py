@@ -37,14 +37,9 @@ FUTURES = ["NQ=F", "ES=F", "BTC-USD"]
 
 # Kandidaten, die (noch) nicht in config.yaml stehen
 KANDIDATEN = {
-    "Yahoo alle Aktien": "https://feeds.finance.yahoo.com/rss/2.0/headline?s={symbole}&region=US&lang=en-US",
-    "Yahoo nur NVDA": "https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA&region=US&lang=en-US",
     "SeekingAlpha Eil": "https://seekingalpha.com/market_currents.xml",
     "SeekingAlpha NVDA": "https://seekingalpha.com/api/sa/combined/NVDA.xml",
-    "Nasdaq NVDA": "https://www.nasdaq.com/feed/rssoutbound?symbol=NVDA",
-    "MarketWatch Echtzeit": "https://feeds.content.dowjones.io/public/rss/mw_realtimeheadlines",
     "MarketWatch Eil": "https://feeds.content.dowjones.io/public/rss/mw_bulletins",
-    "MarketWatch Puls": "https://feeds.content.dowjones.io/public/rss/mw_marketpulse",
     "CNBC Märkte": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",
     "CNBC Tech": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910",
     "CNBC Zahlen": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=15839135",
@@ -53,23 +48,29 @@ KANDIDATEN = {
     "Investing Wirtschaft": "https://www.investing.com/rss/news_14.rss",
     "Investing Daten": "https://www.investing.com/rss/news_95.rss",
     "Benzinga": "https://www.benzinga.com/feed",
-    "Benzinga 2": "https://feeds.benzinga.com/benzinga",
     "PR Newswire": "https://www.prnewswire.com/rss/news-releases-list.rss",
-    "GlobeNewswire": "https://www.globenewswire.com/RssFeed/exchange/NASDAQ",
     "US-Notenbank": "https://www.federalreserve.gov/feeds/press_all.xml",
-    "FinancialJuice": "https://www.financialjuice.com/feed.ashx?xy=rss",
     "investingLive": "https://investinglive.com/feed/news",
-    "ForexLive": "https://www.forexlive.com/feed/news",
     "Google NVDA 1h": "https://news.google.com/rss/search?q=%22Nvidia%22+stock+when:1h&hl=en-US&gl=US&ceid=US:en",
     "Google Reuters": "https://news.google.com/rss/search?q=site:reuters.com+(Nvidia+OR+Apple+OR+Meta+OR+Tesla+OR+"
                       "Microsoft)+when:1d&hl=en-US&gl=US&ceid=US:en",
     "FinanzNachrichten": "https://www.finanznachrichten.de/rss-aktien-nachrichten",
-    "Yahoo Schlagzeilen": "https://finance.yahoo.com/rss/topstories",
+    "FN Marktberichte": "https://www.finanznachrichten.de/rss-marktberichte",
+    "FN Nasdaq 100": "https://www.finanznachrichten.de/rss-nasdaq-100-nachrichten",
+    "FN Analysen": "https://www.finanznachrichten.de/rss-aktien-analysen",
     "Trump (Truth Social)": "https://trumpstruth.org/feed",
 }
 # Für --roh: von diesen Quellen eine Meldung im Original zeigen (welche Felder gibt es?)
-ROH = ["SeekingAlpha Eil", "FinancialJuice", "MarketWatch Eil", "CNBC Tech", "Investing Firmen", "Benzinga", "PR Newswire",
+ROH = ["SeekingAlpha Eil", "US-Notenbank", "MarketWatch Eil", "CNBC Tech", "Investing Firmen", "Benzinga", "PR Newswire",
        "Trump (Truth Social)"]
+FINANCIALJUICE = "https://www.financialjuice.com/feed.ashx?xy=rss"
+# Direkt vom Amt: Stehen die Zahlen dort sofort, und steht der Wert schon im Feed?
+AMTLICH = {
+    "BEA (PCE-Inflation, BIP)": "https://apps.bea.gov/rss/rss.xml",
+    "BLS (CPI-Inflation, Jobs)": "https://www.bls.gov/feed/bls_latest.rss",
+    "Census (Einzelhandel, Aufträge)": "https://www.census.gov/economic-indicators/indicator.xml",
+    "Fed Geldpolitik": "https://www.federalreserve.gov/feeds/press_monetary.xml",
+}
 TELEGRAM = ["WalterBloomberg", "FirstSquawk", "financialjuice", "marketfeed", "DeItaone", "unusual_whales"]
 
 
@@ -168,10 +169,66 @@ def teste_nachrichten(cfg: dict, minuten: float) -> None:
     for name, werte in sorted(verzug.items(), key=lambda x: statistics.median(v for v, _ in x[1])):
         print(f"{name[:24]:24} {len(werte):3} neu · Verzug im Mittel {statistics.median(v for v, _ in werte):6.1f} Min · "
               + " | ".join(f"{v:.0f}: {t[:70]}" for v, t in werte[:3]))
+    from signal_system import eilnews
+    from signal_system.news import Meldung
+    print("\n== Deutsche Kandidaten: Was davon ginge um deine Aktien?")
+    for name, titel in sorted(t for t in gesehen if t[0].startswith(("FinanzN", "FN "))):
+        m = Meldung(titel, "", "FinanzNachrichten", datetime.now(timezone.utc))
+        for a in eilnews.betroffen(titel, cfg["watchlist"]):
+            e = eilnews.einordnen(m, a)
+            print(f"  {name[:16]:16} {a['symbol']:6} {f'{e.wirkung} {e.klasse} {e.stimmung:+.1f}' if e else 'M':40} {titel[:140]}")
     print("\n== Antworten je Quelle (alle 30 bis 40 Sekunden gefragt)")
     for name, zaehler in antworten.items():
         if set(zaehler) != {"200"}:
             print(f"{name[:24]:24} " + ", ".join(f"{n}× {status}" for status, n in zaehler.items()))
+
+
+def teste_amtlich() -> None:
+    print("\n== Direkt vom Amt")
+    for name, url in AMTLICH.items():
+        try:
+            r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=10)
+            teile = re.findall(r"<item[ >].*?</item>", r.content.decode("utf-8", "replace"), flags=re.S)
+            print(f"--- {name}: {r.status_code}, {len(teile)} Meldungen, {r.elapsed.total_seconds():.1f} s")
+            for t in teile[:3]:
+                print("  " + re.sub(r"\s+", " ", t)[:900])
+        except requests.RequestException as e:
+            print(f"--- {name}: {type(e).__name__}")
+
+
+def teste_abstand(adresse: str, abstaende: tuple[int, ...] = (45, 60, 60, 75, 75, 90, 90)) -> str:
+    """Eine Quelle, die oft mit HTTP 429 ablehnt: Wie viel Abstand braucht sie, damit sie antwortet?"""
+    zeilen = []
+    for pause in (0, *abstaende):
+        time.sleep(pause)
+        try:
+            r = requests.get(adresse, headers={"User-Agent": USER_AGENT}, timeout=10)
+            koepfe = {k.lower(): v[:60] for k, v in r.headers.items() if re.search(r"retry|rate|age|cache|modified|etag|expires|^server$", k, re.IGNORECASE)}
+            neueste = re.search(r"<pubDate>([^<]+)", r.text)
+            zeilen.append(f"  {pause:3} s später: {r.status_code}, {len(r.content)} Bytes, erste Meldung {neueste[1] if neueste else '–'} {koepfe}")
+        except requests.RequestException as e:
+            zeilen.append(f"  {pause:3} s später: {type(e).__name__}")
+    return "\n".join(zeilen)
+
+
+def teste_eilig(cfg: dict, minuten: float = 4) -> None:
+    """So dicht gefragt wie bei wichtigen US-Zahlen: Machen die Quellen das mit, und nach wie vielen Sekunden ist eine Meldung da?"""
+    from signal_system.eilnews import NewsTicker, quellen_aus_config
+    quellen = [q for q in quellen_aus_config(cfg) if q.eilig]
+    print(f"\n== Eilig: {minuten:g} Minuten lang alle 8 bis 15 Sekunden")
+    ticker = NewsTicker(quellen, log=lambda t: print("  " + t))
+    ticker.termin(5)
+    ticker.starten()
+    time.sleep(10)
+    ticker.neue()  # was schon vorher da war, zählt nicht
+    ende = time.monotonic() + minuten * 60
+    while time.monotonic() < ende:
+        time.sleep(1)
+        for m in ticker.neue():
+            print(f"  {(datetime.now(timezone.utc) - m.zeit).total_seconds():4.0f} s danach: {m.quelle}: {m.titel[:120]}")
+    ticker.beenden()
+    for q in quellen:
+        print(f"  {q.name}: {q.gut} gut" + "".join(f", {n}× {grund}" for grund, n in q.ausfaelle.items()))
 
 
 def teste_kurse(symbole: list[str]) -> None:
@@ -570,7 +627,11 @@ def main() -> int:
     if args.auswahl:
         zeige_auswahl(cfg)
         if args.minuten > 0:
+            abstand = ThreadPoolExecutor(1).submit(teste_abstand, FINANCIALJUICE)
+            teste_amtlich()
+            teste_eilig(cfg)
             teste_nachrichten(cfg, args.minuten)
+            print(f"\n== Abstand: So oft antwortet FinancialJuice\n{abstand.result(timeout=300)}")
     if args.probelauf:
         return probelauf(cfg)
     if args.auswahl:

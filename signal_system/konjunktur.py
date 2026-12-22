@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 
 from .firmenzahlen import Zahl
+from .firmenzahlen import richtung as firmen_richtung
 from .kalender import zahl_deutsch
 
 _USA = re.compile(r"^\W*(?:(?:breaking|just in|flash|update|alert)\W+)*(?:the )?(?:u\.s\.|(?:us|usa|america['’]?s?|american)\b)|"
@@ -27,12 +28,12 @@ _PREISE = r"(?: price\w*| index| inflation| rate| gauge)*"
 _GROESSEN = tuple((re.compile(muster), name, richtung) for muster, name, richtung in (
     (r"\bgdp[- ](?:price\w*|deflator|sales|chain\w*|consumer\w*)|inflation expectations?|expectations? index|current conditions|real (?:pce|consumer spending)|pce spending", None, 0),
     (rf"\bcore pce\b{_PREISE}|\bpce core\b{_PREISE}|\bpce{_PREISE}{_OHNE}|\bcore inflation \w+ (?:watched|favou?red|preferred) by|fed['’]s (?:preferred|favou?rite) core inflation",
-     "Inflation (PCE) ohne Energie und Essen", -1),
+     "Kerninflation (PCE)", -1),
     (rf"\bpce\b{_PREISE}|fed['’]s (?:preferred|favou?rite) inflation|\binflation \w+ (?:watched|favou?red|preferred) by", "Inflation (PCE)", -1),
-    (rf"\bcore (?:cpi|inflation|consumer prices?)\b{_PREISE}|\bcpi core\b|\bcpi{_PREISE}{_OHNE}", "Inflation ohne Energie und Essen", -1),
+    (rf"\bcore (?:cpi|inflation|consumer prices?)\b{_PREISE}|\bcpi core\b|\bcpi{_PREISE}{_OHNE}", "Kerninflation (CPI)", -1),
     (rf"\bcore (?:ppi|producer prices?)\b{_PREISE}|\bppi core\b|\bppi{_PREISE}{_OHNE}", "Erzeugerpreise ohne Energie und Essen", -1),
     (rf"\bppi\b{_PREISE}|\bproducer prices?\b{_PREISE}|\bwholesale (?:prices?|inflation)\b", "Erzeugerpreise", -1),
-    (r"\bcpi\b|\bconsumer prices?\b|\binflation\b", "Inflation (Verbraucherpreise)", -1),
+    (r"\bcpi\b|\bconsumer prices?\b|\binflation\b", "Inflation (CPI)", -1),
     (r"\bhourly (?:earnings|wages)\b|\bwage growth\b", "Stundenlöhne", -1),
     (r"\badp\b|\bprivate (?:payrolls|employers|sector)\b", "Neue Jobs (Umfrage von ADP)", 0),
     (r"\bnon-? ?farm\b|\bnfp\b|\bpayrolls?\b", "Neue Jobs", 0),
@@ -71,10 +72,11 @@ _WENIGER = re.compile(rf"\b(?:below|(?:lower|cooler|less|weaker|softer|worse|few
 _GLEICH = re.compile(rf"\b(?:in[- ]line with|as|match(?:es|ing)?|meets?)\b[\w\s'’-]{{0,20}}?\b{_ERWARTET}")
 _JOBS_VOR = re.compile(r"\b(?:add(?:s|ed)|creat(?:es|ed)|gain(?:s|ed)|sheds?|lost|loses?|cuts?)\s(?:(?:by|an?|about|just|only|unexpectedly)\s)*$")
 _JOBS_NACH = re.compile(r"\s?(?:(?:new|net|more|non-?farm)\s)*jobs\b")
-_KERN = {"Inflation (Verbraucherpreise)": "Inflation ohne Energie und Essen", "Inflation (PCE)": "Inflation (PCE) ohne Energie und Essen",
-         "Erzeugerpreise": "Erzeugerpreise ohne Energie und Essen"}
+_KERN = {"Inflation (CPI)": "Kerninflation (CPI)", "Inflation (PCE)": "Kerninflation (PCE)", "Erzeugerpreise": "Erzeugerpreise ohne Energie und Essen"}
+# Was den Markt am ehesten bewegt, zuerst. Alles andere (Anträge auf Arbeitslosenhilfe, langlebige Güter …) ist Beiwerk.
+_RANG = ("Kerninflation", "Inflation", "Neue Jobs", "Arbeitslosenquote", "Stundenlöhne", "Erzeugerpreise", "Wirtschaftswachstum", "Einzelhandel", "Stimmung der")
 _TAKT = {"y/y": " zum Vorjahr", "m/m": " zum Vormonat", "q/q": " im Quartal"}
-_MIT_TAKT = ("Inflation", "Erzeugerpreise", "Stundenlöhne", "Einzelhandel", "Bestellungen")
+_MIT_TAKT = ("Kerninflation", "Inflation", "Erzeugerpreise", "Stundenlöhne", "Einzelhandel", "Bestellungen")
 _EINHEIT = {"%": 1.0, "k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "b": 1e9, "billion": 1e9, "": 1.0}
 
 
@@ -85,6 +87,8 @@ def _wert(m: re.Match, vor: str, nach: str) -> tuple[float, str, str]:
         zahl = "-" + zahl
     zahl = zahl.lstrip("+")
     kurz = {"thousand": "K", "million": "M", "billion": "B"}.get(einheit, einheit.upper())
+    if kurz == "K" and abs(tausend := float(zahl.replace(",", ""))) >= 1000:
+        zahl, kurz = f"{tausend / 1000:.3f}", "M"  # „1923K“ -> 1,923 Mio.
     if kurz in ("K", "M", "B") and "." in zahl:
         zahl = zahl.rstrip("0").rstrip(".")
     return float(zahl.replace(",", "")) * _EINHEIT[einheit], einheit, zahl_deutsch(zahl + kurz)
@@ -145,6 +149,41 @@ def _saetze(t: str) -> list[dict]:
     return saetze
 
 
+_MENGEN = {"Neue Jobs": "neue Jobs", "Neue Anträge auf Arbeitslosenhilfe": "Anträge auf Arbeitslosenhilfe", "Offene Stellen": "offene Stellen",
+           "Arbeitslose mit laufender Hilfe": "Arbeitslose mit laufender Hilfe"}
+
+
+def _rang(z: Zahl) -> int:
+    return next((i for i, anfang in enumerate(_RANG) if z.name.startswith(anfang)), len(_RANG))
+
+
+def wichtig(z: Zahl) -> bool:
+    """Lohnt diese Zahl kurz nach der ersten Meldung noch eine eigene? Beiwerk nicht, Artikel ohne Prognose auch nicht."""
+    return _rang(z) < len(_RANG) and ", erwartet " in z.text
+
+
+def geordnet(zahlen: list[Zahl]) -> list[Zahl]:
+    return sorted(zahlen, key=_rang)
+
+
+def _arbeitsmarkt(z: Zahl) -> bool:
+    return z.name.startswith(("Neue Jobs", "Arbeitslosenquote"))
+
+
+def richtung(zahlen: list[Zahl]) -> int:
+    """+1 gut, −1 schlecht für Aktien, 0 offen. Beim Arbeitsmarkt entscheidet der Kurs: Viele Jobs heißen gute Wirtschaft, aber auch höhere Zinsen."""
+    return 0 if any(_arbeitsmarkt(z) for z in zahlen) else firmen_richtung(zahlen)
+
+
+def ueberschrift(zahlen: list[Zahl]) -> str:
+    """Das Wichtigste in einem Satz: „Kerninflation höher als erwartet“. Eine Abweichung zählt mehr als „wie erwartet“."""
+    z = min(zahlen, key=lambda z: (z.wirkung == 0 and not _arbeitsmarkt(z), _rang(z), z.text.endswith("wie erwartet")))
+    name, wort = re.split(r" \(| zum | im Quartal", z.name)[0], z.text.rsplit("→ ", 1)[1]
+    if name in _MENGEN and wort != "wie erwartet":
+        return f"{wort.split()[0].title()} {_MENGEN[name]} als erwartet"  # „Mehr neue Jobs als erwartet“
+    return f"{name} {wort}"
+
+
 def lesen(titel: str) -> list[Zahl]:
     """Alle US-Konjunkturzahlen mit Prognose in einer Schlagzeile, auf Deutsch. Leer = keine."""
     if not _USA.search(titel) or _KEINE_ZAHLEN.search(titel):
@@ -175,7 +214,8 @@ def lesen(titel: str) -> list[Zahl]:
             teuerung = not name.startswith(("Einzelhandel", "Bestellungen"))
             quartal = "(PCE)" in name and "q/q" in t  # kommt zusammen mit dem BIP
             name += _TAKT[s["takt"] or ("q/q" if quartal else "y/y" if teuerung and abs(ist) >= 1.5 else "m/m")]
-        wort = {1: "höher als erwartet", -1: "niedriger als erwartet", 0: "wie erwartet"}[lage]
+        menge = name.split(" (")[0] in _MENGEN
+        wort = {1: f"{'mehr' if menge else 'höher'} als erwartet", -1: f"{'weniger' if menge else 'niedriger'} als erwartet", 0: "wie erwartet"}[lage]
         zeile = f"{name}: {text}" + (f", erwartet {soll[2]}" if soll else "") + (f", zuletzt {s['zuletzt'][2]}" if "zuletzt" in s else "") + f" → {wort}"
         ergebnis.setdefault(name, Zahl(name, zeile, s["richtung"] * lage))
     return list(ergebnis.values())

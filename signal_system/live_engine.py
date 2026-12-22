@@ -200,6 +200,7 @@ class LiveEngine(Sofort):
         self._grund_offen: dict = {}
         self._news_reaktion: dict = {}   # Aktie oder "_MARKT" -> (Zeit, Bewegung): Nachricht, die schon mit Kursreaktion raus ist
         self._zahlen_zeit: dict = {}     # Aktie oder "_MARKT" -> wann zuletzt Zahlen gemeldet wurden
+        self._zahlen_thema: tuple | None = None  # (Zeitpunkt, „Kerninflation höher als erwartet“) der letzten US-Zahlen
         self._reif: dict = {}
         self._bald_seit: datetime | None = None
         self._stand_zeit, self._stand_sofort = -1e9, False
@@ -561,8 +562,8 @@ class LiveEngine(Sofort):
         sperre = timedelta(minutes=self.cfg.get("termine", {}).get("makro_sperre_minuten", 30))
         for zp, termine in self._makro_termine(jetzt).items():
             sekunden, schluessel = (zp - jetzt).total_seconds(), f"makro|{zp.isoformat()}"
-            if self.ticker is not None and -240 < sekunden <= 90:
-                self.ticker.eilig(sekunden - 5, sekunden + 240)
+            if self.ticker is not None and -240 < sekunden <= 200:
+                self.ticker.termin(sekunden)
             if not 0 < sekunden <= vorlauf * 60 or schluessel in self.zustand["gewarnt"]:
                 continue
             self.zustand["gewarnt"].append(schluessel)
@@ -581,25 +582,37 @@ class LiveEngine(Sofort):
             self.senden("\n".join(z), chart=self._chart(self._markt_symbol(jetzt), jetzt))
 
     def _makro_danach(self, jetzt: datetime):
-        """Drei Minuten nach wichtigen Zahlen: Hat keine Quelle die Werte geliefert, sagt wenigstens der Kurs, wie sie ankommen."""
+        """Drei Minuten nach wichtigen Zahlen: Wie kommen sie an? Hat keine Quelle die Werte geliefert, sagt es wenigstens der Kurs."""
         for zp, termine in self._makro_termine(jetzt).items():
             schluessel = f"danach|{zp.isoformat()}"
             if not 180 <= (jetzt - zp).total_seconds() <= 900 or schluessel in self.zustand["gewarnt"]:
                 continue
             self.zustand["gewarnt"].append(schluessel)
+            if all("Rede" in t.titel or "konferenz" in t.titel for t in termine):
+                continue
             gemeldet = any(e["symbol"] == "_MARKT" and e["klasse"] in (marktnews.DATEN, "Zinsentscheid") and datetime.fromisoformat(e["zeit"]) >= zp
                            for e in self.zustand["news_gesendet"])
             symbol = self._markt_symbol(jetzt)
             kerzen = self._kerzen(symbol, jetzt)
             r = reaktion(kerzen[0], zp) if kerzen else None
-            if gemeldet or r is None or all("Rede" in t.titel or "konferenz" in t.titel for t in termine):
+            if r is None:
                 continue
-            lage = "nimmt sie gut auf" if r > 0 else "nimmt sie schlecht auf"
-            self.senden("\n".join([
-                f"🌍 Die Zahlen von {zp:%H:%M} sind raus: " + ", ".join(t.titel.removeprefix("USA: ") for t in termine),
-                f"Der Markt {lage if bestaetigt(r, 2, self._atr(symbol, jetzt)) else 'reagiert bisher kaum'}: Nasdaq seitdem {_pm_prozent(r)}",
-                "Die genauen Werte habe ich noch nicht. Sie kommen, sobald eine Quelle sie meldet."]),
-                art="news", chart=self._chart(symbol, jetzt, marken=[Marke(zp, f"Zahlen {zp:%H:%M}")]))
+            klar, erzaehlt = bestaetigt(r, 2, self._atr(symbol, jetzt)), self._news_reaktion.get("_MARKT")
+            if (gemeldet and not klar) or (erzaehlt and erzaehlt[0] >= zp and erzaehlt[1] * r > 0 and abs(r) < 1.5 * abs(erzaehlt[1])):
+                continue  # nichts Neues: keine Reaktion, oder sie stand schon in einer Meldung
+            aktien = sorted(((a["name"], x) for a in self.cfg["watchlist"] if a.get("region") == "US"
+                             and (x := self._bewegung_seit(a["symbol"], (jetzt - zp).total_seconds() / 60)) is not None and x * r > 0), key=lambda x: -abs(x[1]))
+            worauf = "den Zinsentscheid" if any("Zinsentscheid" in t.titel for t in termine) else "die US-Zahlen"
+            z = [f"🌍 {'Gute' if r > 0 else 'Schlechte'} Reaktion auf {worauf} von {zp:%H:%M}: Nasdaq {_pm_prozent(r)}" if gemeldet else
+                 f"🌍 Die Zahlen von {zp:%H:%M} sind raus: " + ", ".join(t.titel.removeprefix("USA: ") for t in termine)]
+            if not gemeldet:
+                lage = ("nimmt sie gut auf" if r > 0 else "nimmt sie schlecht auf") if klar else "reagiert bisher kaum"
+                z.append(f"Der Markt {lage}: Nasdaq seitdem {_pm_prozent(r)}")
+            if klar and aktien:
+                z.append("Am stärksten: " + " · ".join(f"{n} {_pm_prozent(x)}" for n, x in aktien[:5]))
+            if not gemeldet:
+                z.append("Die genauen Werte habe ich noch nicht. Sie kommen, sobald eine Quelle sie meldet.")
+            self.senden("\n".join(z), art="news", chart=self._chart(symbol, jetzt, marken=[Marke(zp, f"Zahlen {zp:%H:%M}")]))
 
     # 3a. US-Eröffnung (meist 15:30 Uhr) ------------------------------
     def _us_eroeffnung(self, jetzt: datetime):

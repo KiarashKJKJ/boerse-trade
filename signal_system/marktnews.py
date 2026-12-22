@@ -56,10 +56,10 @@ def _konjunktur(titel: str) -> Lesart | None:
 _FED = r"(?:the )?(?:us |u\.s\. )?(?:fed|fomc|federal reserve|us-notenbank)\b(?!['’]s| chair| gov| offic| minutes| pric| fund| pol| rate cut| pres| nomin| pick| cut\b)"
 _ZINS = r"(?:\s+(?:its|the|key|benchmark|interest|policy|target|federal|funds|main|borrowing|short-term|den|die|ihren|us)){0,5}\s+(?:rates?|range|leitzins\w*|zinsen)\b"
 _ENTSCHEID = _r(
-    rf"^(?:\W*breaking\W+)?{_FED}(?:(?!\b(?:expected|seen|likely|may|might|could|should|will|would|to|can|won['’]t|not|if|when|whether)\b)[^,;:?]){{0,40}}"
+    rf"^\W*(?:breaking\W+)?{_FED}(?:(?!\b(?:expected|seen|likely|may|might|could|should|will|would|to|can|won['’]t|not|if|when|whether)\b)[^,;:?]){{0,40}}"
     r"\b(?:cuts?|hikes?|raises?|lowers?|slashes|trims?|holds?|leaves?|keeps?|maintains?|senkt|erhöht|belässt|lässt|hebt)\b"
     rf"(?:{_ZINS}|.{{0,15}}\b\d+ ?(?:bps|basis points|basispunkte)\b|.{{0,20}}\b(?:quarter|half)[- ](?:percentage[- ])?point\b)|"
-    rf"^{_FED}.{{0,20}}\bdelivers?\b.{{0,40}}\brate (?:cut|hike)\b|\bemergency (?:fed )?rate (?:cut|hike)\b|^(?:us )?fed (?:interest )?rate decision\b.{{0,20}}\bactual\b")
+    rf"^\W*{_FED}.{{0,20}}\bdelivers?\b.{{0,40}}\brate (?:cut|hike)\b|\bemergency (?:fed )?rate (?:cut|hike)\b|^\W*(?:us )?fed (?:interest )?rate decision\b.{{0,20}}\bactual\b")
 _KEIN_ENTSCHEID = _r(r"\b(?:polls?|surveys?|odds|traders?|bets?|economists?|goldman|jp ?morgan|morgan stanley|bofa|citi|ubs|barclays|if)\b")
 _NEUER_CHEF = _r(r"\b(?:pick(?:s|ed)|nominat(?:es|ed)|nam(?:es|ed)|chooses|chose|tap(?:s|ped)|select(?:s|ed)|appoint(?:s|ed)|confirm(?:s|ed))\b.{0,60}"
                  r"\b(?:fed(?:eral reserve)? (?:chair\w*|chief|head)|to (?:lead|head|run) (?:the )?fed)\b")
@@ -71,6 +71,33 @@ _KEIN_STREIT = _r(r"\b(?:block\w*|bar(?:s|red)|can(?:['’]t|not)|no|not|won['�
 _FED_SAGT = _r(r"^(?!(?:trump|bessent|hassett|white house|senat\w+|vance)\b).*\b(?:powell|warsh|fed chair\w*|fed['’]s \w+|fed governor \w+|(?:fed|fomc) minutes)\b.{0,90}"
                r"\b(?:rates?|inflation|cuts?|hikes?|easing|policy|labor market|jobs market|tariffs?|economy)\b")
 _KEIN_ZITAT = _r(r"\b(?:next|new|for|as|pick|nominee|candidates?|court|judges?) fed chair|\b(?:courts?|judges?|sues?)\b|\bfir(?:es|ed|ing)\b|^\W*(?:trump|white house)\b")
+
+
+_RICHTUNG = _r(r"\b(?:(?P<runter>cuts?|lowers?|slashes|trims?|senkt)|(?P<hoch>hikes?|raises?|erhöht|hebt)|(?P<gleich>holds?|leaves?|keeps?|maintains?|unchanged|belässt|lässt))\b")
+_SCHRITT = _r(r"\b(?P<bp>\d{2,3}) ?(?:bps?|basis points|basispunkte)\b|\b(?P<wort>quarter|half)[- ](?:of )?(?:a[- ])?(?:percentage[- ])?point\b")
+_SPANNE = _r(r"\b(\d\.\d\d) ?%? ?(?:-|–|to|bis) ?(\d\.\d\d) ?(?:%|percent|pct)")
+_AKTUELL = _r(r"\bactual (?P<ist>\d\.\d+)%.*\bprevious (?P<vorher>\d\.\d+)%")
+
+
+def zinsentscheid(titel: str) -> str:
+    """„Fed senkt die Zinsen um 0,25 Punkte auf 3,25 bis 3,50 %, wie erwartet“ – nur, was in der Schlagzeile steht."""
+    if a := _AKTUELL.search(titel):
+        diff = float(a["ist"]) - float(a["vorher"])
+        richtung = "gleich" if abs(diff) < 0.01 else "hoch" if diff > 0 else "runter"
+        schritt = f"{abs(diff):.2f}".replace(".", ",")
+    elif r := _RICHTUNG.search(titel):  # das erste Wort zählt: „Fed holds rates, signals one cut“
+        s = _SCHRITT.search(titel)
+        richtung = r.lastgroup
+        schritt = "" if not s else f"{int(s['bp']) / 100:.2f}".replace(".", ",") if s["bp"] else {"quarter": "0,25", "half": "0,50"}[s["wort"].lower()]
+    else:
+        return "Fed-Zinsentscheid"
+    spanne = _SPANNE.search(titel)
+    werte = f" {'bei' if richtung == 'gleich' else 'auf'} {spanne[1]} bis {spanne[2]} %".replace(".", ",") if spanne else ""
+    text = "Fed lässt die Zinsen unverändert" if richtung == "gleich" else \
+        f"Fed {'erhöht' if richtung == 'hoch' else 'senkt'} die Zinsen" + (f" um {schritt} Punkte" if schritt else "")
+    erwartet = ", wie erwartet" if re.search(r"\b(?:as (?:widely )?(?:expected|anticipated|forecast)|in line with)\b", titel, re.IGNORECASE) else \
+        ", überraschend" if re.search(r"\b(?:surpris\w+|unexpected\w*)\b", titel, re.IGNORECASE) else ""
+    return text + werte + erwartet
 
 
 def _notenbank(titel: str) -> Lesart | None:
