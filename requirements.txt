@@ -5,4 +5,8 @@ pyyaml>=6.0
 # Optional: KI-Analyse der Nachrichten mit Claude (ohne läuft die Wortliste)
 anthropic>=2.19
 # Ersatz-Datenquelle für Kurse und Quartalstermine deutscher Aktien
-yfinance>=0.2
+yfinance>=1.0
+websockets>=13
+# Bilder zu den Meldungen (Kerzen-Charts) und verschlüsselter Versand an die eigene App
+pillow>=10
+cryptography>=42

@@ -305,16 +305,70 @@ def teste_versand() -> None:
             print(f"Push {host}: {type(e).__name__}")
 
 
+def zeige_auswahl(cfg: dict, stunden: float = 60) -> None:
+    """Trockenlauf der Eilmeldungen: Welche echten Schlagzeilen der letzten Tage kämen durch, welche nicht?"""
+    from signal_system import eilnews
+    print(f"\n== Auswahl der Eilmeldungen (letzte {stunden:g} Std.)")
+    cfg["news"]["google_sekunden"] = cfg["news"].get("google_sekunden") or 300
+    quellen = eilnews.quellen_aus_config(cfg)
+    for q in quellen:  # für den Test mehr Meldungen je Aktie als im Alltag
+        if q.name.startswith("Yahoo "):
+            q.holen = lambda sym=q.name.split()[1]: eilnews.yahoo_aktiennews(sym, 50)
+    t0 = time.monotonic()
+    ergebnis: dict[str, list] = {}
+
+    def holen(q):
+        t = time.monotonic()
+        try:
+            return q.name, q.holen(), time.monotonic() - t
+        except Exception as e:  # nur berichten
+            return q.name, f"{type(e).__name__}: {str(e)[:80]}", time.monotonic() - t
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        for name, meldungen, dauer in pool.map(holen, quellen):
+            if isinstance(meldungen, str):
+                print(f"  {name}: FEHLER {meldungen}")
+                continue
+            ergebnis.setdefault(name, []).extend(meldungen)
+            if not name.startswith(("Yahoo ", "Google ")) or not meldungen:
+                print(f"  {name}: {len(meldungen)} Meldungen in {dauer:.1f} s")
+    print(f"  alle Quellen in {time.monotonic() - t0:.1f} s")
+    jetzt, gesehen, durch, weg = datetime.now(timezone.utc), set(), [], []
+    for name, meldungen in ergebnis.items():
+        for m in meldungen:
+            if m.id in gesehen or (jetzt - m.zeit).total_seconds() > stunden * 3600:
+                continue
+            gesehen.add(m.id)
+            treffer = [a for a in cfg["watchlist"] if eilnews.nennt(m.titel, a)]
+            for a in treffer or [None]:
+                e = eilnews.einordnen(m, a)
+                zeile = f"{m.zeit:%d.%m. %H:%M} {m.quelle[:18]:18} {(a or {}).get('symbol', 'MARKT'):6}"
+                if e and e.wirkung:
+                    durch.append((m.zeit, f"{e.wirkung} {zeile} [{e.klasse} {e.stimmung:+.1f}] {m.titel[:150]}"))
+                elif a is not None:
+                    weg.append((m.zeit, f"{'M' if e is None else '0'} {zeile} {m.titel[:130]}"))
+    print(f"\n-- kämen durch: {len(durch)} (3 = sofort, 2 = wichtig, 1 = nur mit Kursbewegung)")
+    for _, z in sorted(durch, reverse=True)[:170]:
+        print(z)
+    print(f"\n-- aussortiert: {len(weg)} (M = Werbung/Ratgeber, 0 = nichts Kursbewegendes)")
+    for _, z in sorted(weg, reverse=True)[:170]:
+        print(z)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Kurs- und Nachrichtenquellen prüfen")
     ap.add_argument("--minuten", type=float, default=0, help="so lange auf neue Meldungen warten und den Verzug messen")
     ap.add_argument("--strom-sekunden", type=float, default=45)
+    ap.add_argument("--auswahl", action="store_true", help="nur zeigen, welche echten Schlagzeilen durchkämen")
     ap.add_argument("--roh", action="store_true", help="zusätzlich Beispiele im Original und einen Belastungstest")
     args = ap.parse_args()
     konsole_utf8()
     cfg = lade_config()
     symbole = [a["symbol"] for a in cfg["watchlist"]] + ["^GSPC", "^IXIC", "^VIX"] + FUTURES
     print(f"Quellentest {datetime.now(timezone.utc):%d.%m.%Y %H:%M} UTC")
+    if args.auswahl:
+        zeige_auswahl(cfg)
+        return 0
     teste_versand()
     teste_kurse(symbole)
     if args.roh:

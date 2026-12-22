@@ -65,6 +65,24 @@ news:
   alarm_schwelle: 0.6           # |Stimmung| ab der ein Alarm kommt
   voll_budget_sekunden: 120     # Suche je Aktie: höchstens so lange (sonst stockt der Live-Takt)
   parallel: 12                  # so viele Feeds gleichzeitig
+  # Eilmeldungen im Live-Modus: jede Quelle hat ihren eigenen Takt. Gemessen am 22.12.2026 kommen diese
+  # Quellen 0,5 bis 4 Minuten nach der Veröffentlichung (Google News allgemein: 3 bis 16 Stunden!).
+  eil_max_alter_minuten: 45     # Älteres ist keine Eilmeldung mehr
+  yahoo_sekunden: 60            # Yahoo Finance je Aktie (Reuters, Bloomberg, MT Newswires …), 0 = aus
+  google_sekunden: 300          # Google News je Aktie, nur Meldungen der letzten Stunde, 0 = aus
+  schnelle_quellen:
+    - {name: marketfeed, telegram: marketfeed, sekunden: 20}
+    - {name: FinancialJuice, url: "https://www.financialjuice.com/feed.ashx?xy=rss", sekunden: 30}
+    - {name: SeekingAlpha, url: "https://seekingalpha.com/market_currents.xml", sekunden: 30}
+    - {name: CNBC, url: "https://www.cnbc.com/id/100003114/device/rss/rss.html", sekunden: 45}
+    - {name: CNBC, url: "https://www.cnbc.com/id/19854910/device/rss/rss.html", sekunden: 60}
+    - {name: MarketWatch, url: "https://feeds.content.dowjones.io/public/rss/mw_bulletins", sekunden: 45}
+    - {name: MarketWatch, url: "https://feeds.content.dowjones.io/public/rss/mw_topstories", sekunden: 60}
+    - {name: Investing.com, url: "https://www.investing.com/rss/news_25.rss", sekunden: 60}
+    - {name: Investing.com, url: "https://www.investing.com/rss/news_1062.rss", sekunden: 60}
+    - {name: Benzinga, url: "https://www.benzinga.com/feed", sekunden: 60}
+    - {name: PR Newswire, url: "https://www.prnewswire.com/rss/news-releases-list.rss", sekunden: 60}
+    - {name: US-Notenbank, url: "https://www.federalreserve.gov/feeds/press_all.xml", sekunden: 60}
   allgemeine_feeds:
     - name: tagesschau Wirtschaft
       url: https://www.tagesschau.de/wirtschaft/index~rss2.xml

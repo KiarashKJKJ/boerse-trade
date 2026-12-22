@@ -26,6 +26,8 @@ class Meldung:
     quelle: str
     zeit: datetime  # UTC
     symbole: set[str] = field(default_factory=set)
+    bild: str = ""                                    # Bild-Adresse aus dem Artikel (falls vorhanden)
+    kuerzel: set[str] = field(default_factory=set)    # Aktienkürzel, die die Quelle selbst nennt
 
     @property
     def id(self) -> str:
@@ -79,8 +81,20 @@ def parse_rss(xml_text: str, quelle: str) -> list[Meldung]:
             q = src.text.strip()
             if titel.endswith(" - " + q):
                 titel = titel[: -len(" - " + q)]
-        meldungen.append(Meldung(html.unescape(titel), link.strip(), q, zeit))
+        kuerzel = {k.get("domain", "").rsplit("/", 1)[-1].upper() for k in it.findall("category")
+                   if "/symbol/" in k.get("domain", "")}
+        meldungen.append(Meldung(html.unescape(titel), link.strip(), q, zeit, bild=_bild(it), kuerzel=kuerzel))
     return meldungen
+
+
+def _bild(it: ET.Element) -> str:
+    """Bild-Adresse aus einem RSS-Eintrag (enclosure, media:content oder media:thumbnail), nur https."""
+    media = "{http://search.yahoo.com/mrss/}"
+    for el in (*it.iter("enclosure"), *it.iter(f"{media}content"), *it.iter(f"{media}thumbnail")):
+        url, art = el.get("url", ""), el.get("type", "") + el.get("medium", "")
+        if url.startswith("https://") and (not art or "image" in art):
+            return url
+    return ""
 
 
 def hole_feed(url: str, quelle: str, timeout: float = 20, versuche: int = 2) -> list[Meldung]:

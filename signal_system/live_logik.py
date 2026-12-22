@@ -11,7 +11,8 @@ Einstieg ("JETZT LONG/SHORT") nur, wenn das Tagessignal UND der Tagesverlauf pas
 """
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -25,28 +26,98 @@ BOERSEN = {
 }
 
 
+def _ostersonntag(jahr: int) -> date:
+    a, b, c = jahr % 19, jahr // 100, jahr % 100
+    d, e = divmod(b, 4)
+    h = (19 * a + b - d - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    i, k = divmod(c, 4)
+    n = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * n) // 451
+    monat, tag = divmod(h + n - 7 * m + 114, 31)
+    return date(jahr, monat, tag + 1)
+
+
+def _wochentag_im_monat(jahr: int, monat: int, wochentag: int, nr: int) -> date:
+    """Der nr-te Wochentag (0 = Montag) im Monat; nr = -1: der letzte."""
+    if nr > 0:
+        erster = date(jahr, monat, 1)
+        return erster + timedelta(days=(wochentag - erster.weekday()) % 7 + 7 * (nr - 1))
+    letzter = date(jahr + monat // 12, monat % 12 + 1, 1) - timedelta(days=1)
+    return letzter - timedelta(days=(letzter.weekday() - wochentag) % 7)
+
+
+@lru_cache(maxsize=16)
+def us_feiertage(jahr: int) -> dict[date, str]:
+    """Tage, an denen NYSE und Nasdaq geschlossen sind (feste Regeln, keine Abfrage nötig)."""
+    def verschoben(d: date) -> date:  # Samstag -> Freitag davor, Sonntag -> Montag danach
+        return d - timedelta(days=1) if d.weekday() == 5 else d + timedelta(days=1) if d.weekday() == 6 else d
+    tage = {
+        _wochentag_im_monat(jahr, 1, 0, 3): "Martin-Luther-King-Tag",
+        _wochentag_im_monat(jahr, 2, 0, 3): "Presidents' Day",
+        _ostersonntag(jahr) - timedelta(days=2): "Karfreitag",
+        _wochentag_im_monat(jahr, 5, 0, -1): "Memorial Day",
+        verschoben(date(jahr, 6, 19)): "Juneteenth",
+        verschoben(date(jahr, 7, 4)): "Unabhängigkeitstag",
+        _wochentag_im_monat(jahr, 9, 0, 1): "Labor Day",
+        _wochentag_im_monat(jahr, 11, 3, 4): "Thanksgiving",
+        verschoben(date(jahr, 12, 25)): "Weihnachten",
+    }
+    neujahr = date(jahr, 1, 1)
+    if neujahr.weekday() != 5:  # fällt Neujahr auf einen Samstag, wird nicht vorgezogen
+        tage[verschoben(neujahr)] = "Neujahr"
+    return tage
+
+
+@lru_cache(maxsize=16)
+def us_halbe_tage(jahr: int) -> set[date]:
+    """Tage mit frühem Schluss (13 Uhr New York = 19 Uhr hier): vor dem Unabhängigkeitstag,
+    nach Thanksgiving und an Heiligabend."""
+    frei = us_feiertage(jahr)
+    tage = {date(jahr, 7, 3), _wochentag_im_monat(jahr, 11, 3, 4) + timedelta(days=1), date(jahr, 12, 24)}
+    return {t for t in tage if t.weekday() < 5 and t not in frei}
+
+
+def feiertag(region: str, tag: date) -> str:
+    """Name des Börsenfeiertags oder ""."""
+    return us_feiertage(tag.year).get(tag, "") if region == "US" else ""
+
+
+def handelstag(region: str, tag: date) -> bool:
+    return tag.weekday() < 5 and not feiertag(region, tag)
+
+
+def boersenschluss(region: str, tag: date) -> time | None:
+    """Uhrzeit des Handelsschlusses in Ortszeit der Börse; None = an dem Tag geschlossen."""
+    if not handelstag(region, tag):
+        return None
+    if region == "US" and tag in us_halbe_tage(tag.year):
+        return time(13, 0)
+    return BOERSEN.get(region, BOERSEN["DE"])[2]
+
+
 def _lokal(region: str, jetzt: datetime) -> tuple[datetime, time, time]:
     tz, auf, zu = BOERSEN.get(region, BOERSEN["DE"])
-    return jetzt.astimezone(tz), auf, zu
+    j = jetzt.astimezone(tz)
+    return j, auf, boersenschluss(region, j.date()) or zu
 
 
 def markt_offen(region: str, jetzt: datetime) -> bool:
     j, auf, zu = _lokal(region, jetzt)
-    return j.weekday() < 5 and auf <= j.time() < zu
+    return handelstag(region, j.date()) and auf <= j.time() < zu
 
 
-def einstiegsfenster(region: str, jetzt: datetime) -> bool:
+def einstiegsfenster(region: str, jetzt: datetime, nach_minuten: int = 30) -> bool:
     """Neue Trades erst 30 Min nach Eröffnung und nicht in der letzten halben Stunde."""
     j, auf, zu = _lokal(region, jetzt)
-    start = (datetime.combine(j.date(), auf) + timedelta(minutes=30)).time()
+    start = (datetime.combine(j.date(), auf) + timedelta(minutes=nach_minuten)).time()
     ende = (datetime.combine(j.date(), zu) - timedelta(minutes=30)).time()
-    return j.weekday() < 5 and start <= j.time() < ende
+    return handelstag(region, j.date()) and start <= j.time() < ende
 
 
 def schlussphase(region: str, jetzt: datetime, minuten: int = 45) -> bool:
     j, _, zu = _lokal(region, jetzt)
     grenze = (datetime.combine(j.date(), zu) - timedelta(minutes=minuten)).time()
-    return j.weekday() < 5 and j.time() >= grenze
+    return handelstag(region, j.date()) and j.time() >= grenze
 
 
 def schlussphase_beginn(region: str, jetzt: datetime, minuten: int = 45) -> datetime:
