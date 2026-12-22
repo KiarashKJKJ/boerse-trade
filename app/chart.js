@@ -52,14 +52,14 @@ const vorboerse = (zeit) => {
 
 /**
  * Kerzen-Chart in ein Element zeichnen.
- * c: kompaktes Format, optionen: { hoehe, fassbar (Fadenkreuz), jetzt (aktueller Live-Kurs) }
+ * c: kompaktes Format, optionen: { hoehe, fassbar (Fadenkreuz) }. Mit element.neuerKurs(preis, zeit) läuft er live weiter.
  */
 export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
   const kerzen = entpacke(c), n = kerzen.length, dollar = c.w === "$";
   const huelle = document.createElement("div");
   huelle.className = "chart";
   huelle.setAttribute("role", "img");
-  const letzte = kerzen[n - 1];
+  let letzte = kerzen[n - 1], laeuft = false, finger = false, breite = 0;
   huelle.setAttribute("aria-label", `Kerzen-Chart ${c.n}, ${c.m}-Minuten-Kerzen von ${uhr.format(kerzen[0].zeit)} bis ${uhr.format(letzte.zeit)} Uhr, `
     + `letzter Kurs ${zahl(letzte.zu)} ${c.w}. ${(c.l || []).map(([, name, p]) => `${name} ${zahl(p)}`).join(", ")}`);
   const zeile = document.createElement("div");
@@ -70,7 +70,7 @@ export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
   const zeigeWerte = (k) => {
     if (!fassbar) return;
     zeile.replaceChildren();
-    const teile = [["", `${tagKurz.format(k.zeit)} ${uhr.format(k.zeit)}`], ["Eröffnung", zahl(k.auf)], ["Hoch", zahl(k.hoch)], ["Tief", zahl(k.tief)], ["Schluss", zahl(k.zu)]];
+    const teile = [["", laeuft && k === letzte ? "● Live" : `${tagKurz.format(k.zeit)} ${uhr.format(k.zeit)}`], ["Eröffnung", zahl(k.auf)], ["Hoch", zahl(k.hoch)], ["Tief", zahl(k.tief)], ["Schluss", zahl(k.zu)]];
     for (const [name, wert] of teile) {
       const t = document.createElement("span"), b = document.createElement("b");
       if (name) t.append(name + " ");
@@ -207,6 +207,7 @@ export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
   if (fassbar) {
     const zeigen = (e) => {
       if (!masse) return;
+      finger = true; // solange bleibt der Chart stehen
       const r = flaeche.getBoundingClientRect();
       const i = Math.min(n - 1, Math.max(0, Math.round(n - 0.5 - (masse.rechts - (e.clientX - r.left)) / masse.slot)));
       const [senkrecht, waagrecht] = masse.kreuz.children;
@@ -215,14 +216,34 @@ export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
       masse.kreuz.setAttribute("visibility", "visible");
       zeigeWerte(kerzen[i]);
     };
-    const weg = () => { masse?.kreuz.setAttribute("visibility", "hidden"); zeigeWerte(letzte); };
+    const weg = () => {
+      if (!finger) return;
+      finger = false;
+      zeigeWerte(letzte);
+      zeichnen(breite);
+    };
     flaeche.classList.add("fassbar");
     flaeche.addEventListener("pointerdown", (e) => { flaeche.setPointerCapture?.(e.pointerId); zeigen(e); });
     flaeche.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" || e.buttons) zeigen(e); });
     for (const art of ["pointerup", "pointercancel", "pointerleave"]) flaeche.addEventListener(art, weg);
   }
 
-  let breite = 0;
+  /** Die letzte Kerze wächst mit dem Live-Kurs mit, nach c.m Minuten beginnt die nächste.
+   *  Fehlen dazwischen schon mehrere Kerzen, bleibt der Chart, wie er ist: Eine Lücke soll nicht wie ein Kursverlauf aussehen. */
+  huelle.neuerKurs = (kurs, zeit) => {
+    const takt = c.m * 60000, nr = Math.floor((zeit - letzte.zeit) / takt);
+    if (nr < 0 || nr > 3) return;
+    if (nr) {
+      kerzen.push((letzte = { zeit: letzte.zeit + nr * takt, auf: kurs, hoch: kurs, tief: kurs, zu: kurs, vol: 0 }));
+      kerzen.shift();
+    }
+    Object.assign(letzte, { hoch: Math.max(letzte.hoch, kurs), tief: Math.min(letzte.tief, kurs), zu: kurs });
+    laeuft = true;
+    if (finger || !breite) return;
+    zeigeWerte(letzte);
+    zeichnen(breite);
+  };
+
   const anpassen = () => {
     const neu = Math.floor(flaeche.getBoundingClientRect().width);
     if (neu > 80 && neu !== breite) zeichnen((breite = neu));

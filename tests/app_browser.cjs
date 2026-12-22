@@ -80,11 +80,11 @@ function attrappen({ standalone, push }) {
   };
   let nr = 0;
   const bild = async (s, name) => { if (bilder) await s.waitForTimeout(260), await s.screenshot({ path: path.join(bilder, `${String(++nr).padStart(2, "0")}_${name}.png`) }); };
-  const kurs = (s, symbol, preis) => s.evaluate(([sym, p]) => { // protobuf wie bei Yahoo
-    const zeit = BigInt(Date.now()) * 2n, b = [10, sym.length, ...new TextEncoder().encode(sym), 21, ...new Uint8Array(new Float32Array([p]).buffer), 24];
+  const kurs = (s, symbol, preis, spaeter = 0) => s.evaluate(([sym, p, spaeter]) => { // protobuf wie bei Yahoo
+    const zeit = BigInt(Date.now() + spaeter) * 2n, b = [10, sym.length, ...new TextEncoder().encode(sym), 21, ...new Uint8Array(new Float32Array([p]).buffer), 24];
     for (let z = zeit; ; z >>= 7n) { if (z < 128n) { b.push(Number(z)); break; } b.push(Number(z & 127n) | 128); }
     window.kursStrom.onmessage({ data: JSON.stringify({ type: "pricing", message: btoa(String.fromCharCode(...b)) }) });
-  }, [symbol, preis]);
+  }, [symbol, preis, spaeter]);
 
   // 1. Im Browser geöffnet: Anleitung zum Installieren
   const s0 = await seite("light", { standalone: false, push: false });
@@ -210,6 +210,22 @@ function attrappen({ standalone, push }) {
   await s.waitForTimeout(500);
   pruefe("Aktien-Seite fragt das System von selbst", (await s.locator(".ganz .chart svg").count()) >= 1);
   await bild(s, "aktie");
+  if (!daten) { // der eigene Chart läuft mit dem Live-Kurs weiter, auch über einen frischen Stand hinweg
+    const chart = s.locator(".ganz .chart").first(), kerzen = () => chart.evaluate((e) => e.querySelectorAll(".docht-hoch, .docht-runter").length && [...e.querySelectorAll("path[class^=docht]")].map((p) => p.getAttribute("d").split("M").length - 1).reduce((a, b) => a + b));
+    const vorher = await kerzen();
+    await kurs(s, "NVDA", 151.25);
+    await s.waitForTimeout(500);
+    const mit = `${await chart.locator(".t-kurs").textContent()} ${await chart.locator(".chart-zeile").innerText()}`;
+    await kurs(s, "NVDA", 149.5, 5 * 60000);
+    await s.waitForTimeout(500);
+    const danach = await chart.locator(".chart-zeile").innerText(), anzahl = await kerzen();
+    u.befehl("stand");
+    await s.waitForTimeout(900);
+    const spaeter = await s.locator(".ganz .chart-zeile").first().innerText();
+    pruefe("Eigener Chart läuft live mit", mit.startsWith("151,25") && /● Live.*Hoch 151,25/s.test(mit) && /Eröffnung 149,50.*Hoch 149,50/s.test(danach) && anzahl === vorher && spaeter === danach,
+      `${mit} | ${danach} | ${vorher} → ${anzahl} Kerzen | ${spaeter}`.replace(/\n/g, " "));
+    await bild(s, "aktie_live");
+  }
   if (bilder) { await rolle(s, 720); await s.waitForTimeout(300); await bild(s, "aktie_unten"); }
 
   // 7. Trades und Einstellungen

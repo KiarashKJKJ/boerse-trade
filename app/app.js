@@ -57,7 +57,7 @@ function kursVon(s) {
   // Der Stand trägt die Zeit des Absendens, seine Kurse können ein paar Sekunden älter sein: im Zweifel zählt der Live-Kurs
   if (!live || (alt && live.zeit / 1000 < z.stand.t - 15)) return alt;
   const v = alt?.kurs && standFrisch() ? ((1 + alt.v) * live.kurs) / alt.kurs - 1 : (live.prozent || 0) / 100;
-  return { kurs: live.kurs, v, live: true };
+  return { kurs: live.kurs, v, live: live.zeit };
 }
 
 /** Element, das sich bei jedem neuen Kurs selbst auffrischt. */
@@ -97,6 +97,12 @@ const preis = (s, klasse = "preis") => live(el("span", { class: klasse }), s, (e
   }
   if (k) e.dataset.kurs = k.kurs;
 });
+
+/** Den Chart mit dem Live-Kurs weiterlaufen lassen. */
+function laufend(chart, s) {
+  for (const l of z.live) if (l.e === chart) z.live.delete(l); // derselbe Chart wird beim Auffrischen wieder eingesetzt
+  return live(chart, s, (e, k) => { if (k?.live) e.neuerKurs(k.kurs, k.live); });
+}
 
 // ---------------------------------------------------------------- Meldungen
 /** Kurs, ab dem „seitdem“ zählt: der Kaufkurs im Signal, sonst die letzte Kerze im Chart. */
@@ -171,7 +177,7 @@ function ansichtMeldung(kennung) {
     el("header", null, el("span", { class: "zeichen gross", "aria-hidden": "true" }, zeichen || "🔔"),
       el("div", null, el("h1", null, titel), el("p", { class: "leise" }, `${ARTEN[m.a] || "Meldung"} · ${wann(m.t)} Uhr`))),
     schilder, seitdem(m),
-    m.c && el("div", { class: "karte" }, kerzenChart(m.c, { hoehe: 300, fassbar: true })),
+    m.c && el("div", { class: "karte" }, laufend(kerzenChart(m.c, { hoehe: 300, fassbar: true }), m.c.s)),
     m.b?.w?.length && el("div", { class: "karte" }, el("p", { class: "leise" }, m.b.u), kacheln(m.b)),
     text && el("div", { class: "karte" }, textbild(text)),
     foto(m),
@@ -210,7 +216,8 @@ function trade(p) {
 
 // ---------------------------------------------------------------- Fragen an das System
 async function frage(name, arg = "") {
-  const f = { name, arg, t: Date.now(), zustand: "laeuft" };
+  const vorher = z.fragen.get(name + arg);
+  const f = { name, arg, t: Date.now(), zustand: "laeuft", alt: vorher?.zustand === "da" ? vorher : vorher?.alt };
   z.fragen.set(name + arg, f);
   neuZeichnen("fragen");
   try {
@@ -222,8 +229,9 @@ async function frage(name, arg = "") {
   setTimeout(() => { if (f.zustand === "laeuft") { f.zustand = "stumm"; neuZeichnen("fragen"); } }, 25000);
 }
 
-function antwort(f, { gross = false } = {}) {
+function antwort(f, { gross = false, laedt = false } = {}) {
   if (!f) return null;
+  if (gross && f.alt && f.zustand !== "da") return antwort(f.alt, { gross, laedt: f.zustand === "laeuft" }); // die letzte Antwort bleibt stehen, bis die neue da ist
   if (f.zustand === "laeuft") return el("div", { class: "karte warten", role: "status" }, el("span", { class: "dreher" }), "Einen Moment, das System schaut nach …");
   if (f.zustand === "fehler") return el("div", { class: "karte warten" }, "Keine Verbindung. Bist du online?");
   if (f.zustand === "stumm") {
@@ -234,8 +242,9 @@ function antwort(f, { gross = false } = {}) {
   if (!m) return null;
   if (!gross) return karte(m);
   const [, titel] = mitEmoji(m.h);
-  return el("div", { class: "karte" }, el("header", null, el("h2", null, titel), el("time", null, uhr.format(m.t * 1000))),
-    m.c && kerzenChart(m.c, { hoehe: 260, fassbar: true }), textbild(m.x));
+  if (m.c) f.chart ??= kerzenChart(m.c, { hoehe: 260, fassbar: true });
+  return el("div", { class: "karte" }, el("header", null, el("h2", null, titel), laedt ? el("span", { class: "dreher" }) : el("time", null, uhr.format(m.t * 1000))),
+    m.c && laufend(f.chart, m.c.s), textbild(m.x));
 }
 
 // ---------------------------------------------------------------- Ansichten
@@ -331,6 +340,7 @@ function ansichtAktie(s) {
     el("header", { class: "aktie" }, el("div", null, el("h1", null, name), el("p", { class: "leise" }, s)), el("div", { class: "was" }, preis(s, "preis gross"), pille(s))),
     check, antworten,
     el("div", { class: "karte tv-rahmen" }, tradingview(s)),
+    el("p", { class: "leise mitte" }, "Großer Chart von TradingView zum Zoomen, etwa 15 Minuten verzögert."),
     dazu.length ? el("section", null, el("h3", { class: "tag" }, "Meldungen dazu"), dazu.map(karte)) : null);
 }
 
@@ -387,7 +397,7 @@ function ansichtMehr() {
     el("div", { class: "karte" }, el("h2", null, "Hilfe"),
       el("details", null, el("summary", null, "Es kommen keine Mitteilungen"), el("p", null, "iPhone: Einstellungen → Mitteilungen → „Signale“ → „Mitteilungen erlauben“ einschalten. Prüfe auch, ob ein Fokus wie „Nicht stören“ an ist. Danach hier eine Testmitteilung schicken.")),
       el("details", null, el("summary", null, "Ich bekomme alles doppelt"), el("p", null, "Dann meldet sich auch noch die ntfy-App. Wenn hier alles klappt, kannst du das Thema dort stummschalten.")),
-      el("details", null, el("summary", null, "Woher kommen die Kurse?"), el("p", null, "Direkt live von Yahoo, der große Chart von TradingView. Vor einem Kauf immer den Kurs in Trade Republic prüfen.")),
+      el("details", null, el("summary", null, "Woher kommen die Kurse?"), el("p", null, "Direkt live von Yahoo. Nur der große Chart von TradingView hinkt etwa 15 Minuten hinterher. Vor einem Kauf immer den Kurs in Trade Republic prüfen.")),
       el("details", null, el("summary", null, "Wie riskant ist das?"), el("p", null, "Sehr. Bei 30- bis 150-fachem Hebel sind die 50 € oft in Minuten weg. Setz nur Geld ein, das du ganz verlieren kannst."))),
     el("button", { class: "knopf breit leise", onclick: abmelden }, "Von diesem Gerät abmelden"),
     el("p", { class: "leise mitte" }, `Version ${z.konfig?.version || "–"}`));
@@ -559,10 +569,13 @@ function wechsel() {
   $("inhalt").classList.remove("auftritt");
   void $("inhalt").offsetWidth;
   $("inhalt").classList.add("auftritt");
-  if (name === "aktie" && systemLaeuft()) {
-    const s = ort()[1], f = z.fragen.get("aktie" + s);
-    if (!f || Date.now() - f.t > 90000) frage("aktie", s);
-  }
+  aktieFragen();
+}
+
+/** Aktien-Seite: von selbst nachfragen, wenn es noch keine Antwort gibt oder die letzte zu alt ist. */
+function aktieFragen() {
+  const [name, s] = ort(), f = z.fragen.get("aktie" + s);
+  if (name === "aktie" && systemLaeuft() && (!f || Date.now() - f.t > 90000)) frage("aktie", s);
 }
 
 function zurueck() {
@@ -587,7 +600,7 @@ async function aufnehmen(liste, kennung) {
     const unbekannt = await S.merken({ ...m, x: String(m.x || ""), ...(z.erstesMal && jetzt() - m.t > 900 ? { gelesen: 1 } : {}) });
     if (m.an) {
       const f = z.fragen.get(m.fr + (m.fr === "aktie" ? m.s : ""));
-      if (f && f.zustand !== "da") { Object.assign(f, { zustand: "da", id: m.i }); anlass = "fragen"; }
+      if (f && f.zustand !== "da") { Object.assign(f, { zustand: "da", id: m.i, alt: null }); anlass = "fragen"; }
       continue;
     }
     if (unbekannt) neu += 1;
@@ -629,6 +642,7 @@ async function sichtbar() {
   stromStarten();
   meldungenLaden();
   hallo().catch(() => {}); // klappt es nicht, dann beim nächsten Öffnen
+  aktieFragen(); // war die App länger zu, fehlen im Chart sonst Kerzen
   try {
     await z.kanal.verbinden();
   } catch {
