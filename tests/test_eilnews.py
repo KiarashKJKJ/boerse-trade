@@ -402,6 +402,30 @@ def test_ueberblick_fragt_nicht_doppelt_und_ueberbrueckt_ausfaelle():
     assert len(aktuelle_lage([q], list(AKTIEN.values()), jetzt=JETZT)) == 1, "Quelle gerade gesperrt: die Antwort von eben zählt noch"
 
 
+def test_google_abfragen_verteilen_sich_ueber_den_takt():
+    quellen = [Quelle(f"Google {s} {l}", 120 if s == "NVDA" else 300, lambda: []) for s in ("AAPL", "NVDA", "MSFT", "TSLA", "META", "MU") for l in ("de", "en")]
+    andere = [Quelle(f"q{i}", 20, lambda: []) for i in range(12)]
+    t = NewsTicker([*quellen, *andere])
+    jetzt = time.monotonic()
+    t._verteilen()
+    start = {q.name: q.faellig - jetzt for q in t.quellen}
+    assert start["Google NVDA de"] < 2 and 55 < start["Google NVDA en"] < 65, "Aktie des Tages zuerst"
+    rest = sorted(v for n, v in start.items() if n.startswith("Google ") and "NVDA" not in n)
+    assert all(b - a > 25 for a, b in zip(rest, rest[1:])) and rest[-1] < 300, "kein Schwung gleichzeitiger Anfragen"
+    assert max(v for n, v in start.items() if n.startswith("q")) < 7
+
+
+def test_ueberblick_nimmt_was_der_ticker_im_takt_geholt_hat():
+    gefragt = []
+    q = Quelle("Google AAPL en", 300, lambda: gefragt.append(1) or [Meldung("Apple raises outlook", "", "Reuters", JETZT)])
+    q.aktuell()
+    q.antwort = (time.monotonic() - 250, q.antwort[1])
+    assert aktuelle_lage([q], list(AKTIEN.values()), jetzt=JETZT)[0][1].titel == "Apple raises outlook" and len(gefragt) == 1
+    q.antwort = (time.monotonic() - 350, q.antwort[1])
+    aktuelle_lage([q], list(AKTIEN.values()), jetzt=JETZT)
+    assert len(gefragt) == 2, "älter als der eigene Takt: neu fragen"
+
+
 def test_sofort_fragt_nur_die_quellen_der_aktie():
     gefragt = []
     quellen = [Quelle(n, 60, lambda n=n: gefragt.append(n) or []) for n in ("CNBC", "Yahoo NVDA", "Google NVDA de", "Yahoo AAPL")]

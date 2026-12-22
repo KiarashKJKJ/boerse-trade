@@ -899,7 +899,7 @@ def aktuelle_lage(quellen: list[Quelle], watchlist: list[dict], stunden: float =
     Dieselbe Geschichte steht nur einmal darin (jeder ihrer Schritte zählt einzeln), je Aktie höchstens `je_aktie` Meldungen."""
     jetzt = jetzt or datetime.now(timezone.utc)
     pool = ThreadPoolExecutor(max_workers=12)
-    laufend = [pool.submit(q.aktuell, 90) for q in quellen if not q.nur_bei]
+    laufend = [pool.submit(q.aktuell, max(90, q.takt)) for q in quellen if not q.nur_bei]  # was der Ticker gerade erst geholt hat, reicht
     wait(laufend, timeout=budget)
     pool.shutdown(wait=False, cancel_futures=True)
     meldungen = [m for f in laufend if f.done() and not f.cancelled() and not f.exception() for m in f.result()
@@ -962,10 +962,21 @@ class NewsTicker:
 
     def starten(self) -> None:
         if self._faden is None:
-            for i, q in enumerate(self.quellen):  # nicht alles im selben Moment abfragen
-                q.faellig = time.monotonic() + (i % 10) * 0.7
+            self._verteilen()
             self._faden = threading.Thread(target=self._lauf, name="news", daemon=True)
             self._faden.start()
+
+    def _verteilen(self) -> None:
+        """Nicht alles im selben Moment abfragen. Die vielen Google-Feeds kommen von derselben Adresse und lehnen einen Schwung
+        gleichzeitiger Anfragen teilweise ab (HTTP 429): Sie verteilen sich über ihren ganzen Takt, die häufigsten zuerst."""
+        jetzt = time.monotonic()
+        google = sorted((q for q in self.quellen if q.name.startswith("Google ")), key=lambda q: q.takt)
+        for i, q in enumerate(q for q in self.quellen if q not in google):
+            q.faellig = jetzt + (i % 10) * 0.7
+        for takt in {q.takt for q in google}:
+            gruppe = [q for q in google if q.takt == takt]
+            for i, q in enumerate(gruppe):
+                q.faellig = jetzt + 1 + i * takt / len(gruppe)
 
     def beenden(self) -> None:
         self._ende.set()
