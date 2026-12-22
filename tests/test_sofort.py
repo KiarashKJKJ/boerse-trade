@@ -548,7 +548,34 @@ def test_nachzuegler_zu_den_zahlen_klingeln_nicht_noch_einmal(buehne):
     b.engine._makro_danach(b.zeit + timedelta(seconds=40))
     assert b.texte[-1] == ("🌍 Schlechte Reaktion auf die US-Zahlen von 14:30: Nasdaq −0,4 %\nAm stärksten: Nvidia −1,1 % · Tesla −0,5 %"), b.texte[-1]
     b.meldung("US Core PCE Price Index YoY Actual 3.0% (Forecast 2.8%, Previous 2.8%)", quelle="FinancialJuice", vor_sekunden=2, link="5")
-    assert len(b.weiter(20, QQQ=99.6)) == 1, "eine wichtige Zahl mit Prognose kommt auch später noch"
+    assert b.weiter(20, QQQ=99.6) == [], "auch die Jahresrate ist höher: nichts Neues"
+    b.meldung("US Core PCE Price Index YoY Actual 2.8% (Forecast 2.8%, Previous 2.8%)", quelle="marketfeed", vor_sekunden=2, link="6")
+    assert b.weiter(20, QQQ=99.6) == [], "„wie erwartet“ würde der ersten Meldung nur widersprechen"
+
+
+def test_eine_andere_wichtige_zahl_kommt_auch_spaeter_noch(buehne):
+    b = buehne(um(14, 25))
+    _termine_1430(b)
+    b.weiter(304, QQQ=100.0)
+    b.meldung("US GDP Growth Rate QoQ Final Actual 4.4% (Forecast 4.3%, Previous 4.3%)", quelle="FinancialJuice", vor_sekunden=3, link="1")
+    assert ["Wirtschaftswachstum höher als erwartet" in t for t in b.weiter(20, QQQ=100.0)] == [True]
+    b.meldung("US Core PCE Price Index MoM Actual 0.4% (Forecast 0.2%, Previous 0.3%)", quelle="FinancialJuice", vor_sekunden=2, link="2")
+    assert ["Kerninflation höher als erwartet" in t for t in b.weiter(60, QQQ=100.0)] == [True]
+
+
+def test_sind_alle_zahlen_da_geht_es_sofort_raus(buehne):
+    """Das Amt liefert alles auf einmal: Dann wartet niemand noch zwölf Sekunden auf weitere Zeilen."""
+    b = buehne(um(14, 25))
+    _termine_1430(b)
+    b.weiter(304, QQQ=100.0)
+    b.meldung("US GDP q/q 4.4%", quelle="US-Statistikamt", vor_sekunden=1, link="1")
+    assert b.weiter(4, QQQ=100.0) == [], "die Inflation fehlt noch"
+    b.meldung("US core PCE m/m 0.4%; US PCE m/m 0.3%; US core PCE y/y 3.0%; US PCE y/y 2.9%", quelle="US-Statistikamt", vor_sekunden=1, link="2")
+    texte = b.weiter(4, QQQ=100.0)
+    assert len(texte) == 1 and texte[0].split("\n")[:3] == [
+        "🌍 US-Zahlen: Kerninflation höher als erwartet – eher schlecht 📉",
+        "• Kerninflation (PCE) zum Vormonat: 0,4 %, erwartet 0,2 %, zuletzt 0,3 % → höher als erwartet",
+        "• Wirtschaftswachstum (BIP, aufs Jahr gerechnet): 4,4 %, erwartet 4,3 % → höher als erwartet"], texte
 
 
 def test_reaktion_kommt_noch_einmal_wenn_sie_viel_groesser_wird(buehne):

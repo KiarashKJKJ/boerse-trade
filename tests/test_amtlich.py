@@ -101,6 +101,7 @@ PCE = ("<p>Personal income increased $95.7 billion (0.4 percent at a monthly rat
     ("increased 0.3 percent", "also increased 0.4 percent", "US core PCE m/m 0.4%; US PCE m/m 0.3%; US core PCE y/y 2.9%; US PCE y/y 2.7%"),
     ("was unchanged", "increased 0.1 percent", "US core PCE m/m 0.1%; US PCE m/m 0.0%; US core PCE y/y 2.9%; US PCE y/y 2.7%"),
     ("decreased 0.1 percent, following an increase of 0.2 percent", "increased 0.2 percent", "US core PCE m/m 0.2%; US PCE m/m -0.1%; US core PCE y/y 2.9%; US PCE y/y 2.7%"),
+    ("increased less than 0.1 percent", "increased 0.2 percent", "US core PCE m/m 0.2%; US PCE m/m 0.0%; US core PCE y/y 2.9%; US PCE y/y 2.7%"),
 ])
 def test_inflation_steht_im_feed_des_statistikamts(alles, kern, soll):
     assert amtlich.bea_werte(amtlich.seitentext(PCE.format(alles=alles, kern=kern))) == soll
@@ -128,6 +129,12 @@ def test_nur_was_heute_veroeffentlicht_wurde(monkeypatch):
         "Wirtschaftswachstum (BIP, aufs Jahr gerechnet): 4,4 %, erwartet 4,3 %, zuletzt 4,3 % → höher als erwartet"]
 
 
+def test_unlesbarer_feed_faellt_auf(monkeypatch):
+    monkeypatch.setattr(amtlich.requests, "get", lambda url, **k: _Antwort(200, "<html><p>Wartung</body>"))
+    with pytest.raises(ValueError):
+        amtlich.bea_zahlen()
+
+
 def _reihe(kennung: str, werte: dict) -> dict:
     return {"seriesID": kennung, "data": [{"year": str(jahr), "period": monat, "value": wert} for (jahr, monat), wert in werte.items()]}
 
@@ -152,6 +159,8 @@ def test_inflation_und_jobs_vom_arbeitsministerium(monkeypatch):
     assert [z.text for z in konjunktur.lesen(m.titel, {"Neue Jobs": ("60K", "64K"), "Arbeitslosenquote": ("4.5%", "4.6%")})] == [
         "Neue Jobs: −105 Tsd., erwartet 60 Tsd., zuletzt 64 Tsd. → weniger als erwartet", "Arbeitslosenquote: 4,6 %, erwartet 4,5 %, zuletzt 4,6 % → höher als erwartet"]
     assert amtlich.QUELLEN["jobs"](date(2027, 2, 5)) == [], "der neue Monat fehlt noch"
+    antwort.json = lambda: {"status": "REQUEST_SUCCEEDED", "Results": {"series": REIHEN[:4] + REIHEN[5:]}}
+    assert amtlich.QUELLEN["jobs"](date(2027, 1, 8)) == [], "die neuen Stellen fehlen noch: lieber gleich noch einmal fragen"
     antwort.json = lambda: {"status": "REQUEST_NOT_PROCESSED", "message": ["daily threshold reached"]}
     with pytest.raises(amtlich.requests.HTTPError, match="threshold"):
         amtlich.QUELLEN["jobs"](date(2027, 1, 8))

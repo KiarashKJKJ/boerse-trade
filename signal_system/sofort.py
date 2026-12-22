@@ -415,7 +415,9 @@ class Sofort:
         """Konjunktur- und Quartalszahlen kommen in mehreren Zeilen und von mehreren Quellen: kurz sammeln, dann alles in
         einer Meldung. Jede Zahl kommt nur einmal, später nachgereichte (etwa der Ausblick) aber schon."""
         letzte = self._zahlen_zeit.get(symbol)
-        if jetzt - x["seit"] < timedelta(seconds=12) or (letzte and jetzt - letzte < timedelta(seconds=45)):
+        # Ist alles da, was im Kalender steht, geht es sofort raus
+        komplett = x["a"] is None and (soll := self._prognosen(jetzt)) and set(soll) <= {z.name for y in self._news_warten if y["a"] is None for z in y["zahlen"]}
+        if (jetzt - x["seit"] < timedelta(seconds=12) and not komplett) or (letzte and jetzt - letzte < timedelta(seconds=45)):
             return True
         schon = {k: t for k, t in self.zustand.get("zahlen", {}).items() if jetzt - datetime.fromisoformat(t) < timedelta(hours=18)}
         neu = {}
@@ -425,16 +427,18 @@ class Sofort:
         self.zustand["zahlen"] = schon | {f"{symbol}|{name}": jetzt.isoformat() for name in neu}
         if not neu:
             return False
+        thema = ""
         if x["a"] is None:
             neu = {z.name: z for z in konjunktur.geordnet(list(neu.values()))}
-            if letzte and jetzt - letzte < timedelta(minutes=20) and not any(konjunktur.wichtig(z) for z in neu.values()):
-                return False  # Nachzügler und Artikel zu den Zahlen von eben: kein zweites Klingeln
+            # Nachzügler und Artikel zu den Zahlen von eben: kein zweites Klingeln, auch nicht für die Jahresrate nach der Monatsrate
+            gesagt = {k.split("|")[1].split(" zum ")[0] for k in schon}
+            if letzte and jetzt - letzte < timedelta(minutes=20) and not any(konjunktur.wichtig(z) and z.name.split(" zum ")[0] not in gesagt for z in neu.values()):
+                return False
+            thema = konjunktur.ueberschrift(list(neu.values()))
+            self._zahlen_thema = (x["m"].zeit, thema)
         self._zahlen_zeit[symbol] = jetzt
         x["e"].stimmung = 0.6 * (eilnews.firmenzahlen if x["a"] else konjunktur).richtung(list(neu.values()))
         teile = self._kerzen(symbol if x["a"] else self._markt_symbol(jetzt), jetzt)
-        thema = "" if x["a"] else konjunktur.ueberschrift(list(neu.values()))
-        if thema:
-            self._zahlen_thema = (x["m"].zeit, thema)
         self._news_senden(x, reaktion(teile[0], x["m"].zeit) if teile else None, jetzt, [z.text for z in neu.values()][:6], thema and f"US-Zahlen: {thema}")
         for klasse in ("Zahlen besser als erwartet", "Zahlen schlechter als erwartet") if x["a"] else ():  # die Artikel dazu wiederholen nur
             self._gedaechtnis.merken(x["m"].titel, symbol, klasse, jetzt)

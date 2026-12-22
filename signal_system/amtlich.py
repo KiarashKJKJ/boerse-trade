@@ -65,8 +65,10 @@ def fed_entscheid(tag: date | None = None) -> list[Meldung]:
 
 def veroeffentlichungen(feed: bytes) -> list[tuple[date | None, str, str, str]]:
     """(New Yorker Datum, Titel, Text, Link) aller Einträge im Feed einer Behörde."""
+    if (wurzel := lies_xml(feed)) is None:
+        raise ValueError("kein lesbarer Feed")
     ergebnis = []
-    for x in (wurzel.iter("item") if (wurzel := lies_xml(feed)) is not None else ()):
+    for x in wurzel.iter("item"):
         try:
             tag = parsedate_to_datetime(x.findtext("pubDate") or "").astimezone(NEW_YORK).date()
         except ValueError:
@@ -77,7 +79,7 @@ def veroeffentlichungen(feed: bytes) -> list[tuple[date | None, str, str, str]]:
 
 def _wert(name: str) -> str:
     return (rf"(?:also )?(?:increased|rose|(?P<{name}m>decreased|declined|fell)|(?P<{name}u>(?:was|were|remained) (?:virtually )?unchanged))"
-            rf"(?: at an annual rate of| by| less than)*(?: (?P<{name}>\d+\.\d) percent)?")
+            rf"(?: at an annual rate of| by)*(?P<{name}k> less than)?(?: (?P<{name}>\d+\.\d) percent)?")
 
 
 _PCE = re.compile(r"From the (?:(?P<monat>preceding month)|same month one year ago),? the PCE price index(?: for \w+)? " + _wert("alles")
@@ -87,7 +89,7 @@ _MONATSWERT = re.compile(r"\b20\d\d(?: \(\w\))?: ([-+]?\d+\.\d)\*? ?% Change", r
 
 
 def _prozent(m: re.Match, name: str) -> str:
-    return "0.0%" if m[name + "u"] else f"{'-' if m[name + 'm'] else ''}{m[name]}%" if m[name] else ""
+    return "0.0%" if m[name + "u"] or m[name + "k"] else f"{'-' if m[name + 'm'] else ''}{m[name]}%" if m[name] else ""
 
 
 def bea_werte(text: str) -> str:
@@ -142,17 +144,19 @@ _REIHEN = {
 
 
 def bls_werte(antwort: dict, thema: str, monat: tuple[int, int]) -> str:
-    """Die gewohnten Zahlen für diesen Monat aus den Datenreihen, leer, solange der Monat darin fehlt."""
+    """Die gewohnten Zahlen für diesen Monat aus den Datenreihen, leer, solange der Monat in einer davon fehlt."""
     reihen: dict[str, dict[tuple[int, int], float]] = {}
     for reihe in (antwort.get("Results") or {}).get("series") or []:
         reihen[reihe["seriesID"]] = {(int(d["year"]), int(d["period"][1:])): float(d["value"]) for d in reihe["data"]
                                      if re.fullmatch(r"M(?:0\d|1[0-2])", d["period"]) and re.fullmatch(r"[\d.]+", d["value"])}
+    if any(monat not in reihen.get(kennung, {}) for kennung, *_ in _REIHEN[thema]):
+        return ""
     jahr, m = monat
     vormonat, vorjahr = (jahr, m - 1) if m > 1 else (jahr - 1, 12), (jahr - 1, m)
     werte = []
     for kennung, name, rechnung in _REIHEN[thema]:
-        neu, alt = (reihen.get(kennung, {}).get(x) for x in (monat, vorjahr if rechnung == "vorjahr" else vormonat))
-        if neu is None or (alt is None and rechnung != "wert"):
+        neu, alt = reihen[kennung][monat], reihen[kennung].get(vorjahr if rechnung == "vorjahr" else vormonat)
+        if alt is None and rechnung != "wert":
             continue
         werte.append(f"US {name} " + (f"{neu:.1f}%" if rechnung == "wert" else f"{neu - alt:.0f}K" if rechnung == "unterschied" else f"{round((neu / alt - 1) * 100, 1) + 0:.1f}%"))
     return "; ".join(werte)
