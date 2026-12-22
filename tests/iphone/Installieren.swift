@@ -78,12 +78,18 @@ final class Installieren: XCTestCase {
             foto("menue")
         }
         guard tippe("Teilen", "ShareButton", "Share", in: safari, schritt: "Teilen") else { return XCTFail("Teilen") }
-        warte(30)   // das Teilen-Menü lädt im Simulator sehr lange
-        foto("teilen")
-        wischeHoch()   // das ganze Menü zeigen
+        // Das Teilen-Menü lädt im Simulator sehr lange. Erst wenn es da ist, lässt es sich ganz nach oben ziehen.
+        _ = finde(["Kopieren", "Copy"], in: safari, frist: 240)
         warte(8)
+        foto("teilen")
+        var gefunden: Fund?
+        for _ in 1...5 where gefunden == nil {
+            wischeHoch()
+            warte(6)
+            gefunden = finde(["Zum Home-Bildschirm", "Add to Home Screen"], in: safari, frist: 15)
+        }
         foto("teilen_ganz")
-        guard let ziel = finde(["Zum Home-Bildschirm", "Add to Home Screen"], in: safari, frist: 120) else {
+        guard let ziel = gefunden else {
             print("SCHRITT ❌ Zum Home-Bildschirm: nicht gefunden. Zu sehen ist:\n\(safari.debugDescription)")
             return XCTFail("Zum Home-Bildschirm")
         }
