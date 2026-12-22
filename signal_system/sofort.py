@@ -26,6 +26,7 @@ from .risk import zock_haupt, zock_plan
 
 BERLIN, NEW_YORK = ZoneInfo("Europe/Berlin"), ZoneInfo("America/New_York")
 INDIZES = {"^IXIC", "^GSPC", "QQQ", "SPY"}  # schwanken deutlich weniger als einzelne Aktien
+OHNE_ERWARTUNG = ("Nachricht", "Kurs bewegt sich")  # hier ist offen, ob die Meldung gut oder schlecht ist
 
 
 def pm_prozent(x: float | None, stellen: int = 1) -> str:
@@ -286,6 +287,8 @@ class Sofort:
         grund = self._moeglicher_grund(sym, s.bewegung, jetzt)
         if grund:
             z.append(f"📰 Möglicher Grund: „{grund.titel}“ ({grund.quelle}, {vor_minuten(grund.zeit, jetzt)})")
+            if (e := eilnews.einordnen(grund, self._aktie(sym))) and e.wirkung < 3:
+                self._gedaechtnis.merken(grund.titel, sym, e.klasse, jetzt)  # steht damit schon hier: keine zweite Meldung dazu
         elif termin := self._termin_eben(jetzt):
             z.append(f"📰 Kurz davor: {termin}")
         else:
@@ -396,14 +399,15 @@ class Sofort:
         wirkung = 1 if self._gedaechtnis.erzaehlt(m.titel, symbol, e.klasse, jetzt) else e.wirkung
         if wirkung == 2 and self._im_fokus(symbol, jetzt) and e.klasse not in ("Chip-Branche", "Neues KI-Modell aus China"):
             wirkung = 3  # Aktie des Tages: nicht erst abwarten, ob der Kurs reagiert
-        reagiert = bestaetigt(r, wirkung, atr)
+        reagiert = bestaetigt(r, wirkung, atr) and (not a or wirkung >= 3 or self._wegen_der_meldung(r, m.zeit, jetzt, wirkung, atr, e))
         offen_grund = self._grund_offen.get(symbol)
         erklaert = bool(offen_grund and jetzt < offen_grund[0] and e.stimmung * offen_grund[1] >= 0)
         nur_wichtig = self.cfg["live"].get("news_meldungen", "alle") == "wichtig"
         if nur_wichtig and not (e.kritisch or (a and self.depot.offen_fuer(symbol))):
             return False
         if wirkung < 3 and not erklaert:
-            if jetzt - m.zeit > timedelta(minutes=float((self.cfg.get("news") or {}).get("senden_max_alter_minuten", 35))):
+            alter = ("senden_max_alter_minuten", 35) if wirkung == 2 else ("klein_max_alter_minuten", 15)
+            if jetzt - m.zeit > timedelta(minutes=float((self.cfg.get("news") or {}).get(*alter))):
                 return False  # zu spät, um noch etwas davon zu haben
             if not reagiert:
                 return True
@@ -413,6 +417,17 @@ class Sofort:
         self._news_senden(x, r, jetzt)
         self._grund_offen.pop(symbol, None)
         return False
+
+    def _wegen_der_meldung(self, r: float, zeit: datetime, jetzt: datetime, wirkung: int, atr: float, e) -> bool:
+        """Bewegt sich die Aktie wirklich wegen dieser Meldung? Zieht nur der ganze Markt, sagt das nichts über sie. Und eine kleine
+        gute Nachricht erklärt weder ein Minus noch das Durcheinander der ersten Minuten nach der Eröffnung."""
+        seit_start = (jetzt - jetzt.astimezone(NEW_YORK).replace(hour=9, minute=30, second=0, microsecond=0)).total_seconds() / 60
+        dagegen = e.stimmung * r < 0 and e.klasse not in OHNE_ERWARTUNG
+        if wirkung == 1 and (dagegen or 0 <= seit_start < 5):
+            return False
+        teile = self._kerzen(self._markt_symbol(jetzt), jetzt)
+        eigen = r - ((reaktion(teile[0], zeit) if teile else None) or 0.0)
+        return eigen * r > 0 and bestaetigt(eigen, wirkung, atr)
 
     def _zahlen_pruefen(self, x: dict, symbol: str, jetzt: datetime) -> bool:
         """Konjunktur- und Quartalszahlen kommen in mehreren Zeilen und von mehreren Quellen: kurz sammeln, dann alles in
@@ -472,7 +487,7 @@ class Sofort:
         if a is None and e.klasse == "Zinsentscheid":
             thema = eilnews.marktnews.zinsentscheid(m.titel) + self._zins_erwartet(m.titel, jetzt)
             self._zahlen_thema = (m.zeit, thema)
-        if e.klasse in ("Nachricht", "Kurs bewegt sich") and reagiert:
+        if e.klasse in OHNE_ERWARTUNG and reagiert:
             kopf = f"{zeichen} {name} reagiert auf eine Nachricht: {pm_prozent(r)}"
         else:
             kopf = f"{zeichen} {thema or f'{name}: {e.klasse}'}" + (f" – {e.lage}" if e.stimmung else "")
@@ -483,7 +498,7 @@ class Sofort:
             seit = "" if r is None else f"seit der Meldung {pm_prozent(r)}" if reagiert else "noch keine klare Reaktion"
             z.append(" · ".join(t for t in ("Kurs " + eur(heute[0], symbol=self._waehrung(symbol)) if a else "", ("Nasdaq " if not a else "") + seit
                                             if seit else "", ("Nasdaq " if not a and not seit else "") + f"{seit_wort(jetzt)} {pm_prozent(heute[1])}") if t))
-        if gegenlaeufig and e.klasse not in ("Nachricht", "Kurs bewegt sich"):  # sonst gab es gar keine klare Erwartung
+        if gegenlaeufig and e.klasse not in OHNE_ERWARTUNG:
             z.append("Achtung: Der Kurs läuft genau andersherum als erwartet. Es zählt der Kurs.")
         if a and eilnews.chipregel(m.titel):
             andere = [b["name"] for b in self.cfg["watchlist"] if b["symbol"] in ("NVDA", "AMD", "AVGO", "MU") and b is not a]

@@ -248,6 +248,42 @@ def test_kurs_laeuft_gegen_die_nachricht(buehne):
     assert b.engine._news_dagegen("AAPL", "LONG") and not b.engine._news_dagegen("AAPL", "SHORT"), "der Kurs entscheidet"
 
 
+def test_bewegung_des_ganzen_markts_ist_keine_reaktion(buehne):
+    b = buehne()
+    b.weiter(20, AAPL=100.0, QQQ=100.0)
+    b.meldung("Apple upgraded to buy at Goldman Sachs")
+    assert b.weiter(60, AAPL=99.45, QQQ=99.5) == [], "Apple fällt nur mit dem Markt"
+    texte = b.weiter(60, AAPL=100.4, QQQ=99.5)
+    assert [t.split(" –")[0] for t in texte if t.startswith("📰")] == ["📰 Apple: Hochgestuft"], "jetzt steigt die Aktie von allein"
+
+
+def test_kleine_nachricht_nur_frisch_und_in_ihrer_richtung(buehne):
+    b = buehne()
+    b.weiter(20, AAPL=100.0, META=100.0)
+    b.meldung("Apple launches new smart glasses")
+    assert b.weiter(80, AAPL=99.45) == [], "eine kleine gute Nachricht erklärt kein Minus"
+    texte = b.weiter(500, takt=10, AAPL=100.6)
+    assert len(texte) == 1 and texte[0].startswith("📰 Apple: Neues Produkt – eher gut 📈"), texte
+    b.meldung("Meta launches new smart glasses", vor_sekunden=20 * 60)
+    assert b.weiter(60, META=101.0) == [], "20 Minuten alt: für eine Kleinigkeit zu spät"
+
+
+def test_kein_doppel_wenn_der_sprung_alarm_die_nachricht_schon_nennt(buehne):
+    b = buehne()
+    b.weiter(20, AAPL=100.0)
+    b.meldung("Apple launches new smart glasses")
+    texte = b.weiter(60, AAPL=99.3) + b.weiter(120, AAPL=101.2)
+    assert len(texte) == 1 and texte[0].startswith("⚡ Apple +") and "Möglicher Grund: „Apple launches new smart glasses“" in texte[0], texte
+
+
+def test_kleine_nachricht_wartet_die_ersten_minuten_nach_der_eroeffnung_ab(buehne):
+    b = buehne(um(15, 29))
+    b.weiter(20, AAPL=100.0)
+    b.meldung("Apple launches new smart glasses")
+    assert not [t for t in b.weiter(200, AAPL=100.9) if "Neues Produkt" in t], "Eröffnung: alles springt"
+    assert [t for t in b.weiter(180, AAPL=101.0) if "Neues Produkt" in t], "danach zählt die Bewegung"
+
+
 def test_ohne_klare_erwartung_kein_andersherum(buehne):
     b = buehne()
     b.weiter(20, NVDA=100.0)

@@ -69,6 +69,7 @@ news:
   # Quellen 0,5 bis 4 Minuten nach der Veröffentlichung (Google News allgemein: 3 bis 16 Stunden!).
   eil_max_alter_minuten: 45     # Älteres ist keine Eilmeldung mehr
   senden_max_alter_minuten: 35  # mittelgroße Meldungen nur, solange sie frisch sind (ganz große bis 45 Minuten)
+  klein_max_alter_minuten: 15   # kleine Meldungen (neues Produkt, einzelne Analysten …) nur ganz frisch
   reaktion_minuten: 12          # so lange warten, ob der Kurs auf eine mittelgroße Meldung reagiert
   max_pro_stunde: 10            # höchstens so viele Nachrichten pro Stunde (ganz große kommen immer)
   yahoo_sekunden: 60            # Yahoo Finance je Aktie (Reuters, Bloomberg, MT Newswires …), 0 = aus
