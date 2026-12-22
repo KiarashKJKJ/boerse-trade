@@ -18,9 +18,10 @@ from .bilder import Linie, Marke
 from .config import ordner, schwerpunkt
 from .data import KeineDaten
 from .intraday import lade_intraday
+from .knoepfe import tipp_aus
 from .live_logik import boersenschluss, einstiegsfenster, fehlt_kurz, handelstag, markt_offen, us_lage
 from .nachricht import Chart
-from .papierdepot import Papierdepot
+from .papierdepot import Papierdepot, PapierTrade
 from .report import eur, zahl
 from .risk import zock_haupt, zock_plan
 
@@ -629,6 +630,13 @@ class Sofort:
         for f in self.app.fragen():
             name, arg = f["name"], f["arg"].strip().upper()
             try:
+                if name == "tipp":  # derselbe Befehl wie bei den Knöpfen in ntfy, die Antwort geht deshalb auch an alle
+                    if (t := tipp_aus(f["arg"])) and t.aktie in self.namen:
+                        self.log(f"Tipp aus der App: {f['arg'].strip()}")
+                        self._tipp_ausfuehren(t, jetzt)
+                        self._stand_zeit = time.monotonic()
+                        self._app_pool.submit(self.app.stand, self.stand_daten(jetzt))
+                    continue
                 chart, liste, symbol = None, None, ""
                 if name == "jetzt":
                     text, liste = self.jetzt_text(jetzt), self._uebersicht(jetzt, "Alle Aktien")
@@ -740,14 +748,8 @@ class Sofort:
             if b.get("fehlt"):
                 eintrag |= {"r": b["richtung"], "f": fehlt_kurz(b["fehlt"], 1)[:90], "z": len(b["fehlt"])}
             aktien.append(eintrag)
-        offen = []
-        for t in self.depot.offene():
-            x = self._tagesbewegung(t.symbol, jetzt)
-            kurs = x[0] if x else t.letzter_kurs or t.einstieg
-            r = Papierdepot.rendite(t, kurs, jetzt, self.cfg)
-            offen.append({"s": t.symbol, "n": t.name, "r": t.richtung, "e": t.einstieg, "st": t.stop, "z": t.ziel, "ko": t.ko,
-                          "h": t.hebel, "k": kurs, "p": round(r, 3), "u": round(t.einsatz * r, 2),
-                          "t": int(datetime.fromisoformat(t.zeit).timestamp()), "w": t.waehrung, "b": t.einsatz})
+        offen = [self._trade_daten(t, jetzt) for t in self.depot.offene()]
+        selbst = [self._trade_daten(PapierTrade(**d["trade"]), jetzt) for d in self._drin().values()]
         heute = jetzt.date().isoformat()
         zu_heute = [[t.name, t.richtung, round(t.ergebnis_eur or 0, 1), t.grund] for t in self.depot.geschlossene()
                     if (t.ausstieg_zeit or "").startswith(heute)]
@@ -762,7 +764,14 @@ class Sofort:
         return {"l": us_lage(jetzt), "ph": phase, "i": indizes, "w": aktien, "p": offen, "e": zu_heute[-8:], "te": termine,
                 "g": [g["trades"], round(g["trefferquote"], 2), round(g["summe_eur"], 1), g["knockouts"]],
                 "pa": bool(self.zustand["pause"]), "li": bool(self.speicher and self.speicher.live),
-                **({"sp": sp["symbole"]} if sp else {}), **({"rb": rb} if (rb := _rueckblick()) else {})}
+                **({"sp": sp["symbole"]} if sp else {}), **({"dr": selbst} if selbst else {}), **({"rb": rb} if (rb := _rueckblick()) else {})}
+
+    def _trade_daten(self, t: PapierTrade, jetzt: datetime) -> dict:
+        x = self._tagesbewegung(t.symbol, jetzt)
+        kurs = x[0] if x else t.letzter_kurs or t.einstieg
+        r = Papierdepot.rendite(t, kurs, jetzt, self.cfg)
+        return {"s": t.symbol, "n": t.name, "r": t.richtung, "e": t.einstieg, "st": t.stop, "z": t.ziel, "ko": t.ko, "h": t.hebel, "k": kurs, "p": round(r, 3),
+                "u": round(t.einsatz * r, 2), "t": int(datetime.fromisoformat(t.zeit).timestamp()), "w": t.waehrung, "b": t.einsatz}
 
 
 def _rueckblick() -> list | None:

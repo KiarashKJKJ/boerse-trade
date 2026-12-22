@@ -52,13 +52,17 @@ def aktionen(knoepfe: list[Knopf], server: str, thema: str) -> list[dict]:
     return [{"action": "http", "label": k.name, "url": f"{server}/{tipp_thema(thema)}", "body": k.befehl} for k in knoepfe]
 
 
+def tipp_aus(text: str, zeit: float = 0.0, kennung: str = "") -> Tipp | None:
+    """„drin NVDA LONG“ -> Tipp. None, wenn es keiner der erlaubten Befehle ist."""
+    x = _MUSTER.fullmatch(text.strip())
+    return Tipp(x["name"], x["aktie"] or "", x["zusatz"] or "", zeit, kennung) if x else None
+
+
 def lesen(zeile: str | bytes) -> Tipp | None:
     """Eine Zeile aus dem ntfy-Strom. None für alles, was kein gültiger Tipp ist (Lebenszeichen, fremder Text)."""
     try:
         d = json.loads(zeile)
-        if d.get("event") != "message" or not (x := _MUSTER.fullmatch(str(d.get("message", "")).strip())):
-            return None
-        return Tipp(x["name"], x["aktie"] or "", x["zusatz"] or "", float(d["time"]), str(d["id"]))
+        return tipp_aus(str(d.get("message", "")), float(d["time"]), str(d["id"])) if d.get("event") == "message" else None
     except (ValueError, TypeError, KeyError, AttributeError):
         return None
 

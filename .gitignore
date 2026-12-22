@@ -7,5 +7,6 @@ ausgabe/
 .env
 *.env
 _seite/
+_vorschau/
 node_modules/
 bilder/

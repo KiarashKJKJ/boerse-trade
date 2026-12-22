@@ -172,6 +172,18 @@ table.werte th:first-child, table.werte td:first-child { text-align: left; }
 .tv-rahmen { padding: 0; overflow: hidden; }
 .tv { display: block; width: 100%; height: min(62dvh, 30rem); border: 0; background: var(--karte); }
 
+/* Fokus und eigene Käufe */
+.zu { display: flex; align-items: center; gap: .7rem; flex: 1; min-width: 0; }
+.stern { flex: none; width: 2.6rem; height: 2.8rem; margin: 0 -.5rem 0 -.8rem; font-size: 1.4rem; line-height: 1; color: var(--text3); }
+:is(.stern, .merker)[aria-pressed="true"] { color: var(--gelb-text); }
+.merker[aria-pressed="true"] { background: var(--gelb-zart); }
+.fokus .pille { background: none; padding: 0; min-width: 0; }
+.fokus .pille.hoch { color: var(--hoch-text); } .fokus .pille.runter { color: var(--runter-text); }
+.knopf.hoch { background: var(--hoch-zart); color: var(--hoch-text); } .knopf.runter { background: var(--runter-zart); color: var(--runter-text); }
+.hebel { display: grid; grid-template-columns: repeat(5, 1fr); gap: .4rem; margin-bottom: .6rem; }
+.hebel .knopf { padding: .3rem 0; }
+.hebel .knopf[aria-pressed="true"] { background: var(--akzent); color: var(--akzent-text); }
+
 /* Trades */
 .marke { font-variant-numeric: tabular-nums; }
 span.marke { padding: .15rem .55rem; border-radius: .5rem; font-size: .78rem; font-weight: 750; background: var(--hoch-zart); color: var(--hoch-text); }
@@ -194,11 +206,12 @@ span.marke.runter { background: var(--runter-zart); color: var(--runter-text); }
 .schnell .symbol { color: var(--akzent); }
 .filter { display: flex; gap: .4rem; overflow-x: auto; margin: 0 -.9rem .3rem; padding: .1rem .9rem .4rem; scrollbar-width: none; }
 .filter::-webkit-scrollbar { display: none; }
-.filter button { flex: none; min-height: 2.3rem; padding: 0 .9rem; border-radius: 2rem; background: var(--karte); color: var(--text2); font-weight: 600; font-size: .88rem; box-shadow: var(--schatten); }
+.filter :is(button, a) { flex: none; display: inline-flex; align-items: center; gap: .35rem; min-height: 2.3rem; padding: 0 .9rem; border-radius: 2rem; background: var(--karte); color: var(--text2); font-weight: 600; font-size: .88rem; box-shadow: var(--schatten); }
 .filter button[aria-pressed="true"] { background: var(--akzent); color: var(--akzent-text); }
 .knoepfe { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
 .knopf { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 2.9rem; padding: .3rem 1.1rem; border-radius: .95rem; font-weight: 650; background: var(--akzent-zart); color: var(--akzent); }
 .knoepfe .knopf { flex: 1 1 auto; }
+.knoepfe .knopf:is(.merker, .hoch, .runter) { padding-inline: .5rem; white-space: nowrap; }
 .knopf.breit { width: 100%; margin: .3rem 0 .75rem; }
 .karte .knopf.breit { margin-bottom: 0; margin-top: .7rem; }
 .knopf.leise { background: none; color: var(--text2); font-size: 1rem; }

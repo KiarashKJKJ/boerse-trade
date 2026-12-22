@@ -510,6 +510,49 @@ def test_hebel_zur_auswahl():
         [[50, 75, 100], [30, 75, 100], [50, 75, 100], [50, 100, 150], [50, 75, 150], [75, 100, 150], [50, 75, 100], [75, 100, 150]]
 
 
+def test_tipps_aus_der_eigenen_app_wirken_wie_die_knoepfe(buehne):
+    """Stern, „Bin Long“ und Hebel in der App: derselbe Weg wie in ntfy, dazu sofort ein frischer Stand für die App."""
+    b = buehne()
+    _fokus(b)
+    staende, fragen = [], []
+
+    class App:
+        abos, gerade_geoeffnet, gesendet = {"handy1": {}}, False, 0
+
+        def fragen(self):
+            offen, fragen[:] = list(fragen), []
+            return offen
+
+        def gebraucht(self):
+            return True
+
+        def stand(self, daten):
+            staende.append(daten)
+
+        def __getattr__(self, name):  # Versand an die App: hier egal
+            return lambda *a, **k: True
+
+    def tippe(befehl: str) -> dict:
+        fragen.append({"von": "handy1", "name": "tipp", "arg": befehl, "offen": True})
+        b.weiter(1)
+        b.engine._app_pool.submit(lambda: None).result()  # bis hierher ist alles verschickt
+        return staende[-1] if staende else {}
+
+    b.engine.app = App()
+    b.weiter(5, TSLA=100.0)
+    assert staende and staende[-1]["sp"] == ["NVDA"] and "dr" not in staende[-1]
+    n = len(staende)
+    assert tippe("fokus TSLA")["sp"] == ["NVDA", "TSLA"] and len(staende) == n + 1, "der Stand kommt sofort"
+    d = tippe("drin TSLA LONG")["dr"]
+    assert [(x["s"], x["r"], x["e"], x["b"]) for x in d] == [("TSLA", "LONG", 100.0, 50)] and d[0]["ko"] < d[0]["st"] < 100 < d[0]["z"]
+    assert tippe("hebel TSLA 100")["dr"][0]["h"] == 100 and b.engine.zustand["drin"]["TSLA"]["trade"]["hebel"] == 100
+    assert "dr" not in tippe("raus TSLA") and tippe("fokus-aus TSLA")["sp"] == ["NVDA"]
+    n = len(staende)
+    for unsinn in ("rm -rf /", "fokus XXXX", "fokus nvda", "hebel NVDA 7", "stand", ""):
+        tippe(unsinn)
+    assert len(staende) == n and not b.engine.zustand["drin"]
+
+
 def test_erklaerung_kommt_genau_einmal(buehne):
     b = buehne()
     e = b.engine

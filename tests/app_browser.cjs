@@ -277,6 +277,42 @@ function attrappen({ standalone, push }) {
       `${mit} | ${danach} | ${vorher} → ${anzahl} Kerzen | ${spaeter}`.replace(/\n/g, " "));
     await bild(s, "aktie_live");
   }
+  if (!daten) { // Fokus und „Bin drin“: dieselben Tipps wie auf die Knöpfe in ntfy
+    const knopf = (name) => s.locator("#inhalt").getByRole("button", { name, exact: true }), an = (k) => k.getAttribute("aria-pressed");
+    pruefe("Nvidia ist schon im Fokus", (await an(knopf("Nvidia im Fokus"))) === "true");
+    await knopf("Bin Long").click();
+    await s.getByRole("heading", { name: "Welchen Hebel hat dein Schein?" }).waitFor();
+    await rolle(s, 0);
+    await bild(s, "bin_drin");
+    await knopf("100x").click();
+    await s.locator(".hebel [aria-pressed=true]", { hasText: "100x" }).waitFor();
+    pruefe("Eigener Hebel wird übernommen", (await s.locator(".hebel [aria-pressed=true]").count()) === 1 && /100x/.test(await s.locator(".trade").first().innerText()));
+    await s.locator("#leiste a", { hasText: "Signale" }).click();
+    await s.getByRole("heading", { name: "Selbst gekauft" }).waitFor();
+    pruefe("Startseite zeigt Fokus und eigenen Kauf", /Nvidia/.test(await s.locator(".fokus").innerText()) && (await s.locator(".trade").count()) === 2);
+    await rolle(s, 0);
+    await bild(s, "start_eigen");
+    await s.locator("#leiste a", { hasText: "Aktien" }).click();
+    await knopf("Tesla im Fokus").click();
+    await s.locator(".stern[aria-pressed=true]").nth(1).waitFor();
+    const oben = await s.locator(".zeile .wer").allInnerTexts();
+    pruefe("Stern: Tesla kommt in den Fokus und steht oben", /Nvidia/.test(oben[0]) && /Tesla/.test(oben[1]) && /Selbst gekauft: Long/.test(oben[0]), oben.slice(0, 3).join(" | "));
+    await bild(s, "aktien_fokus");
+    await s.locator(".zeile .zu").first().click();
+    await knopf("❌ Bin raus").click();
+    await knopf("Bin Short").waitFor();
+    pruefe("Bin raus: die Position ist weg", (await s.locator(".hebel").count()) === 0);
+    const reihe = await s.locator(".knoepfe .knopf").evaluateAll((l) => l.map((x) => Math.round(x.getBoundingClientRect().top)));
+    pruefe("Fokus, Long und Short stehen in einer Reihe", reihe.length === 3 && new Set(reihe).size === 1, reihe.join(" "));
+    await s.locator("#leiste a", { hasText: "Signale" }).click(); // auch direkt am Kaufsignal
+    await s.locator(".meldung.runter").first().click();
+    await knopf("✅ Bin drin").click();
+    await s.locator("#hinweis a").click();
+    await s.getByRole("heading", { name: "Welchen Hebel hat dein Schein?" }).waitFor();
+    pruefe("„Bin drin“ unter dem Kaufsignal", /Broadcom[^]*SHORT/.test(await s.locator(".trade").first().innerText()));
+    await knopf("❌ Bin raus").click();
+    await knopf("Bin Short").waitFor();
+  }
   if (bilder) { await rolle(s, 720); await s.waitForTimeout(300); await bild(s, "aktie_unten"); }
 
   // 7. Trades und Einstellungen

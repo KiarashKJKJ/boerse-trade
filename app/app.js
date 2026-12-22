@@ -14,6 +14,7 @@ const HANDY = APPLE || /Android/.test(navigator.userAgent);
 const NYSE = new Set(["ORCL", "LLY", "JPM", "DIS"]);
 const MAERKTE = [["Nasdaq 100", null, "QQQ"], ["S&P 500", null, "SPY"]]; // ETFs auf die Indizes: kommen auch vor der Börse live
 const ZEITEN = "Mo–Fr von 6:30 bis 22:20 Uhr";
+const HEBEL = [30, 50, 75, 100, 150];
 // Der Code kann im Link mitkommen, dann muss ihn niemand eintippen. Auf dem iPhone reist er mit einem Cookie weiter (codeMitgeben).
 const LINKCODE = location.hash.match(/^#code=([\w-]{1,64})$/)?.[1] || (INSTALLIERT && document.cookie.match(/(?:^|; )einrichten=([\w-]{1,64})(?:;|$)/)?.[1]) || "";
 const ABO_GUELTIG = 45 * 86400; // Sekunden: so lange liegt die Anmeldung bereit (jedes Öffnen erneuert sie)
@@ -31,7 +32,7 @@ const ARTEN = {
 const z = {
   konfig: null, reg: null, abo: null, schluessel: null, kanal: null, kennung: "", angemeldet: "", aus: [],
   meldungen: [], stand: null, kurse: new Map(), live: new Set(), geaendert: new Set(), fragen: new Map(),
-  filter: "alle", anzahl: 25, verbunden: false, gescrollt: {}, neue: 0, schritte: 0, installieren: null, frischSeit: 0, linkPruefen: false, ausLink: null,
+  filter: "alle", anzahl: 25, verbunden: false, gescrollt: {}, neue: 0, schritte: 0, installieren: null, frischSeit: 0, linkPruefen: false, ausLink: null, tippt: "",
 };
 
 // ---------------------------------------------------------------- Zeit und Kurse
@@ -184,6 +185,8 @@ function ansichtMeldung(kennung) {
     foto(m),
     m.k && el("p", { class: "leise" }, "Der ganze Text kommt nach, sobald du online bist."),
     el("div", { class: "knoepfe" },
+      m.a === "kauf" && !selbstDrin(m.s) && standFrisch() && z.stand.p.some((p) => p.s === m.s)
+        && tippKnopf(`drin ${m.s} ${farbeVon(m) === "runter" ? "SHORT" : "LONG"}`, "✅ Notiert. Tippe hier und stell deinen Hebel ein.", { class: "knopf hoch" }, "✅ Bin drin"),
       link && el("a", { class: "knopf", href: link, target: "_blank", rel: "noopener noreferrer" }, symbol("link"), "Artikel lesen"),
       englisch && el("a", { class: "knopf", target: "_blank", rel: "noopener noreferrer",
         href: `https://translate.google.com/?sl=auto&tl=de&op=translate&text=${encodeURIComponent(englisch)}` }, symbol("sprache"), "Auf Deutsch"),
@@ -249,6 +252,56 @@ function antwort(f, { gross = false, laedt = false } = {}) {
     m.c && laufend(f.chart, m.c.s), textbild(m.x));
 }
 
+// ---------------------------------------------------------------- Fokus und eigene Käufe
+const imFokus = (s) => Boolean(z.stand?.sp?.includes(s));
+const selbstDrin = (s) => (standFrisch() && z.stand.dr?.find((x) => x.s === s)) || null;
+
+/** Derselbe Tipp wie auf die Knöpfe in ntfy („fokus NVDA“, „drin NVDA LONG“). Er gilt für alle, und gleich danach kommt ein frischer Stand. */
+async function tippe(befehl, danke) {
+  if (!systemLaeuft()) return melde(`Das geht nur, wenn das System läuft: ${ZEITEN}.`);
+  z.tippt = befehl;
+  neuZeichnen("tipp");
+  const fertig = () => { if (z.tippt === befehl) { z.tippt = ""; neuZeichnen("tipp"); } };
+  try {
+    await z.kanal.senden("tipp/" + z.kennung, { typ: "frage", id: z.kennung, name: "tipp", arg: befehl, offen: true });
+    const [was, s] = befehl.split(" ");
+    melde(danke, was === "drin" && ort()[0] !== "aktie" ? "#aktie=" + s : "");
+    setTimeout(fertig, 12000); // so lange warten die Knöpfe auf den frischen Stand
+  } catch {
+    fertig();
+    melde("Keine Verbindung. Bist du online?");
+  }
+}
+
+const tippKnopf = (befehl, danke, attribute, ...inhalt) =>
+  el("button", { type: "button", disabled: Boolean(z.tippt), ...attribute, onclick: () => tippe(befehl, danke) }, ...inhalt);
+
+const fokusKnopf = (s, name, klasse, an, aus) => tippKnopf(`${imFokus(s) ? "fokus-aus" : "fokus"} ${s}`,
+  imFokus(s) ? `${name} ist nicht mehr im Fokus.` : `⭐ ${name} kommt in den Fokus.`, { class: klasse, "aria-pressed": String(imFokus(s)), "aria-label": `${name} im Fokus` }, imFokus(s) ? an : aus);
+
+/** Was du selbst zu einer Aktie sagst: in den Fokus, „Bin drin“, mein Hebel, wieder raus. */
+function selbst(s, name) {
+  if (!z.stand) return null;
+  const p = selbstDrin(s), fokus = fokusKnopf(s, name, "knopf merker", "★ Im Fokus", "☆ In den Fokus");
+  const drin = (r, wort) => tippKnopf(`drin ${s} ${r}`, "✅ Notiert. Stell gleich noch deinen Hebel ein.", { class: `knopf ${r === "SHORT" ? "runter" : "hoch"}` }, wort);
+  if (!p) return el("div", { class: "knoepfe" }, fokus, ["vor", "offen"].includes(z.stand.ph) && [drin("LONG", "Bin Long"), drin("SHORT", "Bin Short")]);
+  return el("section", null, trade(p),
+    el("div", { class: "karte" }, el("h2", null, "Welchen Hebel hat dein Schein?"),
+      el("div", { class: "hebel" }, HEBEL.map((h) => tippKnopf(`hebel ${s} ${h}`, `Rechnet jetzt mit ${h}x Hebel.`, { class: "knopf", "aria-pressed": String(Math.round(p.h) === h) }, `${h}x`))),
+      el("p", { class: "leise" }, "Nur dann stimmen Gewinn und Knock-out-Warnung. Alle 5 Minuten kommt dein Stand aufs Handy.")),
+    el("div", { class: "knoepfe" }, fokus, tippKnopf(`raus ${s}`, `${name}: beendet.`, { class: "knopf" }, "❌ Bin raus")));
+}
+
+/** Die Aktien im Fokus, oben auf der Startseite. */
+function fokusReihe() {
+  if (!standFrisch()) return null;
+  const aktien = (z.stand.sp || []).filter((s) => z.stand.w.some((w) => w.s === s));
+  return el("div", { class: "filter fokus" }, aktien.map((s) => el("a", { href: "#aktie=" + s }, `⭐ ${z.stand.w.find((w) => w.s === s).n} `, pille(s))),
+    aktien.length < 3 && el("a", { href: "#aktien" }, aktien.length ? "☆ noch eine" : "☆ Fokus wählen"));
+}
+
+const selbstGekauft = () => (standFrisch() && z.stand.dr?.length ? el("section", null, el("h3", { class: "tag" }, "Selbst gekauft"), z.stand.dr.map(trade)) : null);
+
 // ---------------------------------------------------------------- Ansichten
 function hinweisMitteilungen() {
   if (z.abo || !z.schluessel) return null;
@@ -275,7 +328,8 @@ function ansichtStart() {
   const knopf = (name, zeichen, text) => el("button", { class: "schnell", onclick: () => frage(name) }, symbol(zeichen), text);
   return el("div", null, hinweisMitteilungen(),
     z.stand?.pa && el("p", { class: "karte warnung" }, "⏸ Signale sind gerade pausiert."),
-    standFrisch() && z.stand.p.length ? el("section", null, el("h3", { class: "tag" }, "Gerade offen"), z.stand.p.map(trade)) : null,
+    fokusReihe(), selbstGekauft(),
+    standFrisch() && z.stand.p.length ? el("section", null, el("h3", { class: "tag" }, "Offene Signale"), z.stand.p.map(trade)) : null,
     el("div", { class: "schnellreihe" }, knopf("jetzt", "lupe", "Stand jetzt"), knopf("news", "zeitung", "News"), knopf("bilanz", "bilanz", "Bilanz")),
     antwort(frage1),
     el("div", { class: "filter", role: "group", "aria-label": "Meldungen filtern" }, Object.entries(FILTER).map(([k, [name]]) =>
@@ -287,23 +341,26 @@ function ansichtStart() {
 
 /** Eine Zeile zum Stand einer Aktie: offen, fast so weit, oder ab welchem Kurs es losgeht. */
 function lage(w) {
-  const p = z.stand.p.find((x) => x.s === w.s);
+  const p = z.stand.p.find((x) => x.s === w.s), d = selbstDrin(w.s);
+  if (d) return el("span", null, `✅ Selbst gekauft: ${d.r === "SHORT" ? "Short" : "Long"}`);
   if (p) return el("span", null, `💼 ${p.r === "SHORT" ? "Short" : "Long"} offen`);
   if (z.stand.ph !== "offen" || !w.l) return null;
+  if (w.nur === "-") return el("span", null, "Heute kein Signal mehr");
   if (w.f) return el("span", null, `${w.r === "SHORT" ? "🔴" : "🟢"} ${w.r === "SHORT" ? "Short" : "Long"} – ${w.f}`);
-  return el("span", { class: "paar" }, el("span", null, `Long ab ${zahl(w.l)}`), " ", el("span", null, `Short ab ${zahl(w.h)}`));
+  return el("span", { class: "paar" }, w.nur !== "SHORT" && el("span", null, `Long ab ${zahl(w.l)}`), " ", w.nur !== "LONG" && el("span", null, `Short ab ${zahl(w.h)}`));
 }
 
 function ansichtAktien() {
   if (!z.stand) return leererStand();
   const werte = [...z.stand.w];
   if (z.sortierung === "bewegung") werte.sort((a, b) => (kursVon(b.s)?.v ?? 0) - (kursVon(a.s)?.v ?? 0));
+  else werte.sort((a, b) => imFokus(b.s) - imFokus(a.s));
   const wahl = (k, name) => el("button", { "aria-pressed": String((z.sortierung || "liste") === k), onclick: () => { z.sortierung = k; zeichne(); } }, name);
   return el("div", null, el("div", { class: "filter", role: "group", "aria-label": "Sortieren" }, wahl("liste", "Meine Liste"), wahl("bewegung", "Nach Bewegung")),
-    el("div", { class: "karte liste" }, werte.map((w) => el("a", { class: "zeile", href: "#aktie=" + w.s },
-      el("div", { class: "wer" }, el("b", null, w.n), el("small", null, lage(w) || w.s)),
-      kurslinie(w.m, w.v >= 0), el("div", { class: "was" }, preis(w.s), pille(w.s))))),
-    el("p", { class: "leise mitte" }, `Kurse ${z.kurse.size ? "live von Yahoo" : "vom System, " + wann(z.stand.t)}. Zum Chart antippen.`));
+    el("div", { class: "karte liste" }, werte.map((w) => el("div", { class: "zeile" }, fokusKnopf(w.s, w.n, "stern", "★", "☆"),
+      el("a", { class: "zu", href: "#aktie=" + w.s }, el("div", { class: "wer" }, el("b", null, w.n), el("small", null, lage(w) || w.s)),
+        kurslinie(w.m, w.v >= 0), el("div", { class: "was" }, preis(w.s), pille(w.s)))))),
+    el("p", { class: "leise mitte" }, `Kurse ${z.kurse.size ? "live von Yahoo" : "vom System, " + wann(z.stand.t)}. Zum Chart antippen, mit dem Stern kommt eine Aktie in den Fokus (höchstens drei).`));
 }
 
 function tradingview(s) {
@@ -332,10 +389,11 @@ function pruefung(s) {
 }
 
 function ansichtAktie(s) {
-  const w = z.stand?.w.find((x) => x.s === s), name = w?.n || z.meldungen.find((m) => m.s === s)?.c?.n || s;
-  const check = el("div"), antworten = el("div");
-  z.aktieAuffrischen = () => {
-    check.replaceChildren(...[pruefung(s)].filter(Boolean));
+  const kopf = el("header", { class: "aktie" }), check = el("div"), antworten = el("div");
+  z.aktieAuffrischen = () => { // direkt geöffnet kommen Name und Kurs erst mit dem Stand
+    const name = z.stand?.w.find((x) => x.s === s)?.n || z.meldungen.find((m) => m.s === s)?.c?.n || s;
+    kopf.replaceChildren(el("div", null, el("h1", null, name), el("p", { class: "leise" }, s)), el("div", { class: "was" }, preis(s, "preis gross"), pille(s)));
+    check.replaceChildren(...[selbst(s, name), pruefung(s)].filter(Boolean));
     const f = z.fragen.get("aktie" + s);
     antworten.replaceChildren(...[antwort(f, { gross: true }), (!f || f.zustand !== "laeuft") && el("button", { class: "knopf breit", onclick: () => frage("aktie", s) }, symbol("lupe"), f ? "Noch einmal prüfen" : `Was sagt das System zu ${name}?`)].filter(Boolean));
     chartsZeichnen(antworten);
@@ -343,8 +401,7 @@ function ansichtAktie(s) {
   z.aktieAuffrischen();
   const dazu = z.meldungen.filter((m) => m.s === s && m.a !== "antwort").slice(0, 8);
   return el("article", { class: "ganz" },
-    el("header", { class: "aktie" }, el("div", null, el("h1", null, name), el("p", { class: "leise" }, s)), el("div", { class: "was" }, preis(s, "preis gross"), pille(s))),
-    check, antworten,
+    kopf, check, antworten,
     el("div", { class: "karte tv-rahmen" }, tradingview(s)),
     el("p", { class: "leise mitte" }, "Großer Chart von TradingView zum Zoomen, etwa 15 Minuten verzögert."),
     dazu.length ? el("section", null, el("h3", { class: "tag" }, "Meldungen dazu"), dazu.map(karte)) : null);
@@ -357,8 +414,8 @@ function ansichtTrades() {
   if (!z.stand) return leererStand();
   const [anzahl, quote, summe, ko] = z.stand.g, vz = (x) => `${x < 0 ? "−" : x > 0 ? "+" : "±"}${zahl(Math.abs(x), 0)} €`;
   const feld = (name, wert) => el("div", null, el("b", null, wert), el("span", null, name));
-  return el("div", null,
-    el("h3", { class: "tag" }, "Gerade offen"),
+  return el("div", null, selbstGekauft(),
+    el("h3", { class: "tag" }, "Offene Signale"),
     z.stand.p.length ? z.stand.p.map(trade) : el("p", { class: "karte leise" }, "Kein offenes Signal."),
     el("h3", { class: "tag" }, `Abgeschlossen am ${berlin({ day: "2-digit", month: "2-digit" }).format(z.stand.t * 1000)}`),
     z.stand.e.length ? el("div", { class: "karte liste" }, z.stand.e.map(([name, r, euro, grund]) => el("div", { class: "zeile" },
@@ -398,7 +455,7 @@ function ansichtMehr() {
         el("dt", null, "Letzter Stand"), el("dd", null, z.stand ? wann(z.stand.t) + " Uhr" : "–"),
         el("dt", null, "Live-Kurse"), el("dd", null, z.kurse.size ? "🟢 verbunden" : "gerade keine"),
         el("dt", null, "Läuft"), el("dd", null, ZEITEN))),
-    el("div", { class: "karte" }, el("h2", null, "Freunde einladen"), el("p", null, "Schick ihnen den Link zur App. Beim ersten Start brauchen sie denselben Code wie du."),
+    el("div", { class: "karte einladen" }, el("h2", null, "Freunde einladen"), el("p", null, "Schick ihnen den Link zur App. Beim ersten Start brauchen sie denselben Code wie du."),
       el("button", { class: "knopf breit", onclick: teilen }, symbol("teilen"), "Link zur App teilen")),
     el("div", { class: "karte" }, el("h2", null, "Hilfe"),
       el("details", null, el("summary", null, "Es kommen keine Mitteilungen"), el("p", null, "iPhone: Einstellungen → Mitteilungen → „Signale“ → „Mitteilungen erlauben“ einschalten. Prüfe auch, ob ein Fokus wie „Nicht stören“ an ist. Danach hier eine Testmitteilung schicken.")),
@@ -541,10 +598,7 @@ function neuZeichnen(anlass) {
     kopfZeichnen();
     return z.aktieAuffrischen?.();
   }
-  if (name === "m") {
-    if (anlass === "meldungen" && $("inhalt").querySelector(".leer")) zeichne();
-    return;
-  }
+  if (name === "m" && anlass !== "tipp" && !(anlass === "meldungen" && $("inhalt").querySelector(".leer"))) return;
   if (name === "start" && anlass === "meldungen" && scrollY > 250) {
     kopfZeichnen();
     $("neues").textContent = "↑ " + (z.neue === 1 ? "1 neue Meldung" : `${z.neue} neue Meldungen`);
@@ -646,9 +700,11 @@ function standAnnehmen(stand) {
   if (!Array.isArray(stand.w) || (z.stand && stand.t < z.stand.t)) return;
   const schlief = !systemLaeuft();
   z.stand = { i: [], p: [], e: [], g: [0, 0, 0, 0], ...stand };
+  const getippt = z.tippt;
+  z.tippt = "";
   S.setze("stand", z.stand);
   stromStarten();
-  neuZeichnen("stand");
+  neuZeichnen(getippt ? "tipp" : "stand");
   if (schlief) aktieFragen();
 }
 

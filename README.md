@@ -352,6 +352,12 @@ neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Fragt die App trotz
 kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die Adresse öffnet, gibt den Code einmal ein: Das ist
 **der geheime Name deines ntfy-Themas** (Secret `NTFY_THEMA`). Auf Android genauso, in Chrome mit „App installieren“.
 
+- *Fokus und eigene Käufe:* Der Stern in der Aktienliste nimmt eine Aktie in den Fokus (höchstens drei). „Bin Long“,
+  „Bin Short“ auf der Aktien-Seite und „✅ Bin drin“ unter einem Kaufsignal tragen deinen eigenen Kauf ein, danach
+  stellst du den Hebel ein. Es sind dieselben Befehle wie bei den Knöpfen in ntfy (siehe unten), beides gilt zusammen.
+- *Ausprobieren ohne Einrichten:* `python werkzeuge/app_vorschau.py _vorschau` baut die App mit ausgedachten Kursen und
+  Meldungen in den Ordner `_vorschau`. Sie braucht keinen Code und kein Internet, nur einen Webserver
+  (`python -m http.server -d _vorschau`).
 - *Sicherheit:* Die Seite ist öffentlich, ihr Inhalt nicht. Alles ist mit einem Schlüssel aus deinem Code
   verschlüsselt (AES-256), auch unterwegs. Die Adresse allein nützt niemandem etwas. Auf dem iPhone nimmt ein Cookie
   den Code aus dem Link mit in die neue App (etwas anderes gibt Safari nicht weiter). Er verfällt nach einem Tag.

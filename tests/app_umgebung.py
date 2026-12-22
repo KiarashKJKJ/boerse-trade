@@ -29,6 +29,12 @@ AKTIEN = [("NVDA", "Nvidia", 141.7), ("AAPL", "Apple", 342.9), ("MSFT", "Microso
           ("TSLA", "Tesla", 388.4), ("ORCL", "Oracle", 171.2), ("DIS", "Walt Disney", 104.3)]
 
 
+def ausgeben(text: str) -> None:
+    """In einem Rutsch: Sonst schreiben zwei Threads gelegentlich in dieselbe Zeile."""
+    sys.stdout.write(text + "\n")
+    sys.stdout.flush()
+
+
 def kerzen(kurs: float, saat: int, anzahl: int = 78, ende: datetime | None = None) -> pd.DataFrame:
     """Ausgedachte 5-Minuten-Kerzen, die beim angegebenen Kurs enden. So passen Chart, Text und Liste zusammen."""
     zufall = np.random.default_rng(saat)
@@ -114,18 +120,33 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
                                           encoding="utf-8")
 
     def push_senden(abo, inhalt, schluessel, **_):
-        print("PUSH " + inhalt.decode(), flush=True)
+        ausgeben("PUSH " + inhalt.decode())
         return 201, ""
 
     if not echt:
         app_kanal.push.push_senden = push_senden
-    kanal = app_kanal.AppKanal(code, adresse + "/", ntfy, relays, log=lambda t: print("# " + t, flush=True))
+    kanal = app_kanal.AppKanal(code, adresse + "/", ntfy, relays, log=lambda t: ausgeben("# " + t))
     kanal.starten()
-    nr = [0]
+    nr, eigen = [0], {"sp": ["NVDA"], "dr": []}
 
     def senden_stand():
         nr[0] += 1
-        kanal.stand(daten["staende"][-1] if daten else stand(nr[0]))
+        kanal.stand(daten["staende"][-1] if daten else {**stand(nr[0]), **eigen})
+
+    def getippt(text: str) -> None:
+        """Fokus und „Bin drin“ wie im echten System (bedienung.py), nur ohne Meldung."""
+        name, aktie, zusatz = (text.split() + [""])[:3]
+        eigen["sp"] = [s for s in eigen["sp"] if s != aktie or name not in ("fokus", "fokus-aus")] + ([aktie] if name == "fokus" else [])
+        alt = next((d for d in eigen["dr"] if d["s"] == aktie), None)
+        if name == "raus":
+            eigen["dr"].remove(alt)
+        elif name in ("drin", "hebel"):
+            w = next(w for w in stand()["w"] if w["s"] == aktie)
+            r, h = zusatz if name == "drin" else alt["r"], int(zusatz) if name == "hebel" else 50
+            vz = 1 if r == "LONG" else -1
+            eigen["dr"] = [d for d in eigen["dr"] if d is not alt] + [
+                {"s": aktie, "n": w["n"], "r": r, "e": w["k"], "st": w["k"] * (1 - vz / h / 2), "z": w["k"] * (1 + vz / h / 2), "ko": w["k"] * (1 - vz / h),
+                 "h": h, "k": w["k"], "p": -0.02, "u": -1.0, "t": int(time.time()), "w": "$", "b": 50.0}]
 
     if daten:
         versatz = int(time.time()) - daten["meldungen"][-1]["t"]
@@ -152,6 +173,10 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
                 senden_stand()
             for f in kanal.fragen():
                 time.sleep(0.2)
+                if f["name"] == "tipp":
+                    getippt(f["arg"])
+                    senden_stand()
+                    continue
                 vorlage = next(m for m in meldungen() if m.art == ("news" if f["name"] == "aktie" else "markt"))
                 titel = {"aktie": f"🔎 {f['arg']} +0,4 %", "jetzt": "📍 Stand jetzt 17:05", "bilanz": "🌙 Bilanz (Papierdepot)", "news": "📰 Wichtigste Nachrichten",
                          "test": "🔔 Test: So kommen deine Meldungen an."}[f["name"]]
@@ -165,7 +190,7 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             n = next(m for m in meldungen() if m.art == "news")
             n.text, n.art, n.zeit = "⚡ Nvidia −1,2 % in 4 Minuten\nKurs 140,10 $ · heute −1,9 %\n📰 Kurz davor gemeldet: Testmeldung", "alarm", datetime.now(timezone.utc)
             t = time.time()
-            print(f"GESENDET {kanal.senden(n)} {n.id} {t:.3f} {time.time() - t:.2f}", flush=True)
+            ausgeben(f"GESENDET {kanal.senden(n)} {n.id} {t:.3f} {time.time() - t:.2f}")
         elif wort == "stand":
             senden_stand()
 
@@ -176,7 +201,7 @@ def main() -> None:
     port, echt = int(sys.argv[1]) if len(sys.argv) > 1 else 0, "--echt" in sys.argv
     daten = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")) if len(sys.argv) > 2 and not echt else None
     adresse, code, befehl, _ = aufbauen(port, echt, daten)
-    print(f"BEREIT {adresse} {code}", flush=True)
+    ausgeben(f"BEREIT {adresse} {code}")
     for zeile in sys.stdin:
         if zeile.strip() == "ende":
             break

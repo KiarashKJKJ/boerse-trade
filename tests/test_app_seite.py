@@ -169,3 +169,16 @@ def test_link_zum_einrichten(monkeypatch):
     assert "mein-thema-123" not in daten["title"] + daten["message"], "der Code steht nicht offen im Text"
     monkeypatch.delenv("NTFY_THEMA")
     assert notify.app_link(cfg) == "" and not notify.sende_app_link(cfg) and len(gesendet) == 1
+
+
+def test_vorschau_laesst_sich_bauen_und_verraet_nichts(tmp_path):
+    """Die Vorschau zum Anklicken: alle Bausteine da, nur ausgedachte Daten, keine Verbindung nach draußen."""
+    subprocess.run([sys.executable, str(WURZEL / "werkzeuge" / "app_vorschau.py"), str(tmp_path)], check=True, capture_output=True, timeout=60)
+    html = (tmp_path / "index.html").read_text(encoding="utf-8")
+    assert "Alle Kurse und Meldungen sind ausgedacht" in html and "Content-Security-Policy" not in html and "manifest" not in html
+    skripte = {p.name: p.read_text(encoding="utf-8") for p in tmp_path.glob("*.js")}
+    for name, inhalt in skripte.items():
+        for datei in re.findall(r'from "\./([^"]+)"', inhalt):
+            assert datei in skripte, f"{name} braucht {datei}"
+    assert "WebSocket" not in "".join(skripte[n] for n in ("kanal.js", "kurse.js", "speicher.js")) and 'class: "karte tv-rahmen"' not in skripte["app.js"]
+    assert "http" not in skripte["daten.js"] and "Beispiel" in skripte["daten.js"]

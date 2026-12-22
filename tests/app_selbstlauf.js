@@ -82,7 +82,7 @@
     await tippe("#leiste a", "Aktien");
     await bis(() => finde(".zeile"), "Aktien-Liste");
     await foto("aktien");
-    await tippe(".zeile", "Nvidia");
+    await tippe(".zeile a", "Nvidia");
     await bis(() => document.querySelector(".ganz .chart svg"), "Aktien-Seite");
     await foto("aktie");
     const tv = document.querySelector(".tv");
