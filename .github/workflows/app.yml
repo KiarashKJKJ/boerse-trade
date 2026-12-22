@@ -231,6 +231,21 @@ jobs:
           done
           exit 1
 
+  # Die echte Seite mit dem echten Code gegen das laufende System. Liest nur mit, auf den Handys erscheint davon nichts.
+  nachher:
+    name: Veröffentlichte App prüfen
+    needs: veroeffentlichen
+    if: "!cancelled() && needs.veroeffentlichen.result == 'success'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true   # online ist sie da schon, und fremde Dienste können mal ausfallen
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash werkzeuge/browser_holen.sh webkit
+      - run: node tests/app_veroeffentlicht.cjs "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/"
+        env:
+          NTFY_THEMA: ${{ secrets.NTFY_THEMA }}
+
   link:
     name: Link in die ntfy-App schicken
     needs: veroeffentlichen
