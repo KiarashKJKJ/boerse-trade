@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
-from .kalender import handelstage_bis
+from .kalender import WOCHENTAG_KURZ, handelstage_bis
 
 BOERSEN = {
     "DE": (ZoneInfo("Europe/Berlin"), time(9, 0), time(17, 30)),
@@ -113,6 +113,20 @@ def _lokal(region: str, jetzt: datetime) -> tuple[datetime, time, time]:
 def markt_offen(region: str, jetzt: datetime) -> bool:
     j, auf, zu = _lokal(region, jetzt)
     return handelstag(region, j.date()) and auf <= j.time() < zu
+
+
+def us_lage(jetzt: datetime) -> str:
+    """„US-Börse offen bis 22:00“, „US-Börse öffnet um 15:30“ oder „Feiertag: Weihnachten · US-Börse öffnet am Mo um 15:30“ (deutsche Zeit)."""
+    (zone, auf, _), berlin = BOERSEN["US"], BOERSEN["DE"][0]
+    tag = jetzt.astimezone(zone).date()
+    if markt_offen("US", jetzt):
+        return f"US-Börse offen bis {datetime.combine(tag, boersenschluss('US', tag), zone).astimezone(berlin):%H:%M}"
+    fest = feiertag("US", tag)
+    while not handelstag("US", tag) or datetime.combine(tag, auf, zone) <= jetzt:
+        tag += timedelta(days=1)
+    beginn = datetime.combine(tag, auf, zone).astimezone(berlin)
+    wann = "" if beginn.date() == jetzt.astimezone(berlin).date() else f"am {WOCHENTAG_KURZ[beginn.weekday()]} "
+    return (f"Feiertag: {fest} · " if fest else "") + f"US-Börse öffnet {wann}um {beginn:%H:%M}"
 
 
 def einstiegsfenster(region: str, jetzt: datetime, nach_minuten: int = 30) -> bool:

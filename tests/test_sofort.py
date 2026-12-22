@@ -13,6 +13,7 @@ from signal_system.config import lade_config, ordner
 from signal_system.eilnews import NewsTicker, Quelle
 from signal_system.kalender import Kalender
 from signal_system.kurse import Kursspeicher
+from signal_system.live_logik import us_lage
 from signal_system.news import Meldung
 from signal_system.sofort import handelsphase, speicher_aktivieren
 
@@ -99,6 +100,13 @@ def test_kursreaktion_seit_der_meldung():
     assert reaktion(df, um(17, 16)) is None, "seit der Meldung wurde noch nicht gehandelt"
     assert reaktion(df[:-40], um(17, 6)) is None, "der letzte Kurs davor ist zu alt"
     assert bestaetigt(0.004, 2, 0.02) and not bestaetigt(0.004, 1, 0.02) and not bestaetigt(None, 3, 0.02)
+
+
+def test_us_lage_auf_der_startseite():
+    for zeit, text in ((um(7, 0), "US-Börse öffnet um 15:30"), (um(16, 0), "US-Börse offen bis 22:00"), (um(22, 5), "US-Börse öffnet am Do um 15:30"),
+                       (um(17, 0, tag=24), "US-Börse offen bis 19:00"), (um(19, 0, tag=24), "US-Börse öffnet am Mo um 15:30"),
+                       (um(12, 0, tag=25), "Feiertag: Weihnachten · US-Börse öffnet am Mo um 15:30")):
+        assert us_lage(zeit) == text
 
 
 def test_handelsphasen():

@@ -17,7 +17,7 @@ from .bilder import Linie, Marke
 from .config import ordner, schwerpunkt
 from .data import KeineDaten
 from .intraday import lade_intraday
-from .live_logik import boersenschluss, einstiegsfenster, fehlt_kurz, feiertag, handelstag, markt_offen
+from .live_logik import boersenschluss, einstiegsfenster, fehlt_kurz, handelstag, markt_offen, us_lage
 from .nachricht import Chart
 from .papierdepot import Papierdepot
 from .report import eur, zahl
@@ -517,14 +517,6 @@ class Sofort:
     def stand_daten(self, jetzt: datetime) -> dict:
         """Inhalt der Startseite in kurzen Schlüsseln (muss verschlüsselt in eine ntfy-Nachricht passen)."""
         phase = handelsphase(jetzt)
-        ny = jetzt.astimezone(NEW_YORK)
-        auf = ny.replace(hour=9, minute=30, second=0, microsecond=0).astimezone(BERLIN)
-        zu = boersenschluss("US", ny.date())
-        schluss = ny.replace(hour=zu.hour, minute=zu.minute, second=0, microsecond=0).astimezone(BERLIN) if zu else None
-        lage = (f"Feiertag: {feiertag('US', ny.date())}" if feiertag("US", ny.date()) else
-                f"US-Börse offen bis {schluss:%H:%M}" if phase == "offen" and schluss else
-                f"US-Börse öffnet um {auf:%H:%M}" if phase == "vor" else
-                "US-Börse geschlossen")
         aktien, signale = [], {s["symbol"]: s for s in self.signale(jetzt)}
         for a in self.cfg["watchlist"]:
             sym, x = a["symbol"], self._tagesbewegung(a["symbol"], jetzt)
@@ -562,7 +554,7 @@ class Sofort:
         termine = [[f"{t.zeitpunkt.astimezone(BERLIN):%H:%M}", t.titel[:70]] for t in self.kalender(jetzt).makro(jetzt.date(), jetzt.date())
                    if t.zeitpunkt and t.zeitpunkt > jetzt][:4]
         sp = schwerpunkt(self.cfg, jetzt.date())
-        return {"l": lage, "ph": phase, "i": indizes, "w": aktien, "p": offen, "e": zu_heute[-8:], "te": termine,
+        return {"l": us_lage(jetzt), "ph": phase, "i": indizes, "w": aktien, "p": offen, "e": zu_heute[-8:], "te": termine,
                 "g": [g["trades"], round(g["trefferquote"], 2), round(g["summe_eur"], 1), g["knockouts"]],
                 "pa": bool(self.zustand["pause"]), "li": bool(self.speicher and self.speicher.live),
                 **({"sp": sp["symbole"]} if sp else {}), **({"rb": rb} if (rb := _rueckblick()) else {})}

@@ -92,9 +92,14 @@ def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
         ende = time.monotonic() + 1500
         while test.poll() is None and time.monotonic() < ende:
             for bitte in sorted(bilder.glob("*.bitte")):     # der Test bittet um ein Bild und wartet darauf
-                try:
-                    simctl("io", kennung, "screenshot", "--type=png", str(bitte.with_suffix(".png").resolve()), frist=60)
-                except subprocess.TimeoutExpired:
+                ziel = bitte.with_suffix(".png")
+                for _ in range(2):   # der Simulator hängt manchmal kurz
+                    try:
+                        simctl("io", kennung, "screenshot", "--type=png", str(ziel.resolve()), frist=32)
+                        break
+                    except subprocess.TimeoutExpired:
+                        ziel.unlink(missing_ok=True)
+                else:
                     print(f"Kein Bild: {bitte.stem}")
                 bitte.unlink()
             time.sleep(0.2)

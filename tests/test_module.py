@@ -54,7 +54,7 @@ def test_kalender_quellen_und_regeln(cfg, ordner, monkeypatch):
         if "thisweek" in url:
             return FakeAntwort(200, [
                 {"title": "CPI m/m", "country": "USD", "date": "2026-12-10T08:30:00-05:00", "impact": "High",
-                 "forecast": "0.3%"},
+                 "forecast": "0.3%", "previous": "-215.5K"},
                 {"title": "Crude Oil Inventories", "country": "USD", "date": "2026-12-10T10:30:00-05:00", "impact": "Low"},
                 {"title": "Main Refinancing Rate", "country": "EUR", "date": "2026-12-11T08:15:00-05:00", "impact": "High"},
                 {"title": "Old", "country": "USD", "date": "2026-12-01T08:30:00-05:00", "impact": "High"},
@@ -72,6 +72,7 @@ def test_kalender_quellen_und_regeln(cfg, ordner, monkeypatch):
     makro = kal.makro(date(2026, 12, 9), date(2026, 12, 12))
     assert [m.titel for m in makro] == ["USA: Inflationsdaten (CPI)", "EZB-Zinsentscheid"]
     assert "14:30" in makro[0].kurz() and "14:15" in makro[1].kurz()
+    assert makro[0].zusatz == "Prognose 0,3 %, zuletzt −215,5 Tsd." and makro[1].zusatz == ""
 
     # Zahlen morgen = nächster Handelstag -> Sperre
     assert kal.zahlen_regel("NVDA", 10, date(2026, 12, 9))[0] == "sperre"

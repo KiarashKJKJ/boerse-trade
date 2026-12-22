@@ -14,17 +14,22 @@ from pathlib import Path
 from PIL import Image
 
 ordner, je_blatt = Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 5
-dateien = sorted(p for p in ordner.glob("*") if p.suffix in (".png", ".jpg"))
-for start in range(0, len(dateien), je_blatt):
-    teil = [Image.open(p).convert("RGB") for p in dateien[start:start + je_blatt]]
-    teil = [b.resize((400, round(b.height * 400 / b.width)), Image.LANCZOS) for b in teil]
+bilder = []
+for p in sorted(p for p in ordner.glob("*") if p.suffix in (".png", ".jpg")):
+    try:
+        b = Image.open(p).convert("RGB")
+        bilder.append((p.stem, b.resize((400, round(b.height * 400 / b.width)), Image.LANCZOS)))
+    except OSError as e:  # ein halb geschriebenes Foto hält die anderen nicht auf
+        print(f"Bild {p.name} ist kaputt: {e}")
+for start in range(0, len(bilder), je_blatt):
+    teil = [b for _, b in bilder[start:start + je_blatt]]
     blatt = Image.new("RGB", (len(teil) * 410 - 10, max(b.height for b in teil)), (128, 128, 128))
     for i, b in enumerate(teil):
         blatt.paste(b, (i * 410, 0))
     puffer = io.BytesIO()
     blatt.save(puffer, "JPEG", quality=62)
     text = base64.b64encode(puffer.getvalue()).decode()
-    print(f"BLATT-ANFANG {start // je_blatt} {' '.join(p.stem for p in dateien[start:start + je_blatt])}")
+    print(f"BLATT-ANFANG {start // je_blatt} {' '.join(name for name, _ in bilder[start:start + je_blatt])}")
     for i in range(0, len(text), 1000):
         print(text[i:i + 1000])
     print("BLATT-ENDE", flush=True)

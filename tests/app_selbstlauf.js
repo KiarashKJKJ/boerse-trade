@@ -11,7 +11,7 @@
   if (location.hash !== "#nur-ansehen") Object.defineProperty(navigator, "standalone", { value: true });
 
   const finde = (wahl, text = "") => [...document.querySelectorAll(wahl)].find((e) => e.textContent.includes(text) && e.getBoundingClientRect().height > 0);
-  async function bis(tun, was, sekunden = 15) {
+  async function bis(tun, was, sekunden = 60) {   // der Simulator rechnet sehr langsam
     for (const ende = Date.now() + sekunden * 1000; Date.now() < ende; await warte(100)) {
       const x = tun();
       if (x) return x;
@@ -55,7 +55,7 @@
     feld.value = "https://ntfy.sh/testcode-1234567890";
     const t0 = performance.now();
     await tippe("button", "Weiter");
-    await bis(() => finde("h1", "Passt!"), "Code angenommen", 120);   // der Simulator rechnet sehr langsam
+    await bis(() => finde("h1", "Passt!"), "Code angenommen", 120);
     await melde("Code angenommen", true, `${Math.round(performance.now() - t0)} ms`);
     await tippe("button.leise");
     await bis(() => document.querySelectorAll(".meldung").length >= 4, "Verlauf");

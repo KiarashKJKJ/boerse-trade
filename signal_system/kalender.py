@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -25,6 +26,15 @@ from .data import USER_AGENT
 
 BERLIN = ZoneInfo("Europe/Berlin")
 WOCHENTAG_KURZ = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+
+
+def zahl_deutsch(t: str) -> str:
+    """„1,923.5K“ -> „1.923,5 Tsd.“, „-0.2%“ -> „−0,2 %“"""
+    if not (m := re.fullmatch(r"\s*([-+\d.,]+)\s*([%KMBT]?)\s*", t, re.IGNORECASE)):
+        return t
+    wert = m[1].replace(",", "\0").replace(".", ",").replace("\0", ".").replace("-", "−")
+    return wert + {"%": " %", "K": " Tsd.", "M": " Mio.", "B": " Mrd.", "T": " Bio."}.get(m[2].upper(), "")
+
 
 # Häufige Wirtschaftstermine auf Deutsch: (Teilstring, Name, Land voranstellen?)
 MAKRO_NAMEN = [
@@ -199,7 +209,7 @@ def _makro(heute: date) -> list[Termin]:
                 continue
             termine.append(Termin(tag.isoformat(), "makro", _makro_name(e.get("title", ""), e["country"]),
                                   zeit=zp.astimezone(BERLIN).isoformat(), quelle="Wirtschaftskalender", land=e["country"],
-                                  zusatz=f"Prognose {e['forecast'].replace('.', ',')}" if e.get("forecast") else ""))
+                                  zusatz=", ".join(f"{wort} {zahl_deutsch(e[k])}" for k, wort in (("forecast", "Prognose"), ("previous", "zuletzt")) if e.get(k))))
     return termine
 
 

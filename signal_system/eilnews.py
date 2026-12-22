@@ -24,6 +24,7 @@ from urllib.parse import quote_plus
 import requests
 
 from .data import USER_AGENT
+from .kalender import zahl_deutsch
 from .news import Meldung, _passt, hole_feed
 from .sentiment import KRITISCH, bewerte_titel
 
@@ -441,18 +442,13 @@ def konjunktur_deutsch(titel: str) -> tuple[str, int] | None:
         faktor = {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}.get(t.strip()[-1:].upper(), 1)
         return float(re.sub(r"[^\d.\-+]", "", t.replace(",", ""))) * faktor
 
-    def deutsch(t: str) -> str:  # „1,923.5K“ -> „1.923,5 Tsd.“
-        wert, einheit = re.fullmatch(r"\s*([-+\d.,]+)\s*([%KMBT]?)\s*", t, re.IGNORECASE).groups()
-        wert = wert.replace(",", "\0").replace(".", ",").replace("\0", ".").replace("-", "−")
-        return wert + {"%": " %", "K": " Tsd.", "M": " Mio.", "B": " Mrd.", "T": " Bio."}.get(einheit.upper(), "")
-
     try:
         abweichung = zahl(m[2]) - zahl(m[3])
     except ValueError:
         return None
     takt = {"yoy": " zum Vorjahr", "mom": " zum Vormonat", "qoq": " zum Vorquartal"}.get(next(iter(re.findall(r"\b(yoy|mom|qoq)\b", m[1].lower())), ""), "")
     lage = "höher als erwartet" if abweichung > 0 else "niedriger als erwartet" if abweichung < 0 else "wie erwartet"
-    return (f"{name[0]}{takt}: {deutsch(m[2])}, erwartet {deutsch(m[3])}" + (f", zuletzt {deutsch(m[4])}" if m[4] else "") + f" → {lage}",
+    return (f"{name[0]}{takt}: {zahl_deutsch(m[2])}, erwartet {zahl_deutsch(m[3])}" + (f", zuletzt {zahl_deutsch(m[4])}" if m[4] else "") + f" → {lage}",
             name[1] * (1 if abweichung > 0 else -1 if abweichung < 0 else 0))
 
 
