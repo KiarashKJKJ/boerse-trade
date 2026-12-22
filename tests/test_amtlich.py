@@ -1,11 +1,15 @@
 """Zahlen direkt vom Amt: Seiten lesen, nur nach dem passenden Termin fragen."""
+import re
 import time
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 import pytest
+import yaml
 
 from signal_system import amtlich, konjunktur, marktnews
 from signal_system.eilnews import NewsTicker, Quelle, einordnen, quellen_aus_config
+from signal_system.kalender import _makro_name
 from signal_system.news import Meldung
 
 FED = """<html><head><title>Federal Reserve Board - Federal Reserve issues FOMC statement</title><script>var a = "decided to raise";</script></head>
@@ -104,6 +108,19 @@ def test_zweiter_termin_am_selben_tag():
 def test_amt_steht_in_der_config():
     q, = quellen_aus_config({"news": {"schnelle_quellen": [{"name": "US-Notenbank", "amt": "fed", "nur_bei": "Zinsentscheid", "sekunden": 3}]}, "watchlist": []})
     assert q.holen is amtlich.fed_entscheid and q.nur_bei == "Zinsentscheid" and q.takt == 3
+
+
+@pytest.mark.parametrize("termin, aemter", [
+    ("Core PCE Price Index m/m", {"pce"}), ("Final GDP q/q", {"bip"}), ("Advance GDP q/q", {"bip"}), ("Core CPI m/m", {"inflation"}), ("CPI y/y", {"inflation"}),
+    ("Non-Farm Employment Change", {"jobs"}), ("Core PPI m/m", {"erzeugerpreise"}), ("Retail Sales m/m", {"census"}), ("Durable Goods Orders m/m", {"census"}),
+    ("Federal Funds Rate", {"fed"}), ("FOMC Statement", {"fed"}), ("FOMC Press Conference", set()), ("ISM Services PMI", set()), ("Unemployment Claims", set()),
+])
+def test_echte_config_fragt_zu_jedem_termin_das_richtige_amt(termin, aemter):
+    """Vom Namen im Wirtschaftskalender bis zum Amt: Ein Tippfehler in einem Muster würde erst am großen Tag auffallen."""
+    titel = _makro_name(termin, "USD")
+    echte = yaml.safe_load((Path(__file__).parent.parent / "config.yaml").read_text(encoding="utf-8"))
+    gefragt = [q for q in quellen_aus_config({"news": echte["news"], "watchlist": []}) if q.nur_bei and re.search(q.nur_bei, titel)]
+    assert {name for name, holen in amtlich.QUELLEN.items() for q in gefragt if q.holen is holen} == aemter and len(gefragt) == len(aemter), titel
 
 
 def _feed(*eintraege) -> str:
