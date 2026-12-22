@@ -49,7 +49,7 @@ a { color: inherit; text-decoration: none; }
 #inhalt { max-width: 42rem; margin: 0 auto; padding: .9rem max(.9rem, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 6rem) max(.9rem, env(safe-area-inset-left)); }
 /* nur schieben, nie ausblenden: Der Inhalt ist vom ersten Bild an da, auch wenn das Handy gerade stockt */
 .auftritt { animation: auftritt .22s ease-out; }
-@keyframes auftritt { from { transform: translateY(.5rem); } }
+@keyframes auftritt { from { transform: translateY(-.4rem); } }   /* von oben: Sonst wird die Seite kurz höher, und Safari springt */
 .karte { display: block; background: var(--karte); border-radius: 1.1rem; padding: .95rem 1rem; margin-bottom: .75rem; box-shadow: var(--schatten); }
 .karte h2 { font-size: 1.02rem; font-weight: 700; line-height: 1.28; letter-spacing: -.005em; }
 .karte > h2 { margin-bottom: .5rem; }

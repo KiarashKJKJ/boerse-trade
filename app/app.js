@@ -416,7 +416,7 @@ function ansichtInstallieren() {
   }
   const schritte = APPLE ? [
     ["teilen", "Tippe unten rechts auf ••• und dann auf „Teilen“. Siehst du unten schon dieses Zeichen, tippe direkt darauf."],
-    ["dazu", "Wähle „Zum Home-Bildschirm“. Nicht zu sehen? Dann nach unten scrollen oder auf „Mehr“ tippen."],
+    ["dazu", "Wähle „Zum Home-Bildschirm“. Nicht zu sehen? Wisch das Menü nach oben oder tippe auf „Mehr“."],
     ["haken", "Tippe oben auf „Hinzufügen“. „Als Web-App öffnen“ muss an sein."],
     ["glocke", "Öffne ab jetzt immer das neue Symbol „Signale“ auf deinem Home-Bildschirm."],
   ] : [["mehr", "Öffne das Menü deines Browsers (die drei Punkte)."], ["dazu", "Tippe auf „App installieren“ oder „Zum Startbildschirm hinzufügen“."], ["glocke", "Öffne danach das neue Symbol „Signale“."]];

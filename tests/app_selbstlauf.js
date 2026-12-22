@@ -77,7 +77,7 @@
     await melde("Zurück an dieselbe Stelle", Math.abs(scrollY - vorher) < 5, `${Math.round(vorher)} → ${Math.round(scrollY)} px · ${spur.join(" ")}`);
     await tippe("button.schnell", "Stand jetzt");
     const t1 = performance.now();
-    await bis(() => finde(".karte", "Stand jetzt 17:05"), "Antwort");
+    await bis(() => finde(".karte", "Stand jetzt 17:05"), "Antwort", 60);   // der Simulator hat manchmal Aussetzer
     await melde("Antwort auf eine Frage", true, `${((performance.now() - t1) / 1000).toFixed(1)} s`);
     await tippe("#leiste a", "Aktien");
     await bis(() => finde(".zeile"), "Aktien-Liste");

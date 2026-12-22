@@ -7,6 +7,9 @@ final class Installieren: XCTestCase {
     let umgebung = ProcessInfo.processInfo.environment
     let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
     let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    /// Das Teilen-Menü gehört einem anderen Programm. Seine Stellen zählen ab dem oberen Rand des Menüs, nicht des
+    /// Bildschirms. Ganz aufgezogen liegt es direkt unter der Statusleiste.
+    let menueOben: CGFloat = 62
     var nr = 20
 
     struct Fund { let name: String; let mitte: CGPoint }
@@ -43,8 +46,6 @@ final class Installieren: XCTestCase {
             .press(forDuration: 0.05, thenDragTo: system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
     }
 
-    func sichtbar(_ fund: Fund) -> Bool { fund.mitte.y > 40 && fund.mitte.y < UIScreen.main.bounds.height - 30 }
-
     /// Antippen. Ist der Knopf nicht da, wird gezeigt, was es stattdessen gibt.
     func tippe(_ namen: String..., in app: XCUIApplication, schritt: String, frist: TimeInterval = 40) -> Bool {
         if let fund = finde(namen, in: app, frist: frist) {
@@ -73,25 +74,30 @@ final class Installieren: XCTestCase {
         guard tippe("Teilen", "ShareButton", "Share", in: safari, schritt: "Teilen") else { return XCTFail("Teilen") }
         warte(30)   // das Teilen-Menü lädt im Simulator sehr lange
         foto("teilen")
-        var ziel: Fund?
-        for versuch in 0..<6 {
-            ziel = finde(["Zum Home-Bildschirm", "Add to Home Screen"], in: safari, frist: versuch == 0 ? 60 : 10)
-            if let z = ziel, sichtbar(z) { break }
-            if let mehr = finde(["Mehr anzeigen", "View More"], in: safari, frist: 4), sichtbar(mehr) {
-                antippen(mehr.mitte)
-                print("SCHRITT ✅ „\(mehr.name)“ im Teilen-Menü")
-            } else {
-                wischeHoch()
-                print("SCHRITT ✅ Im Teilen-Menü nach unten geblättert")
-            }
-            warte(6)
-            foto("teilen_weiter")
+        wischeHoch()   // das ganze Menü zeigen
+        warte(8)
+        foto("teilen_ganz")
+        guard let ziel = finde(["Zum Home-Bildschirm", "Add to Home Screen"], in: safari, frist: 120) else {
+            print("SCHRITT ❌ Zum Home-Bildschirm: nicht gefunden. Zu sehen ist:\n\(safari.debugDescription)")
+            return XCTFail("Zum Home-Bildschirm")
         }
-        guard tippe("Zum Home-Bildschirm", "Add to Home Screen", in: safari, schritt: "Zum Home-Bildschirm") else { return XCTFail("Zum Home-Bildschirm") }
+        antippen(CGPoint(x: ziel.mitte.x, y: ziel.mitte.y + menueOben))
+        print("SCHRITT ✅ „\(ziel.name)“ angetippt")
         warte(25)
         foto("hinzufuegen")
-        guard tippe("Hinzufügen", "Add", in: safari, schritt: "Hinzufügen") else { return XCTFail("Hinzufügen") }
-        warte(15)
+        // Auch hier ist nicht sicher, ab wo die Stellen zählen: erst wie angegeben tippen, und wenn der Knopf noch da ist, tiefer
+        for versatz in [0, menueOben] {
+            guard let knopf = finde(["Hinzufügen", "Add"], in: safari, frist: versatz == 0 ? 60 : 15) else {
+                if versatz > 0 { break }   // weg, also hat es geklappt
+                print("SCHRITT ❌ Hinzufügen: nicht gefunden. Zu sehen ist:\n\(safari.debugDescription)")
+                foto("fehlt_hinzufuegen")
+                return XCTFail("Hinzufügen")
+            }
+            antippen(CGPoint(x: knopf.mitte.x, y: knopf.mitte.y + versatz))
+            print("SCHRITT ✅ „\(knopf.name)“ angetippt bei \(Int(knopf.mitte.x)), \(Int(knopf.mitte.y + versatz))")
+            warte(10)
+        }
+        warte(5)
         foto("home")
 
         guard tippe("Signale", in: system, schritt: "Neues Symbol öffnen") else { return XCTFail("Symbol fehlt") }
