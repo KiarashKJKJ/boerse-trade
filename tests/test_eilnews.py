@@ -402,6 +402,26 @@ def test_ueberblick_fragt_nicht_doppelt_und_ueberbrueckt_ausfaelle():
     assert len(aktuelle_lage([q], list(AKTIEN.values()), jetzt=JETZT)) == 1, "Quelle gerade gesperrt: die Antwort von eben zählt noch"
 
 
+def test_chipgesetz_ohne_firmennamen_zaehlt_von_jeder_serioesen_quelle():
+    for anbieter, titel, stimmung in (("ABC News", "Trump signs chip export bill into law", -1), ("Punchbowl News", "Trump to veto chip export bill, sources say", 1),
+                                      ("South China Morning Post", "China vows countermeasures over US chip export act", -1)):
+        (aktie, e), = einordnungen(m(titel, anbieter), list(AKTIEN.values()))
+        assert aktie["symbol"] == "NVDA" and e.wirkung == 3 and e.stimmung * stimmung > 0, (titel, e)
+    assert not [x for x in einordnungen(m("Trump signs chip export bill into law", "Irgendein Blog"), list(AKTIEN.values())) if x[1].wirkung], "Unbekannte nicht"
+
+
+def test_google_nach_der_ersten_absage_gleich_noch_einmal():
+    def nein():
+        raise RuntimeError("HTTP 429")
+    q = Quelle("Google NVDA en", 120, nein)
+    t = NewsTicker([q], log=lambda z: None)
+    pausen = []
+    for _ in range(3):
+        t.abfragen(q)
+        pausen.append(round(q.faellig - time.monotonic()))
+    assert pausen == [30, 240, 480], "eine einzelne Absage kostet nur 30 Sekunden, erst danach wird die Pause lang"
+
+
 def test_google_abfragen_verteilen_sich_ueber_den_takt():
     quellen = [Quelle(f"Google {s} {l}", 120 if s == "NVDA" else 300, lambda: []) for s in ("AAPL", "NVDA", "MSFT", "TSLA", "META", "MU") for l in ("de", "en")]
     andere = [Quelle(f"q{i}", 20, lambda: []) for i in range(12)]
@@ -622,6 +642,10 @@ def test_dieselbe_geschichte_erst_beim_naechsten_schritt_wieder_wichtig():
     ("Nvidia CEO Jensen Huang resigns", "Wechsel an der Spitze", -1),
     ("Nvidia reinstates Jensen Huang as CEO", "Chef kehrt zurück", 1),
     ("Nvidia names Colette Kress as interim CEO", "Neue Führung", 0),
+    ("Huang Says Nvidia Board Has Named an Interim Takeover Team After November Crisis", "Nachfolge an der Spitze", 0),
+    ("Nvidia creates 'interim chief operating team' in case Huang can't lead", "Nachfolge an der Spitze", 0),
+    ("Nvidia's Huang says board has emergency succession plan", "Nachfolge an der Spitze", 0),
+    ("Nvidia receives takeover approach for its networking unit", "Übernahme oder Beteiligung", 0),
     ("NVIDIA Announces Preliminary Fourth Quarter Results", "Vorläufige Zahlen", 0),
 ])
 def test_nvidia_schlagzeilen(titel, klasse, vorzeichen):

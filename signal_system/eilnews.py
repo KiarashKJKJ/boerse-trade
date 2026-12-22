@@ -82,7 +82,8 @@ _ANBIETER_WEG = re.compile(r"motley fool|zacks|simply wall|24/7 wall|insider mon
 _ANBIETER_GUT = re.compile(r"reuters|bloomberg|cnbc|wall street journal|wsj|barron|marketwatch|mt newswires|associated press|\bap\b|"
                            r"financial times|seekingalpha|seeking alpha|business wire|globenewswire|pr newswire|benzinga|investing\.com|"
                            r"financialjuice|marketfeed|investinglive|yahoo finance|handelsblatt|dpa|tagesschau|the information|axios|new york times|"
-                           r"notenbank|federal reserve|nikkei|^fortune|politico", re.IGNORECASE)
+                           r"notenbank|federal reserve|nikkei|^fortune|politico|\b(?:abc|nbc|cbs|sky|fox) (?:news|business)\b|\b(?:cnn|bbc|npr|afp|scmp|n-?tv|faz)\b|washington post|"
+                           r"south china morning post|xinhua|punchbowl|the hill\b|semafor|the guardian|spiegel|techcrunch", re.IGNORECASE)
 # „JPMorgan hebt Kursziel für Tesla“ ist keine Nachricht über JPMorgan
 _BANK_ALS_ANALYST = re.compile(
     r"\b(?:jp ?morgan|j\.p\. morgan)\b.{0,25}\b(?:upgrad\w+|downgrad\w+|raises?|cuts?|lowers?|lifts?|hikes?|trims?|initiat\w+|starts?|reiterat\w+|"
@@ -176,8 +177,8 @@ KLASSEN = (
                                                 r"\b(?:klage|verfahren|ermittlung\w*)\b.{0,30}\b(?:abgewiesen|eingestellt)\b"),
     _k("Übernahme oder Beteiligung", 3, 0, r"\bin talks (?:to (?:buy|acquire|merge|combine|purchase|invest|take)|over (?:a )?(?:merger|takeover|sale))\b|"
                                               r"\bin talks to sell\b.{0,40}\b(?:stake|unit|business|division|arm|assets|itself|company|studios?|networks?)\b|"
-                                              r"\b(?:to acquire|acquir(?:es|ed|ing)|acquisition|merger|merge with|takeover|buyout|agrees? to buy|(?:takes?|buys?) (?:\S+ ){0,4}stake|invests? \$?\d|(?:hostile|takeover|rival|sweetened|improved) (?:bid|offer))\b|"
-                                              r"^(?!.*\b(?:upgrad|downgrad|rat(?:ed|ing)|reiterat|raised|lifted|initiat|analyst)).*\bto buy\b(?! at\b| from\b)|übernimmt|übernahme|fusion|beteiligt sich|steigt (?:bei .{0,30} )?ein"),
+                                              r"\b(?:to acquire|acquir(?:es|ed|ing)|acquisition|merger|merge with|takeover(?! team)|buyout|agrees? to buy|(?:takes?|buys?) (?:\S+ ){0,4}stake|invests? \$?\d|(?:hostile|takeover|rival|sweetened|improved) (?:bid|offer))\b|"
+                                              r"^(?!.*\b(?:upgrad|downgrad|rat(?:ed|ing)|reiterat|raised|lifted|initiat|analyst)).*\bto buy\b(?! at\b| from\b)|übernimmt(?! (?:(?:die|den|das|als|vorübergehend|kommissarisch) )*(?:leitung|führung|chef\w*|vorsitz\w*|amt|ruder|posten|konzernspitze|geschäfte))|übernahme|fusion|beteiligt sich|steigt (?:bei .{0,30} )?ein"),
     _k("Großanleger steigt ein", 2, 1, r"\b(?:discloses?|reveals?|unveils?|builds?)\b.{0,30}\bstake in\b"),
     _k("Großanleger steigt aus", 2, -1, r"\b(?:exits?|exited|dumps?|dumped|closes?|liquidates?|sells? (?:entire|all|out of))\s+(?:(?!short\b)[\w'’.&-]+\s+){0,4}(?:stake|position|holdings?)\b"),
     _k("Zulassung", 3, 1, r"\b(?:fda|ema|eu)\b.{0,40}\b(?:approv\w+|clears?|grants?)\b|\bapproved by the fda\b|zulassung (?:für|erhalten|erteilt)|erhält zulassung|\bpositive (?:trial|phase|data)|\bmeets? (?:primary )?endpoint"),
@@ -194,6 +195,10 @@ KLASSEN = (
     _k("Vorläufige Zahlen", 3, 0, r"\bpreliminary\b.{0,40}\b(?:results|revenues?|earnings|sales)\b|\bpre-?announc\w+\b|\bvorläufige\w*\b.{0,30}\b(?:zahlen|ergebnisse|umsatz)\b"),
     _k("Chef kehrt zurück", 2, 1, rf"\b(?:reinstat|rehir)\w*\b.{{0,50}}\b{_CHEF}\b|\b{_CHEF}\b.{{0,40}}\b(?:reinstated|returns?|is back|kehrt zurück)\b|\b(?:returns?|back) as {_CHEF}\b|\bbrings? back\b.{{0,40}}\b{_CHEF}\b"),
     _k("Neue Führung", 2, 0, rf"\b(?:names?|appoints?|taps|hires?|picks?|ernennt|beruft)\b.{{0,50}}\b(?:as |to be |zum |zur )?(?:new |interim |next |neuen? )?{_CHEF}\b"),
+    _k("Nachfolge an der Spitze", 1, 0, r"\b(?:interim|back-?up|emergency|contingency|stand-?in|caretaker)\b(?: (?:chief|operating|leadership|management|executive|takeover|ceo|succession)){0,3} team\b|"
+                                        r"\btakeover team\b|(?<!\bin )\bsuccession\b(?! of\b)|\bnachfolge(?:plan|regelung|frage|lösung)\w*|\bersatz-?(?:team|führung)\b|"
+                                        r"\b(?:in case|if)\b.{0,40}\b(?:can['’]t|cannot|can no longer|is unable to)\b.{0,12}\b(?:lead|serve|run)\b|"
+                                        rf"\bsuccessor (?:to|for|as)\b.{{0,25}}\b{_CHEF}\b"),
     _k("Wechsel an der Spitze", 2, -1, r"\b(?:ceo|cfo|chief executive|chief financial|chairman|finanzchef\w*|konzernchef\w*|vorstandschef\w*|(?<=-)chef(?:in)?)\b.{0,60}\b(?:steps? down|stepping down|resign\w*|quits?|to leave|leaves?|leaving|ousted|fired|depart\w*|retir\w+|tritt zurück|verlässt|rücktritt|abgelöst)\b"),
     _k("Aktienverkauf oder Kapitalerhöhung", 2, -1, r"\b(?:share|stock|secondary|equity) (?:sale|offering)\b|kapitalerhöhung|\bconvertible (?:notes?|bonds?)\b|"
                                                    r"\b(?:sells?|sold|dumps?|offloads?|exits?)\b.{0,15}(?:\b(?:entire|whole|its)\b|\$[\d.,]+ ?(?:billion|bn)\b).{0,25}\b(?:stake|shares|holding|position)\b"),
@@ -500,7 +505,7 @@ _TEILER = re.compile(r"[\s,]+(?:even\s+)?(?:as|while|whereas|after|following|ami
 # Hier handelt die Firma selbst („cuts outlook“) …
 _SELBST = {"Gewinnwarnung", "Prognose erhöht", "Ausblick besser als erwartet", "Ausblick schlechter als erwartet", "Zahlen schlechter als erwartet", "Zahlen besser als erwartet", "Zulassung", "Studie oder Zulassung gescheitert",
            "Panne, Rückruf oder Hackerangriff", "Wechsel an der Spitze", "Aktienverkauf oder Kapitalerhöhung", "Neue Schulden", "Aktienrückkauf, Split oder Dividende",
-           "Genehmigung", "Probleme mit der Bilanz", "Bilanzprobleme gelöst", "Vorläufige Zahlen", "Chef kehrt zurück", "Neue Führung", "Preissenkung", "Preiserhöhung", "Mehr Absatz", "Weniger Aufträge, Absatz oder Produktion", "Investitionsplan geändert", "Abgang im Management", "Stellenabbau",
+           "Genehmigung", "Probleme mit der Bilanz", "Bilanzprobleme gelöst", "Vorläufige Zahlen", "Chef kehrt zurück", "Neue Führung", "Nachfolge an der Spitze", "Preissenkung", "Preiserhöhung", "Mehr Absatz", "Weniger Aufträge, Absatz oder Produktion", "Investitionsplan geändert", "Abgang im Management", "Stellenabbau",
            "Neues Produkt", "Kurs bewegt sich"}
 # … hier urteilt jemand über die Firma, die im selben Satzteil steht („upgrades AMD, cautious on Nvidia“) …
 _URTEIL = {"Hochgestuft", "Herabgestuft", "Kursziel erhöht", "Kursziel gesenkt", "Wette auf fallende Kurse", "Großanleger steigt aus"}
@@ -590,7 +595,7 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     if aktie is None:
         x = marktnews.lesen(m.titel) if _SCHNELL_MARKT.search(m.quelle) else None
         return Einordnung(x[0], x[1], x[2] * _STAERKE[x[1]], False) if x else None
-    if not nennt(m.titel, aktie) and not (aktie["symbol"] == "NVDA" and _SCHNELL_MARKT.search(m.quelle) and chipregel(m.titel)):
+    if not nennt(m.titel, aktie) and not (aktie["symbol"] == "NVDA" and (_SCHNELL_MARKT.search(m.quelle) or serioes(m.quelle)) and chipregel(m.titel)):
         b = branche(m.titel) if serioes(m.quelle) and not _VERNEINT.search(m.titel) else None
         return b[1] if b and b[0] == aktie["symbol"] else None
     if _verdraengt(m.titel, aktie):
@@ -1023,7 +1028,8 @@ class NewsTicker:
             grund = _fehlername(e)
             q.fehler, q.ausfaelle[grund] = q.fehler + 1, q.ausfaelle.get(grund, 0) + 1
             q.abgelehnt = getattr(e, "response", None) is not None or isinstance(e, KeinFeed)
-            q.faellig = time.monotonic() + _wartezeit(e, q.takt, q.fehler)
+            google = q.name.startswith("Google ")  # lehnt einzelne Anfragen zufällig ab: beim ersten Mal nach 30 Sekunden noch einmal fragen
+            q.faellig = time.monotonic() + (_wartezeit(e, 15, 1) if google and q.fehler == 1 else _wartezeit(e, q.takt, q.fehler - google))
             if q.fehler in (1, 5):
                 self.log(f"News {q.name}: {grund} (Versuch {q.fehler})")
             return 0

@@ -200,7 +200,7 @@ geprüft, alles Übrige einmal pro Minute.
 | 🟢 JETZT LONG KAUFEN / 🔴 JETZT SHORT KAUFEN | Der Kursverlauf passt (siehe unten) und hält 20 Sekunden |
 | 🛑 Stop, ✅ Gewinn mitnehmen, 💥 Knock-out, ⏱ Tagesende | Sofort, wenn der Kurs die Marke erreicht |
 | ⚡ Kurssprung | Ruhige Aktien ab 0,8 % in 5 Minuten, wilde ab 35 % ihrer üblichen Tagesschwankung, der Nasdaq 100 ab 0,45 %. Außerhalb der US-Börsenzeit (ab 6:30 Uhr früh) ab dem 1,5-Fachen. Mit möglichem Grund. Springen viele zugleich, kommt eine gemeinsame Meldung |
-| 📰 🚨 Nachricht | Sehr große Meldungen sofort. Mittelgroße nur, wenn der Kurs innerhalb von 12 Minuten darauf reagiert und sie höchstens 35 Minuten alt sind. Nennt eine Schlagzeile zwei Firmen, zählt nur, was über deine Aktie gesagt wird. Werbung, Ratgeber und Wiederholungen fallen weg |
+| 📰 🚨 Nachricht | Sehr große Meldungen sofort. Mittelgroße nur, wenn der Kurs innerhalb von 12 Minuten darauf reagiert – und zwar stärker als der Gesamtmarkt – und sie höchstens 35 Minuten alt sind (Kleinigkeiten wie neue Produkte: 15 Minuten). Nennt eine Schlagzeile zwei Firmen, zählt nur, was über deine Aktie gesagt wird. Werbung, Ratgeber und Wiederholungen fallen weg |
 | ⏰ Vorwarnung | 45 Min vor Zinsentscheiden, Inflations- und Arbeitsmarktdaten, mit Prognose und letztem Wert. Mehrere Zahlen zur selben Uhrzeit kommen in einer Meldung. 30 Min davor bis 30 Min danach keine neuen Einstiege |
 | 🌍 US-Zahlen | Sobald sie da sind: Wert, Prognose, letzter Wert und ob das für Aktien eher gut oder schlecht ist. Drei Minuten später die Reaktion des Marktes, falls es eine gibt |
 | 📅 Vor den Zahlen schließen | Quartalszahlen morgen früh oder heute Abend |

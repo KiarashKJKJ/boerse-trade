@@ -397,8 +397,8 @@ class Sofort:
         atr = self._atr(kurs_symbol, jetzt)
         # Dieselbe Geschichte wie vorhin, nur von einer anderen Quelle: lohnt nur, wenn der Kurs noch einmal deutlich reagiert
         wirkung = 1 if self._gedaechtnis.erzaehlt(m.titel, symbol, e.klasse, jetzt) else e.wirkung
-        if wirkung == 2 and self._im_fokus(symbol, jetzt) and e.klasse not in ("Chip-Branche", "Neues KI-Modell aus China"):
-            wirkung = 3  # Aktie des Tages: nicht erst abwarten, ob der Kurs reagiert
+        if wirkung == 2 and self._im_fokus(symbol, jetzt) and eilnews.serioes(m.quelle) and e.klasse not in ("Chip-Branche", "Neues KI-Modell aus China"):
+            wirkung = 3  # Aktie des Tages: nicht erst abwarten, ob der Kurs reagiert (bei unbekannten Quellen schon)
         reagiert = bestaetigt(r, wirkung, atr) and (not a or wirkung >= 3 or self._wegen_der_meldung(r, m.zeit, jetzt, wirkung, atr, e))
         offen_grund = self._grund_offen.get(symbol)
         erklaert = bool(offen_grund and jetzt < offen_grund[0] and e.stimmung * offen_grund[1] >= 0)
