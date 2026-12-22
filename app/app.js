@@ -14,6 +14,7 @@ const HANDY = APPLE || /Android/.test(navigator.userAgent);
 const NYSE = new Set(["ORCL", "LLY", "JPM", "DIS"]);
 const MAERKTE = [["Nasdaq 100", null, "QQQ"], ["S&P 500", null, "SPY"]]; // ETFs auf die Indizes: kommen auch vor der Börse live
 const ZEITEN = "Mo–Fr von 6:30 bis 22:20 Uhr";
+const LINKCODE = location.hash.match(/^#code=([\w-]{1,64})$/)?.[1] || ""; // der Code kann im Link mitkommen, dann muss ihn niemand eintippen
 const ABO_GUELTIG = 45 * 86400; // Sekunden: so lange liegt die Anmeldung bereit (jedes Öffnen erneuert sie)
 
 const FILTER = {
@@ -29,7 +30,7 @@ const ARTEN = {
 const z = {
   konfig: null, reg: null, abo: null, schluessel: null, kanal: null, kennung: "", angemeldet: "", aus: [],
   meldungen: [], stand: null, kurse: new Map(), live: new Set(), geaendert: new Set(), fragen: new Map(),
-  filter: "alle", anzahl: 25, verbunden: false, gescrollt: {}, neue: 0, schritte: 0, installieren: null, frischSeit: 0,
+  filter: "alle", anzahl: 25, verbunden: false, gescrollt: {}, neue: 0, schritte: 0, installieren: null, frischSeit: 0, linkPruefen: false, ausLink: null,
 };
 
 // ---------------------------------------------------------------- Zeit und Kurse
@@ -394,7 +395,11 @@ function ansichtMehr() {
 
 function ansichtInstallieren() {
   const schritt = (nr, zeichen, text) => el("li", null, el("span", { class: "zeichen" }, symbol(zeichen)), el("p", null, text));
-  const weiter = z.schluessel ? null : el("button", { class: "knopf breit leise", onclick: () => geheZu("code") }, "Erst mal nur hier ansehen");
+  const weiter = el("button", { class: "knopf breit leise", onclick: async () => {
+    const s = !z.schluessel && LINKCODE && (await ausLink());
+    if (s) starten(s, true);
+    else geheZu(z.schluessel ? "start" : "code");
+  } }, "Erst mal nur hier ansehen");
   if (z.installieren) {
     return el("div", { class: "einrichten" }, logo(), el("h1", null, "Hol dir die App"), el("p", null, "Kostenlos, ohne App Store. Dauert nur einen Moment."),
       el("button", { class: "knopf haupt", onclick: () => z.installieren.prompt() }, "App installieren"), weiter);
@@ -414,7 +419,7 @@ function ansichtInstallieren() {
 const logo = () => el("img", { class: "logo", src: "icons/icon-192.png", alt: "", width: 84, height: 84 });
 
 function ansichtCode() {
-  const feld = el("input", { type: "text", id: "code", name: "code", placeholder: "dein geheimer Code", autocapitalize: "none", autocorrect: "off", autocomplete: "off", spellcheck: "false", enterkeyhint: "go", "aria-describedby": "code-hilfe" });
+  const feld = el("input", { type: "text", id: "code", value: z.konfig ? "" : LINKCODE, name: "code", placeholder: "dein geheimer Code", autocapitalize: "none", autocorrect: "off", autocomplete: "off", spellcheck: "false", enterkeyhint: "go", "aria-describedby": "code-hilfe" });
   const fehler = el("p", { class: "fehler", role: "alert" }), knopf = el("button", { class: "knopf haupt", type: "submit" }, "Weiter");
   const absenden = async (e) => {
     e.preventDefault();
@@ -435,6 +440,9 @@ function ansichtCode() {
     el("p", { class: "leise" }, "Der Code bleibt auf deinem Handy. Zeig ihn nur Freunden, die mitlesen dürfen."));
 }
 
+/** Der Code aus dem Link wird gerade geprüft. */
+const ansichtMoment = () => el("div", { class: "einrichten" }, logo(), el("p", { class: "warten", role: "status" }, el("span", { class: "dreher" }), "Einen Moment …"));
+
 function ansichtFertig() {
   const kann = "PushManager" in window;
   return el("div", { class: "einrichten" }, logo(), el("h1", null, "Passt!"),
@@ -451,12 +459,14 @@ function ansichtFertig() {
 
 // ---------------------------------------------------------------- Zeichnen und Navigation
 const TABS = { start: ["Signale", "start", ansichtStart], aktien: ["Aktien", "aktien", ansichtAktien], trades: ["Trades", "trades", ansichtTrades], mehr: ["Mehr", "mehr", ansichtMehr] };
-const EXTRA = { m: ansichtMeldung, aktie: ansichtAktie, installieren: ansichtInstallieren, code: ansichtCode, fertig: ansichtFertig };
+const EXTRA = { m: ansichtMeldung, aktie: ansichtAktie, installieren: ansichtInstallieren, code: ansichtCode, moment: ansichtMoment, fertig: ansichtFertig };
 
 function ort() {
   let hash = location.hash.slice(1);
   try { hash = decodeURIComponent(hash); } catch { /* unlesbare Adresse: so nehmen, wie sie ist */ }
   const [name, wert = ""] = hash.split("=", 2);
+  if (name === "code" && wert) return ["installieren", ""]; // Link mit Code im Safari auf dem iPhone (sonst ist er schon aus der Adresse verschwunden)
+  if (!z.schluessel && z.linkPruefen) return ["moment", ""];
   if (!z.schluessel) return [name === "installieren" || (!name && HANDY && !INSTALLIERT) ? "installieren" : "code", ""];
   return TABS[name] || EXTRA[name] ? [name, wert] : ["start", ""];
 }
@@ -524,6 +534,7 @@ function neuZeichnen(anlass) {
 
 let hier = "";
 function wechsel() {
+  if (/^#code=./.test(location.hash)) return location.reload(); // Link mit Code, während die App schon offen ist
   z.gescrollt[hier] = scrollY;
   const [name] = ort();
   z.schritte += 1;
@@ -676,7 +687,9 @@ async function schluesselPruefen(eingabe) {
   const code = eingabe.trim().replace(/^(\w+:\/\/)?(www\.)?ntfy\.sh\//i, "").split(/[/?#\s]/)[0];
   for (const c of new Set([code, code.toLowerCase()])) {
     const s = await schluesselAusCode(c);
-    if (s.pruefwert === z.konfig.pruefwert) return s;
+    if (s.pruefwert !== z.konfig.pruefwert) continue;
+    codeInsSymbol(c);
+    return s;
   }
   return null;
 }
@@ -698,6 +711,7 @@ async function konfigLaden() {
 
 async function starten(schluessel, neu = false) {
   z.schluessel = schluessel;
+  if (!z.kennung) await aboMerken(null);
   if (neu) {
     await S.setze("schluessel", schluessel);
     navigator.storage?.persist?.().catch(() => {});
@@ -735,7 +749,36 @@ async function teilen() {
   } catch { /* abgebrochen */ }
 }
 
+/** Safari auf dem iPhone: Das Symbol auf dem Home-Bildschirm öffnet die Startadresse aus dem Manifest. Steht der Code darin,
+ *  kennt ihn die neue App schon, und niemand muss ihn (noch einmal) eintippen. */
+function codeInsSymbol(code) {
+  if (!APPLE || INSTALLIERT) return;
+  const start = new URL("./", location.href).href;
+  document.querySelector("link[rel=manifest]").href = "data:application/manifest+json," + encodeURIComponent(JSON.stringify({
+    id: "./", name: "Börsen-Signale", short_name: "Signale", lang: "de", display: "standalone", orientation: "portrait",
+    scope: start, start_url: `${start}#code=${code}`, background_color: "#0b1020", theme_color: "#0b1020",
+  }));
+}
+
+/** Die Schlüssel zum Code aus dem Link, null = er stimmt nicht (oder das Netz fehlt). */
+const ausLink = () => (z.ausLink ??= schluesselPruefen(LINKCODE).catch(() => null));
+
+/** Den Code aus dem Link übernehmen. false = er stimmt nicht. */
+async function linkUebernehmen(veraltet) {
+  const s = await ausLink();
+  z.linkPruefen = false;
+  if (z.schluessel && !veraltet) return true; // inzwischen schon auf „Erst mal nur hier ansehen“ getippt
+  if (s && (!HANDY || INSTALLIERT)) return starten(s, true).then(() => true);
+  z.schluessel = null; // im Browser auf dem Handy: zuerst installieren
+  if (s && !APPLE) await S.setze("schluessel", s); // Android: Die installierte App hat denselben Speicher wie der Browser
+  zeichne();
+  if (!s && z.konfig) melde("Der Code in diesem Link gilt nicht mehr. Du brauchst den neuen.");
+  return Boolean(s);
+}
+
 async function los() {
+  if (LINKCODE) codeInsSymbol(LINKCODE);
+  if (LINKCODE && (!APPLE || INSTALLIERT)) history.replaceState(null, "", new URL("./", location.href)); // sonst bliebe er in der Adresse stehen
   addEventListener("hashchange", wechsel);
   addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
@@ -760,8 +803,10 @@ async function los() {
   const [schluessel, stand, aus, kennung, angemeldet] = await Promise.all(["schluessel", "stand", "aus", "kennung", "angemeldet"].map((n) => S.wert(n).catch(() => null)));
   Object.assign(z, { stand: stand || null, aus: aus || [], kennung: kennung || "", angemeldet: angemeldet || "" });
   if (schluessel) z.schluessel = schluessel; // sofort den letzten Stand zeigen
+  else z.linkPruefen = Boolean(LINKCODE) && (!HANDY || INSTALLIERT);
   z.meldungen = schluessel ? (await S.alle()).filter((m) => m.h) : [];
   zeichne();
+  if (z.linkPruefen) ausLink(); // rechnet schon, während der Rest lädt
 
   if ("serviceWorker" in navigator) {
     const schonDa = Boolean(navigator.serviceWorker.controller), beginn = Date.now();
@@ -772,8 +817,10 @@ async function los() {
   }
   try { z.konfig = await konfigLaden(); } catch { /* offline: mit dem gespeicherten Schlüssel weiter */ }
   await aboMerken((await z.reg?.pushManager?.getSubscription().catch(() => null)) || null);
+  const veraltet = schluessel && z.konfig && z.konfig.pruefwert !== schluessel.pruefwert;
+  if (LINKCODE && (!z.schluessel || veraltet) && (await linkUebernehmen(veraltet))) return;
   if (!schluessel) return;
-  if (z.konfig && z.konfig.pruefwert !== schluessel.pruefwert) { // der Code wurde geändert
+  if (veraltet) { // der Code wurde geändert
     z.schluessel = null;
     zeichne();
     return melde("Der Code wurde geändert. Bitte gib den neuen ein.");

@@ -74,6 +74,24 @@ def app_adresse(cfg: dict, umgebung=None) -> str:
     return eintrag.rstrip("/") + "/" if eintrag.startswith("https://") else ""
 
 
+def app_link(cfg: dict) -> str:
+    """Link zum Einrichten der eigenen App. Der Code steckt schon darin (hinter dem #, diesen Teil schickt der Browser
+    an keinen Server), so muss ihn niemand abtippen. Leer = keine App oder kein Thema."""
+    adresse, thema = app_adresse(cfg), ntfy_thema(cfg)
+    return f"{adresse}#code={thema}" if adresse and thema else ""
+
+
+def sende_app_link(cfg: dict) -> bool:
+    """Den Link in die ntfy-App schicken: Antippen genügt zum Einrichten."""
+    link = app_link(cfg)
+    return bool(link) and _ntfy_post(ntfy_server(cfg), {
+        "topic": ntfy_thema(cfg), "title": "📲 Deine eigene App ist da", "priority": 4, "click": link,
+        "message": "Signale, Alarme und News mit Kerzen-Charts zum Antippen. Tippe hier drauf und mach die vier kleinen "
+                   "Schritte, die dann zu sehen sind. Den Code musst du nicht eingeben, er kommt automatisch mit.\n"
+                   "iPhone: Der Link muss in Safari aufgehen.",
+        "actions": [{"action": "view", "label": "App einrichten", "url": link}]})
+
+
 def app_relays(cfg: dict) -> list[str]:
     """Server, über die Anmeldungen und Fragen aus der App ankommen (siehe rueckweg.py)."""
     return [str(r) for r in (cfg.get("benachrichtigung") or {}).get("app_relays") or []]

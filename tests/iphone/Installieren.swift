@@ -1,7 +1,8 @@
 import XCTest
 
 /// Macht im iPhone-Simulator genau das, was du auf dem Handy machst: Seite in Safari öffnen, zum Home-Bildschirm
-/// hinzufügen, öffnen, Code eingeben, Mitteilungen erlauben. Von jedem Schritt gibt es ein Bild.
+/// hinzufügen, öffnen, Mitteilungen erlauben. Der Code steckt im Link und soll von selbst mitkommen. Von jedem
+/// Schritt gibt es ein Bild.
 final class Installieren: XCTestCase {
     let umgebung = ProcessInfo.processInfo.environment
     let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
@@ -77,16 +78,19 @@ final class Installieren: XCTestCase {
         Thread.sleep(forTimeInterval: 6)
         foto("app_geoeffnet")
         let app = XCUIApplication(bundleIdentifier: "com.apple.webapp")
-        let feld = app.textFields.firstMatch
-        guard feld.waitForExistence(timeout: 30) else {
-            print("SCHRITT ❌ Code-Feld nicht gefunden:\n\(app.debugDescription)")
-            return XCTFail("Code-Feld")
+        if finde("Passt!", "Willkommen!", in: app, frist: 90)?.label == "Passt!" {
+            print("SCHRITT ✅ Der Code kam von selbst mit")
+        } else {
+            print("SCHRITT ❌ Der Code kam nicht mit. Zu sehen ist:\n\(app.debugDescription)")
+            XCTFail("Code kam nicht mit")
+            let feld = app.textFields.firstMatch
+            guard feld.waitForExistence(timeout: 10) else { return XCTFail("Code-Feld") }
+            feld.tap()
+            feld.typeText(umgebung["CODE"]!)
+            foto("code")
+            guard tippe("Weiter", in: app, schritt: "Code eingegeben") else { return XCTFail("Weiter") }
+            guard finde("Passt!", in: app, frist: 90) != nil else { foto("code_falsch"); return XCTFail("Code nicht angenommen") }
         }
-        feld.tap()
-        feld.typeText(umgebung["CODE"]!)
-        foto("code")
-        guard tippe("Weiter", in: app, schritt: "Code eingegeben") else { return XCTFail("Weiter") }
-        guard finde("Passt!", in: app, frist: 40) != nil else { foto("code_falsch"); return XCTFail("Code nicht angenommen") }
         foto("passt")
         guard tippe("Mitteilungen erlauben", in: app, schritt: "Mitteilungen erlauben") else { return XCTFail("Mitteilungen") }
         Thread.sleep(forTimeInterval: 2)

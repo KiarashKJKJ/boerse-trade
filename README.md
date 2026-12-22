@@ -331,9 +331,13 @@ Mitteilungen kommen direkt von Apple bzw. Google, etwa eine Sekunde nach dem Abs
 „GitHub Actions“** wählen. Den Rest erledigt der Workflow `app.yml`: Er testet die App und veröffentlicht sie
 unter `https://<dein-name>.github.io/<repository>/`.
 
-**Auf dem iPhone:** die Adresse in **Safari** öffnen → **Teilen** → **Zum Home-Bildschirm** → **Hinzufügen**. Dann das neue
-Symbol „Signale“ öffnen, den Code eingeben und Mitteilungen erlauben. Der **Code ist der geheime Name
-deines ntfy-Themas** (Secret `NTFY_THEMA`). Auf Android genauso, in Chrome mit „App installieren“.
+**Link aufs Handy schicken** (am bequemsten): im Repository **Actions → App → Run workflow**, dort „Danach den Link
+zum Einrichten in die ntfy-App schicken“ anhaken. Alle, die dein ntfy-Thema abonniert haben, bekommen dann einen Link.
+Der Code steckt schon darin, niemand muss ihn abtippen.
+
+**Auf dem iPhone:** den Link in **Safari** öffnen → **•••** → **Teilen** → **Zum Home-Bildschirm** → **Hinzufügen**. Dann das
+neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Wer nur die Adresse öffnet, gibt einmal den Code ein: Das ist
+**der geheime Name deines ntfy-Themas** (Secret `NTFY_THEMA`). Auf Android genauso, in Chrome mit „App installieren“.
 
 - *Sicherheit:* Die Seite ist öffentlich, ihr Inhalt nicht. Alles ist mit einem Schlüssel aus deinem Code
   verschlüsselt (AES-256), auch unterwegs. Die Adresse allein nützt niemandem etwas.

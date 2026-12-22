@@ -90,7 +90,35 @@ function attrappen({ standalone, push }) {
   await s0.getByRole("heading", { name: "Hol dir die App" }).waitFor();
   pruefe("Anleitung für den Home-Bildschirm", (await s0.locator(".schritte li").count()) === 4);
   await bild(s0, "installieren_hell");
+  // … über den Link mit Code: Das Symbol auf dem Home-Bildschirm nimmt ihn mit
+  await s0.goto("about:blank");
+  await s0.goto(u.adresse + "#code=" + u.code);
+  await s0.getByRole("heading", { name: "Hol dir die App" }).waitFor();
+  const manifest = await s0.evaluate(() => JSON.parse(decodeURIComponent(document.querySelector("link[rel=manifest]").href.replace(/^data:[^,]*,/, ""))));
+  pruefe("Der Code aus dem Link kommt mit aufs Handy", manifest.start_url === `${u.adresse}#code=${u.code}` && manifest.display === "standalone" && u.adresse === manifest.scope, JSON.stringify(manifest));
+  await s0.getByRole("button", { name: "Erst mal nur hier ansehen" }).click();
+  await s0.getByRole("heading", { name: "Passt!" }).waitFor();
   await s0.context().close();
+
+  // Neue App vom Home-Bildschirm mit dem Code in der Startadresse: niemand muss tippen, auch beim zweiten Start nicht
+  const sl = await seite("dark", { standalone: true, push: false });
+  await sl.goto(manifest.start_url);
+  await sl.getByRole("heading", { name: "Passt!" }).waitFor();
+  await sl.getByRole("button", { name: /Später|Los geht/ }).click();
+  await sl.locator(".meldung").first().waitFor();
+  await sl.goto("about:blank");
+  await sl.goto(manifest.start_url);
+  await sl.locator(".meldung").first().waitFor();
+  pruefe("Neue App kennt den Code schon", !sl.url().includes("code=") && (await sl.getByRole("heading", { name: "Passt!" }).count()) === 0, sl.url());
+  await sl.evaluate(() => { location.hash = "code=falsch"; });
+  await sl.waitForTimeout(1500);
+  pruefe("Alter Link stört die eingerichtete App nicht", (await sl.locator(".meldung").count()) > 0 && !sl.url().includes("code="), sl.url());
+  await sl.context().close();
+  const sf = await seite("dark", { standalone: true, push: false });
+  await sf.goto(u.adresse + "#code=gibtesnicht");
+  await sf.getByRole("heading", { name: "Willkommen!" }).waitFor();
+  pruefe("Falscher Code im Link: Die App fragt nach dem richtigen", (await sf.getByLabel("Dein Code").inputValue()) === "");
+  await sf.context().close();
 
   // 2. Installiert: Code, Mitteilungen
   const s = await seite("dark", { standalone: true, push: true });

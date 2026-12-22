@@ -20,6 +20,14 @@ on:
         description: "Bildschirmfotos zusätzlich ins Protokoll schreiben?"
         type: boolean
         default: false
+      link:
+        description: "Danach den Link zum Einrichten in die ntfy-App schicken?"
+        type: boolean
+        default: false
+      iphone:
+        description: "Auch im iPhone-Simulator prüfen (dauert etwa 20 Minuten)?"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -97,7 +105,7 @@ jobs:
 
   iphone:
     name: Echtes Safari im iPhone-Simulator
-    if: github.event_name == 'workflow_dispatch'   # nur auf Knopfdruck, dauert etwa 15 Minuten
+    if: inputs.iphone   # nur auf Wunsch, dauert etwa 20 Minuten
     runs-on: macos-15-intel   # auf macos-latest wartet man oft vergeblich
     timeout-minutes: 35
     continue-on-error: true
@@ -191,3 +199,21 @@ jobs:
             sleep 10
           done
           exit 1
+
+  link:
+    name: Link in die ntfy-App schicken
+    needs: veroeffentlichen
+    if: inputs.link
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python werkzeuge/app_link.py
+        env:
+          NTFY_THEMA: ${{ secrets.NTFY_THEMA }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}

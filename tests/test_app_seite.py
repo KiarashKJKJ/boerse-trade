@@ -153,3 +153,19 @@ def test_bauen_ohne_geheimnis(tmp_path):
         assert geheim.encode() not in alles
     assert b"__VERSION__" not in alles and b"__SERVER__" not in alles and k["version"].encode() in (tmp_path / "seite" / "sw.js").read_bytes()
     assert bauen(tmp_path / "noch-einmal", CODE, "https://ntfy.sh", [])["version"] == k["version"], "gleiche Dateien, gleiche Version"
+
+
+def test_link_zum_einrichten(monkeypatch):
+    """Der Link in der ntfy-App bringt den Code mit – niemand muss ihn abtippen."""
+    from signal_system import notify
+    gesendet = []
+    monkeypatch.setattr(notify, "_ntfy_post", lambda server, daten: gesendet.append((server, daten)) or True)
+    monkeypatch.setenv("NTFY_THEMA", "mein-thema-123")
+    cfg = {"benachrichtigung": {"app_adresse": "https://beispiel.github.io/app"}}
+    assert notify.app_link(cfg) == "https://beispiel.github.io/app/#code=mein-thema-123"
+    assert notify.sende_app_link(cfg)
+    [(server, daten)] = gesendet
+    assert daten["topic"] == "mein-thema-123" and daten["click"] == notify.app_link(cfg) == daten["actions"][0]["url"]
+    assert "mein-thema-123" not in daten["title"] + daten["message"], "der Code steht nicht offen im Text"
+    monkeypatch.delenv("NTFY_THEMA")
+    assert notify.app_link(cfg) == "" and not notify.sende_app_link(cfg) and len(gesendet) == 1

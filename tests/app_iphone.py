@@ -70,11 +70,11 @@ def selbstlauf(nachbau, foto) -> bool:
 
 
 def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
-    """Zum Home-Bildschirm hinzufügen, öffnen, Code eingeben, Mitteilungen erlauben."""
+    """Link mit Code öffnen, zum Home-Bildschirm hinzufügen, von dort starten, Mitteilungen erlauben."""
     adresse, code, _, _ = aufbauen()
     r = subprocess.run(["xcodebuild", "test-without-building", "-project", "Installieren.xcodeproj", "-scheme", "Installieren",
                         "-destination", f"id={kennung}", "-derivedDataPath", ablage], cwd=PROJEKT, capture_output=True, text=True, timeout=900,
-                       env={**os.environ, "TEST_RUNNER_ADRESSE": adresse, "TEST_RUNNER_CODE": code, "TEST_RUNNER_BILDER": str(bilder.resolve())})
+                       env={**os.environ, "TEST_RUNNER_ADRESSE": f"{adresse}#code={code}", "TEST_RUNNER_CODE": code, "TEST_RUNNER_BILDER": str(bilder.resolve())})
     # Vom Protokoll nur die Schritte, Fehler und (falls etwas fehlt) das, was gerade zu sehen war
     zeilen = [z for z in r.stdout.splitlines() if not re.match(r"\s*t =\s", z)]
     print("\n".join(z[:400] for z in zeilen if "SCHRITT" in z or "error:" in z or "label:" in z or "Test Case" in z)[:30000])
