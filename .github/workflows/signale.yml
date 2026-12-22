@@ -19,7 +19,7 @@ on:
       aufgabe:
         description: "Was soll laufen?"
         type: choice
-        options: [live, bericht, backtest]
+        options: [live, bericht, backtest, quellentest]
         default: live
       fokus:
         description: "Nur diese Werte melden (z. B. META,DIS) – leer = alle"
@@ -115,6 +115,10 @@ jobs:
       - name: Backtest
         if: github.event.schedule == '17 9 * * 0' || inputs.aufgabe == 'backtest'
         run: python run_backtest.py --zeitraum 10y
+
+      - name: Quellentest (Kurse, Nachrichten, Versandwege)
+        if: inputs.aufgabe == 'quellentest'
+        run: python quellentest.py --minuten 8
 
       - name: Zustand speichern (auch bei Abbruch)
         if: always()

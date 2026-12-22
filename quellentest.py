@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Prüft, welche kostenlosen Kurs- und Nachrichtenquellen erreichbar sind und wie schnell sie sind.
+
+    python quellentest.py                # ein Durchgang, etwa 2 Minuten
+    python quellentest.py --minuten 10   # zusätzlich messen, wie spät neue Meldungen auftauchen
+
+Auf GitHub: Actions → Börsen-Signale → Run workflow → Aufgabe „quellentest“.
+Verschickt nichts und gibt keine Geheimnisse aus, nur Statuscodes, Anzahlen und Zeiten.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import re
+import statistics
+import time
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+
+import requests
+
+from signal_system import konsole_utf8
+from signal_system.config import lade_config
+from signal_system.data import USER_AGENT
+
+ATOM = "{http://www.w3.org/2005/Atom}"
+STROM_URL = "wss://streamer.finance.yahoo.com/?version=2"
+FUTURES = ["NQ=F", "ES=F", "BTC-USD"]
+
+# Kandidaten, die (noch) nicht in config.yaml stehen
+KANDIDATEN = {
+    "Yahoo alle Aktien": "https://feeds.finance.yahoo.com/rss/2.0/headline?s={symbole}&region=US&lang=en-US",
+    "Yahoo nur NVDA": "https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA&region=US&lang=en-US",
+    "SeekingAlpha Eil": "https://seekingalpha.com/market_currents.xml",
+    "SeekingAlpha NVDA": "https://seekingalpha.com/api/sa/combined/NVDA.xml",
+    "Nasdaq NVDA": "https://www.nasdaq.com/feed/rssoutbound?symbol=NVDA",
+    "MarketWatch Echtzeit": "https://feeds.content.dowjones.io/public/rss/mw_realtimeheadlines",
+    "MarketWatch Eil": "https://feeds.content.dowjones.io/public/rss/mw_bulletins",
+    "MarketWatch Puls": "https://feeds.content.dowjones.io/public/rss/mw_marketpulse",
+    "CNBC Märkte": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",
+    "CNBC Tech": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910",
+    "CNBC Zahlen": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=15839135",
+    "Investing Firmen": "https://www.investing.com/rss/news_1062.rss",
+    "Investing Analysten": "https://www.investing.com/rss/news_1061.rss",
+    "Investing Wirtschaft": "https://www.investing.com/rss/news_14.rss",
+    "Investing Daten": "https://www.investing.com/rss/news_95.rss",
+    "Benzinga": "https://www.benzinga.com/feed",
+    "Benzinga 2": "https://feeds.benzinga.com/benzinga",
+    "PR Newswire": "https://www.prnewswire.com/rss/news-releases-list.rss",
+    "GlobeNewswire": "https://www.globenewswire.com/RssFeed/exchange/NASDAQ",
+    "US-Notenbank": "https://www.federalreserve.gov/feeds/press_all.xml",
+    "FinancialJuice": "https://www.financialjuice.com/feed.ashx?xy=rss",
+    "investingLive": "https://investinglive.com/feed/news",
+    "ForexLive": "https://www.forexlive.com/feed/news",
+    "Google NVDA 1h": "https://news.google.com/rss/search?q=%22Nvidia%22+stock+when:1h&hl=en-US&gl=US&ceid=US:en",
+    "Google Reuters": "https://news.google.com/rss/search?q=site:reuters.com+(Nvidia+OR+Apple+OR+Meta+OR+Tesla+OR+"
+                      "Microsoft)+when:1d&hl=en-US&gl=US&ceid=US:en",
+    "FinanzNachrichten": "https://www.finanznachrichten.de/rss-aktien-nachrichten",
+}
+TELEGRAM = ["WalterBloomberg", "FirstSquawk", "financialjuice", "marketfeed", "DeItaone", "unusual_whales"]
+
+
+def _zeit(text: str | None) -> datetime | None:
+    if not text:
+        return None
+    for lesen in (parsedate_to_datetime, lambda t: datetime.fromisoformat(t.replace("Z", "+00:00"))):
+        try:
+            d = lesen(text)
+            return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def feed_lesen(name: str, url: str) -> dict:
+    """Ein RSS-/Atom-Feed: Status, Dauer, [(Titel, Zeit)], ob Bilder dabei sind."""
+    start = time.time()
+    erg = {"name": name, "status": "", "dauer": 0.0, "meldungen": [], "bild": False}
+    try:
+        r = requests.get(url, headers={"User-Agent": USER_AGENT, "Accept": "application/rss+xml, text/xml, */*"},
+                         timeout=10)
+        erg["status"] = str(r.status_code)
+        root = ET.fromstring(r.content)
+        for it in root.findall(".//item") or root.findall(f".//{ATOM}entry"):
+            titel = (it.findtext("title") or it.findtext(f"{ATOM}title") or "").strip()
+            zeit = _zeit(it.findtext("pubDate") or it.findtext(f"{ATOM}updated") or it.findtext(f"{ATOM}published"))
+            if titel:
+                erg["meldungen"].append((titel, zeit))
+            erg["bild"] |= any("thumbnail" in k.tag or k.tag == "enclosure" or k.tag.endswith("}content") for k in it)
+    except requests.RequestException as e:
+        erg["status"] = type(e).__name__
+    except ET.ParseError:
+        erg["status"] += " kein Feed"
+    erg["dauer"] = time.time() - start
+    return erg
+
+
+def telegram_lesen(kanal: str) -> dict:
+    """Öffentliche Vorschau eines Telegram-Kanals (ohne Konto)."""
+    start = time.time()
+    erg = {"name": f"Telegram {kanal}", "status": "", "dauer": 0.0, "meldungen": [], "bild": False}
+    try:
+        r = requests.get(f"https://t.me/s/{kanal}", headers={"User-Agent": USER_AGENT}, timeout=10)
+        erg["status"] = str(r.status_code)
+        for teil in r.text.split('<div class="tgme_widget_message_wrap')[1:]:
+            text = re.search(r'<div class="tgme_widget_message_text[^>]*>(.*?)</div>', teil, flags=re.S)
+            zeit = re.search(r'<time datetime="([^"]+)"', teil)
+            if text and zeit:
+                erg["meldungen"].append((re.sub(r"<[^>]+>", " ", text.group(1)).strip()[:200], _zeit(zeit.group(1))))
+    except requests.RequestException as e:
+        erg["status"] = type(e).__name__
+    erg["dauer"] = time.time() - start
+    return erg
+
+
+def alle_nachrichtenquellen(cfg: dict) -> list[dict]:
+    symbole = ",".join(a["symbol"] for a in cfg["watchlist"])
+    feeds = {f["name"]: f["url"] for f in cfg["news"]["allgemeine_feeds"]}
+    feeds |= {n: u.replace("{symbole}", symbole) for n, u in KANDIDATEN.items()}
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        auftraege = [pool.submit(feed_lesen, n, u) for n, u in feeds.items()]
+        auftraege += [pool.submit(telegram_lesen, k) for k in TELEGRAM]
+        return [a.result() for a in auftraege]
+
+
+def teste_nachrichten(cfg: dict, minuten: float) -> None:
+    print("\n== Nachrichten")
+    gesehen: set[tuple[str, str]] = set()
+    verzug: dict[str, list[tuple[float, str]]] = {}
+    ende, erste = time.time() + minuten * 60, True
+    while True:
+        jetzt = datetime.now(timezone.utc)
+        for q in alle_nachrichtenquellen(cfg):
+            if erste:
+                alter = [(jetzt - z).total_seconds() / 60 for _, z in q["meldungen"] if z]
+                print(f"{q['name'][:24]:24} {q['status']:18} {q['dauer']:5.1f} s · {len(q['meldungen']):3} Meldungen · "
+                      + (f"neueste vor {min(alter):6.0f} Min" if alter else "ohne Zeitangabe    ")
+                      + (" · mit Bild" if q["bild"] else ""))
+            for titel, zeit in q["meldungen"]:
+                if (q["name"], titel) in gesehen:
+                    continue
+                gesehen.add((q["name"], titel))
+                if not erste and zeit:
+                    verzug.setdefault(q["name"], []).append(((jetzt - zeit).total_seconds() / 60, titel))
+        erste = False
+        if time.time() >= ende:
+            break
+        time.sleep(30)
+    if minuten <= 0:
+        return
+    print(f"\n== Neue Meldungen in {minuten:g} Minuten: Verzug zwischen Zeitstempel und erstem Auftauchen")
+    for name, werte in sorted(verzug.items(), key=lambda x: statistics.median(v for v, _ in x[1])):
+        print(f"{name[:24]:24} {len(werte):3} neu · Verzug im Mittel {statistics.median(v for v, _ in werte):6.1f} Min · "
+              + " | ".join(f"{v:.0f}: {t[:70]}" for v, t in werte[:3]))
+
+
+def teste_kurse(symbole: list[str]) -> None:
+    print("\n== Kurse abfragen")
+    for host in ("query1", "query2"):
+        codes: dict[str, int] = {}
+        for s in symbole[:4]:
+            try:
+                r = requests.get(f"https://{host}.finance.yahoo.com/v8/finance/chart/{s}",
+                                 params={"range": "1d", "interval": "1m"}, headers={"User-Agent": USER_AGENT}, timeout=10)
+                codes[str(r.status_code)] = codes.get(str(r.status_code), 0) + 1
+            except requests.RequestException as e:
+                codes[type(e).__name__] = codes.get(type(e).__name__, 0) + 1
+        print(f"Yahoo direkt ({host}): {codes}")
+    try:
+        import yfinance as yf
+    except ImportError:
+        print("yfinance ist nicht installiert.")
+        return
+    for intervall, zeitraum in (("1m", "1d"), ("5m", "5d")):
+        start = time.time()
+        try:
+            d = yf.download(symbole, period=zeitraum, interval=intervall, group_by="ticker", threads=8, progress=False,
+                            auto_adjust=False, prepost=True)
+            da = [s for s in symbole if s in d.columns.get_level_values(0) and d[s]["Close"].notna().any()]
+            print(f"yfinance {intervall}: {len(da)} von {len(symbole)} Werten in {time.time() - start:.1f} s, "
+                  f"letzte Kerze {d.index[-1]:%d.%m. %H:%M %Z}")
+        except Exception as e:  # yfinance wirft sehr unterschiedliche Fehler
+            print(f"yfinance {intervall}: {type(e).__name__}: {str(e)[:150]}")
+    try:
+        start = time.time()
+        news = yf.Ticker(symbole[0]).get_news(count=10)
+        inhalt = [n.get("content", n) for n in news]
+        print(f"yfinance Nachrichten {symbole[0]}: {len(news)} in {time.time() - start:.1f} s, neueste "
+              f"{max((str(c.get('pubDate')) for c in inhalt), default='–')}, mit Bild {sum(bool(c.get('thumbnail')) for c in inhalt)}")
+    except Exception as e:
+        print(f"yfinance Nachrichten: {type(e).__name__}: {str(e)[:150]}")
+
+
+def teste_strom(symbole: list[str], sekunden: float) -> None:
+    """Live-Strom von Yahoo: jede Kursänderung sofort statt Abfrage alle paar Minuten."""
+    print(f"\n== Live-Strom ({sekunden:g} s)")
+    try:
+        from websockets.sync.client import connect
+        from yfinance.pricing_pb2 import PricingData
+    except ImportError as e:
+        print(f"nicht möglich: {e}")
+        return
+    anzahl: dict[str, int] = {}
+    erste: dict[str, str] = {}
+    verzug: list[float] = []
+    start = time.time()
+    try:
+        with connect(STROM_URL, open_timeout=15) as ws:
+            ws.send(json.dumps({"subscribe": symbole}))
+            while time.time() - start < sekunden:
+                try:
+                    nachricht = json.loads(ws.recv(timeout=5))
+                except TimeoutError:
+                    continue
+                p = PricingData()
+                p.ParseFromString(base64.b64decode(nachricht.get("message", "")))
+                anzahl[p.id] = anzahl.get(p.id, 0) + 1
+                erste.setdefault(p.id, f"{p.price:.2f} (Phase {p.market_hours}, Volumen {p.day_volume})")
+                verzug.append(time.time() - p.time / 1000)
+    except Exception as e:
+        print(f"Fehler: {type(e).__name__}: {str(e)[:200]}")
+    print("Meldungen je Wert:", dict(sorted(anzahl.items(), key=lambda x: -x[1])) or "keine")
+    for s, t in list(erste.items())[:8]:
+        print(f"  {s}: {t}")
+    if verzug:
+        verzug.sort()
+        print(f"Verzug: Mitte {statistics.median(verzug):.1f} s, 90 % unter {verzug[int(len(verzug) * 0.9)]:.1f} s")
+
+
+def teste_versand() -> None:
+    """Sind die Wege zum Handy erreichbar? Schickt nichts ab (bei Apple bewusst eine ungültige Adresse)."""
+    print("\n== Versandwege und Einbettungen")
+    for name, url in (("ntfy", "https://ntfy.sh/v1/health"),
+                      ("ntfy lesen", "https://ntfy.sh/quellentest-ohne-inhalt/json?poll=1"),
+                      ("TradingView Chart", "https://s.tradingview.com/widgetembed/?symbol=NASDAQ%3ANVDA&interval=5"),
+                      ("TradingView Widget", "https://www.tradingview-widget.com/embed-widget/advanced-chart/?locale=de_DE")):
+        try:
+            r = requests.get(url, headers={"User-Agent": USER_AGENT, "Origin": "https://example.com"}, timeout=15)
+            wichtig = {k: v[:120] for k, v in r.headers.items()
+                       if k.lower() in ("access-control-allow-origin", "x-frame-options", "content-security-policy")}
+            print(f"{name}: {r.status_code} {wichtig}")
+        except requests.RequestException as e:
+            print(f"{name}: {type(e).__name__}")
+    for host, pfad in (("web.push.apple.com", "/ungueltig"), ("fcm.googleapis.com", "/fcm/send/ungueltig")):
+        try:
+            r = requests.post(f"https://{host}{pfad}", data=b"", headers={"TTL": "60"}, timeout=15)
+            print(f"Push {host}: erreichbar ({r.status_code}) {r.text[:120]!r}")
+        except requests.RequestException as e:
+            print(f"Push {host}: {type(e).__name__}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Kurs- und Nachrichtenquellen prüfen")
+    ap.add_argument("--minuten", type=float, default=0, help="so lange auf neue Meldungen warten und den Verzug messen")
+    ap.add_argument("--strom-sekunden", type=float, default=45)
+    args = ap.parse_args()
+    konsole_utf8()
+    cfg = lade_config()
+    symbole = [a["symbol"] for a in cfg["watchlist"]] + ["^GSPC", "^IXIC", "^VIX"] + FUTURES
+    print(f"Quellentest {datetime.now(timezone.utc):%d.%m.%Y %H:%M} UTC")
+    teste_versand()
+    teste_kurse(symbole)
+    teste_strom(symbole, args.strom_sekunden)
+    teste_nachrichten(cfg, args.minuten)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
