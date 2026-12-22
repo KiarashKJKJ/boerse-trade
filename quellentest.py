@@ -20,7 +20,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo
 
@@ -206,6 +206,19 @@ def teste_amtlich() -> None:
     tage = [m[1] for e in eintraege(FED_GELDPOLITIK) if "FOMC statement" in e[1] and (m := re.search(r"monetary(\d{8})a\.htm", e[3]))]
     for tag in tage[:3]:
         lies(f"Fed {tag}", lambda: amtlich.fed_entscheid(datetime.strptime(tag, "%Y%m%d").date()), marktnews.zinsentscheid)
+    print("Zwischenspeicher: Wie alt kann die Antwort sein? (auch für Seiten, die es noch nicht gibt)")
+    morgen = datetime.now(timezone.utc) + timedelta(days=1)
+    for name, adresse in (("BEA-Feed", amtlich.BEA), ("BEA-Seite", link), ("BEA, noch keine Seite", f"https://www.bea.gov/news/{morgen:%Y}/probe-{morgen:%Y%m%d}"),
+                          ("Census-Feed", amtlich.CENSUS), ("Fed-Seite", tage and amtlich.FED.format(tag=datetime.strptime(tage[0], "%Y%m%d"))),
+                          ("Fed, noch keine Seite", amtlich.FED.format(tag=morgen))):
+        for zusatz in ("", "", f"?z={time.time_ns()}") if adresse else ():
+            try:
+                r = requests.get(adresse + zusatz, headers={"User-Agent": USER_AGENT}, timeout=10)
+                kopf = {k: v[:90] for k, v in r.headers.items() if re.search(r"cache|^age$|expires|last-modified|^date$|^via$|^server$|etag", k, re.IGNORECASE)}
+                print(f"  {name}{' (mit Zusatz)' if zusatz else ''}: {r.status_code} {kopf}")
+            except requests.RequestException as e:
+                print(f"  {name}: {type(e).__name__} {str(e)[:120]}")
+            time.sleep(2)
 
 
 def teste_abstand(adresse: str, abstaende: tuple[int, ...] = (45, 60, 60, 75, 75, 90, 90)) -> str:
