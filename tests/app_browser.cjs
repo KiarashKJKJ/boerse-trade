@@ -299,6 +299,12 @@ function attrappen({ standalone, push }) {
     await h.goto(u.adresse + "#aktien"); await h.waitForTimeout(400); await bild(h, "aktien_hell");
     await h.goto(u.adresse + "#mehr"); await h.waitForTimeout(400); await bild(h, "mehr_hell");
   }
+  if (!daten) { // nach langer Pause direkt auf der Aktien-Seite: Sobald das System sich meldet, kommen frische Kerzen von selbst
+    await h.evaluate(async () => { const st = await Speicher.wert("stand"); await Speicher.setze("stand", { ...st, t: st.t - 7200 }); });
+    await h.goto("about:blank");
+    await h.goto(u.adresse + "#aktie=AAPL");
+    pruefe("Nach langer Pause holt die Aktien-Seite von selbst frische Kerzen", await h.locator(".ganz .chart svg").first().waitFor().then(() => true, () => false));
+  }
   const breite = await h.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   pruefe("Nichts ragt seitlich heraus", breite <= 0, `${breite} px`);
   await browser.close();

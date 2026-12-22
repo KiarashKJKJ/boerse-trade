@@ -627,10 +627,12 @@ function meldungenLaden(neu = 0, anlass = "meldungen") {
 
 function standAnnehmen(stand) {
   if (!Array.isArray(stand.w) || (z.stand && stand.t < z.stand.t)) return;
+  const schlief = !systemLaeuft();
   z.stand = { i: [], p: [], e: [], g: [0, 0, 0, 0], ...stand };
   S.setze("stand", z.stand);
   stromStarten();
   neuZeichnen("stand");
+  if (schlief) aktieFragen();
 }
 
 const stromStarten = () => strom.starten([...new Set([...(z.stand?.w || []).map((w) => w.s), ...(z.stand?.i || []).map((i) => i[2]), ...MAERKTE.map((m) => m[2])])]);
