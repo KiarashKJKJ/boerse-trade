@@ -465,6 +465,21 @@ def test_richtige_nachrichten_bleiben(symbol, titel, klasse, richtung):
     assert e.klasse == klasse and (e.stimmung > 0.15) - (e.stimmung < -0.15) == richtung, e
 
 
+def test_kleinigkeit_aus_unbekannter_quelle_zaehlt_nicht():
+    """„Apple iMac M6 Launched in Nepal“ und „Elon Musk claims …“ kamen am 22.12.2026 kurz nach der Eröffnung als eigene Meldung."""
+    assert einordnen(m("Apple iMac M6 launches in Kathmandu", "NepaliTelecom"), AKTIEN["AAPL"]).wirkung == 0
+    assert einordnen(m("Apple launches new iPad mini", "CNBC"), AKTIEN["AAPL"]).wirkung == 1
+    assert einordnen(m("Microsoft investigating major outage impacting Xbox Live", "MySA"), AKTIEN["MSFT"]).wirkung == 1  # wichtige Art: Der Kurs muss es bestätigen
+
+
+def test_betrug_ist_nur_dann_ein_alarm_wenn_es_um_die_firma_geht():
+    jpm, nvda = WATCHLIST["JPM"], AKTIEN["NVDA"]
+    assert not einordnen(m("JPMorgan rolls out AI tool to fight fraud"), jpm).kritisch
+    assert not einordnen(m("Nvidia accused of fraud by short seller", "Some Blog"), nvda).kritisch
+    e = einordnen(m("Nvidia accused of accounting fraud in short seller report"), nvda)
+    assert e.kritisch and e.wirkung == 3 and e.stimmung < 0
+
+
 def test_meinungsartikel_mit_boersenkuerzel_ist_keine_nachricht():
     """Kam am 22.12.2026 als „Micron: Zahlen besser als erwartet“, während die Aktie 5,6 % verlor."""
     assert ist_muell("Micron Fell After A Record Quarter, And That's The Opportunity (NASDAQ:MU)", "Seeking Alpha")

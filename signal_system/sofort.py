@@ -560,7 +560,7 @@ class Sofort:
         neu, gezeigt = [], self._fokus_gezeigt()
         for m in self.ticker.letzte(minuten):
             for a, e in eilnews.einordnungen(m, self.cfg["watchlist"]):
-                if a and a["symbol"] in sp["symbole"] and e.klasse != "Kurs bewegt sich" and (e.wirkung >= 2 or eilnews.serioes(m.quelle)):
+                if a and a["symbol"] in sp["symbole"] and e.klasse != "Kurs bewegt sich" and eilnews.serioes(m.quelle):
                     neu.append((a["symbol"], m, e))
         z = []
         for symbol, m, e in sorted(neu, key=lambda x: (x[2].wirkung, x[1].zeit), reverse=True):
@@ -568,6 +568,14 @@ class Sofort:
                 gezeigt.merken(m.titel, symbol, e.klasse, jetzt)
                 z.append(self._fokus_zeile(sp, symbol, m, e))
         return z
+
+    def _falsches_vergessen(self) -> None:
+        """Neue Regeln gelten auch rückwirkend: Eine gemerkte Schlagzeile, die heute als Werbung oder Meinung durchfiele, sperrt keinen Kauf mehr
+        und taucht in keinem Marktupdate mehr auf."""
+        for topf in ("schlagzeilen", "news_sperre"):
+            alle = self.zustand.get(topf) or {}
+            for symbol in [s for s, x in alle.items() if x.get("titel") and eilnews.ist_muell(x["titel"])]:
+                self.log(f"Vergessen ({symbol}): {alle.pop(symbol)['titel'][:120]}")
 
     def _schlagzeile(self, symbol: str, jetzt: datetime, stunden: float = 18) -> str:
         """Letzte wichtige Schlagzeile zu einer Aktie (für Marktupdates)."""

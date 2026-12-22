@@ -268,6 +268,22 @@ def test_kleine_nachricht_nur_frisch_und_in_ihrer_richtung(buehne):
     assert b.weiter(60, META=101.0) == [], "20 Minuten alt: für eine Kleinigkeit zu spät"
 
 
+def test_falsche_schlagzeile_wirkt_nach_einem_neustart_nicht_nach(buehne):
+    """Die „Gewinnwarnung“ eines Blogs sperrte am 22.12.2026 zwei Stunden lang Short-Käufe für Nvidia, auch nachdem der Fehler behoben war."""
+    b = buehne()
+    bis = (b.zeit + timedelta(hours=2)).isoformat()
+    blog = "Nvidia’s P/E is below the S&P 500’s, while its lower Q4 margin outlook and future pricing power concern the author."
+    echt = "Tesla wins EU approval for assisted driving rollout"
+    for symbol, titel in (("NVDA", blog), ("TSLA", echt)):
+        b.engine.zustand["news_sperre"][symbol] = {"bis": bis, "zeit": b.zeit.isoformat(), "stimmung": 0.5, "kritisch": False, "titel": titel}
+        b.engine.zustand["schlagzeilen"][symbol] = {"titel": titel, "zeit": b.zeit.isoformat(), "stimmung": 0.5, "link": "", "klasse": "Nachricht"}
+    assert b.engine._news_dagegen("NVDA", "SHORT")
+    b.engine.speichern()
+    neu = live_engine.LiveEngine(b.engine.cfg, senden=lambda t: None, log=lambda t: None)
+    assert neu._news_dagegen("NVDA", "SHORT") is None and neu._schlagzeile("NVDA", b.zeit) == ""
+    assert neu._news_dagegen("TSLA", "SHORT") and neu._schlagzeile("TSLA", b.zeit) == echt, "echte Nachrichten bleiben"
+
+
 def test_kein_doppel_wenn_der_sprung_alarm_die_nachricht_schon_nennt(buehne):
     b = buehne()
     b.weiter(20, AAPL=100.0)
@@ -796,6 +812,7 @@ def test_nachrichten_im_ueberblick_und_in_jedem_zwischenstand(buehne):
     assert "📰 Nichts Neues zu Nvidia." in b.texte[-1], b.texte[-1]
     b.meldung("Trump says he will veto the chip export bill", vor_sekunden=60, link="https://example.com/v")
     b.meldung("Nvidia CEO Huang to speak at CES on January 5", vor_sekunden=90, link="https://example.com/w")
+    b.meldung("Money Matters: Congress Passes AI Chip Export Restrictions Amid Nvidia Scandal", vor_sekunden=80, quelle="WKMG", link="https://example.com/x")
     stand(41)
     zeilen = [z for z in b.texte[-1].splitlines() if z[0] in "📈📉📰"]
     assert zeilen == ["📈 Exportregeln gelockert: Trump says he will veto the chip export bill (Reuters, 15:35)",

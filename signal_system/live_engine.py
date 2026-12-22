@@ -210,6 +210,7 @@ class LiveEngine(Sofort):
         self._app_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="app")
         self._hintergrund = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hintergrund")
         self._sendungen: list[Future] = []
+        self._falsches_vergessen()
 
     # ------------------------------------------------------------ Zustand & Senden
     def _lade_zustand(self) -> dict:

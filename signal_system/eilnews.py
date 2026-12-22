@@ -649,8 +649,25 @@ def _nur_am_rand(titel: str, aktie: dict) -> Einordnung | None:
     return None
 
 
+_GEWICHT = {k.name: k.wirkung for k in KLASSEN} | {"Konkurrenz": 2}
+# „JPMorgan rolls out tool to fight fraud“ ist kein Betrugsfall
+_SCHUTZ = re.compile(r"\b(?:fight\w*|prevent\w*|detect\w*|combat\w*|protect\w*|stop\w*|tackl\w*|curb\w*|against|warns?|victims?|anti-?)\b.{0,30}\b(?:fraud|betrug)|"
+                     r"\bfraud\w*\b.{0,20}\b(?:detection|prevention|protection|tools?|fighting|losses|scams?|victims?)\b", re.IGNORECASE)
+
+
 def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     """None = uninteressant. aktie None = Meldung zum Gesamtmarkt."""
+    e = _einordnen(m, aktie)
+    if e and aktie and not serioes(m.quelle):
+        e.kritisch = False
+        if e.wirkung == 1 and _GEWICHT.get(e.klasse, 1) < 2:
+            e.wirkung = 0  # Kleinigkeit aus unbekannter Quelle („iMac in Nepal vorgestellt“). Was den Kurs bewegt, steht Minuten später auch bei den großen
+    if e and e.kritisch and _SCHUTZ.search(m.titel):
+        e.kritisch = False
+    return e
+
+
+def _einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     if aktie and (serioes(m.quelle) or _SCHNELL_MARKT.search(m.quelle)) and (zahlen := firmenzahlen.lesen(m.titel)) and nennt(firmenzahlen.beginn(m.titel), aktie):
         return Einordnung(firmenzahlen.KLASSE, 3, 0.6 * firmenzahlen.richtung(zahlen), False)
     if ist_muell(m.titel, m.quelle):
@@ -693,7 +710,7 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
         e.wirkung = min(e.wirkung, 1)  # 10 Millionen Strafe bewegen keinen Weltkonzern
     if e.wirkung >= 2 and not serioes(m.quelle):
         e.wirkung = max(1, e.wirkung - 1)  # unbekannte Quelle: Der Kurs muss es bestätigen
-    if e.kritisch:
+    if e.kritisch and serioes(m.quelle) and not _SCHUTZ.search(m.titel):
         e.wirkung = 3
     return e
 
