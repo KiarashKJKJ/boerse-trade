@@ -103,7 +103,8 @@ def bea_werte(text: str) -> str:
 
 def census_werte(titel: str, text: str) -> str:
     """Einzelhandel und Bestellungen langlebiger Güter: Der Feed nennt die Veränderung zum Vormonat direkt."""
-    was = "retail sales" if re.search(r"\bretail and food services\b", titel, re.IGNORECASE) else "durable goods orders" if re.search(r"\bdurable goods\b", titel, re.IGNORECASE) else ""
+    was = next((name for anfang, name in (("advance monthly sales for retail", "retail sales"), ("advance monthly manufacturers", "durable goods orders"))
+                if titel.lower().startswith(anfang)), "")
     return f"US {was} m/m {m[1]}%" if was and (m := _MONATSWERT.search(text)) else ""
 
 
@@ -115,7 +116,10 @@ def bea_zahlen(tag: date | None = None) -> list[Meldung]:
             continue
         werte = bea_werte(text)
         if not werte and titel.lower().startswith("personal income and outlays"):  # die Inflation steht nur auf der verlinkten Seite
-            werte = bea_werte(seitentext(_hole(link).decode("utf-8", "replace")))
+            try:
+                werte = bea_werte(seitentext(_hole(link).decode("utf-8", "replace")))
+            except requests.RequestException:  # noch nicht online: Das BIP soll nicht darauf warten, gleich wird wieder gefragt
+                pass
         if werte:
             ergebnis.append(Meldung(werte, link, "US-Statistikamt", datetime.now(timezone.utc)))
     return ergebnis

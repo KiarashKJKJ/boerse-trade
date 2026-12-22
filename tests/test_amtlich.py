@@ -120,6 +120,8 @@ def test_nur_was_heute_veroeffentlicht_wurde(monkeypatch):
     assert gefragt == [amtlich.BEA, "https://amt.example/0"], "nur die Seite von heute"
     assert pce.titel.startswith("US core PCE m/m 0.4%") and bip.titel == "US GDP q/q 4.4%" and pce.quelle == bip.quelle == "US-Statistikamt"
     assert amtlich.bea_zahlen(date(2026, 12, 24)) == []
+    monkeypatch.setattr(amtlich.requests, "get", lambda url, **k: _Antwort(200, feed) if url == amtlich.BEA else _Antwort(404))
+    assert [m.titel for m in amtlich.bea_zahlen(date(2026, 12, 23))] == ["US GDP q/q 4.4%"], "die Seite zur Inflation fehlt noch: Das BIP wartet nicht darauf"
     prognosen = {"Kerninflation (PCE) zum Vormonat": ("0.2%", "0.3%"), "Wirtschaftswachstum (BIP, aufs Jahr gerechnet)": ("4.3%", "4.3%")}
     assert [z.text for m in (pce, bip) for z in konjunktur.lesen(m.titel, prognosen)] == [
         "Kerninflation (PCE) zum Vormonat: 0,4 %, erwartet 0,2 %, zuletzt 0,3 % → höher als erwartet",
@@ -160,8 +162,10 @@ def test_einzelhandel_steht_im_feed_des_statistikamts(monkeypatch):
     feed = _feed(("Advance Monthly Sales for Retail and Food Services", "Wed, 16 Dec 2026 08:30:00 -0500",
                   "U.S. retail and food services sales for November 2026 were $748.7 billion, virtually unchanged (+/-0.4 percent)* from the previous month.<p>"
                   "<br>November 2026: 0.0* % Change<br>October 2026 (r): +0.3 % Change<br></p>"),
-                 ("Manufacturing and Trade Inventories and Sales", "Wed, 16 Dec 2026 10:00:00 -0500", "October 2026: +0.7 % Change in Inventories"))
+                 ("Manufacturing and Trade Inventories and Sales", "Wed, 16 Dec 2026 10:00:00 -0500", "October 2026: +0.7 % Change in Inventories"),
+                 ("Advance Monthly Manufacturers' Shipments, Inventories, and Orders", "Thu, 24 Dec 2026 08:30:00 -0500", "New orders … November 2026: -2.1 % Change in New Orders"))
     monkeypatch.setattr(amtlich.requests, "get", lambda url, **k: _Antwort(200, feed))
+    assert [m.titel for m in amtlich.census_zahlen(date(2026, 12, 24))] == ["US durable goods orders m/m -2.1%"]
     m, = amtlich.census_zahlen(date(2026, 12, 16))
     z, = konjunktur.lesen(m.titel, {"Einzelhandelsumsätze zum Vormonat": ("0.3%", "0.3%")})
     assert z.text == "Einzelhandelsumsätze zum Vormonat: 0,0 %, erwartet 0,3 %, zuletzt 0,3 % → niedriger als erwartet"

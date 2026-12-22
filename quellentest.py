@@ -199,7 +199,7 @@ def teste_amtlich() -> None:
     for tag in sorted({e[0] for e in census if e[0]}, reverse=True):
         if werte := "; ".join(m.titel for m in amtlich.census_zahlen(tag)):
             print(f"Census {tag}: {werte}")
-    print("  Themen: " + " | ".join(e[1] for e in census))
+    print("  " + "\n  ".join(f"{e[0]} {e[1]}: {e[2][:300]}" for e in census if "advance monthly" in e[1].lower()))
     heute = datetime.now(timezone.utc).date()
     for thema in ("inflation", "jobs", "erzeugerpreise"):
         lies(f"Arbeitsministerium, {thema}", lambda: amtlich.bls_zahlen(thema, heute))
