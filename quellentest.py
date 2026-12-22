@@ -657,8 +657,27 @@ def teste_scheine() -> None:
         except Exception as e:
             return [f"  Informationsblatt: {type(e).__name__}: {str(e)[:200]}"]
 
+    def verweise(url: str) -> list[str]:
+        """Wohin verlinkt die Produktseite für das Informationsblatt?"""
+        try:
+            t0 = time.monotonic()
+            r = requests.get(url, headers=kopf, timeout=40)
+            zeilen = [f"\n== {url}: HTTP {r.status_code} nach {time.monotonic() - t0:.1f} s, {r.headers.get('content-type')}, {len(r.content)} Bytes"]
+            letzte = -1000
+            for m in re.finditer(r"(?i)\bkid|priip|basisinfo|informationsblatt", r.text if b"%PDF" not in r.content[:9] else ""):
+                if m.start() - letzte > 220:
+                    letzte = m.start()
+                    zeilen.append("     …" + re.sub(r"\s+", " ", r.text[max(0, m.start() - 110):m.start() + 160]))
+            return zeilen[:25]
+        except Exception as e:
+            return [f"\n== {url}: {type(e).__name__}: {str(e)[:200]}"]
+
     with ThreadPoolExecutor(4) as pool:
-        auftraege = [pool.submit(register, i) for isins in TESTSCHEINE.values() for i in isins] + [pool.submit(blatt, i) for i in ("DE000HS4ZUK6", "DE000HM5Y916")]
+        auftraege = [pool.submit(register, i) for i in ("DE000HS4ZUK6", "DE000VM4S9K1")] + [pool.submit(blatt, "DE000HS4ZUK6")]
+        auftraege += [pool.submit(verweise, u) for u in (
+            "https://keyinvest-de.ubs.com/produkt/detail/index/isin/DE000WA9FEW7", "https://www.sg-zertifikate.de/product-details/sx4ep8",
+            "https://www.sg-zertifikate.de/EmcWebApi/api/Downloads/document/mostrecent/KID/DE000SX4EP85",
+            "https://markets.vontobel.com/de-de/produkte/hebel/turbo-optionsscheine-open-end/DE000VM4S9K1")]
         for a in auftraege:
             print("\n".join(a.result()))
 
