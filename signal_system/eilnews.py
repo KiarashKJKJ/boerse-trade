@@ -26,7 +26,7 @@ import requests
 from . import amtlich, firmenzahlen, konjunktur, marktnews
 from .config import schwerpunkt
 from .data import USER_AGENT
-from .news import Meldung, _passt, ist_feed, parse_rss
+from .news import Meldung, _passt, ist_feed, parse_rss, suchbegriff
 from .sentiment import KRITISCH, bewerte_titel
 
 # ---------------------------------------------------------------- 1. Aussortieren
@@ -284,6 +284,9 @@ _PRAESIDENT_SPRICHT = re.compile(rf"^(?=.*\b(?:trump|white house|weißes haus)\b
                                  r"(?!.*\b(?:sign|signs|signed|signing|veto\w*|approv\w*|enact\w*|pass(?:es|ed)?|clear(?:s|ed)|vote[sd]?|adopt\w*|back(?:s|ed)|support\w*|endors\w*|heads? to|sen[dt]s?|awaits?)\b)", re.IGNORECASE)
 _AUFFORDERUNG = re.compile(r"\b(?:urg(?:es?|ed|ing)|calls? on|asks?|press(?:es)?|push(?:es)?|wants?|tells?|begs?|fordert)\b.{0,30}\b(?:trump|president|congress|senate|house)\b.{0,20}\b(?:to|not to) \w+", re.IGNORECASE)
 _FIRMA_SPRICHT = re.compile(r"\b(?:nvidia|amd|broadcom|micron|huang)\b(?:['’]s)?\s+(?:\w+\s+){0,3}?(?:responds?|says?|sees|expects?|comments?|reacts?|calls?)\b", re.IGNORECASE)
+_EIGENE_KONTROLLE = re.compile(r"\bcompliance (?:overhaul|program\w*|push|team|plan|effort|measures?|changes?|chief|officer|unit)\b|"
+                               r"\b(?:overhauls?|tightens?|strengthens?|steps? up|boosts?|bolsters?|beefs? up|revamps?|verschärft|verstärkt)\s+(?:[\w-]+\s+){0,3}(?:compliance|interne\w* kontrollen)\b", re.IGNORECASE)
+_STAAT = re.compile(r"\b(?:us|u\.s\.?|trump\w*|congress|house|senat\w*|commerce|washington|lawmakers?|chin\w+|beijing|eu|usa)\b", re.IGNORECASE)
 _WIDERSTAND = re.compile(r"\b(?:block\w*|reject\w*|oppos\w*|refus\w*|against|fail\w*|unless)\b", re.IGNORECASE)
 _VERNEINT = re.compile(r"\b(?:not|no|never|denies|denied|unlikely to|rules out|without|kein\w*|nicht|dementiert)\b", re.IGNORECASE)
 
@@ -354,6 +357,8 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
         treffer = [k for k in treffer if not k.name.startswith("Übernahme")]
     if _SUBVENTION.search(titel) and not re.search(r"export|curb|\bban|china", titel, re.IGNORECASE):
         treffer = [k for k in treffer if not k.name.startswith("Exportregeln")]  # „$52 billion chip subsidies bill“ ist Geld, kein Verbot
+    if _EIGENE_KONTROLLE.search(titel) and not _STAAT.search(titel):
+        treffer = [k for k in treffer if not k.name.startswith("Exportregeln")]  # „Huang details compliance overhaul to curb export-control leaks“
     if _TECHNIK_UPGRADE.search(titel) and not _ANALYST.search(titel):
         treffer = [k for k in treffer if k.name != "Hochgestuft"]
     if _HACKER_BERICHT.search(titel):
@@ -388,7 +393,7 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
 
 
 # „Nvidia-Chips“, „Tesla-Rückruf“: gehört zur Firma. „Apple-Zulieferer“ oder „Meta-Analyse“ nicht.
-_ANHAENGSEL = r"-(?:chips?|aktien?|chefs?|chefin|konzern|gründer|rückrufe?|verkäufe?|verkauf|absatz|produktion|gewinn|umsatz|zahlen|werke?|exporte?|autos?|fahrzeuge?)\b"
+_ANHAENGSEL = r"-(?:chips?|aktien?|chefs?|chefin|konzern|gründer|rückrufe?|verkäufe?|verkauf|absatz|produktion|gewinn|umsatz|zahlen|werke?|exporte?|autos?|fahrzeuge?|bonität|(?:kredit|bonitäts)?ratings?)\b"
 
 
 # Obst, Regenwald, Krypto-Orakel, Flughafen Belgrad: klingt wie die Firma, ist sie aber nicht
@@ -697,8 +702,8 @@ def _nur_am_rand(titel: str, aktie: dict) -> Einordnung | None:
 
 
 # Ratingagenturen bewerten, wie sicher eine Firma ihre Schulden zurückzahlt: „S&P cuts Nvidia outlook to negative“ ist keine Gewinnwarnung
-_AGENTUR = re.compile(r"\bs&p\b(?!\s?(?:\d|(?:mid|small)[- ]?cap|futures|index|dow\b))|\bmoody['’]?s\b|\bfitch\b|\bdbrs\b|\bratingagentur\w*|\bcredit ratings?\b|\bkreditrating\w*|\bkreditwürdigkeit\b|\bbonität\w*", re.IGNORECASE)
-_NOTE = re.compile(r"\b(?:credit\w*|\w*ratings?|outlook|downgrad\w*|upgrad\w*|junk|investment[- ]grade|bonität\w*|kreditwürdigkeit|ausblick|stuft|\w+stufung)\b|(?-i:\b(?:AAA|AA|BBB|BB|Aaa|(?:Aa|Baa|Ba)[123])\b)", re.IGNORECASE)
+_AGENTUR = re.compile(r"\bs&p\b(?!\s?(?:\d|(?:mid|small)[- ]?cap|futures|index|dow\b))|\bmoody['’]?s\b|\bfitch\b|\bdbrs\b|\bratingagentur\w*|\bcredit ratings?\b|\bkredit(?:rating|note)\w*|\bkreditwürdigkeit\b|\bbonität\w*", re.IGNORECASE)
+_NOTE = re.compile(r"\b(?:credit\w*|\w*ratings?|outlook|downgrad\w*|upgrad\w*|junk|investment[- ]grade|bonität\w*|kreditnote|kreditwürdigkeit|ausblick|stuft|\w+stufung)\b|(?-i:\b(?:AAA|AA|BBB|BB|Aaa|(?:Aa|Baa|Ba)[123])\b)", re.IGNORECASE)
 _NOTE_BLEIBT = re.compile(r"\b(?:re)?(?:affirm\w*|confirm\w*)\b|\b(?:maintains?|keeps?|holds?|bestätigt|belässt)\b", re.IGNORECASE)
 _NOTE_RUNTER = re.compile(r"\b(?:downgrad\w*|cuts?|lower(?:s|ed)?|slash\w*|los(?:es|t)|strip\w*|senkt|gesenkt|verliert|herab\w*|abstufung)\b|\bstuft\b.{0,60}\bab\b", re.IGNORECASE)
 _NOTE_HOCH = re.compile(r"\b(?:upgrad\w*|rais(?:es|ed)|lift(?:s|ed)|hebt|angehoben|hochgestuft|hochstufung)\b|\bstuft\b.{0,60}\bhoch\b", re.IGNORECASE)
@@ -707,14 +712,14 @@ _AUSBLICK_RUNTER = re.compile(r"\b(?:to|on|auf|watch|creditwatch|outlook|ausblic
                               r"\b(?:cuts?|lower(?:s|ed)?|senkt)\b.{0,40}\b(?:outlook|ausblick)\b", re.IGNORECASE)
 _AUSBLICK_HOCH = re.compile(r"\b(?:to|auf) (?:positiv\w*|stab\w+ from negative)|\bpositive (?:watch|outlook)\b|\breview\b.{0,20}\bupgrade\b|\b(?:raises?|lifts?|hebt)\b.{0,40}\b(?:outlook|ausblick)\b|"
                             r"\b(?:removes?|removed|takes?|off)\b.{0,50}\b(?:watch|creditwatch)\b", re.IGNORECASE)
-_NOTE_VON = re.compile(r"\b(?i:downgrades?|cuts?|lowers?|upgrades?|raises?|affirms?|places?|puts?|stuft|senkt)\s+(?!(?:Credit|Rating|Outlook|Ausblick|Debt|To|Its|Unit|Kredit\w*|A{1,3}|B{1,3})\b)([A-ZÄÖÜ][\w.&-]*(?:\s[A-ZÄÖÜ][\w.&-]*)?)")
+_NOTE_VON = re.compile(r"\b(?i:downgrades?|cuts?|lowers?|upgrades?|raises?|affirms?|places?|puts?|stuft|senkt)\s+(?!(?:Credit|Rating|Outlook|Ausblick|Debt|To|Its|Unit|Kredit\w*|Bonität\w*|Note|A{1,3}|B{1,3})\b)([A-ZÄÖÜ][\w.&-]*(?:\s[A-ZÄÖÜ][\w.&-]*)?)")
 
 
 def _kreditnote(titel: str, aktie: dict) -> Einordnung | None:
     """„S&P downgrades Nvidia to 'AA-'; outlook negative“: das Urteil einer Ratingagentur über diese Firma."""
     if not _AGENTUR.search(titel) or not _NOTE.search(titel) or ((x := _NOTE_VON.search(titel)) and not nennt(x[1], aktie)):
         return None
-    note_neu = bool(re.search(r"\bdowngrad(?:es?|ed|ing)\b(?! (?:watch|review))|\bupgrad(?:es?|ed|ing)\b|\b\w*rating\b|\bstuft\b|(?-i:\b(?:AAA|AA|BBB|BB|Aaa|(?:Aa|Baa|Ba)[123])\b)", titel, re.IGNORECASE)) \
+    note_neu = bool(re.search(r"\bdowngrad(?:es?|ed|ing)\b(?! (?:watch|review))|\bupgrad(?:es?|ed|ing)\b|\b\w*rating\b|\b(?:kredit|bonitäts)note\b|\bstuft\b|(?-i:\b(?:AAA|AA|BBB|BB|Aaa|(?:Aa|Baa|Ba)[123])\b)", titel, re.IGNORECASE)) \
         and not _NOTE_BLEIBT.search(titel) and not re.search(r"\b(?:review|watch|creditwatch|warns?|could|may|might)\b|\b(?:risks?|at risk of)\s+(?:a\s+)?(?:\w+\s+)?(?:downgrad|cut|losing)", titel, re.IGNORECASE)
     for runter, note, ausblick in ((True, _NOTE_RUNTER, _AUSBLICK_RUNTER), (False, _NOTE_HOCH, _AUSBLICK_HOCH)):
         if note_neu and note.search(titel) and not (runter and _NOTE_HOCH.search(titel)):
@@ -1072,7 +1077,7 @@ def rueckblick_quellen(aktien: list[dict], stunden: float) -> list[Quelle]:
     """Google News über einen längeren Zeitraum, nur für einen Überblick: Die laufenden Feeds reichen eine Stunde zurück, da fehlt
     mittags schon die Exklusivmeldung vom Morgen. Einmal nur große Redaktionen, einmal alle."""
     return [Quelle(f"Rückblick {a['symbol']} {art}", 300, _feed("https://news.google.com/rss/search?q=" + quote_plus(
-                f'"{a["suche"][0]}"{zusatz} when:{max(1, round(stunden))}h') + "&hl=en-US&gl=US&ceid=US:en", "Google News", versuche=3))
+                f'{suchbegriff(a)}{zusatz} when:{max(1, round(stunden))}h') + "&hl=en-US&gl=US&ceid=US:en", "Google News", versuche=3))
             for a in aktien for art, zusatz in (("groß", f" ({_GROSSE_SEITEN})"), ("alle", ""))]
 
 
@@ -1116,7 +1121,7 @@ def quellen_aus_config(cfg: dict) -> list[Quelle]:
         if a.get("region") == "US" and takt_yahoo > 0:
             ergebnis.append(Quelle(f"Yahoo {a['symbol']}", takt_yahoo, lambda s=a["symbol"]: yahoo_aktiennews(s)))
         if takt_google > 0:
-            q = quote_plus(f'"{a["suche"][0]}" when:1h')
+            q = quote_plus(f'{suchbegriff(a)} when:1h')
             for sprache in ("hl=de&gl=DE&ceid=DE:de", "hl=en-US&gl=US&ceid=US:en"):
                 ergebnis.append(Quelle(f"Google {a['symbol']} {sprache[3:5]}", takt_google,
                                        _feed(f"https://news.google.com/rss/search?q={q}&{sprache}", "Google News")))

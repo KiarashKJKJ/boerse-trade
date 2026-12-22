@@ -122,12 +122,17 @@ def hole_feed(url: str, quelle: str, timeout: float = 20, versuche: int = 2) -> 
     return []
 
 
+def suchbegriff(aktie: dict) -> str:
+    """Alle Namen der Firma für die Suche bei Google News: Die großen Redaktionen schreiben „Google“, kaum „Alphabet“."""
+    namen = " OR ".join(f'"{s}"' for s in aktie["suche"])
+    return f"({namen})" if len(aktie["suche"]) > 1 else namen
+
+
 def feeds_fuer_aktie(aktie: dict) -> list[tuple[str, str]]:
     """Feed-URLs für eine Aktie: Yahoo Finance (englisch) + Google News (de/en)."""
     sym = aktie["symbol"]
-    begriff = aktie["suche"][0]
-    q = quote_plus(f'"{begriff}" Aktie when:3d')
-    q_en = quote_plus(f'"{begriff}" stock when:3d')
+    q = quote_plus(f'{suchbegriff(aktie)} Aktie when:3d')
+    q_en = quote_plus(f'{suchbegriff(aktie)} stock when:3d')
     return [
         (f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={sym}&region=US&lang=en-US", "Yahoo Finance"),
         (f"https://news.google.com/rss/search?q={q}&hl=de&gl=DE&ceid=DE:de", "Google News"),

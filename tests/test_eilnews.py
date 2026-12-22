@@ -10,7 +10,7 @@ import requests
 
 from signal_system.config import lade_config
 from signal_system.eilnews import (KeinFeed, NewsGedaechtnis, betroffen, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, einordnungen, fokus_lage, ist_muell,
-                                   lies_telegram, marktrelevant, nennt, quellen_aus_config, saeubern, serioes, zahlenzeilen)
+                                   lies_telegram, marktrelevant, nennt, quellen_aus_config, rueckblick_quellen, saeubern, serioes, zahlenzeilen)
 from signal_system.news import Meldung
 
 ORDNER = Path(__file__).resolve().parent.parent
@@ -490,6 +490,10 @@ def test_richtige_nachrichten_bleiben(symbol, titel, klasse, richtung):
     ("NVDA", "Nvidia loses its AA rating as S&P cites leadership turmoil", "Kreditwürdigkeit herabgestuft"),
     ("NVDA", "S&P senkt Kreditrating von Nvidia auf AA-", "Kreditwürdigkeit herabgestuft"),
     ("NVDA", "Ratingagentur S&P stuft Nvidia herab", "Kreditwürdigkeit herabgestuft"),
+    ("NVDA", "S&P senkt Bonitätsrating von NVIDIA – Negativer Ausblick wegen Governance-Bedenken", "Kreditwürdigkeit herabgestuft"),
+    ("NVDA", "Nvidia-Aktie: S&P senkt die Bonitätsnote – am Geld liegt es nicht", "Kreditwürdigkeit herabgestuft"),
+    ("NVDA", "S&P stuft Nvidia-Bonität ab", "Kreditwürdigkeit herabgestuft"),
+    ("ORCL", "Moody's senkt Kreditnote von Oracle", "Kreditwürdigkeit herabgestuft"),
     ("NVDA", "S&P cuts Nvidia outlook to negative", "Kreditwürdigkeit in Gefahr"),
     ("NVDA", "Moody's cuts Nvidia's outlook to negative from stable", "Kreditwürdigkeit in Gefahr"),
     ("NVDA", "Moody's places Nvidia ratings on review for downgrade", "Kreditwürdigkeit in Gefahr"),
@@ -593,6 +597,31 @@ def test_ueberblick_zur_aktie_des_tages_reicht_bis_zum_letzten_us_schluss(monkey
     gefragt.clear()
     ohne = fokus_lage([Quelle("Test", 60, lambda: [m("Nvidia CEO visits Taipei night market", "Reuters", 10)])], list(AKTIEN.values()), ["NVDA"], 17, jetzt=JETZT)
     assert [e.wirkung for _, _, e in ohne] == [0] and not gefragt, "Unwichtiges nur, wenn es sonst nichts gibt; ohne Google kein Rückblick"
+
+
+def test_google_sucht_mit_allen_namen_der_firma(monkeypatch):
+    """22.12.2026: Im Überblick zu Alphabet fehlte Italiens Ermittlung – gesucht wurde nur nach „Alphabet“, geschrieben hatten alle „Google“."""
+    from urllib.parse import unquote_plus
+    from signal_system.news import feeds_fuer_aktie
+    alphabet = {"symbol": "GOOGL", "name": "Alphabet", "region": "US", "suche": ["Alphabet", "Google"], "auch": ["YouTube"]}
+    gefragt = []
+    monkeypatch.setattr("signal_system.eilnews.requests.get", lambda url, **k: gefragt.append(unquote_plus(url)) or _Antwort(text="<rss><channel></channel></rss>"))
+    for q in rueckblick_quellen([alphabet], 20) + [q for q in quellen_aus_config({"news": {}, "watchlist": [alphabet]}) if q.name.startswith("Google")]:
+        q.holen()
+    assert len(gefragt) == 4 and all('q=("Alphabet" OR "Google") ' in u for u in gefragt), gefragt
+    assert all('("Alphabet" OR "Google")' in unquote_plus(u) for u, name in feeds_fuer_aktie(alphabet) if name == "Google News")
+    assert 'q="Nvidia" Aktie' in unquote_plus(feeds_fuer_aktie(AKTIEN["NVDA"])[1][0]), "ein Name braucht keine Klammer"
+
+
+@pytest.mark.parametrize("titel, verbot", [
+    ("Nvidia CEO Huang details compliance overhaul to rebuild trust, curb export-control leaks", False),   # 22.12.2026
+    ("Nvidia tightens export-control compliance after internal review", False),
+    ("Nvidia overhauls compliance after US bars chip exports to China", True),
+    ("Nvidia faces new U.S. export controls on AI chips", True),
+])
+def test_eigene_kontrollen_der_firma_sind_kein_neues_verbot(titel, verbot):
+    e = einordnen(m(titel, "Reuters"), AKTIEN["NVDA"])
+    assert (e is not None and e.klasse == "Exportregeln und Verbote" and e.wirkung == 3) is verbot, e
 
 
 def test_ueberblick_nennt_jedes_thema_zuerst_einmal():
