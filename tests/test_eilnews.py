@@ -249,7 +249,7 @@ def test_unbekannte_quelle_braucht_den_kurs_als_bestaetigung():
     ("Fed cuts rates by 25 basis points", "Zinsentscheid", 0),
     ("Fed's Powell: No rush to cut rates again", "Aussage der Notenbank", 0),
     ("Trump says new 25% tariffs on imported semiconductors will start in January", "Zölle", -1),
-    ("US Supreme Court rules against Trump's reciprocal tariffs", "Gerichtsurteil zu Zöllen", 0),
+    ("US Supreme Court rules against Trump's reciprocal tariffs", "Gerichtsurteil zu Zöllen", 1),
     ("China to suspend rare earth export controls for one year", "Entspannung zwischen USA und China", 1),
     ("China retaliates with new export curbs on rare earths", "Streit zwischen USA und China", -1),
     ("US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)", "US-Konjunkturdaten", 0),

@@ -167,14 +167,24 @@ def test_markt_in_echtzeit_statt_verspaetetem_future(buehne):
 def test_nach_der_marktmeldung_keine_flut_von_einzelnen(buehne):
     b = buehne()
     b.weiter(240, NVDA=100.0, AAPL=100.0, META=100.0, MSFT=100.0, TSLA=100.0, QQQ=100.0)
-    b.meldung("Fed's Powell says economy faces new risks", quelle="FinancialJuice", vor_sekunden=60)
+    b.meldung("Trump says Wall Street has had a great year", quelle="FinancialJuice", vor_sekunden=60)
     texte = b.weiter(80, QQQ=98.9, NVDA=99.4)
     assert len(texte) == 1 and texte[0].startswith("⚡ Der Markt fällt: Nasdaq −"), texte
-    assert "📰 " in texte[0] and "Powell says economy faces new risks" in texte[0], "was kurz davor gemeldet wurde"
+    assert "📰 " in texte[0] and "Wall Street has had a great year" in texte[0], "was kurz davor gemeldet wurde"
     # Aktien ziehen nach: keine Einzelmeldungen – außer eine bricht viel stärker ein als der Markt
     assert b.weiter(80, NVDA=98.2, AAPL=98.6, META=98.7) == []
     texte = b.weiter(60, TSLA=96.5)
     assert len(texte) == 1 and texte[0].startswith("⚡ Tesla −"), texte
+
+
+def test_nachricht_mit_kursreaktion_wird_nicht_gleich_wiederholt(buehne):
+    b = buehne()
+    b.weiter(240, NVDA=100.0, AAPL=100.0, META=100.0, QQQ=100.0)
+    b.meldung("Fed's Powell says economy faces new risks", quelle="FinancialJuice", vor_sekunden=60)
+    texte = b.weiter(60, QQQ=99.3, NVDA=99.1, AAPL=99.2)
+    assert len(texte) == 1 and texte[0].startswith("🌍 Markt: Aussage der Notenbank") and "seit der Meldung −0,3 %" in texte[0], texte
+    texte = b.weiter(80, QQQ=97.8)
+    assert len(texte) == 1 and texte[0].startswith("⚡ Der Markt fällt: Nasdaq −"), f"viel stärker als gemeldet: {texte}"
 
 
 def test_sprung_in_deine_richtung_bleibt_still(buehne):
@@ -420,3 +430,14 @@ def test_app_fragen_und_startseite(buehne):
     assert len(s["w"][0]["m"]) == 20 and s["li"] is True and "rb" not in s
     (ordner("data") / "tagestest.json").write_text('{"stand": "2026-12-22", "tage": 716, "trades": 2493, "treffer": 0.483, "je_trade": -3.16}')
     assert b.engine.stand_daten(b.zeit)["rb"] == [716, 2493, 0.48, -3.16]
+
+
+def test_aktie_mit_nachricht_und_reaktion_meldet_den_sprung_nicht_doppelt(buehne):
+    b = buehne()
+    b.weiter(240, TSLA=100.0)
+    b.weiter(8, TSLA=98.0)
+    b.meldung("Tesla finance chief steps down", quelle="CNBC", vor_sekunden=30)
+    texte = b.weiter(80, TSLA=97.8)
+    assert len(texte) == 1 and texte[0].startswith("📰 Tesla") and "seit der Meldung −2" in texte[0], texte
+    texte = b.weiter(60, TSLA=94.0)
+    assert len(texte) == 1 and texte[0].startswith("⚡ Tesla −"), f"fällt viel weiter als gemeldet: {texte}"

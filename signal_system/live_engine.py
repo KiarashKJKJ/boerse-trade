@@ -196,6 +196,7 @@ class LiveEngine(Sofort):
         self._spruenge: dict = {}
         self._news_warten: list[dict] = []
         self._grund_offen: dict = {}
+        self._news_reaktion: dict = {}   # Aktie oder "_MARKT" -> (Zeit, Bewegung): Nachricht, die schon mit Kursreaktion raus ist
         self._reif: dict = {}
         self._bald_seit: datetime | None = None
         self._stand_zeit, self._stand_sofort = -1e9, False

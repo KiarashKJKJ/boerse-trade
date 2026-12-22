@@ -195,6 +195,11 @@ class Sofort:
             letzte = gemeldet.get(schluessel(name, bewegung))
             return bool(letzte) and jetzt - datetime.fromisoformat(letzte) < frist
 
+        def schon_erzaehlt(name: str, bewegung: float) -> bool:
+            """Stand die Bewegung gerade erst bei der Nachricht dabei („seit der Meldung −2,0 %“)?"""
+            n = self._news_reaktion.get(name)
+            return bool(n) and jetzt - n[0] < timedelta(minutes=4) and n[1] * bewegung > 0 and abs(bewegung) < 1.5 * abs(n[1])
+
         markt, viertelstunde = str(sc.get("markt_symbol", "QQQ")), timedelta(minutes=15)
         for sym in [a["symbol"] for a in self.cfg["watchlist"] if a.get("region") == "US"] + [markt]:
             if self.zustand["pause"] and not self.depot.offen_fuer(sym):
@@ -210,14 +215,18 @@ class Sofort:
                 gemeldet[schluessel(sym, sprung.bewegung)] = jetzt.isoformat()
                 continue
             if t is None and abs(sprung.bewegung) < 2.2 * schwelle and vor_kurzem("_MARKT", sprung.bewegung, viertelstunde):
-                continue  # zieht nur mit dem Markt mit, das ist schon gemeldet
+                continue  # zieht nur mit dem Markt mit (oder der Markt selbst: kaum mehr als schon gemeldet)
+            if schon_erzaehlt(sym, sprung.bewegung):
+                continue
             alt = self._spruenge.get(sym)
             self._spruenge[sym] = (sprung, alt[1] if alt else jetzt)
         # Kurz sammeln: Oft springen mehrere Aktien im selben Moment
         if not self._spruenge or jetzt - min(s for _, s in self._spruenge.values()) < timedelta(
                 seconds=float(sc.get("sammeln_sekunden", 10))):
             return
-        gesammelt, self._spruenge = {k: v[0] for k, v in self._spruenge.items()}, {}
+        gesammelt, self._spruenge = {k: v[0] for k, v in self._spruenge.items() if not schon_erzaehlt(k, v[0].bewegung)}, {}
+        if not gesammelt:
+            return
         for sym, s in gesammelt.items():
             gemeldet[schluessel(sym, s.bewegung)] = jetzt.isoformat()
         future = gesammelt.pop(markt, None)
@@ -399,6 +408,10 @@ class Sofort:
         if t:
             z.append(self._position_zeile(symbol, dagegen=stimmung != 0 and (stimmung > 0) != (t.richtung == "LONG")))
         self._gedaechtnis.merken(m.titel, symbol, e.klasse, jetzt)
+        if reagiert:
+            self._news_reaktion[symbol] = (jetzt, r)
+            if a is None:  # Aktien, die nur mitziehen, brauchen keine eigene Meldung mehr
+                self.zustand.setdefault("sprung", {})[f"_MARKT|{'hoch' if r > 0 else 'runter'}"] = jetzt.isoformat()
         zeiten = self.zustand.setdefault("news_zeiten", [])
         zeiten.append(jetzt.isoformat())
         self.zustand["news_zeiten"] = zeiten[-40:]

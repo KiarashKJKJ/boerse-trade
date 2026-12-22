@@ -24,7 +24,8 @@ from urllib.parse import quote_plus
 import requests
 
 from .data import USER_AGENT
-from .kalender import zahl_deutsch
+from . import marktnews
+from .marktnews import konjunktur_deutsch  # noqa: F401  (auch von sofort.py benutzt)
 from .news import Meldung, _passt, hole_feed
 from .sentiment import KRITISCH, bewerte_titel
 
@@ -36,10 +37,11 @@ _MUELL = re.compile("|".join((
     r"\b\d+ .{0,40}\b(stocks?|aktien|reasons?|things|charts|gründe)\b", r"\bstocks? to (buy|watch|own|avoid)\b",
     r"\bhere'?s (why|what|how)\b", r"\bwhat (to know|you need|investors|it means|history)\b", r"\bhow (to|i|much|many)\b",
     r"\b(will|could|can|would) .{0,60}\bby (20[2-9]\d|the end)\b", r"\b(price )?predictions?\b", r"\bin (5|10|five|ten|20) years\b",
-    r"\bif you('d| had)? (invested|bought|put)\b", r"\bi (put|bought|sold|own|have|am|'m|want)\b", r"\bmy (nephew|son|wife|husband|portfolio|401)",
+    r"\bif you('d| had)? (invested|bought|put)\b", r"(?<!: )\bi (put|bought|sold|own|have|am|'m|want)\b", r"\bmy (nephew|son|wife|husband|portfolio|401)",
     r"\b(motley fool|zacks)\b", r"\b(millionaire|retire(ment)? (rich|early)|billionaire)\b",
     r"\b(undervalued|overvalued|valuation|fair value|bull case|bear case|bullish or bearish)\b", r"\bopinion\b", r"^analysis:",
-    r"\b(vs\.?|versus)\b", r"\bstock market today\b", r"\b(market|morning|evening|week(ly)?|daily) (recap|wrap|brief(ing)?|preview|bid)\b",
+    r"\b(vs\.?|versus)\b(?!\s*[-+−$€]*\d)", r"\bstock market today\b", r"\b(news|markets?|morning|evening|week(ly)?|daily) (recap|wrap|brief(ing)?|preview|bid|ahead)\b",
+    r"\b(technical analysis|economic calendar|main events|key levels|futures analysis)\b",
     r"\bwinners and losers\b", r"\bmost active\b", r"\b(podcast|video|webinar|quiz|gift guide|deals? of the day|black friday)\b",
     r"\bfive charts\b", r"\bin charts\b", r"\?\s*$", r"\bbuy or goodbye\b", r"\bnext nvidia\b", r"\bmade .{0,20}\brich\b",
     r"^form \d", r"\bform 4\b", r"\b\d+ ?% off\b", r"\brelease notes\b", r"\bexercises options\b",
@@ -176,23 +178,6 @@ KLASSEN = (
     _k("Neues Produkt", 1, 1, r"\b(?:unveil|launch|introduc|debut|roll)(?:s|es|ed)?\b(?: out)?|\bannounces?\b.{0,40}\b(?:new|next[- ]gen\w*|platform|chip|model)\b|\bstellt\b.{0,40}\bvor\b|\bkündigt\b.{0,40}\ban\b"),
 )
 
-# Meldungen, die den ganzen Markt bewegen (nur aus den schnellen, seriösen Quellen)
-_ZAHL = r"[-+]?\d+(?:[.,]\d+)?"
-MARKT_KLASSEN = (
-    _k("Zinsentscheid", 3, 0, r"^(?!.*\b(?:expect\w*|seen|likely|may|might|could|should|traders?|bets?|pric\w+|odds|probab\w+|calls? (?:for|on)|urges?|wants?|says?|economists?|analysts?)\b).*\b(?:fed|fomc|federal reserve)\b(?!['’]s| chair| gov).{0,40}\b(?:cuts?|hikes?|raises?|lowers?|holds?|leaves?|keeps?|unchanged|maintains?)\b.{0,40}\b(?:rates?|bps|basis points|%)|\bemergency rate\b|\bfed senkt\b|\bfed erhöht\b|\bfed lässt\b"),
-    _k("Aussage der Notenbank", 2, 0, r"\b(?:powell|fed chair\w*|fed['’]s \w+|fomc minutes)\b.{0,90}\b(?:rates?|inflation|cuts?|hikes?|easing|policy|labor market|tariffs?)\b"),
-    _k("US-Konjunkturdaten", 3, 0, rf"\b(?:us|u\.s\.|american)\b.{{0,40}}\b(?:cpi|core pce|pce|ppi|nonfarm|non-farm|payrolls|unemployment rate|jobless claims|initial claims|gdp|retail sales|ism|consumer confidence|jolts)\b.{{0,60}}(?:actual|{_ZAHL} ?%?.{{0,20}}\b(?:vs|est|exp|forecast|fcst|previous|prev))"),
-    _k("Zölle", 3, -1, rf"^(?!.*\b(?:court|judges?)\b).*?(?:\btariffs?\b.{{0,60}}(?:{_ZAHL} ?%|\b(?:impos\w+|announc\w+|rais\w+|doubl\w+|threat\w+|effective|new|on all|start\w*|begin\w*|take effect|go into effect|kick in)\b)|"
-                      rf"(?:{_ZAHL} ?%|\b(?:new|additional|higher|sweeping|reciprocal|retaliatory|impos\w+|announc\w+|threat\w+|sign\w*|slap\w*|hit\w*|rais\w+|doubl\w+)\b).{{0,40}}\btariffs?\b|\bstrafzölle\b|\bneue zölle\b)"),
-    _k("Gerichtsurteil zu Zöllen", 2, 0, r"\b(?:court|judges?)\b.{0,80}\btariffs?\b|\btariffs?\b.{0,80}\b(?:court|judges?)\b"),
-    _k("Zölle gelockert", 3, 1, r"\b(?:paus\w+|delay\w*|suspend\w*|scrap\w*|lift\w*|lower\w*|remov\w*|exempt\w*|roll\w* back)\b.{0,40}\btariffs?\b|\btariffs?\b[^,;]{0,40}\b(?:paus\w+|delay\w*|suspend\w*|cut|cuts|lower\w*|remov\w*|exempt\w*|struck down|lifted|rollback)\b|\btrade deal\b.{0,30}\b(?:reached|signed|agreed|done)\b|\bzölle\b.{0,30}\b(?:ausgesetzt|gesenkt|gestoppt)\b"),
-    _k("Streit zwischen USA und China", 2, -1, r"\b(?:china|beijing)\b.{0,60}\b(?:retaliat\w+|rare earths?|countermeasures?|export (?:ban|controls?|curbs?))\b|\btrade war\b.{0,40}\b(?:escalat\w+|widen\w*|new)\b"),
-    _k("Entspannung zwischen USA und China", 2, 1, r"\b(?:china|beijing)\b.{0,60}\b(?:suspend\w*|paus\w+|lift\w*|eas\w+|remov\w+|resum\w+)\b.{0,50}\b(?:export|controls?|curbs?|rare earths?|tariffs?|purchases?|buying)\b"),
-    _k("Krieg und Angriffe", 3, -1, r"\b(?:launch\w*|carr(?:y|ies|ied) out|begins?)\b.{0,30}\b(?:strikes?|attack|invasion|airstrikes?|missiles?)\b|\bdeclares? war\b|\binva(?:des?|sion)\b.{0,20}\b(?:taiwan|begins?)\b|\bnuclear (?:strike|attack|test)\b|\bblockade\b"),
-    _k("Waffenruhe", 2, 1, r"\bceasefire\b.{0,30}\b(?:agreed|reached|signed|begins?|announced|deal)\b|\bpeace (?:deal|agreement)\b.{0,30}\b(?:signed|reached|agreed)\b|\bwaffenruhe\b"),
-    _k("Regierung und Banken", 3, -1, r"\bgovernment shutdown\b.{0,30}\b(?:begins?|starts?|looms|imminent)\b|\b(?:bank|lender)\b.{0,30}\b(?:collaps\w+|fails|seized|run on)\b|\bdowngrades? (?:the )?(?:us|u\.s\.|united states)\b|\bdefault(?:s|ed)? on\b.{0,20}\bdebt\b"),
-    _k("Handel ausgesetzt", 3, -1, r"\bcircuit breaker\b|\btrading halt(?:ed)?\b.{0,40}\b(?:nyse|nasdaq|all|market)\b|\bmarket-wide\b"),
-)
 _MARKT_WORTE = re.compile(r"\b(?:trump|white house|fed|powell|treasury|tariffs?|china|beijing|taiwan|iran|israel|russia|ukraine|opec|crude|missiles?|strikes?|war|"
                           r"nasdaq|s&p|futures?|wall street|yields?|inflation|cpi|payrolls|nvidia|openai|deepseek|ai|chips?|semiconductors?|shutdown|supreme court)\b", re.IGNORECASE)
 _SCHNELL_MARKT = re.compile(r"financialjuice|marketfeed|investinglive|notenbank|cnbc|reuters|bloomberg|trump|marketwatch", re.IGNORECASE)
@@ -213,8 +198,7 @@ class Einordnung:
 _STAERKE = {0: 0.0, 1: 0.45, 2: 0.7, 3: 0.9}
 _OFFEN = {k.name for k in KLASSEN if k.richtung == 0}
 # „USA lockern Exportregeln“ enthält auch die Wörter der strengeren Meldung – die genauere gewinnt
-_GENAUER = {"Exportregeln und Verbote": "Exportregeln gelockert", "Zölle": "Zölle gelockert",
-            "Streit zwischen USA und China": "Entspannung zwischen USA und China"}
+_GENAUER = {"Exportregeln und Verbote": "Exportregeln gelockert"}
 # Prüft die Behörde einen Kauf oder ist eine Klage erledigt, zählt das – nicht der Kauf oder die Klage an sich
 _ZUERST = (("Klage oder Ermittlung vom Tisch", ("Kartell, Klage oder Ermittlung",)),
            ("Kartell, Klage oder Ermittlung", ("Übernahme oder Beteiligung", "Auftrag oder Partnerschaft")),
@@ -450,7 +434,8 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     if ist_muell(m.titel, m.quelle):
         return None
     if aktie is None:
-        return _aus_klassen(m.titel, MARKT_KLASSEN) if _SCHNELL_MARKT.search(m.quelle) else None
+        x = marktnews.lesen(m.titel) if _SCHNELL_MARKT.search(m.quelle) else None
+        return Einordnung(x[0], x[1], x[2] * _STAERKE[x[1]], False) if x else None
     if not nennt(m.titel, aktie) and not (aktie["symbol"] == "NVDA" and _SCHNELL_MARKT.search(m.quelle) and chipregel(m.titel)):
         return None
     if _gegen(m.titel, aktie):
@@ -486,42 +471,6 @@ def einordnungen(m: Meldung, watchlist: list[dict]) -> list[tuple[dict | None, E
     if not any(e.wirkung for _, e in treffer) and (e := einordnen(m, None)) is not None:
         return [(None, e)]
     return treffer
-
-
-_DATEN = re.compile(rf"^(?:US|U\.S\.) (.+?) Actual:? ({_ZAHL} ?[%KMBT]?)\W+(?:Forecast|Fcst|Exp\w*|Est\w*):? ({_ZAHL} ?[%KMBT]?)"
-                    rf"(?:\W+(?:Previous|Prev|Prior):? ({_ZAHL} ?[%KMBT]?))?", re.IGNORECASE)
-_DATEN_NAMEN = (  # (Muster, deutscher Name, mehr als erwartet ist für Aktien eher: −1 schlecht, 0 offen)
-    (r"core pce", "Inflation (PCE) ohne Energie und Essen", -1), (r"\bpce\b", "Inflation (PCE)", -1),
-    (r"core cpi", "Inflation ohne Energie und Essen", -1), (r"\bcpi\b", "Inflation (Verbraucherpreise)", -1),
-    (r"\bppi\b", "Erzeugerpreise", -1), (r"average hourly earnings", "Stundenlöhne", -1),
-    (r"non-?farm|payrolls", "Neue Jobs", 0), (r"unemployment rate", "Arbeitslosenquote", 0),
-    (r"continuing (?:jobless )?claims", "Arbeitslose mit laufender Hilfe", 0), (r"(?:initial|jobless) (?:jobless )?claims", "Neue Anträge auf Arbeitslosenhilfe", 0),
-    (r"\bgdp\b", "Wirtschaftswachstum (BIP)", 0), (r"retail sales", "Einzelhandelsumsätze", 0),
-    (r"ism (?:manufacturing|mfg)", "Stimmung der Industrie (ISM)", 0), (r"ism (?:services|non)", "Stimmung der Dienstleister (ISM)", 0),
-    (r"consumer confidence", "Verbrauchervertrauen", 0), (r"jolts", "Offene Stellen (JOLTS)", 0), (r"durable goods", "Bestellungen langlebiger Güter", 0),
-)
-
-
-def konjunktur_deutsch(titel: str) -> tuple[str, int] | None:
-    """„US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)“ -> („Inflation (Verbraucherpreise): 3,1 %, erwartet
-    2,9 %, zuletzt 2,8 % → höher als erwartet“, −1). Die Zahl: eher gut (+1), schlecht (−1) oder offen (0) für Aktien."""
-    m = _DATEN.search(titel)
-    name = next(((n, r) for muster, n, r in _DATEN_NAMEN if m and re.search(muster, m[1], re.IGNORECASE)), None)
-    if not m or not name:
-        return None
-
-    def zahl(t: str) -> float:
-        faktor = {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}.get(t.strip()[-1:].upper(), 1)
-        return float(re.sub(r"[^\d.\-+]", "", t.replace(",", ""))) * faktor
-
-    try:
-        abweichung = zahl(m[2]) - zahl(m[3])
-    except ValueError:
-        return None
-    takt = {"yoy": " zum Vorjahr", "mom": " zum Vormonat", "qoq": " zum Vorquartal"}.get(next(iter(re.findall(r"\b(yoy|mom|qoq)\b", m[1].lower())), ""), "")
-    lage = "höher als erwartet" if abweichung > 0 else "niedriger als erwartet" if abweichung < 0 else "wie erwartet"
-    return (f"{name[0]}{takt}: {zahl_deutsch(m[2])}, erwartet {zahl_deutsch(m[3])}" + (f", zuletzt {zahl_deutsch(m[4])}" if m[4] else "") + f" → {lage}",
-            name[1] * (1 if abweichung > 0 else -1 if abweichung < 0 else 0))
 
 
 def marktrelevant(m: Meldung) -> bool:
