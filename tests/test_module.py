@@ -1144,6 +1144,28 @@ def test_dauerlauf_fuer_github(tmp_path, monkeypatch):
     assert ticks == [] and ausgang.read_text().strip() == "weiter=false"
 
 
+def test_dauerlauf_wartet_morgens_auf_den_beginn(tmp_path, monkeypatch):
+    """GitHub startet nach Zeitplan mal früher, mal später. Wer zu früh kommt, wartet bis 6:30 Uhr."""
+    import live
+    ticks, zeit = [], [datetime(2026, 12, 10, 5, 41, tzinfo=BERLIN)]
+    engine = SimpleNamespace(zustand={"begruesst": "x"}, tick=lambda: ticks.append(f"{zeit[0]:%H:%M:%S}"), puls=lambda: None,
+                             speichern=lambda: None, senden=lambda t: None)
+    monkeypatch.setattr(live, "verarbeite", lambda e, warten_s=0: 0)
+    monkeypatch.setattr(live, "empfaenger", lambda cfg: "x")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+
+    def laufen():
+        live.dauerlauf({}, engine, 30, 60, uhr=lambda: zeit[0], schlafen=lambda s: zeit.__setitem__(0, zeit[0] + timedelta(seconds=s)))
+
+    laufen()
+    assert ticks[0] == "06:30:00" and len(ticks) == 30
+    for zu_weit_weg in (datetime(2026, 12, 10, 3, 0, tzinfo=BERLIN), datetime(2026, 12, 12, 6, 0, tzinfo=BERLIN)):  # nachts, Samstag
+        ticks.clear()
+        zeit[0] = zu_weit_weg
+        laufen()
+        assert ticks == [] and zeit[0] == zu_weit_weg
+
+
 def test_dauerlauf_wechselt_nicht_rund_um_den_us_start(tmp_path, monkeypatch):
     """Zwischen zwei Läufen ist fast eine Minute Pause. Die darf nicht in die wichtigste Zeit fallen."""
     import live

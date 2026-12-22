@@ -73,6 +73,12 @@ def handelszeit(jetzt: datetime) -> bool:
     return jetzt.weekday() < 5 and (6, 30) <= (jetzt.hour, jetzt.minute) < (22, 20)
 
 
+def zu_frueh(jetzt: datetime) -> float:
+    """Sekunden bis zum Beginn um 6:30 Uhr, wenn er nah ist (höchstens 90 Minuten), sonst 0."""
+    rest = (jetzt.replace(hour=6, minute=30, second=0, microsecond=0) - jetzt).total_seconds()
+    return rest if jetzt.weekday() < 5 and 0 < rest <= 5400 else 0
+
+
 def uebergabe_moeglich(jetzt: datetime) -> bool:
     """Beim Wechsel zum nächsten Lauf ist knapp eine Minute Pause – nie rund um den US-Start."""
     return not (14, 20) <= (jetzt.hour, jetzt.minute) < (17, 45)
@@ -127,6 +133,8 @@ def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: fl
     if sofort and not handelszeit(uhr()):
         engine.ueberblick_senden()
         sofort = False
+    while rest := zu_frueh(uhr()):  # GitHub startet nach Zeitplan mal früher, mal später: lieber warten als verpassen
+        schlafen(min(rest, 60))
     beginn = naechster = uhr()
     while handelszeit(jetzt := uhr()):
         gelaufen = jetzt - beginn
