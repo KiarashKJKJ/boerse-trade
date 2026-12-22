@@ -58,7 +58,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: npm install --no-save --no-package-lock "playwright@$PLAYWRIGHT" && npx playwright install --with-deps ${{ matrix.browser }}
+      - run: bash werkzeuge/browser_holen.sh ${{ matrix.browser }}
       - run: mkdir bilder && node tests/app_browser.cjs ${{ matrix.browser }} bilder
       - name: Bilder ins Protokoll
         if: always() && inputs.bilder
@@ -83,7 +83,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: npm install --no-save --no-package-lock "playwright@$PLAYWRIGHT" && npx playwright install --with-deps chrome
+      - run: bash werkzeuge/browser_holen.sh chrome
       - name: Relays für den Rückweg der App messen
         if: always() && inputs.bilder
         continue-on-error: true
