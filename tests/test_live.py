@@ -814,6 +814,11 @@ def test_schwerpunkt_boersenstart_vorher_zum_start_und_danach(umgebung):
     e._boersenstart(_um(17, 45))
     e._boersenstart(_um(18, 2))
     assert len(u.gesendet) == n + 1
+    # Ab 20:30 kommt kein Kaufsignal mehr, dann verspricht der Zwischenstand auch keins
+    _hebel_stil(u.cfg)
+    e.zustand["boersenstart"].pop("erklaert", None)
+    e._boersenstart(_um(21, 30))
+    assert "heute kommt hier kein Kaufsignal mehr" in u.gesendet[-1] and "JETZT LONG" not in u.gesendet[-1], u.gesendet[-1]
     e._boersenstart(_um(19, 3))   # um 19 Uhr kommt hier kein Marktupdate
     assert len(u.gesendet) == n + 2
     e._boersenstart(_um(22, 0))

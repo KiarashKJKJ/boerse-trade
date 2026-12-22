@@ -775,7 +775,7 @@ class LiveEngine(Sofort, Bedienung):
         stand = self.zustand.get("boersenstart") or {}
         if jetzt < ab:
             z.append(f"Kaufsignale frühestens ab {ab:%H:%M}.")
-        elif not stand.get("erklaert"):  # einmal am Tag reicht
+        elif not stand.get("erklaert") and not self._keine_kaeufe_mehr(jetzt):  # einmal am Tag reicht
             stand["erklaert"] = True
             z.append("Steigt der Kurs über die Long-Marke (bzw. fällt unter die Short-Marke) und passt der Rest, "
                      "kommt sofort „🟢 JETZT LONG KAUFEN“ bzw. „🔴 JETZT SHORT KAUFEN“.")
