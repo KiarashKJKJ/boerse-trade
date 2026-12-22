@@ -42,8 +42,16 @@ async function bis(tun, sekunden) {
   await s.locator(".meldung").first().waitFor();
   pruefe("Verlauf entschlüsselt", true, `${await s.locator(".meldung").count()} Meldungen nach ${seit(t)}`);
   const wach = await bis(async () => (await s.locator(".zustand").innerText()) === "Live", 60);
-  if (!wach) console.log("Das System schläft gerade (es läuft Mo–Fr von 6:30 bis 22:20 Uhr): ohne Frage und Stand");
-  else {
+  if (!wach) {
+    console.log("Das System schläft gerade (es läuft Mo–Fr von 6:30 bis 22:20 Uhr): ohne Frage und Stand");
+    const aktien = await s.evaluate(async () => [...new Set((await Speicher.alle()).filter((m) => m.fr === "aktie" && m.c && !m.an).map((m) => m.s))]);
+    console.log(`Charts vom Feierabend: ${aktien.length} Aktien`); // liegen 12 Stunden bereit, am Wochenende also nicht mehr
+    if (aktien.length) {
+      await oeffne("aktie=" + aktien[0]);
+      const tag = await bis(async () => { await s.locator(".takte").getByRole("button", { name: "1 Tag", exact: true }).click(); return (await s.locator(".chartkarte .chart:visible").first().getAttribute("aria-label")).includes(" Tages-Kerzen von "); }, 15);
+      pruefe("Nachts steht der eigene Chart da", tag && (await s.locator(".tv").count()) === 0, (await s.locator(".chartkarte > p.leise").innerText()).split(". ")[0]);
+    }
+  } else {
     pruefe("Stand vom laufenden System", true, seit(t));
     t = Date.now();
     await s.locator(".schnell", { hasText: "Stand jetzt" }).click();
@@ -64,7 +72,8 @@ async function bis(tun, sekunden) {
       const kerzen = da ? await s.locator(".chartkarte .chart:visible").first().evaluate((e) => [...e.querySelectorAll("path[class^=docht]")].reduce((n, p) => n + p.getAttribute("d").split("M").length - 1, 0)) : 0;
       pruefe(`Großer Chart: ${name}`, live && kerzen >= 60, `${kerzen} Kerzen nach ${nach}${live ? "" : ", läuft nicht live"}`);
     }
-    pruefe("Fokus, Bin Long und Bin Short sind da", (await s.locator(".knopf.merker").count()) === 1 && (await s.locator(".knopf.hoch, .hebel").count()) >= 1);
+    const offen = ["vor", "offen"].includes(await s.evaluate(async () => (await Speicher.wert("stand"))?.ph)); // nach Börsenschluss gibt es nichts mehr einzutragen
+    pruefe(offen ? "Fokus, Bin Long und Bin Short sind da" : "Fokus ist da, die US-Börse ist zu", (await s.locator(".knopf.merker").count()) === 1 && (await s.locator(".knopf.hoch, .hebel").count() >= 1) === offen);
     await s.locator("summary", { hasText: "TradingView" }).click();
     const rahmen = await bis(async () => s.frames().find((f) => f.url().includes("tradingview")), 15);
     pruefe("Chart von TradingView auf Wunsch", rahmen && await bis(async () => (await rahmen.locator("canvas").count()) > 2, 30));
