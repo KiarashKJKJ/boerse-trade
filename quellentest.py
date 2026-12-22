@@ -461,6 +461,7 @@ def zeige_auswahl(cfg: dict, stunden: float = 60) -> None:
     for q in quellen:  # für den Test mehr Meldungen je Aktie als im Alltag
         if q.name.startswith("Yahoo "):
             q.holen = lambda sym=q.name.split()[1]: eilnews.yahoo_aktiennews(sym, 50)
+    quellen += eilnews.rueckblick_quellen(cfg["watchlist"], 24)  # und Google für den ganzen Tag statt nur für die letzte Stunde
     t0 = time.monotonic()
     ergebnis: dict[str, list] = {}
 
@@ -477,7 +478,7 @@ def zeige_auswahl(cfg: dict, stunden: float = 60) -> None:
                 print(f"  {name}: FEHLER {meldungen}")
                 continue
             ergebnis.setdefault(name, []).extend(meldungen)
-            if not name.startswith(("Yahoo ", "Google ")) or not meldungen:
+            if not name.startswith(("Yahoo ", "Google ", "Rückblick ")) or not meldungen:
                 print(f"  {name}: {len(meldungen)} Meldungen in {dauer:.1f} s")
     print(f"  alle Quellen in {time.monotonic() - t0:.1f} s")
     jetzt, gesehen, durch, weg = datetime.now(timezone.utc), set(), [], []
@@ -495,10 +496,10 @@ def zeige_auswahl(cfg: dict, stunden: float = 60) -> None:
                 elif a is not None:
                     weg.append((m.zeit, f"{'M' if e is None else '0'} {zeile} {m.titel[:130]}"))
     print(f"\n-- kämen durch: {len(durch)} (3 = sofort, 2 = wichtig, 1 = nur mit Kursbewegung)")
-    for _, z in sorted(durch, reverse=True)[:170]:
+    for _, z in sorted(set(durch), reverse=True)[:2500]:
         print(z)
     print(f"\n-- aussortiert: {len(weg)} (M = Werbung/Ratgeber, 0 = nichts Kursbewegendes)")
-    for _, z in sorted(weg, reverse=True)[:170]:
+    for _, z in sorted(set(weg), reverse=True)[:2500]:
         print(z)
     print("\n-- Konjunkturzahlen im Original (= erkannt, ? nicht erkannt)")
     daten = re.compile(r"\b(?:cpi|ppi|pce|gdp|pmi|ism|claims|payrolls?|retail sales|confidence|sentiment|durable|orders|inflation|unemployment|housing|home sales)\b", re.IGNORECASE)
