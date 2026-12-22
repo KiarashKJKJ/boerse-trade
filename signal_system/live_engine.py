@@ -782,7 +782,7 @@ class LiveEngine(Sofort):
         aktionen.update(positionen)
         hinweise: list[str] = []
         alarme, bewertungen = pruefe_news(self.cfg, self.claude, aktionen, modus="voll" if voll else "schnell",
-                                          hinweise=hinweise, erster=True)
+                                          hinweise=hinweise, erster=True, offen=set(positionen))
         if voll:
             self.zustand["news_voll"] = jetzt.isoformat()
         for h in hinweise:
@@ -1110,7 +1110,7 @@ class LiveEngine(Sofort):
         """„🗓 Fahrplan heute“: wann was interessant wird (Börsenstarts, Termine, Zahlen, Kandidaten)."""
         heute = jetzt.date()
         kal = self.kalender(jetzt)
-        mit_de = "DE" in regionen(self.cfg)
+        mit_de = "DE" in regionen(self.cfg) and handelstag("DE", heute)
         punkte: list[tuple[str, str]] = [("09:00", "Xetra öffnet – erste 30 Min nur zuschauen (wildeste Phase)"),
                                          ("09:30", "ab jetzt Einstiege bei deutschen Aktien möglich")] if mit_de else []
         makro: dict[str, list[str]] = {}
@@ -1136,6 +1136,9 @@ class LiveEngine(Sofort):
         namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
         zahlen = [t for t in kal.termine if t.art == "zahlen" and t.tag == heute and t.symbol in namen]
         z = [f"🗓 Fahrplan heute ({WT[jetzt.weekday()]} {jetzt:%d.%m.})"]
+        if frei := feiertag("DE", heute):
+            z.append(f"⚠️ {frei}: Die deutschen Börsen haben zu. Schau zuerst in Trade Republic, ob du heute Knock-outs "
+                     "kaufen und verkaufen kannst.")
         z += [f"{zeit} {text}" for zeit, text in sorted(punkte)]
         if zahlen:
             z.append("")

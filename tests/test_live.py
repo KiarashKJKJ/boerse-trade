@@ -267,7 +267,11 @@ def test_nur_us_werte_ohne_xetra_und_ohne_alte_signale(umgebung, monkeypatch):
     e.cfg["watchlist"] = [a for a in e.cfg["watchlist"] if a["symbol"] == "NVDA"]
     # Fahrplan ohne deutsche Börsenzeiten
     fahrplan = e.fahrplan_text(_um(7, 45))
-    assert "Xetra" not in fahrplan and "15:30 US-Börsen öffnen" in fahrplan
+    assert "Xetra" not in fahrplan and "15:30 US-Börsen öffnen" in fahrplan and "Trade Republic" not in fahrplan
+    # Heiligabend: US-Börse bis 19 Uhr offen, die deutschen zu
+    fahrplan = e.fahrplan_text(datetime(2026, 12, 24, 7, 45, tzinfo=BERLIN))
+    assert "⚠️ Heiligabend: Die deutschen Börsen haben zu. Schau zuerst in Trade Republic" in fahrplan
+    assert "19:00 US-Börsen schließen heute früher (halber Handelstag)" in fahrplan
     # Altes Papier-Signal zu SAP (nicht mehr auf der Liste): still geschlossen, eine Sammelmeldung
     alt = PapierTrade(id="9", symbol="SAP.DE", name="SAP", richtung="SHORT", region="DE", waehrung="€",
                       einstieg=100.0, zeit=_um(9, 40).isoformat(), hebel=2.0, ko=None, stop=104.0,

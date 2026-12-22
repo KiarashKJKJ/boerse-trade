@@ -332,6 +332,7 @@ def telegram_text(signale: list[Signal], markt_info: list[str], zeit: datetime, 
     sp = schwerpunkt(cfg or {}, zeit.date())
     if sp:
         schwelle = (cfg or {}).get("live", {}).get("kandidat_schwelle", 0.30)
+        gesperrt = {s.symbol for s in blockiert(signale, cfg)}
         teile = []
         for s in sorted((s for s in signale if s.symbol in sp["symbole"]), key=lambda s: -abs(s.score)):
             if s.aktion in ("LONG", "SHORT") and s.position:
@@ -339,7 +340,7 @@ def telegram_text(signale: list[Signal], markt_info: list[str], zeit: datetime, 
             elif s.kandidat and abs(s.score) >= schwelle:
                 wort = f"eher {_richtung_wort(s.score)}"
             else:
-                wort = "offen"
+                wort = "abwarten" if s.symbol in gesperrt else "offen"
             teile.append(f"{s.name} {wort}")
         if teile:
             z += [f"🤖 Schwerpunkt heute: {sp['name']}", " · ".join(teile),

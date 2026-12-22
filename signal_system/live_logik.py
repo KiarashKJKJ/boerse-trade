@@ -77,9 +77,18 @@ def us_halbe_tage(jahr: int) -> set[date]:
     return {t for t in tage if t.weekday() < 5 and t not in frei}
 
 
+@lru_cache(maxsize=16)
+def de_feiertage(jahr: int) -> dict[date, str]:
+    """Tage, an denen Xetra und Frankfurt geschlossen sind."""
+    ostern = _ostersonntag(jahr)
+    return {date(jahr, 1, 1): "Neujahr", ostern - timedelta(days=2): "Karfreitag", ostern + timedelta(days=1): "Ostermontag",
+            date(jahr, 5, 1): "Tag der Arbeit", date(jahr, 12, 24): "Heiligabend", date(jahr, 12, 25): "Weihnachten",
+            date(jahr, 12, 26): "Weihnachten", date(jahr, 12, 31): "Silvester"}
+
+
 def feiertag(region: str, tag: date) -> str:
     """Name des Börsenfeiertags oder ""."""
-    return us_feiertage(tag.year).get(tag, "") if region == "US" else ""
+    return (us_feiertage if region == "US" else de_feiertage)(tag.year).get(tag, "")
 
 
 def handelstag(region: str, tag: date) -> bool:

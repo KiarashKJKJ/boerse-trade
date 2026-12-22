@@ -47,10 +47,12 @@ def bewerte_neue(aktie: dict, neue: list[Meldung], claude: ClaudeAnalyse | None)
 
 
 def pruefe_news(cfg: dict, claude: ClaudeAnalyse | None, signale: dict[str, str], modus: str = "voll",
-                hinweise: list[str] | None = None, erster: bool = False) -> tuple[dict[str, str], dict[str, dict]]:
+                hinweise: list[str] | None = None, erster: bool = False,
+                offen: set[str] | None = None) -> tuple[dict[str, str], dict[str, dict]]:
     """Holt Nachrichten, bewertet nur NEUE Meldungen.
 
-    signale: {symbol: aktuelle Aktion/Position} für den Widerspruchs-Hinweis.
+    signale: {symbol: LONG/SHORT} aus dem Tagesbericht oder von offenen Positionen, für den Widerspruchs-Hinweis.
+    offen: Symbole mit einer offenen Position.
     erster: Ist noch nichts gemerkt, werden vorhandene Meldungen nur gemerkt (kein Alarm-Schwall).
     Rückgabe: ({symbol: Alarm-Text}, {symbol: Bewertung}) – nur auffällige Meldungen.
     """
@@ -84,10 +86,9 @@ def pruefe_news(cfg: dict, claude: ClaudeAnalyse | None, signale: dict[str, str]
             zeilen.append(b["text"])
         zeilen += [f"• {m.titel} ({m.quelle})" for m in neue[:3]]
         signal = signale.get(sym)
-        if signal == "LONG" and (b["stimmung"] < 0 or b["kritisch"]):
-            zeilen.append("⚠️ Widerspricht deinem LONG: Position prüfen, Stop ggf. enger ziehen.")
-        elif signal == "SHORT" and b["stimmung"] > 0:
-            zeilen.append("⚠️ Widerspricht deinem SHORT: Position prüfen, Stop ggf. enger ziehen.")
+        if (signal == "LONG" and (b["stimmung"] < 0 or b["kritisch"])) or (signal == "SHORT" and b["stimmung"] > 0):
+            zeilen.append(f"⚠️ Widerspricht deinem {signal}: Position prüfen, Stop ggf. enger ziehen." if sym in (offen or ())
+                          else f"⚠️ Widerspricht dem {signal}-Signal aus dem Tagesbericht.")
         elif signal:
             zeilen.append(f"Aktuelles Signal: {signal}")
         alarme[sym] = "\n".join(zeilen)
