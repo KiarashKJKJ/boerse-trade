@@ -115,7 +115,6 @@ def dienste_beenden(engine: LiveEngine) -> None:
     if versand:
         versand()
     if ticker := getattr(engine, "ticker", None):
-        engine.zustand["news_gesehen"] = ticker.kennungen()
         ticker.beenden()
     if speicher := getattr(engine, "speicher", None):
         speicher.beenden()

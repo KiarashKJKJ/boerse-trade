@@ -163,7 +163,9 @@ python run_daily.py --ohne-news  # nur Chartanalyse
 python run_daily.py --nur SAP.DE NVDA
 ```
 
-Im Live-Modus entsteht er jeden Morgen um 7:45 Uhr automatisch. Pro Trade steht drin:
+Im Live-Modus entsteht er jeden Morgen um 7:45 Uhr automatisch. Ganz oben steht dann die Nacht: Nasdaq und
+S&P 500 seit dem US-Schluss, die größten Bewegungen, welche Kandidaten gerade Gegenwind haben und die wichtigsten
+Nachrichten dazu. Pro Trade steht drin:
 
 - Richtung, Hebel, KO-Schwelle, Stop, Ziel, Einsatz, Haltedauer
 - **Risiko 1–10** mit Begründung und **Knock-out-Wahrscheinlichkeit** (Abschnitt 10)
@@ -193,11 +195,11 @@ geprüft, alles Übrige einmal pro Minute.
 
 | Meldung | Wann |
 |---|---|
-| 📊 Tagesbericht, 🗓 Fahrplan | Mo–Fr ab 7:45 Uhr, danach: Wann wird heute was wichtig? |
+| 📊 Tagesbericht, 🗓 Fahrplan | Mo–Fr ab 7:45 Uhr: Was war über Nacht, was sind die Kandidaten, wann wird heute was wichtig? |
 | 🟢 JETZT LONG KAUFEN / 🔴 JETZT SHORT KAUFEN | Der Kursverlauf passt (siehe unten) und hält 20 Sekunden |
 | 🛑 Stop, ✅ Gewinn mitnehmen, 💥 Knock-out, ⏱ Tagesende | Sofort, wenn der Kurs die Marke erreicht |
-| ⚡ Kurssprung | Ruhige Aktien ab 0,8 % in 5 Minuten, wilde ab 35 % ihrer üblichen Tagesschwankung, der Nasdaq 100 ab 0,45 %. Mit möglichem Grund. Springen viele zugleich, kommt eine gemeinsame Meldung |
-| 📰 🚨 Nachricht | Sehr große Meldungen sofort. Mittelgroße nur, wenn der Kurs innerhalb von 12 Minuten darauf reagiert. Werbung, Ratgeber und Wiederholungen fallen weg |
+| ⚡ Kurssprung | Ruhige Aktien ab 0,8 % in 5 Minuten, wilde ab 35 % ihrer üblichen Tagesschwankung, der Nasdaq 100 ab 0,45 %. Außerhalb der US-Börsenzeit (ab 6:30 Uhr früh) ab dem 1,5-Fachen. Mit möglichem Grund. Springen viele zugleich, kommt eine gemeinsame Meldung |
+| 📰 🚨 Nachricht | Sehr große Meldungen sofort. Mittelgroße nur, wenn der Kurs innerhalb von 12 Minuten darauf reagiert und sie höchstens 35 Minuten alt sind. Nennt eine Schlagzeile zwei Firmen, zählt nur, was über deine Aktie gesagt wird. Werbung, Ratgeber und Wiederholungen fallen weg |
 | ⏰ Vorwarnung | 45 Min vor Zinsentscheiden, Inflations- und Arbeitsmarktdaten. 30 Min davor bis 30 Min danach keine neuen Einstiege |
 | 📅 Vor den Zahlen schließen | Quartalszahlen morgen früh oder heute Abend |
 | 📈 Marktupdate | Stündlich: Indizes, stärkste und schwächste Aktien, was kurz vor einem Signal steht |

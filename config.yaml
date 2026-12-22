@@ -68,6 +68,7 @@ news:
   # Eilmeldungen im Live-Modus: jede Quelle hat ihren eigenen Takt. Gemessen am 22.12.2026 kommen diese
   # Quellen 0,5 bis 4 Minuten nach der Veröffentlichung (Google News allgemein: 3 bis 16 Stunden!).
   eil_max_alter_minuten: 45     # Älteres ist keine Eilmeldung mehr
+  senden_max_alter_minuten: 35  # mittelgroße Meldungen nur, solange sie frisch sind (ganz große bis 45 Minuten)
   reaktion_minuten: 12          # so lange warten, ob der Kurs auf eine mittelgroße Meldung reagiert
   max_pro_stunde: 10            # höchstens so viele Nachrichten pro Stunde (ganz große kommen immer)
   yahoo_sekunden: 60            # Yahoo Finance je Aktie (Reuters, Bloomberg, MT Newswires …), 0 = aus
@@ -293,10 +294,10 @@ watchlist:
 # ---------------------------------------------------------------------
 # Benachrichtigung aufs Handy per ntfy (kostenlos, ohne Konto, ohne Token)
 #   1. App „ntfy“ installieren (iPhone: App Store, Android: Google Play)
-#   2. In der App auf + tippen und das Thema unten abonnieren
-# Das Thema ist zufällig gewählt und wirkt wie ein Passwort: Wer es kennt,
-# kann mitlesen. Nicht öffentlich teilen, Repository privat lassen.
-# Leer lassen ("") = ntfy aus. Statt hier geht auch NTFY_THEMA (Umgebung/Secret).
+#   2. In der App auf + tippen und das Thema abonnieren
+# Das Thema ist zufällig gewählt und wirkt wie ein Passwort: Wer es kennt, kann mitlesen.
+# Deshalb steht es nie hier (das Repository ist öffentlich), sondern als geheimes
+# GitHub-Secret NTFY_THEMA. Auf dem eigenen Rechner geht auch eine Umgebungsvariable.
 # ---------------------------------------------------------------------
 benachrichtigung:
   ntfy_thema: ""   # steht als geheimes GitHub-Secret NTFY_THEMA (Repository ist öffentlich)

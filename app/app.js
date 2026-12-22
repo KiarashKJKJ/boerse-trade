@@ -211,7 +211,8 @@ function trade(p) {
     el("div", { class: "skala" }, kauf, zeiger),
     el("div", { class: "skala-text" }, el("span", null, "Stop ", el("b", null, zahl(p.st))), el("span", null, "Kauf ", el("b", null, zahl(p.e))), el("span", null, "Ziel ", el("b", null, zahl(p.z)))),
     p.ko ? live(el("p", { class: "leise" }), p.s, (e, k) => {
-      e.textContent = `Knock-out bei ${zahl(p.ko)} ${p.w} – noch ${zahl(Math.abs((k?.kurs ?? p.k) / p.ko - 1) * 100, 1)} % entfernt`;
+      const weg = (k?.kurs ?? p.k) / p.ko - 1, durch = p.r === "SHORT" ? weg >= 0 : weg <= 0;
+      e.textContent = `Knock-out bei ${zahl(p.ko)} ${p.w} – ` + (durch ? "erreicht, der Schein ist damit wertlos" : `noch ${zahl(Math.abs(weg) * 100, 1)} % entfernt`);
     }) : null);
 }
 
@@ -255,7 +256,7 @@ function hinweisMitteilungen() {
     return HANDY && !INSTALLIERT ? el("a", { class: "karte tipp", href: "#installieren" }, symbol("dazu"), el("div", null, el("b", null, "Als App aufs Handy holen"), el("p", null, "Erst dann kommen die Mitteilungen direkt aufs Handy."))) : null;
   }
   return el("button", { class: "karte tipp", onclick: pushEinschalten }, symbol("glocke"),
-    el("div", null, el("b", null, "Mitteilungen einschalten"), el("p", null, Notification.permission === "denied" ? "Sie sind in den Einstellungen deines Handys ausgeschaltet." : "Damit Signale und Alarme sofort auf deinem Handy erscheinen.")));
+    el("div", null, el("b", null, "Mitteilungen einschalten"), el("p", null, z.fragt ? "Einen Moment …" : Notification.permission === "denied" ? "Sie sind in den Einstellungen deines Handys ausgeschaltet." : "Damit Signale und Alarme sofort auf deinem Handy erscheinen.")));
 }
 
 function ansichtStart() {
@@ -471,8 +472,9 @@ function ansichtFertig() {
     kann && el("button", { class: "knopf haupt", onclick: async (e) => {
       e.currentTarget.replaceChildren(el("span", { class: "dreher" }), "Einen Moment …");
       e.currentTarget.disabled = true;
-      // Dauert die Anmeldung bei Apple oder Google zu lange, geht es schon mal weiter. Sie läuft im Hintergrund zu Ende.
-      await Promise.race([pushEinschalten(), new Promise((r) => setTimeout(r, 12000))]);
+      // Solange das Handy noch fragt, bleibt diese Seite stehen. Dauert danach die Anmeldung bei Apple oder Google zu lange,
+      // geht es schon mal weiter. Sie läuft im Hintergrund zu Ende.
+      await Promise.race([pushEinschalten(), erlaubt().then(() => warte(12000))]);
       if (ort()[0] === "fertig") geheZu("start");
     } }, symbol("glocke"), "Mitteilungen erlauben"),
     el("button", { class: "knopf breit leise", onclick: () => geheZu("start") }, kann ? "Später" : "Los geht’s"));
@@ -685,8 +687,16 @@ async function hallo(neu = false) {
 }
 
 // ---------------------------------------------------------------- Mitteilungen
+const warte = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Wartet, bis die Frage des Handys beantwortet ist. */
+async function erlaubt() {
+  while (z.fragt && Notification.permission !== "granted") await warte(300);
+}
+
 // Wichtig: subscribe() muss ohne Umweg direkt aus dem Antippen heraus aufgerufen werden, sonst lehnt das iPhone ab.
 function pushEinschalten() {
+  if (z.fragt) return z.fragt; // die Frage steht noch auf dem Bildschirm (das iPhone meldet so lange schon „denied“)
   if (Notification.permission === "denied") {
     melde(APPLE ? "iPhone-Einstellungen → Mitteilungen → „Signale“ → erlauben" : "Erlaube Mitteilungen in den Einstellungen deines Browsers.");
     return Promise.resolve();
@@ -695,7 +705,8 @@ function pushEinschalten() {
     melde("Einen Moment noch – gleich noch einmal tippen.");
     return Promise.resolve();
   }
-  return z.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64(z.konfig.vapid) }).then(async (abo) => {
+  const fertig = () => { if (z.fragt === frage) { z.fragt = null; neuZeichnen("abo"); } };
+  const frage = z.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64(z.konfig.vapid) }).then(async (abo) => {
     await aboMerken(abo);
     melde("✅ Mitteilungen sind an.");
     z.reg.showNotification("✅ Mitteilungen sind an", { body: "Ab jetzt kommen Signale, Alarme und News direkt hier an.", icon: "icons/icon-192.png", tag: "einrichtung", data: { url: "./#start" } }).catch(() => {});
@@ -706,7 +717,10 @@ function pushEinschalten() {
       await (await z.reg.pushManager.getSubscription())?.unsubscribe();
       melde("Bitte noch einmal tippen.");
     } else melde(e.name === "NotAllowedError" ? "Mitteilungen wurden nicht erlaubt." : "Das hat nicht geklappt. Bist du online?");
-  });
+  }).finally(fertig);
+  z.fragt = frage;
+  erlaubt().then(() => warte(45000)).then(fertig); // keine Antwort von Apple oder Google: Dann geht es mit neuem Antippen weiter
+  return frage;
 }
 
 async function aboMerken(abo) {

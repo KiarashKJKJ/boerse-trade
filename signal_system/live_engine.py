@@ -68,6 +68,14 @@ def us_schluss_berlin(jetzt: datetime) -> datetime | None:
     return ny.replace(hour=zu.hour, minute=zu.minute, second=0, microsecond=0).astimezone(BERLIN) if zu else None
 
 
+def letzter_us_schluss(jetzt: datetime) -> datetime:
+    """Wann die US-Börsen zuletzt geschlossen haben (am Montagmorgen also am Freitagabend)."""
+    tag = jetzt
+    while not (zu := us_schluss_berlin(tag)) or zu > jetzt:
+        tag -= timedelta(days=1)
+    return zu
+
+
 BALKEN_MIN = 5
 GRUND = {"stop": "Stop", "knockout": "Knock-out", "ziel": "Ziel", "zeit": "Haltedauer",
          "zahlen": "vor Quartalszahlen", "news": "Nachricht", "manuell": "manuell", "liste": "von der Liste genommen",
@@ -207,6 +215,9 @@ class LiveEngine(Sofort):
         return {**json.loads(json.dumps(STANDARD_ZUSTAND)), **gespeichert}
 
     def speichern(self):
+        if self.ticker is not None:  # Wird der Lauf abgebrochen, kommt Gesehenes nicht noch einmal – was noch wartet, schon
+            wartet = {x["m"].id for x in self._news_warten}
+            self.zustand["news_gesehen"] = [k for k in self.ticker.kennungen() if k not in wartet]
         self._zustand_pfad.write_text(json.dumps(self.zustand, ensure_ascii=False, indent=1), encoding="utf-8")
         self.depot.speichern()
         self.claude.speichern()
@@ -499,13 +510,45 @@ class LiveEngine(Sofort):
         if erg is None:
             self.senden("⚠️ Tagesbericht: keine Aktie konnte bewertet werden (Kursdaten nicht abrufbar?).")
             return
-        self.senden(erg.telegram, art="bericht", liste=self._uebersicht(jetzt, "Guten Morgen"))
+        self.senden(self._mit_nacht(erg.telegram, jetzt), art="bericht", liste=self._uebersicht(jetzt, "Guten Morgen"))
         if self._senden is None:
             sende_datei(erg.pfade["html"], "Ausführlicher Bericht – im Browser öffnen", self.cfg)
         try:
             self.senden(self.fahrplan_text(jetzt), art="bericht")
         except Exception as e:  # der Fahrplan ist Zugabe, der Bericht ist schon raus
             self.log(f"Fahrplan nicht möglich: {e}")
+
+    def _mit_nacht(self, text: str, jetzt: datetime) -> str:
+        """Der Bericht rechnet mit den Schlusskursen von gestern. Ganz oben steht deshalb, was seitdem passiert ist."""
+        try:
+            nacht = self._nacht_zeilen(jetzt)
+        except Exception as e:  # ist Zugabe, der Bericht geht vor
+            self.log(f"Überblick der Nacht: {type(e).__name__}: {e}")
+            return text
+        kopf = text.split("\n", 2)
+        return "\n".join([*kopf[:2], "", *nacht, *kopf[2:]]) if nacht and len(kopf) == 3 else text
+
+    def _nacht_zeilen(self, jetzt: datetime, anzahl: int = 3) -> list[str]:
+        """Seit dem letzten US-Schluss: Leitmärkte, die größten Bewegungen, Kandidaten im Gegenwind, wichtige Nachrichten."""
+        z = []
+        if werte := self._futures_werte(jetzt):
+            z.append("🌙 Seit US-Schluss: " + " · ".join(werte))
+        grenze = float(self.cfg["live"].get("vorboerse_grenze_prozent", 0.5)) / 100
+        gross = [b for b in self._bewegt() if abs(b[2]) >= grenze]
+        if gross:
+            z.append("Am stärksten bewegt: " + " · ".join(f"{n} {_pm_prozent(v)}" for _, n, v in gross[:5]))
+        lage = {sym: v for sym, _, v in gross}
+        dagegen = [f"{s['name']} {s['_richtung'].title()} ({_pm_prozent(lage[s['symbol']])})" for s in self._live_kandidaten(self.signale(jetzt) or [])
+                   if s["symbol"] in lage and (lage[s["symbol"]] > 0) != (s["_richtung"] == "LONG")]
+        if dagegen:
+            z.append("✗ Läuft gerade gegen das Signal: " + ", ".join(dagegen[:5]))
+        if self.ticker is not None:
+            stunden = min(72.0, (jetzt - letzter_us_schluss(jetzt)).total_seconds() / 3600)
+            news = [x for x in aktuelle_lage(self.ticker.quellen, self.cfg["watchlist"], stunden, 1, jetzt=jetzt) if x[2].wirkung]
+            rang = {sym: i for i, sym in enumerate(lage)}
+            news.sort(key=lambda x: rang.get(x[0], len(rang)))  # zuerst die Gründe für die größten Bewegungen
+            z += [self._news_zeile(sym, m, e, jetzt) for sym, m, e in news[:anzahl]]
+        return z
 
     # 2. Wirtschaftstermine ------------------------------------------
     def _makro_vorwarnung(self, jetzt: datetime):
@@ -681,10 +724,8 @@ class LiveEngine(Sofort):
             z.append(f"Nasdaq 100 {_pm_prozent(v)} seit US-Schluss → {stimmung}")
         except (KeineDaten, KeyError, TypeError, ZeroDivisionError):
             z.append("Nasdaq gerade nicht abrufbar.")
-        bewegt = sorted(((a["name"], x["veraenderung"]) for a in self.cfg["watchlist"] if a.get("region") == "US"
-                         and (x := self._ausserboerslich(a["symbol"])) and x["frisch"]), key=lambda x: -abs(x[1]))
-        if bewegt and abs(bewegt[0][1]) >= 0.005:
-            z.append("🌅 Vorbörslich: " + " · ".join(f"{n} {_pm_prozent(v)}" for n, v in bewegt[:5] if abs(v) >= 0.005))
+        if gross := [b for b in self._bewegt()[:5] if abs(b[2]) >= 0.005]:
+            z.append("🌅 Vorbörslich: " + " · ".join(f"{n} {_pm_prozent(v)}" for _, n, v in gross))
         if self.ticker is not None:
             lage = [x for x in aktuelle_lage(self.ticker.quellen, self.cfg["watchlist"], 18, 1, jetzt=jetzt) if x[2].wirkung]
             z += [self._news_zeile(sym, m, e, jetzt) for sym, m, e in lage[:5]]
@@ -1260,6 +1301,12 @@ class LiveEngine(Sofort):
             return None
         return ausserboerslich(df)
 
+    def _bewegt(self, ohne: set[str] = frozenset()) -> list[tuple[str, str, float]]:
+        """(Symbol, Name, Veränderung seit dem US-Schluss) aller US-Aktien, die seitdem gehandelt wurden – stärkste zuerst."""
+        werte = [(a["symbol"], a["name"], x["veraenderung"]) for a in self.cfg["watchlist"] if a.get("region", "DE") == "US"
+                 and a["symbol"] not in ohne and (x := self._ausserboerslich(a["symbol"])) and x["frisch"]]
+        return sorted(werte, key=lambda b: -abs(b[2]))
+
     def _schwerpunkt_werte(self, jetzt: datetime, vor_start: bool) -> list[tuple[str, str, float]]:
         """(Symbol, Name, Veränderung) aller Werte des Tages-Schwerpunkts, vom stärksten zum schwächsten –
         vor dem US-Start vor-/nachbörslich seit dem letzten Schluss, danach seit gestern."""
@@ -1378,7 +1425,7 @@ class LiveEngine(Sofort):
                                          if not self.depot.offen_fuer(s["symbol"])], jetzt)
         if kand:
             z += ["", "🎯 Kandidaten – kaufen erst beim JETZT-Signal:"]
-            wort = "vorbörslich" if jetzt.astimezone(NEW_YORK).hour >= 4 else "nachbörslich"
+            wort = "vorbörslich" if jetzt.astimezone(NEW_YORK).hour >= 4 else "über Nacht"
             for s in kand[:8]:
                 lang = s["_richtung"] == "LONG"
                 teile = [f"{'🟢' if lang else '🔴'} {s['name']} {s['_richtung'].title()}"]
@@ -1473,22 +1520,14 @@ class LiveEngine(Sofort):
             z.append(" · ".join(werte) + " seit US-Schluss")
         chip_werte = self._schwerpunkt_werte(jetzt, vor_start=True)
         z += self._schwerpunkt_zeilen(jetzt, True, chip_werte)
-        sp_symbole = {w[0] for w in chip_werte}
-        bewegt = []
-        for a in self.cfg["watchlist"]:
-            if a.get("region", "DE") != "US" or a["symbol"] in sp_symbole:
-                continue
-            x = self._ausserboerslich(a["symbol"])
-            if x and x["frisch"]:
-                bewegt.append((a["symbol"], a["name"], x["veraenderung"]))
+        bewegt = self._bewegt(ohne={w[0] for w in chip_werte})
         grenze = float(self.cfg["live"].get("vorboerse_grenze_prozent", 0.5)) / 100
-        gross = sorted([b for b in bewegt if abs(b[2]) >= grenze], key=lambda b: -abs(b[2]))
-        ny = jetzt.astimezone(NEW_YORK)
-        wort = "Vorbörslich" if ny.hour >= 4 else "Nachbörslich gestern"
+        gross = [b for b in bewegt if abs(b[2]) >= grenze]
+        wort = "🌅 Vorbörslich" if jetzt.astimezone(NEW_YORK).hour >= 4 else "🌙 Über Nacht"
         if gross:
-            z.append(f"🌅 {wort}: " + " · ".join(f"{n} {_pm_prozent(v)}" for _, n, v in gross[:6]))
+            z.append(f"{wort}: " + " · ".join(f"{n} {_pm_prozent(v)}" for _, n, v in gross[:6]))
         elif bewegt:
-            z.append(f"🌅 {wort}: alles ruhig (alle {len(bewegt)} Werte unter ±{zahl(grenze * 100, 1)} %)")
+            z.append(f"{wort}: alles ruhig (alle {len(bewegt)} Werte unter ±{zahl(grenze * 100, 1)} %)")
         # Schlagzeilen zu den größten Bewegungen – Werte des Schwerpunkts zählen mit
         chips_gross = [w for w in chip_werte if abs(w[2]) >= grenze]
         for sym, n, _ in sorted(chips_gross + gross, key=lambda b: -abs(b[2]))[:3]:

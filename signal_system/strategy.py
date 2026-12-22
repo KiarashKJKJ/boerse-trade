@@ -106,7 +106,7 @@ def entscheide(
     vola = letzte.get("vola_jahr", np.nan)
     stimmung = news.get("stimmung", 0.0)
     if not np.isnan(vola) and vola > cfg["risiko"]["max_volatilitaet"]:
-        warnungen.append(f"Extrem schwankungsreich ({vola:.0%} pro Jahr) – kein Hebel-Trade.")
+        warnungen.append(f"Extrem schwankungsreich ({vola * 100:.0f} % pro Jahr) – kein Hebel-Trade.")
         return "ABWARTEN", 0.0, warnungen
     if zahlen_sperre:
         warnungen.append(f"{zahlen_sperre} – Kurssprung-Gefahr, erst danach neu bewerten.")
@@ -188,6 +188,8 @@ def bewerte_aktie(
         zahlen_status, haltetage, termin = kalender.zahlen_regel(aktie["symbol"], max_halten)
         if zahlen_status == "kuerzen" and haltetage < 2:
             zahlen_status = "sperre"
+        if news.get("nur_zahlen"):  # „Meta to report …“ in einer Schlagzeile: Wann es wirklich Zahlen gibt, weiß der Kalender
+            news = dict(news, ereignis=False)
     zahlen_text = termin.kurz() if termin else ""
 
     w = cfg["signal"]["gewichte"]
@@ -285,5 +287,6 @@ def news_zusammenfassen(aktie: dict, meldungen: list, claude, halbwertszeit_h: f
         "anzahl": len(meldungen), "quelle": "wortliste", "stimmung": round(stimmung, 3),
         "kritisch": any(b.kritisch for _, b in bewertungen if _.alter_stunden() < 48),
         "ereignis": any(b.ereignis for _, b in bewertungen if _.alter_stunden() < 48),
+        "nur_zahlen": not any(b.ereignis and not b.nur_zahlen for _, b in bewertungen if _.alter_stunden() < 48),
         "zusammenfassung": "", "schlagzeilen": schlagzeilen,
     }

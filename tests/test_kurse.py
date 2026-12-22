@@ -98,3 +98,13 @@ def test_fehler_bei_yahoo_werden_gebremst(tmp_path):
         assert len(versuche) == 2, "Pause wird länger"
     finally:
         kurse.time.monotonic = alt
+
+
+def test_protokoll_zeigt_welche_werte_live_kommen():
+    jetzt = datetime(2026, 12, 9, 16, 0, tzinfo=timezone.utc)
+    s = Kursspeicher(["NVDA", "AAPL", "NQ=F"], log=lambda t: None, strom=False, laden=lambda w: {}, uhr=lambda: jetzt)
+    for k in (100.0, 100.1, 100.2):
+        s.neuer_kurs("NVDA", k, jetzt)
+    s.neuer_kurs("AAPL", 200.0, jetzt)
+    assert s.strom_text() == "Live-Strom, Kurse je Wert: NVDA 3 · AAPL 1 · keine: NQ=F"
+    assert s.strom_text() == "Live-Strom, Kurse je Wert: keine: NVDA, AAPL, NQ=F", "zählt jedes Mal neu"

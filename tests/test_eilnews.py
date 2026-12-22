@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from signal_system.config import lade_config
 from signal_system.eilnews import (NewsGedaechtnis, betroffen, NewsTicker, Quelle, _schreibweise, aehnlich, aktuelle_lage, einordnen, ist_muell,
                                    konjunktur_deutsch, lies_telegram, marktrelevant, nennt, quellen_aus_config, saeubern, serioes)
 from signal_system.news import Meldung
@@ -90,6 +91,25 @@ def test_wichtige_schlagzeilen_richtig_eingeordnet(symbol, titel, klasse, vorzei
 def test_richtung_stimmt(vorzeichen, symbol, titel):
     e = einordnen(m(titel), AKTIEN[symbol])
     assert e is not None and (e.stimmung > 0.15) - (e.stimmung < -0.15) == vorzeichen, e
+
+
+@pytest.mark.parametrize("symbol, titel, klasse, vorzeichen", [
+    # Eine andere Firma handelt: für diese Aktie zählt nur, was über sie selbst gesagt wird
+    ("TSLA", "Tesla shares slide as BYD beats estimates", "Kurs bewegt sich", -1), ("TSLA", "Tesla Shares Slide As BYD Beats Estimates", "Kurs bewegt sich", -1),
+    ("LLY", "Eli Lilly gains as Novo Nordisk cuts outlook", "Nachricht", 1), ("LLY", "Novo Nordisk cuts outlook as Eli Lilly gains share", "Nachricht", 1),
+    ("LLY", "Eli Lilly drops as Novo Nordisk cuts outlook", "Nachricht", -1), ("AAPL", "Apple slides as Morgan Stanley upgrades Nvidia", "Nachricht", -1),
+    ("NVDA", "Apple slides as Morgan Stanley upgrades Nvidia", "Hochgestuft", 1), ("NVDA", "Intel falls while Nvidia raises guidance", "Prognose erhöht", 1),
+    ("NVDA", "Intel eyes a major breakthrough in China's AI chip market as Nvidia stumbles", "Nachricht", -1),
+    ("NVDA", "Nvidia-Aktie fällt, während AMD Prognose erhöht", "Kurs bewegt sich", -1),
+    # Zwei Satzteile, aber dieselbe Firma oder eine Behörde: Das Ereignis zählt
+    ("AAPL", "Apple shares fall as it cuts iPhone production", "Weniger Aufträge", -1), ("AAPL", "Apple falls as Chinese sales miss expectations", "Zahlen schlechter", -1),
+    ("NVDA", "Nvidia falls after Q3 results miss estimates", "Zahlen schlechter", -1), ("LLY", "Eli Lilly stock jumps as obesity drug trial meets endpoint", "Zulassung", 1),
+    ("PLTR", "Palantir jumps after raising full-year outlook", "Prognose erhöht", 1), ("NVDA", "Nvidia falls as China bans H20 chips", "Exportregeln und Verbote", -1),
+    ("NVDA", "Nvidia rises as U.S. bans chip exports to China", "Exportregeln und Verbote", 0),
+])
+def test_zwei_firmen_in_einer_schlagzeile(symbol, titel, klasse, vorzeichen):
+    e = einordnen(m(titel), next(a for a in lade_config()["watchlist"] if a["symbol"] == symbol))
+    assert e.klasse.startswith(klasse) and (e.stimmung > 0.15) - (e.stimmung < -0.15) == vorzeichen, e
 
 
 @pytest.mark.parametrize("symbol, titel, quelle", [

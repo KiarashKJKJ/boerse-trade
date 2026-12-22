@@ -10,7 +10,7 @@ from hilfen import BERLIN, NEW_YORK, vorsichtig
 from signal_system import live_engine
 from signal_system.alarme import bestaetigt, finde_sprung, reaktion, sprung_schwelle
 from signal_system.config import lade_config, ordner
-from signal_system.eilnews import NewsTicker
+from signal_system.eilnews import NewsTicker, Quelle
 from signal_system.kalender import Kalender
 from signal_system.kurse import Kursspeicher
 from signal_system.news import Meldung
@@ -148,7 +148,7 @@ def test_markt_in_echtzeit_statt_verspaetetem_future(buehne):
     b.cfg["markt"] = lade_config()["markt"]
     assert e._markt_symbol(b.zeit) == "QQQ" and e._marktwerte(b.zeit) == {"Nasdaq 100": "QQQ", "S&P 500": "SPY"}
     assert e._chart("QQQ", b.zeit).name == "Nasdaq 100 (QQQ)"
-    assert e._markt_symbol(um(8, 0)) == "NQ=F", "vor 10 Uhr gibt es nur den Future"
+    assert e._markt_symbol(um(8, 0)) == "NQ=F", "nachts zählt der Future, solange vom ETF kein frischer Kurs kommt"
     b.speicher._kerzen["QQQ"] = b.speicher._kerzen["QQQ"].iloc[:-6]
     assert e._markt_symbol(b.zeit) == "NQ=F", "seit einer halben Stunde kein Kurs mehr vom ETF"
     assert e._marktwerte(um(16, 0)) == {"S&P 500": "^GSPC", "Nasdaq": "^IXIC"}
@@ -175,6 +175,16 @@ def test_sprung_in_deine_richtung_bleibt_still(buehne):
     assert b.weiter(80, NVDA=102.0) == [], "läuft für dich – Ziel und Stop melden sich selbst"
     texte = b.weiter(80, NVDA=99.5)
     assert len(texte) == 1 and "Gegen dein Signal" in texte[0], texte
+
+
+def test_kurssprung_auch_frueh_morgens(buehne):
+    b = buehne(um(8, 0))  # in New York ist es 2 Uhr nachts, große Aktien werden trotzdem gehandelt
+    assert b.weiter(240, NVDA=100.0) == []
+    texte = b.weiter(80, NVDA=97.0)
+    assert len(texte) == 1 and texte[0].startswith("⚡ Nvidia −") and "seit Börsenschluss −" in texte[0], texte
+    b = buehne(um(8, 0, tag=25))
+    b.weiter(240, NVDA=100.0)
+    assert b.weiter(80, NVDA=97.0) == [], "an Weihnachten ist nichts echt"
 
 
 def test_eroeffnung_loest_keinen_sprung_aus(buehne):
@@ -215,6 +225,69 @@ def test_kurs_laeuft_gegen_die_nachricht(buehne):
     texte = b.weiter(60, AAPL=99.4)
     assert "genau andersherum" in texte[0]
     assert b.engine._news_dagegen("AAPL", "LONG") and not b.engine._news_dagegen("AAPL", "SHORT"), "der Kurs entscheidet"
+
+
+def test_ohne_klare_erwartung_kein_andersherum(buehne):
+    b = buehne()
+    b.weiter(20, NVDA=100.0)
+    b.meldung("Nvidia rallies suppliers behind new breakthrough")
+    texte = b.weiter(60, NVDA=98.8)
+    assert texte[0].startswith("📰 Nvidia reagiert auf eine Nachricht: −0,") and "andersherum" not in texte[0]
+
+
+def test_alte_meldungen_kommen_nicht_mehr(buehne):
+    b = buehne()
+    b.weiter(20, AAPL=100.0, META=100.0)
+    b.meldung("Apple upgraded to buy at Goldman Sachs", vor_sekunden=36 * 60)
+    assert b.weiter(60, AAPL=101.0) == [], "36 Minuten alt: zu spät, um noch etwas davon zu haben"
+    b.meldung("Meta raises full-year revenue guidance", vor_sekunden=40 * 60)
+    assert len(b.weiter(8, META=100.0)) == 1, "ganz große Meldungen schon"
+
+
+def test_nach_einem_abbruch_kommt_gesehenes_nicht_noch_einmal(buehne):
+    b = buehne()
+    b.weiter(20, META=100.0, AAPL=100.0)
+    b.meldung("Meta raises full-year revenue guidance", link="https://example.com/meta")
+    b.meldung("Apple upgraded to buy at Goldman Sachs", link="https://example.com/apple")
+    assert len(b.weiter(8, META=100.0, AAPL=100.0)) == 1
+    assert len(b.engine._news_warten) == 1, "Apple wartet noch auf den Kurs"
+    b.engine.speichern()  # läuft jede Minute mit
+    neu = Buehne(None, b.zeit)
+    neu.ticker.merke_gesehen(neu.engine.zustand["news_gesehen"])
+    neu.meldung("Meta raises full-year revenue guidance", link="https://example.com/meta")
+    neu.meldung("Apple upgraded to buy at Goldman Sachs", link="https://example.com/apple")
+    assert [m.link for m in neu.ticker.neue()] == ["https://example.com/apple"], "was noch wartete, geht im nächsten Lauf weiter"
+
+
+# ---------------------------------------------------------------- Morgenbericht
+def test_bericht_beginnt_mit_der_nacht(buehne):
+    b = buehne(um(7, 44))
+    b.cfg["markt"] = lade_config()["markt"]
+    b.weiter(20, NVDA=95.0, AAPL=100.2, TSLA=101.5, **{"NQ=F": 99.4, "ES=F": 99.7})
+    b.ticker.quellen = [Quelle("Test", 60, lambda: [
+        Meldung("Nvidia hit with new U.S. export curbs on AI chips to China", "https://example.com/n", "Reuters", um(5, 12)),
+        Meldung("Microsoft wins $2 billion cloud contract", "https://example.com/m", "Reuters", um(4, 0)),
+        Meldung("Apple cuts outlook", "https://example.com/alt", "Reuters", um(21, 0, tag=8))])]
+    b.engine.signale = lambda jetzt: [{"symbol": s, "name": n, "aktion": "LONG", "position": {"hebel": 100}, "score": 0.5, "region": "US"}
+                                      for s, n in (("NVDA", "Nvidia"), ("TSLA", "Tesla"))]
+    bericht = "📊 Börsen-Signale Mi 09.12.2026\nS&P 500 über 200-Tage-Linie · VIX 17,0 (ruhig)\n\n🟢 LONG-Kandidat Nvidia\n…"
+    zeilen = b.engine._mit_nacht(bericht, b.zeit).splitlines()
+    assert zeilen[:3] == bericht.splitlines()[:3], "Titel und Marktlage bleiben oben"
+    assert zeilen[3] == "🌙 Seit US-Schluss: Nasdaq 100 −0,6 % · S&P 500 −0,3 %", zeilen
+    assert zeilen[4] == "Am stärksten bewegt: Nvidia −5,0 % · Tesla +1,5 %"
+    assert zeilen[5] == "✗ Läuft gerade gegen das Signal: Nvidia Long (−5,0 %)"
+    assert zeilen[6].startswith("📉 Nvidia (seit Börsenschluss −5,0 %) – Exportregeln und Verbote: Nvidia hit with new U.S.")
+    assert zeilen[7].startswith("📈 Microsoft") and "Apple cuts outlook" not in "\n".join(zeilen), "von vor dem US-Schluss: bekannt"
+    assert zeilen[8:] == ["", "🟢 LONG-Kandidat Nvidia", "…"]
+    b.engine._nacht_zeilen = lambda jetzt: 1 / 0
+    assert b.engine._mit_nacht(bericht, b.zeit) == bericht, "der Bericht kommt auch ohne den Überblick"
+
+
+def test_letzter_us_schluss():
+    assert live_engine.letzter_us_schluss(um(7, 45)) == um(22, 0, tag=8)
+    assert live_engine.letzter_us_schluss(um(7, 45, tag=14)) == um(22, 0, tag=11), "Montag früh: seit Freitagabend"
+    assert live_engine.letzter_us_schluss(um(7, 45, tag=28)) == um(19, 0, tag=24), "nach Weihnachten: seit Heiligabend 19 Uhr"
+    assert live_engine.letzter_us_schluss(um(22, 5)) == um(22, 0)
 
 
 def test_chipregel_ohne_firmennamen_kommt_sofort(buehne):

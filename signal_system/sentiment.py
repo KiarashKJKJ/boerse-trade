@@ -24,6 +24,7 @@ POSITIV = {
     "upgraded": 1.5, "price target raised": 1.5, "raises price target": 1.5, "outperform": 1,
     "buyback": 1, "surges": 1.5, "soars": 1.5, "jumps": 1, "rallies": 1, "gains": 0.5,
     "rises": 0.5, "strong demand": 1, "approval": 1, "wins contract": 1.5, "breakthrough": 1,
+    "surge": 1.5, "soar": 1.5, "jump": 1, "rally": 1, "climb": 0.5, "record high": 1,
 }
 NEGATIV = {
     # Deutsch
@@ -42,20 +43,19 @@ NEGATIV = {
     "bankruptcy": 3, "fraud": 3, "layoffs": 1, "plunges": 2, "plummets": 2, "tumbles": 1.5,
     "slumps": 1.5, "sinks": 1, "falls": 0.5, "drops": 0.5, "loss": 0.5, "tariffs": 0.5,
     "strike": 0.5, "sec charges": 3, "short seller": 2, "dilution": 1,
+    "stumble": 1, "slide": 1, "sink": 1, "tumble": 1.5, "plunge": 2, "plummet": 2, "slump": 1.5, "slip": 0.5, "retreat": 0.5,
 }
 # Diese Begriffe gelten als kritisch: kein Long-Trade, Alarm im News-Wächter
 KRITISCH = [
     "gewinnwarnung", "profit warning", "insolvenz", "bankruptcy", "betrug", "fraud",
     "bilanzskandal", "razzia", "sec charges", "short seller", "accounting irregularit",
 ]
-# Termine mit Kurssprung-Gefahr (Knock-out-Risiko über Nacht)
-EREIGNIS = [
-    # Nur Formulierungen für BEVORSTEHENDE Termine – "earnings beat" ist schon vorbei
-    "vor den zahlen", "vor quartalszahlen", "vor der bilanz", "zahlen am", "legt am",
-    "legt zahlen vor", "kapitalmarkttag", "hauptversammlung am", "urteil erwartet",
-    "to report", "results due", "earnings preview", "ahead of earnings", "earnings next week",
-    "reports on", "investor day", "fda decision", "verdict expected",
+# Termine mit Kurssprung-Gefahr (Knock-out-Risiko über Nacht), nur BEVORSTEHENDE – "earnings beat" ist schon vorbei
+EREIGNIS_ZAHLEN = [  # Quartalszahlen: Das genaue Datum weiß der Termin-Kalender, dies ist nur der Ersatz ohne ihn
+    "vor den zahlen", "vor quartalszahlen", "vor der bilanz", "zahlen am", "legt am", "legt zahlen vor",
+    "to report", "results due", "earnings preview", "ahead of earnings", "earnings next week", "reports on",
 ]
+EREIGNIS = ["kapitalmarkttag", "hauptversammlung am", "urteil erwartet", "investor day", "fda decision", "verdict expected"]
 NEGATIONEN = ["nicht ", "kein ", "keine ", "no ", "not ", "without ", "ohne "]
 
 
@@ -64,6 +64,7 @@ class Bewertung:
     stimmung: float   # -1 (sehr negativ) bis +1 (sehr positiv)
     kritisch: bool
     ereignis: bool
+    nur_zahlen: bool = False  # das Ereignis sind (nur) Quartalszahlen
 
 
 # Längste Begriffe zuerst, damit "raises price target" nicht zusätzlich als "raises" zählt
@@ -93,5 +94,5 @@ def bewerte_titel(titel: str) -> Bewertung:
     roh = pos - neg
     stimmung = math.tanh(roh / 2.0)
     kritisch = any(k in t for k in KRITISCH)
-    ereignis = any(k in t for k in EREIGNIS)
-    return Bewertung(round(stimmung, 3), kritisch, ereignis)
+    termin, zahlen = any(k in t for k in EREIGNIS), any(k in t for k in EREIGNIS_ZAHLEN)
+    return Bewertung(round(stimmung, 3), kritisch, termin or zahlen, zahlen and not termin)

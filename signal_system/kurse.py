@@ -13,7 +13,7 @@ import base64
 import json
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 from zoneinfo import ZoneInfo
@@ -94,6 +94,7 @@ class Kursspeicher:
         self._live: dict[str, dict] = {}        # je Wert: {Kerzenbeginn: [o, h, l, c]}
         self._vortag: dict[str, tuple] = {}     # (Datum, offizieller Schlusskurs am Tag davor)
         self._letzter_tick = 0.0
+        self._anzahl: Counter = Counter()       # Kursmeldungen je Wert seit dem letzten Protokoll
         self._ende = threading.Event()
         self._faeden: list[threading.Thread] = []
 
@@ -145,9 +146,20 @@ class Kursspeicher:
             self._faeden.append(faden)
 
     def _nachladen(self, takt: float) -> None:
+        protokoll = time.monotonic() + 1800
         while not self._ende.wait(1.0):
             # Läuft der Strom, reichen seltenere Abfragen (für Volumen und vollständige Kerzen)
             self.aktualisieren(takt * 1.5 if self.live else takt)
+            if time.monotonic() >= protokoll:
+                protokoll += 1800
+                self.log(self.strom_text())
+
+    def strom_text(self) -> str:
+        """Fürs Protokoll: wie viele Live-Kurse je Wert seit dem letzten Mal kamen, und welche Werte gar keine liefern."""
+        with self._sperre:
+            anzahl, self._anzahl = self._anzahl, Counter()
+        ohne = [s for s in self.symbole if not anzahl[s]]
+        return "Live-Strom, Kurse je Wert: " + " · ".join([f"{s} {n}" for s, n in anzahl.most_common()] + ([f"keine: {', '.join(ohne)}"] if ohne else []))
 
     def beenden(self) -> None:
         self._ende.set()
@@ -204,6 +216,7 @@ class Kursspeicher:
             if alt and not 0.7 < kurs / alt[-1][1] < 1.4:
                 return  # Ausreißer
             self._letzter_tick = time.monotonic()
+            self._anzahl[symbol] += 1
             kerzen = self._live.setdefault(symbol, {})
             if k := kerzen.get(beginn):
                 k[1], k[2], k[3] = max(k[1], kurs), min(k[2], kurs), kurs

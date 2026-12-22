@@ -77,7 +77,7 @@ class Sofort:
     def _echtzeit(self, symbol: str, jetzt: datetime) -> str:
         """Yahoo liefert Futures rund 11 Minuten verspätet. Wird der passende ETF schon gehandelt, zählt der."""
         etf = (self.cfg["markt"].get("echtzeit") or {}).get(symbol)
-        teile = self._kerzen(etf, jetzt) if etf and handelsphase(jetzt) != "zu" else None
+        teile = self._kerzen(etf, jetzt) if etf else None
         return etf if teile and jetzt - teile[0].index[-1] < timedelta(minutes=15) else symbol
 
     def _markt_symbol(self, jetzt: datetime) -> str:
@@ -161,7 +161,7 @@ class Sofort:
                 indizes.append((name, x[1]))
         if len(werte) < 3:
             return None
-        zusatz = {"vor": "vorbörslich", "nach": "nach Börsenschluss", "zu": "letzter Stand"}.get(phase, "heute")
+        zusatz = {"vor": "vorbörslich", "nach": "nach Börsenschluss", "zu": "seit US-Schluss"}.get(phase, "heute")
         return titel, f"{jetzt:%d.%m. %H:%M} · {zusatz}", werte, indizes
 
     def _position_zeile(self, symbol: str, dagegen: bool | None = None) -> str:
@@ -178,8 +178,8 @@ class Sofort:
         """„⚡ Nvidia −1,2 % in 4 Minuten“ – mit möglichem Grund und Chart. Springen viele Aktien
         gleichzeitig, kommt eine gemeinsame Meldung."""
         sc = self.cfg["live"].get("sprung") or {}
-        phase = handelsphase(jetzt)
-        if self.speicher is None or not self.speicher.live or not sc.get("aktiv", True) or phase == "zu":
+        phase = handelsphase(jetzt)  # auch „zu“ zählt: Große US-Aktien werden inzwischen die ganze Nacht gehandelt
+        if self.speicher is None or not self.speicher.live or not sc.get("aktiv", True) or not handelstag("US", jetzt.astimezone(NEW_YORK).date()):
             return
         minuten = (jetzt - jetzt.astimezone(NEW_YORK).replace(hour=9, minute=30, second=0, microsecond=0)).total_seconds() / 60
         if phase == "offen" and minuten < float(sc.get("ab_minute", 3)):
@@ -359,8 +359,11 @@ class Sofort:
         nur_wichtig = self.cfg["live"].get("news_meldungen", "alle") == "wichtig"
         if nur_wichtig and not (e.kritisch or (a and self.depot.offen_fuer(symbol))):
             return False
-        if e.wirkung < 3 and not reagiert and not erklaert:
-            return True
+        if e.wirkung < 3 and not erklaert:
+            if jetzt - m.zeit > timedelta(minutes=float((self.cfg.get("news") or {}).get("senden_max_alter_minuten", 35))):
+                return False  # zu spät, um noch etwas davon zu haben
+            if not reagiert:
+                return True
         if len([z for z in self.zustand.get("news_zeiten", []) if jetzt - datetime.fromisoformat(z) < timedelta(hours=1)]) \
                 >= int((self.cfg.get("news") or {}).get("max_pro_stunde", 10)) and e.wirkung < 3:
             return False
@@ -390,7 +393,7 @@ class Sofort:
             seit = "" if r is None else f"seit der Meldung {pm_prozent(r)}" if reagiert else "noch keine klare Reaktion"
             z.append(" · ".join(t for t in ("Kurs " + eur(heute[0], symbol=self._waehrung(symbol)) if a else "", ("Nasdaq " if not a else "") + seit
                                             if seit else "", ("Nasdaq " if not a and not seit else "") + f"{seit_wort(jetzt)} {pm_prozent(heute[1])}") if t))
-        if gegenlaeufig:
+        if gegenlaeufig and e.klasse not in ("Nachricht", "Kurs bewegt sich"):  # sonst gab es gar keine klare Erwartung
             z.append("Achtung: Der Kurs läuft genau andersherum als erwartet. Es zählt der Kurs.")
         if a and eilnews.chipregel(m.titel):
             andere = [b["name"] for b in self.cfg["watchlist"] if b["symbol"] in ("NVDA", "AMD", "AVGO", "MU") and b is not a]

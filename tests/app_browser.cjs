@@ -132,6 +132,30 @@ function attrappen({ standalone, push }) {
   pruefe("Kopierter Link: ein Tipp genügt", true);
   await sf.context().close();
 
+  // Das iPhone meldet „denied“, solange seine Frage noch auf dem Bildschirm steht (gesehen im Simulator, iOS 26.2)
+  const sw = await seite("dark", { standalone: true, push: true });
+  await sw.addInitScript(() => {
+    window.lage = "default";
+    Object.defineProperty(Notification, "permission", { get: () => window.lage });
+    PushManager.prototype.subscribe = () => { window.lage = "denied"; return new Promise((_, nein) => { window.ablehnen = () => nein(new DOMException("nein", "NotAllowedError")); }); };
+  });
+  await sw.clock.install();
+  await sw.goto(u.adresse + "#code=" + u.code);
+  await sw.getByRole("button", { name: "Mitteilungen erlauben" }).click();
+  await sw.clock.runFor(60000);
+  pruefe("Die App wartet, solange das Handy noch fragt", await sw.getByRole("heading", { name: "Passt!" }).isVisible());
+  await sw.evaluate(() => { window.lage = "granted"; });
+  await sw.clock.runFor(14000);
+  const tipp = sw.locator("button.karte.tipp");
+  pruefe("Erlaubt, aber Apple braucht lange: Es geht schon mal weiter", (await tipp.innerText()).includes("Einen Moment"), await tipp.innerText());
+  await sw.clock.runFor(45000);
+  pruefe("Keine Antwort von Apple: noch einmal antippen geht", (await tipp.innerText()).includes("sofort auf deinem Handy"), await tipp.innerText());
+  await tipp.click();
+  await sw.evaluate(() => window.ablehnen());
+  await sw.clock.runFor(1000);
+  pruefe("Abgelehnt: Die App sagt, wo man es wieder einschaltet", (await tipp.innerText()).includes("Einstellungen deines Handys"), await tipp.innerText());
+  await sw.context().close();
+
   // 2. Installiert: Code, Mitteilungen
   const s = await seite("dark", { standalone: true, push: true });
   if (process.env.LAUT) s.on("console", (m) => console.log("  [Seite]", m.text()));
@@ -172,6 +196,12 @@ function attrappen({ standalone, push }) {
   await kurs(s, symbol, k + e * 0.002);
   await s.waitForTimeout(600);
   pruefe("Gewinn/Verlust läuft live mit", (await trade.locator(".ergebnis").innerText()) !== alt);
+  const offen = await s.evaluate(async (sym) => (await Speicher.wert("stand")).p.find((p) => p.s === sym), symbol), gegen = offen.r === "SHORT" ? 1 : -1;
+  pruefe("Knock-out: Abstand stimmt", /noch \d+,\d % entfernt/.test(await trade.innerText()), await trade.innerText());
+  await kurs(s, symbol, offen.ko * (1 + gegen * 0.002));
+  await s.waitForTimeout(600);
+  pruefe("Knock-out erreicht: Die App sagt es klar", /erreicht, der Schein ist damit wertlos/.test(await trade.innerText()), await trade.innerText());
+  await kurs(s, symbol, k + e * 0.002);
   if (bilder) { await rolle(s, 700); await s.waitForTimeout(200); await bild(s, "start_unten"); await rolle(s, 1700); await s.waitForTimeout(200); await bild(s, "start_tief"); await rolle(s, 0); }
 
   // 4. Meldung öffnen: großer Chart mit Fadenkreuz

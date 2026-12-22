@@ -102,9 +102,9 @@ _NAMENWORTE = r"(?:(?!(?:amid|as|after|over|due|because|on|under|to|with|in|for|
 _ERLAUBT = r"(?:(?:allow|permit|clear|green-?light|restart)(?:s|ted|ed|ing|ting)?|(?:approv|resum|authori[sz])(?:es?|ed|ing))"
 _NICHT_REGEL = rf"(?:(?!\b(?:{_REGEL}|bans|tight\w*|strict\w*|block\w*|halt\w*|stop\w*|prevent\w*)\b).)"
 KLASSEN = (
-    _k("Gewinnwarnung", 3, -1, rf"profit warning|gewinnwarnung|{_RUNTER}\b.{{0,40}}{_PROGNOSE}|{_PROGNOSE}.{{0,25}}\b(?:cut|lowered|below|disappoint\w*|unter)\b|"
+    _k("Gewinnwarnung", 3, -1, rf"profit warning|gewinnwarnung|{_RUNTER}\b.{{0,40}}{_PROGNOSE}|{_PROGNOSE}.{{0,25}}\b(?:cut|lowered|below|disappoint\w*|unter|gesenkt|gekappt)\b|"
                               rf"\bweak(?:er)? {_PROGNOSE}"),
-    _k("Prognose erhöht", 3, 1, rf"{_HOCH}\b.{{0,40}}{_PROGNOSE}|{_PROGNOSE}.{{0,25}}\b(?:raised|above|tops?|beats?|über)\b|\bstrong {_PROGNOSE}"),
+    _k("Prognose erhöht", 3, 1, rf"{_HOCH}\b.{{0,40}}{_PROGNOSE}|{_PROGNOSE}.{{0,25}}\b(?:raised|above|tops?|beats?|über|erhöht|angehoben)\b|\bstrong {_PROGNOSE}"),
     _k("Kursziel erhöht", 1, 1, rf"{_HOCH}\b.{{0,60}}{_ZIEL}|{_ZIEL}\b.{{0,25}}\b(?:raised|hiked|lifted|upped|erhöht|angehoben|hoch)"),
     _k("Kursziel gesenkt", 1, -1, rf"{_RUNTER}\b.{{0,60}}{_ZIEL}|{_ZIEL}\b.{{0,25}}\b(?:cut|lowered|trimmed|gesenkt|runter)"),
     _k("Hochgestuft", 2, 1, r"\bupgrad(?:e[sd]?|ing)\b|hochgestuft|hochstufung|aufgestuft|\binitiat\w+\b.{0,50}\b(?:buy|overweight|outperform)\b"),
@@ -278,6 +278,52 @@ def _handelt(titel: str, aktie: dict, klasse: str) -> bool:
     return any(nennt(titel[:s.end()], aktie) for s in stellen)
 
 
+# „Tesla shares slide as BYD beats estimates“: zwei Firmen, zwei Aussagen – für Tesla zählt nur die erste
+_TEILER = re.compile(r"[\s,]+(?:even\s+)?(?:as|while|whereas|after|following|amid|despite|because|but|während|nachdem|weil|obwohl|trotz|aber)\s+", re.IGNORECASE)
+# Hier handelt die Firma selbst („cuts outlook“) …
+_SELBST = {"Gewinnwarnung", "Prognose erhöht", "Zahlen schlechter als erwartet", "Zahlen besser als erwartet", "Zulassung", "Studie oder Zulassung gescheitert",
+           "Panne, Rückruf oder Hackerangriff", "Wechsel an der Spitze", "Aktienverkauf oder Kapitalerhöhung", "Aktienrückkauf, Split oder Dividende",
+           "Genehmigung", "Weniger Aufträge, Absatz oder Produktion", "Abgang im Management", "Stellenabbau", "Neues Produkt", "Kurs bewegt sich"}
+# … und hier eine Behörde: Das betrifft die Aktie auch, wenn ihr Kurs gerade in die andere Richtung läuft
+_BEHOERDLICH = {"Exportregeln und Verbote", "Exportregeln gelockert", "Kartell, Klage oder Ermittlung", "Klage oder Ermittlung vom Tisch"}
+# „as it cuts outlook“, „after Q3 results miss estimates“, „despite raising forecast“ meint noch dieselbe Firma
+_DIESELBE = re.compile(r"(?:its?|they|their|the|this|a|an|company|firm|[\w-]*maker|giant|q[1-4]|[$\d]\S*|first|second|third|fourth|quarter\w*|results?|earnings|eps|profits?|"
+                       r"revenues?|sales|demand|outlook|guidance|forecasts?|shares?|stock|deliver\w+|margins?|orders?|strong\w*|weak\w*|solid|record|new|ai|cloud|data|ads?|"
+                       r"advertising|iphones?|chips?|services?|subscribers?|holiday|annual|full-year|analysts?|ceo|cfo|chief|chin\w+|u\.?s\.?|global|europ\w+|\w+ing|"
+                       r"umsatz|gewinn|absatz|prognose|starke[rs]?|schwache[rs]?|er|sie|es|der|die|das|konzern)\b", re.IGNORECASE)
+
+
+def _andere_firma(teil: str, klasse: str) -> bool:
+    """Handelt dieser Satzteil von jemand anderem („BYD beats estimates“)? Im Zweifel ja: Dann muss der Kurs es bestätigen.
+    „obesity drug trial meets endpoint“ beginnt klein, also ohne Namen: Das ist noch dieselbe Firma."""
+    stellen = [s for k in KLASSEN if k.name == klasse and (s := k.muster.search(teil))]
+    return any((davor := teil[:s.start()].strip()) and not davor[0].islower() and not _DIESELBE.match(davor) for s in stellen)
+
+
+def _eigener_teil(titel: str, aktie: dict) -> tuple[str, list[str]]:
+    """(was über diese Aktie gesagt wird, die übrigen Satzteile)"""
+    teile = [t for t in _TEILER.split(titel) if t]
+    eigen = [t for t in teile if nennt(t, aktie)]
+    return " – ".join(eigen), [t for t in teile if t not in eigen]
+
+
+def _nur_eigenes(e: Einordnung | None, eigen: str, rest: list[str], titel: str) -> Einordnung | None:
+    """Was über eine andere Firma gesagt wird, zählt nicht für diese Aktie."""
+    mein, wort = _aus_klassen(eigen, KLASSEN), bewerte_titel(eigen)
+    richtung = (mein.stimmung if mein else 0.0) or wort.stimmung
+    if e is None:
+        ganz = bewerte_titel(titel)
+        stimmung = max(-0.5, min(0.5, wort.stimmung))  # sagt der eigene Teil nichts, entscheidet der Kurs die Richtung
+        return Einordnung("Nachricht", 1 if max(abs(wort.stimmung), abs(ganz.stimmung)) >= 0.45 else 0, stimmung, wort.kritisch)
+    if mein and mein.klasse == e.klasse:
+        return mein
+    if richtung * e.stimmung < 0 and e.klasse in _BEHOERDLICH:
+        return Einordnung(e.klasse, e.wirkung, 0.0, e.kritisch)
+    if richtung * e.stimmung < 0 or (e.klasse in _SELBST and any(_andere_firma(t, e.klasse) for t in rest)):
+        return mein or Einordnung("Nachricht", 1 if abs(wort.stimmung) >= 0.45 else 0, max(-0.5, min(0.5, wort.stimmung)), wort.kritisch)
+    return e
+
+
 def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     """None = uninteressant. aktie None = Meldung zum Gesamtmarkt."""
     if ist_muell(m.titel, m.quelle):
@@ -289,6 +335,9 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     if _gegen(m.titel, aktie):
         return Einordnung("Konkurrenz", 1, -0.45, False)
     e = _aus_klassen(m.titel, KLASSEN)
+    eigen, rest = _eigener_teil(m.titel, aktie)
+    if eigen and rest:
+        e = _nur_eigenes(e, eigen, rest, m.titel)
     if e and e.klasse in ("Kurs bewegt sich", "Neues Produkt") and not _handelt(m.titel, aktie, e.klasse):
         return Einordnung("Nachricht", 0, 0.0, e.kritisch)
     if e is None:
