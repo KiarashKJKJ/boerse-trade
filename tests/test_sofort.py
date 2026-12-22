@@ -441,3 +441,43 @@ def test_aktie_mit_nachricht_und_reaktion_meldet_den_sprung_nicht_doppelt(buehne
     assert len(texte) == 1 and texte[0].startswith("📰 Tesla") and "seit der Meldung −2" in texte[0], texte
     texte = b.weiter(60, TSLA=94.0)
     assert len(texte) == 1 and texte[0].startswith("⚡ Tesla −"), f"fällt viel weiter als gemeldet: {texte}"
+
+
+def test_quartalszahlen_in_einer_meldung_und_jede_zahl_nur_einmal(buehne):
+    b = buehne()
+    b.weiter(240, TSLA=100.0)
+    b.meldung("Tesla Q4 adj. EPS $0.61, est. $0.45", quelle="marketfeed", vor_sekunden=5, link="1")
+    b.meldung("Tesla Q4 revenue $25.71B, est. $25.1B", quelle="marketfeed", vor_sekunden=4, link="2")
+    texte = b.weiter(20, TSLA=103.0)
+    assert len(texte) == 1 and texte[0].startswith("📰 Tesla: Neue Zahlen – eher gut 📈\n"), texte
+    assert "• Gewinn je Aktie Q4: 0,61 $, erwartet 0,45 $ → besser als erwartet\n• Umsatz Q4: 25,71 Mrd. $, erwartet 25,1 Mrd. $ → besser als erwartet" in texte[0]
+    b.meldung("Tesla Q4 revenue $25.71B vs. $25.1B expected", quelle="FinancialJuice", vor_sekunden=5, link="3")
+    b.meldung("Tesla beats Wall Street estimates for quarterly revenue", vor_sekunden=5, link="4")
+    assert b.weiter(60, TSLA=103.2) == [], "dieselbe Zahl aus zweiter Quelle, dazu der Artikel: kein neuer Alarm"
+    b.meldung("Tesla sees Q1 gross margin 16.1%, est. 17.2%", quelle="marketfeed", vor_sekunden=5, link="5")
+    texte = b.weiter(20, TSLA=103.0)
+    assert len(texte) == 1 and "• Ausblick Gewinnspanne Q1: 16,1 %, erwartet 17,2 % → schlechter als erwartet" in texte[0], texte
+
+
+def test_dieselbe_geschichte_nur_noch_wenn_der_kurs_reagiert(buehne):
+    b = buehne()
+    b.weiter(240, NVDA=100.0)
+    b.meldung("House passes AI chip export control bill", link="1")
+    assert len(b.weiter(8, NVDA=100.0)) == 1
+    b.engine._gedaechtnis.eintraege[0]["zeit"] = (b.zeit - timedelta(hours=2)).isoformat()
+    b.meldung("Broad chips export-control bill clears US House, sending US chip stocks lower premarket", quelle="marketfeed", link="2")
+    assert b.weiter(60, NVDA=100.0) == [], "zwei Stunden später noch einmal dasselbe"
+    b.meldung("Trump signs AI chip export controls into law", link="3")
+    texte = b.weiter(8, NVDA=100.0)
+    assert len(texte) == 1 and "„Trump signs AI chip export controls into law“" in texte[0], texte
+
+
+def test_grund_fuer_grosse_bewegungen(buehne):
+    e, jetzt = buehne().engine, um(17, 0)
+    e.zustand["schlagzeilen"] = {
+        "NVDA": {"titel": "x", "zeit": um(10, 0).isoformat(), "stimmung": -0.9, "klasse": "Exportregeln und Verbote"},
+        "TSLA": {"titel": "y", "zeit": um(11, 0).isoformat(), "stimmung": 0.7, "klasse": "Mehr Absatz"},
+        "AAPL": {"titel": "z", "zeit": um(11, 0).isoformat(), "stimmung": -0.5, "klasse": "Nachricht"}}
+    bewegt = [("NVDA", "Nvidia", -0.05), ("AMD", "AMD", -0.04), ("TSLA", "Tesla", -0.03), ("AAPL", "Apple", -0.03), ("MU", "Micron", -0.01)]
+    assert e._gruende(bewegt, jetzt) == ["📰 Warum: Nvidia, AMD – Exportregeln und Verbote"], "Tesla fällt trotz guter Nachricht: Das ist nicht der Grund"
+    assert e._gruende([("TSLA", "Tesla", 0.03)], jetzt) == ["📰 Warum: Tesla – Mehr Absatz"] and e._gruende([("TSLA", "Tesla", 0.03)], um(17, 0, tag=11)) == []

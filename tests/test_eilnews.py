@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 import requests
@@ -12,6 +13,7 @@ from signal_system.eilnews import (NewsGedaechtnis, betroffen, NewsTicker, Quell
                                    konjunktur_deutsch, lies_telegram, marktrelevant, nennt, quellen_aus_config, saeubern, serioes)
 from signal_system.news import Meldung
 
+ORDNER = Path(__file__).resolve().parent.parent
 JETZT = datetime(2026, 12, 21, 15, 0, tzinfo=timezone.utc)
 AKTIEN = {
     "NVDA": {"symbol": "NVDA", "name": "Nvidia", "region": "US", "suche": ["Nvidia"]},
@@ -126,7 +128,7 @@ def test_zwei_firmen_in_einer_schlagzeile(symbol, titel, klasse, vorzeichen):
     ("MSFT", "Microsoft raises capex forecast, Nvidia jumps", "Investitionsplan geändert", 0), ("TSLA", "Tesla cuts Model Y prices in China", "Preissenkung", -1),
     ("NFLX", "Netflix raises prices in the US", "Preiserhöhung", 1), ("TSLA", "Goldman raises Tesla price target to $400", "Kursziel erhöht", 1),
     ("TSLA", "Tesla China sales jump 30% in November", "Mehr Absatz", 1), ("AAPL", "iPhone sales fell 10% in China, Counterpoint says", "Weniger", -1),
-    ("NVDA", "SoftBank sells entire Nvidia stake for $5.83 billion", "Aktienverkauf", -1), ("PLTR", "Palantir falls as Michael Burry discloses short position", "Wette", -1),
+    ("NVDA", "SoftBank sells entire Nvidia stake for $5.83 billion", "Großanleger steigt aus", -1), ("PLTR", "Palantir falls as Michael Burry discloses short position", "Wette", -1),
     ("GOOGL", "Berkshire Hathaway discloses new stake in Alphabet", "Großanleger", 1), ("AMZN", "AWS outage takes down major websites", "Panne", -1),
     ("GOOGL", "Google shares jump after judge rejects breakup of company", "Klage oder Ermittlung vom Tisch", 1),
     ("ORCL", "Oracle-Aktie bricht ein, nachdem Umsatz die Erwartungen verfehlt", "Zahlen schlechter", -1),
@@ -402,3 +404,123 @@ def test_quellen_aus_der_config():
     cfg["watchlist"] = [AKTIEN["NVDA"]]
     namen = [q.name for q in quellen_aus_config(cfg)]
     assert "marketfeed" in namen and namen[-3:] == ["Yahoo NVDA", "Google NVDA de", "Google NVDA en"]
+
+
+# ---------------------------------------------------------------- Prüfliste mit der echten Watchlist
+WATCHLIST = {a["symbol"]: a for a in lade_config(str(ORDNER / "config.yaml"))["watchlist"]}
+
+
+@pytest.mark.parametrize("symbol, titel, quelle, soll", [  # soll: "weg" oder (Klasse, Wirkung von, bis, Vorzeichen), "*"/None = egal
+    # echte Schlagzeilen vom 21./22.12.2026
+    ("NVDA", "US passes bill to restrict AI chip exports after Nvidia scandal", "The Times", ("Exportregeln und Verbote", 2, 3, -1)),
+    ("NVDA", "US Congress unanimously passes 'sweeping' AI chip export controls amid Nvidia scandal fallout", "LBC", ("Exportregeln und Verbote", 2, 3, -1)),
+    ("PLTR", "Michael Burry exits Nvidia position, reopens Palantir short", "SeekingAlpha", ("Wette auf fallende Kurse", 2, 2, -1)),
+    ("NVDA", "Michael Burry exits Nvidia position, reopens Palantir short", "SeekingAlpha", ("Großanleger steigt aus", 1, 2, -1)),
+    ("NVDA", "‘Biggest Bear’ Burry Flips to Bullish on Nvidia, Buys Long-Dated Calls", "Reuters", ("*", 0, 2, None)),
+    ("MSFT", "Microsoft’s Voluntary Buyout Offer Closes; At Least 3,000 Employees Might Leave The Company", "Reuters", ("Stellenabbau", 1, 1, 0)),
+    ("MSFT", "Amy Coleman’s Microsoft Buyout Memo: Why Some Top Employees Are Taking the Exit Offer", "Reuters", ("Stellenabbau", 1, 1, 0)),
+    ("META", "Amazon strikes deal with AI agent Instinct for shopping suggestions, a shift after blocking Meta’s Muse", "Fortune", ("*", 0, 1, None)),
+    ("AMZN", "Amazon strikes deal with AI agent Instinct for shopping suggestions, a shift after blocking Meta’s Muse", "Fortune", ("Auftrag oder Partnerschaft", 2, 2, 1)),
+    ("LLY", "AbbVie boosts obesity drug portfolio with $2.2B deal for Zepbound challenger", "BioPharma Dive", ("Konkurrenz", 1, 1, -1)),
+    ("LLY", "AbbVie takes on Eli Lilly and Novo Nordisk with $2.2 billion obesity drug deal", "Proactive", ("Konkurrenz", 1, 1, -1)),
+    ("AMZN", "Granola bars sold at Walmart & Amazon recalled over choking and dental risks", "Reuters", "weg"),
+    ("AMZN", "Portable chargers sold on Amazon recalled after 16 reports of fires", "Reuters", "weg"),
+    ("AMZN", "Amazon recalls 1 million Fire TV Sticks over overheating risk", "Reuters", ("Panne, Rückruf oder Hackerangriff", 2, 2, -1)),
+    ("TSLA", "Used Cybertruck asking prices jump 18% since Tesla set the end of production", "MLQ.ai", ("*", 0, 1, None)),
+    ("AVGO", "Broadcom: Forget Margin Fears, The Real Story Is Just Beginning (Rating Upgrade)", "Seeking Alpha", "weg"),
+    ("AAPL", "Garden of Europe Campaign Highlights Responsible Pest Management in European Apple and Kiwifruit Production", "Business Wire", "weg"),
+    ("AAPL", "Smartphone-guided pruning: European researchers bring AI into apple orchards", "Business Wire", "weg"),
+    ("AAPL", "Apple growers in Washington state brace for tariffs", "Reuters", "weg"),
+    ("AAPL", "Apple raises iPhone prices in Europe", "Reuters", ("Preiserhöhung", 2, 2, 1)),
+    ("NVDA", "What US chip export controls will mean for Nvidia and the world", "Financial Times", "weg"),
+    ("NVDA", "Letter: Nvidia chip scandal needs investigation", "Reuters", "weg"),
+    ("NVDA", "Intel wins major China AI chip commitments as Nvidia falters", "Reuters", ("*", 1, 2, -1)),
+    ("NVDA", "Intel eyes a major breakthrough in China's AI chip market as Nvidia stumbles", "investingLive", ("*", 1, 1, -1)),
+    ("NVDA", "Nvidia Shareholders Reportedly Push For Easier Director Removal, Greater Lobbying Disclosure Amid Board Scrutiny", "Reuters", ("*", 0, 1, None)),
+    ("NVDA", "European Commission to assess the proposed acquisition of Hugging Face by NVIDIA", "Reuters", ("*", 1, 3, None)),
+    ("NVDA", "Chip stocks fall after House passes bill tightening AI export controls", "CNBC", ("Exportregeln und Verbote", 3, 3, -1)),
+    ("AMZN", "Amazon founder Jeff Bezos to donate billions", "Reuters", ("*", 0, 0, None)),
+    ("AMZN", "Man, 74, With Alzheimer's Survives 11 Days in the Amazon", "Reuters", "weg"),
+    ("AMZN", "Raoni Metuktire's Legacy of Struggle for the Amazon Rainforest", "Reuters", "weg"),
+    ("AMZN", "Café Amazon expands in Asia with 243 outlets outside Thailand", "Reuters", "weg"),
+    ("ORCL", "Curve Finance pauses new LlamaLend borrowing as DAO votes on oracle update", "Reuters", "weg"),
+    ("ORCL", "Oracle Japan posts strong H1 2027 growth, keeps guidance", "Reuters", ("*", 0, 1, None)),
+    ("TSLA", "Belgrade Nikola Tesla (BEG) (LYBE) live departures", "Reuters", "weg"),
+    ("TSLA", "Tesla Aktie: Grünheide stoppt Model Y für mehrere Tage", "Reuters", ("Weniger Aufträge, Absatz oder Produktion", 1, 2, -1)),
+    ("ORCL", "Some Oracle executives want to shrink workforce below 100,000, report says", "Investing.com", ("Stellenabbau", 1, 1, 0)),
+    ("ORCL", "Billionaire Larry Ellison's Oracle denies VA deal corruption", "Reuters", "weg"),
+    # Exportregeln in beide Richtungen
+    ("NVDA", "China approves imports of Nvidia H200 chips", "Reuters", ("Exportregeln gelockert", 3, 3, 1)),
+    ("NVDA", "China gives green light for importing Nvidia's H200 chips during CEO visit", "Reuters", ("Exportregeln gelockert", 3, 3, 1)),
+    ("NVDA", "China tells tech firms they can prepare orders for Nvidia H200 chips", "Bloomberg", ("Exportregeln gelockert", 3, 3, 1)),
+    ("NVDA", "Trump says US will allow Nvidia to sell H200 chips to China", "Reuters", ("Exportregeln gelockert", 3, 3, 1)),
+    ("NVDA", "China customs blocks Nvidia H200 chips, sources say", "Reuters", ("Exportregeln und Verbote", 3, 3, -1)),
+    ("NVDA", "China tells companies to halt orders for Nvidia H200 chips", "Reuters", ("Exportregeln und Verbote", 3, 3, -1)),
+    ("NVDA", "China urges firms to avoid Nvidia H20 chips after US lifts ban", "Reuters", ("Exportregeln und Verbote", 2, 3, None)),
+    # Firmenzahlen in Kurzform
+    ("TSLA", "Tesla Q4 deliveries 418K vs 440K expected", "FinancialJuice", ("Neue Zahlen", 3, 3, -1)),
+    ("TSLA", "Tesla Q3 deliveries 497,099 vs. 443,919 estimate", "marketfeed", ("Neue Zahlen", 3, 3, 1)),
+    ("MU", "Micron Q1 adj. EPS $4.78 (est $3.95)", "FinancialJuice", ("Neue Zahlen", 3, 3, 1)),
+    ("NVDA", "Nvidia Q3 revenue $57.01B, est. $55.19B", "marketfeed", ("Neue Zahlen", 3, 3, 1)),
+    ("NVDA", "Nvidia Q4 rev. $68.1B, est. $66.2B; sees Q1 rev. $78B, est. $72.8B", "marketfeed", ("Neue Zahlen", 3, 3, 1)),
+    ("AMD", "AMD sees Q1 revenue $9.5B-$10.1B, est. $9.4B", "FinancialJuice", ("*", 3, 3, 1)),
+    ("ORCL", "Oracle Q2 adj. revenue $16.06B, est. $16.21B", "marketfeed", ("Neue Zahlen", 3, 3, -1)),
+    ("NFLX", "Netflix Q4 EPS $0.56 vs $0.55 expected", "CNBC", ("*", 2, 3, None)),
+    ("AAPL", "Apple Q1 iPhone revenue $85.27B, est. $78.31B", "marketfeed", ("Neue Zahlen", 3, 3, 1)),
+    ("NVDA", "TSMC raises 2027 revenue forecast on AI demand", "Reuters", ("Chip-Branche", 2, 2, 1)),
+    ("NVDA", "TSMC Q4 profit beats estimates on AI chip demand", "CNBC", ("Chip-Branche", 2, 2, 1)),
+    ("NVDA", "TSMC November sales jump 39%", "Reuters", ("Chip-Branche", 2, 2, 1)),
+    ("NVDA", "TSMC cuts capex plan for 2027", "Reuters", ("Chip-Branche", 2, 2, -1)),
+    ("NVDA", "TSMC raises capex forecast to $60 billion", "Reuters", ("Chip-Branche", 2, 2, 1)),
+    ("NVDA", "ASML cuts 2027 outlook as China sales slump", "Reuters", ("Chip-Branche", 2, 2, -1)),
+    ("NVDA", "CoreWeave cuts 2026 revenue guidance", "CNBC", ("Chip-Branche", 2, 2, -1)),
+    ("NVDA", "Earthquake in Taiwan halts production at TSMC", "Reuters", ("Chip-Branche", 2, 2, -1)),
+    ("NVDA", "TSMC halts production after strong Taiwan earthquake", "Reuters", ("Chip-Branche", 2, 2, -1)),
+    ("NVDA", "DeepSeek releases new AI model rivaling GPT-6", "Reuters", ("Neues KI-Modell aus China", 2, 2, 0)),
+    ("NVDA", "TSMC Q4 net profit NT$505B vs. NT$478B est.", "marketfeed", ("Chip-Branche", 2, 2, 1)),
+    ("NVDA", "TSMC to build second fab in Germany", "Reuters", "weg"),
+    ("NVDA", "OpenAI launches new browser", "Reuters", "weg"),
+    ("NVDA", "OpenAI cuts spending forecast for 2027", "Reuters", ("Chip-Branche", 2, 2, -1)),
+    ("MU", "SK Hynix posts record profit on AI memory demand", "Reuters", ("Chip-Branche", 2, 2, 1)),
+    ("MU", "SanDisk forecasts quarterly revenue above estimates", "Reuters", ("Chip-Branche", 2, 2, 1)),
+    ("MU", "Samsung Electronics Q4 operating profit misses estimates", "Reuters", ("Chip-Branche", 2, 2, -1)),
+    ("MU", "Samsung unveils Galaxy S27 Ultra", "Reuters", "weg"),
+    ("NVDA", "Foxconn Q4 revenue jumps on AI server demand", "Reuters", ("Chip-Branche", 2, 2, 1)),
+    ("NVDA", "Nvidia forecasts fourth-quarter revenue above estimates", "Reuters", ("Ausblick besser als erwartet", 3, 3, 1)),
+    ("MU", "Micron sees second-quarter revenue above Wall Street estimates", "Reuters", ("Ausblick besser als erwartet", 3, 3, 1)),
+    ("MU", "Micron forecasts current-quarter revenue below estimates", "Reuters", ("Ausblick schlechter als erwartet", 3, 3, -1)),
+    ("NFLX", "Netflix sees first-quarter revenue below Wall Street estimates", "Reuters", ("Ausblick schlechter als erwartet", 3, 3, -1)),
+    ("MU", "Micron shares jump after upbeat forecast on AI memory demand", "Reuters", ("Ausblick besser als erwartet", 3, 3, 1)),
+    ("AMD", "AMD forecast disappoints as China sales weigh", "Reuters", ("*", 3, 3, -1)),
+    ("NVDA", "Nvidia raises Q4 revenue outlook", "Reuters", ("Prognose erhöht", 3, 3, 1)),
+    ("TSLA", "Tesla expects deliveries to miss Wall Street estimates", "Reuters", ("*", 3, 3, -1)),
+    ("META", "Meta sees first-quarter revenue above expectations, raises capex forecast", "Reuters", ("*", 2, 3, None)),
+    ("ORCL", "Oracle forecasts profit below estimates as data center costs bite", "Reuters", ("Ausblick schlechter als erwartet", 3, 3, -1)),
+    ("LLY", "Eli Lilly sees 2027 profit above estimates on strong weight-loss drug demand", "Reuters", ("Ausblick besser als erwartet", 3, 3, 1)),
+    ("AAPL", "Analysts expect Apple revenue above estimates", "Reuters", ("*", 0, 3, None)),
+    ("JPM", "JPMorgan Q4 adj. EPS $5.23, est. $4.92", "marketfeed", ("Neue Zahlen", 3, 3, 1)),
+])
+def test_pruefliste(symbol, titel, quelle, soll):
+    meldung = m(saeubern(titel, list(WATCHLIST.values())), quelle)
+    genannt = [a["symbol"] for a in betroffen(meldung.titel, list(WATCHLIST.values()))]
+    e = einordnen(meldung, WATCHLIST[symbol]) if symbol in genannt else None
+    if soll == "weg":
+        assert e is None, e
+        return
+    klasse, von, bis, vorzeichen = soll
+    assert e and klasse in ("*", e.klasse) and von <= e.wirkung <= bis, e
+    assert vorzeichen is None or (e.stimmung > 0) - (e.stimmung < 0) == vorzeichen, e
+
+
+def test_dieselbe_geschichte_erst_beim_naechsten_schritt_wieder_wichtig():
+    """Am 22.12.2026 kam „US-Kongress verschärft Chip-Exportregeln“ bis mittags viermal, jedes Mal aus einer anderen Quelle."""
+    g, klasse, spaeter = NewsGedaechtnis([]), "Exportregeln und Verbote", JETZT + timedelta(hours=3)
+    g.merken("House passes AI export control bills, sending them to Trump amid Nvidia scandal fallout", "NVDA", klasse, JETZT)
+    assert g.erzaehlt("Broad chips export-control bill clears US House, sending US chip stocks lower premarket", "NVDA", klasse, spaeter)
+    assert g.erzaehlt("U.S. export curbs could exacerbate chip shortages, ASML warns", "NVDA", klasse, spaeter)
+    assert not g.erzaehlt("Trump signs AI chip export controls into law", "NVDA", klasse, spaeter), "das ist neu"
+    assert not g.bekannt("Trump signs AI chip export controls into law", "NVDA", klasse, JETZT + timedelta(minutes=20), 3), "auch kurz danach"
+    assert g.bekannt("Broad chips export-control bill clears US House, sending US chip stocks lower premarket", "NVDA", klasse, JETZT + timedelta(minutes=20), 3)
+    assert not g.erzaehlt("Broad chips export-control bill clears US House", "NVDA", klasse, JETZT + timedelta(hours=13)), "am nächsten Tag zählt es wieder"
+    g.merken("Trump imposes 25% tariffs on China", "_MARKT", "Zölle", JETZT)
+    assert g.erzaehlt("Trump hits China with 25 % tariffs", "_MARKT", "Zölle", spaeter) and not g.erzaehlt("Trump raises China tariffs to 50%", "_MARKT", "Zölle", spaeter)

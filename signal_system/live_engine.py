@@ -1266,14 +1266,14 @@ class LiveEngine(Sofort):
         return "\n".join(z)
 
     def _stark_schwach(self, jetzt: datetime) -> list[str]:
-        """Die größten Bewegungen des Tages in einer Zeile: „Stark: Micron +3,0 % · … | Schwach: …“"""
-        werte = sorted(((a["name"], x["veraenderung"]) for a in self.cfg["watchlist"] if a.get("region") == "US"
-                        and (x := self._intraday(a["symbol"], jetzt))), key=lambda x: -x[1])
+        """Die größten Bewegungen des Tages in einer Zeile: „Stark: Micron +3,0 % · … | Schwach: …“, dazu die bekannten Gründe."""
+        werte = sorted(((a["symbol"], a["name"], x["veraenderung"]) for a in self.cfg["watchlist"] if a.get("region") == "US"
+                        and (x := self._intraday(a["symbol"], jetzt))), key=lambda x: -x[2])
         if len(werte) < 4:
             return []
-        vorn, hinten = [x for x in werte[:3] if x[1] >= 0.003], [x for x in werte[::-1][:3] if x[1] <= -0.003]
-        teile = [f"{wort}: " + " · ".join(f"{n} {_pm_prozent(v)}" for n, v in liste) for wort, liste in (("Stark", vorn), ("Schwach", hinten)) if liste]
-        return [" | ".join(teile)] if teile else []
+        vorn, hinten = [x for x in werte[:3] if x[2] >= 0.003], [x for x in werte[::-1][:3] if x[2] <= -0.003]
+        teile = [f"{wort}: " + " · ".join(f"{n} {_pm_prozent(v)}" for _, n, v in liste) for wort, liste in (("Stark", vorn), ("Schwach", hinten)) if liste]
+        return ([" | ".join(teile)] if teile else []) + self._gruende(sorted(vorn + hinten, key=lambda x: -abs(x[2])), jetzt)
 
     def _neue_schlagzeilen(self, jetzt: datetime, minuten: float = 60, anzahl: int = 2) -> list[str]:
         """Neue Schlagzeilen der letzten Stunde, die noch nicht als eigene Meldung kamen (nur im Dauerlauf)."""
@@ -1531,11 +1531,14 @@ class LiveEngine(Sofort):
             z.append(f"{wort}: alles ruhig (alle {len(bewegt)} Werte unter ±{zahl(grenze * 100, 1)} %)")
         # Schlagzeilen zu den größten Bewegungen – Werte des Schwerpunkts zählen mit
         chips_gross = [w for w in chip_werte if abs(w[2]) >= grenze]
+        ausgeschrieben = set()
         for sym, n, _ in sorted(chips_gross + gross, key=lambda b: -abs(b[2]))[:3]:
             titel, genannt = self._schlagzeile(sym, jetzt), self.zustand.setdefault("titel_genannt", [])
             if titel and titel not in genannt:  # nur einmal am Tag, nicht in jedem Update
                 genannt.append(titel)
+                ausgeschrieben.add(sym)
                 z.append(f"📰 {n}: {titel}")
+        z += self._gruende([b for b in chips_gross + gross if b[0] not in ausgeschrieben], jetzt)
         if not werte and not bewegt and not chip_werte:
             z.append("Vorbörsliche Kurse gerade nicht abrufbar.")
         z += self._neue_schlagzeilen(jetzt)

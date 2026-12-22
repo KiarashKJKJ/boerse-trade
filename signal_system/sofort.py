@@ -326,7 +326,8 @@ class Sofort:
             m.titel = eilnews.saeubern(m.titel, self.cfg["watchlist"])
             for a, e in eilnews.einordnungen(m, self.cfg["watchlist"]):
                 if e.wirkung:
-                    self._news_warten.append({"m": m, "a": a, "e": e, "seit": jetzt,
+                    zahlen = eilnews.zahlenzeilen(m.titel) if e.klasse in (eilnews.marktnews.DATEN, eilnews.firmenzahlen.KLASSE) else []
+                    self._news_warten.append({"m": m, "a": a, "e": e, "seit": jetzt, "zahlen": zahlen,
                                               "bis": jetzt + timedelta(minutes=float(nc.get("reaktion_minuten", 12)))})
         bleiben = []
         for eintrag in self._news_warten:
@@ -338,42 +339,54 @@ class Sofort:
         """Entscheidet über eine wartende Meldung. True = weiter warten, ob der Kurs reagiert."""
         m, a, e = x["m"], x["a"], x["e"]
         symbol = a["symbol"] if a else "_MARKT"
-        if jetzt > x["bis"] or self._gedaechtnis.bekannt(m.titel, symbol, e.klasse, jetzt, e.wirkung):
+        if jetzt > x["bis"] or (self.zustand["pause"] and not (a and self.depot.offen_fuer(symbol))):
             return False
-        if self.zustand["pause"] and not (a and self.depot.offen_fuer(symbol)):
-            return False
-        if e.klasse == "US-Konjunkturdaten":  # kommt meist in mehreren Zeilen: kurz sammeln
-            if jetzt - x["seit"] < timedelta(seconds=25):
-                return True
-            zeilen, wirkung = [], 0
-            for y in [y for y in self._news_warten if y["e"].klasse == e.klasse][:5]:
-                deutsch = eilnews.konjunktur_deutsch(y["m"].titel)
-                zeilen.append(deutsch[0] if deutsch else y["m"].titel)
-                wirkung += deutsch[1] if deutsch else 0
-            e.stimmung = max(-0.6, min(0.6, 0.6 * wirkung))
-            teile = self._kerzen(self._markt_symbol(jetzt), jetzt)
-            self._news_senden(x, reaktion(teile[0], m.zeit) if teile else None, jetzt, zeilen)
+        if x["zahlen"]:
+            return self._zahlen_pruefen(x, symbol, jetzt)
+        if self._gedaechtnis.bekannt(m.titel, symbol, e.klasse, jetzt, e.wirkung):
             return False
         kurs_symbol = symbol if a else self._markt_symbol(jetzt)
         teile = self._kerzen(kurs_symbol, jetzt)
         r = reaktion(teile[0], m.zeit) if teile else None
         atr = self._atr(kurs_symbol, jetzt)
-        reagiert = bestaetigt(r, e.wirkung, atr)
+        # Dieselbe Geschichte wie vorhin, nur von einer anderen Quelle: lohnt nur, wenn der Kurs noch einmal deutlich reagiert
+        wirkung = 1 if self._gedaechtnis.erzaehlt(m.titel, symbol, e.klasse, jetzt) else e.wirkung
+        reagiert = bestaetigt(r, wirkung, atr)
         offen_grund = self._grund_offen.get(symbol)
         erklaert = bool(offen_grund and jetzt < offen_grund[0] and e.stimmung * offen_grund[1] >= 0)
         nur_wichtig = self.cfg["live"].get("news_meldungen", "alle") == "wichtig"
         if nur_wichtig and not (e.kritisch or (a and self.depot.offen_fuer(symbol))):
             return False
-        if e.wirkung < 3 and not erklaert:
+        if wirkung < 3 and not erklaert:
             if jetzt - m.zeit > timedelta(minutes=float((self.cfg.get("news") or {}).get("senden_max_alter_minuten", 35))):
                 return False  # zu spät, um noch etwas davon zu haben
             if not reagiert:
                 return True
         if len([z for z in self.zustand.get("news_zeiten", []) if jetzt - datetime.fromisoformat(z) < timedelta(hours=1)]) \
-                >= int((self.cfg.get("news") or {}).get("max_pro_stunde", 10)) and e.wirkung < 3:
+                >= int((self.cfg.get("news") or {}).get("max_pro_stunde", 10)) and wirkung < 3:
             return False
         self._news_senden(x, r, jetzt)
         self._grund_offen.pop(symbol, None)
+        return False
+
+    def _zahlen_pruefen(self, x: dict, symbol: str, jetzt: datetime) -> bool:
+        """Konjunktur- und Quartalszahlen kommen in mehreren Zeilen und von mehreren Quellen: kurz sammeln, dann alles in
+        einer Meldung. Jede Zahl kommt nur einmal, später nachgereichte (etwa der Ausblick) aber schon."""
+        if jetzt - x["seit"] < timedelta(seconds=12):
+            return True
+        schon = {k: t for k, t in self.zustand.get("zahlen", {}).items() if jetzt - datetime.fromisoformat(t) < timedelta(hours=18)}
+        neu = {}
+        for y in self._news_warten:
+            if y["zahlen"] and (y["a"]["symbol"] if y["a"] else "_MARKT") == symbol:
+                neu |= {z.name: z for z in y["zahlen"] if f"{symbol}|{z.name}" not in schon and z.name not in neu}
+        self.zustand["zahlen"] = schon | {f"{symbol}|{name}": jetzt.isoformat() for name in neu}
+        if not neu:
+            return False
+        x["e"].stimmung = 0.6 * eilnews.firmenzahlen.richtung(list(neu.values()))
+        teile = self._kerzen(symbol if x["a"] else self._markt_symbol(jetzt), jetzt)
+        self._news_senden(x, reaktion(teile[0], x["m"].zeit) if teile else None, jetzt, [z.text for z in neu.values()][:6])
+        for klasse in ("Zahlen besser als erwartet", "Zahlen schlechter als erwartet") if x["a"] else ():  # die Artikel dazu wiederholen nur
+            self._gedaechtnis.merken(x["m"].titel, symbol, klasse, jetzt)
         return False
 
     def _news_senden(self, x: dict, r: float | None, jetzt: datetime, zeilen: list[str] | None = None):
@@ -416,8 +429,8 @@ class Sofort:
         zeiten.append(jetzt.isoformat())
         self.zustand["news_zeiten"] = zeiten[-40:]
         if a:
-            self.zustand.setdefault("schlagzeilen", {})[symbol] = {"titel": m.titel, "zeit": jetzt.isoformat(),
-                                                                  "stimmung": stimmung, "link": m.link}
+            self.zustand.setdefault("schlagzeilen", {})[symbol] = {"titel": zeilen[0] if zeilen else m.titel, "zeit": jetzt.isoformat(),
+                                                                  "stimmung": stimmung, "link": m.link, "klasse": e.klasse}
             if stimmung and (e.wirkung >= 3 or reagiert):
                 # Käufe gegen diese Nachricht sperren – nur bei großen Meldungen oder wenn der Kurs mitgeht
                 stunden = float(self.cfg["live"].get("news_sperre_stunden", 6)) if e.kritisch else 2.0
@@ -435,6 +448,19 @@ class Sofort:
             if s.get("titel") and s.get("zeit") and jetzt - datetime.fromisoformat(s["zeit"]) <= timedelta(hours=stunden):
                 return s["titel"]
         return ""
+
+    def _gruende(self, bewegt: list[tuple[str, str, float]], jetzt: datetime, grenze: float = 0.02) -> list[str]:
+        """„📰 Warum: Nvidia, AMD – Exportregeln und Verbote“: bekannte Gründe für große Bewegungen, damit jedes Marktupdate für sich
+        verständlich ist. Nur, wenn die Aktie auch in die Richtung läuft, die zur Nachricht passt."""
+        alle, gruende = self.zustand.get("schlagzeilen") or {}, {}
+        for sym, name, v in bewegt:
+            s = alle.get(sym) or {}
+            if sym in ("AMD", "AVGO", "MU") and not s.get("klasse") and (n := alle.get("NVDA") or {}).get("klasse", "").startswith(("Exportregeln", "Chip-Branche")):
+                s = n
+            if abs(v) >= grenze and s.get("klasse") not in (None, "Nachricht", "Kurs bewegt sich") and s["stimmung"] * v > 0 \
+                    and jetzt - datetime.fromisoformat(s["zeit"]) <= timedelta(hours=18):
+                gruende.setdefault(s["klasse"], []).append(name)
+        return ["📰 Warum: " + " · ".join(f"{', '.join(namen[:4])} – {grund}" for grund, namen in list(gruende.items())[:3])] if gruende else []
 
     # ------------------------------------------------------------ Einstieg muss kurz halten
     def _gereift(self, symbol: str, richtung: str, jetzt: datetime) -> bool:

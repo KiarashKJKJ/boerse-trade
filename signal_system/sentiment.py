@@ -43,7 +43,7 @@ NEGATIV = {
     "bankruptcy": 3, "fraud": 3, "layoffs": 1, "plunges": 2, "plummets": 2, "tumbles": 1.5,
     "slumps": 1.5, "sinks": 1, "falls": 0.5, "drops": 0.5, "loss": 0.5, "tariffs": 0.5,
     "strike": 0.5, "sec charges": 3, "short seller": 2, "dilution": 1,
-    "stumble": 1, "slide": 1, "sink": 1, "tumble": 1.5, "plunge": 2, "plummet": 2, "slump": 1.5, "slip": 0.5, "retreat": 0.5,
+    "stumble": 1, "falter": 1, "slide": 1, "sink": 1, "tumble": 1.5, "plunge": 2, "plummet": 2, "slump": 1.5, "slip": 0.5, "retreat": 0.5,
 }
 # Diese Begriffe gelten als kritisch: kein Long-Trade, Alarm im News-Wächter
 KRITISCH = [
