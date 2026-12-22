@@ -144,7 +144,7 @@ jobs:
         if: inputs.aufgabe == 'probelauf'
         run: python quellentest.py --probelauf
 
-      - name: Scheintest (woher kommen Knock-out und Basispreis zu einer ISIN?)
+      - name: Scheintest (findet das System Knock-out und Basispreis zu einer ISIN?)
         if: inputs.aufgabe == 'scheine'
         run: python quellentest.py --scheine
 
