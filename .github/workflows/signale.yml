@@ -68,17 +68,14 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
 
-      # Sobald GitHub Pages eingeschaltet ist, geht die App von selbst online (Workflow app.yml)
-      - name: App veröffentlichen, falls sie noch nicht online ist
+      # Sobald GitHub Pages eingeschaltet ist, geht die App von selbst online (Workflow app.yml).
+      # Das prüft ein Helfer im Hintergrund alle paar Minuten, er hält hier nichts auf.
+      - name: App veröffentlichen, sobald GitHub Pages an ist
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           SEITE: https://${{ github.repository_owner }}.github.io
-        run: |
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null)" = workflow ] \
-             && ! curl -sfo /dev/null "$SEITE/${GITHUB_REPOSITORY#*/}/konfig.json"; then
-            gh workflow run app.yml --ref "${{ github.ref_name }}"
-          fi
+        run: nohup werkzeuge/app_online.sh "$SEITE/${GITHUB_REPOSITORY#*/}/" > app_online.txt 2>&1 &
 
       # Claude Code nur morgens (Tagesbericht mit Recherche) und nur mit Abo-Token installieren,
       # damit die GitHub-Minuten reichen. Tagsüber laufen die Durchläufe ohne KI.
@@ -141,6 +138,10 @@ jobs:
       - name: Quellentest (echte Schlagzeilen und Probelauf an ein zufälliges Thema)
         if: inputs.aufgabe == 'quellentest'
         run: python quellentest.py --auswahl --probelauf
+
+      - name: Ist die App online?
+        if: always()
+        run: cat app_online.txt || true
 
       - name: Zustand speichern (auch bei Abbruch)
         if: always()

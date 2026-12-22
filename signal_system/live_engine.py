@@ -1455,12 +1455,14 @@ class LiveEngine(Sofort):
         return "\n".join(z)
 
     def _news_zeile(self, symbol: str, m, e, jetzt: datetime) -> str:
-        """„📉 Nvidia (vorbörslich −1,2 %): US-Kongress beschließt … (CNBC, 14:05)“"""
+        """„📉 Nvidia (vorbörslich −1,2 %) – Exportregeln und Verbote: House passes … (CNBC, 14:05)“ – das Thema auf
+        Deutsch, weil die schnellen Quellen fast alle englisch schreiben."""
         zeichen = "📈" if e.stimmung > 0.15 else "📉" if e.stimmung < -0.15 else "•"
         name = "Markt" if symbol == "_MARKT" else self.namen.get(symbol, symbol)
         bewegung = self._tagesbewegung(symbol, jetzt) if symbol != "_MARKT" else None
         klammer = f" ({seit_wort(jetzt)} {_pm_prozent(bewegung[1])})" if bewegung else ""
-        return f"{zeichen} {name}{klammer}: {m.titel} ({m.quelle}, {m.zeit.astimezone(BERLIN):%H:%M})"
+        thema = "" if not e.wirkung or e.klasse in ("Nachricht", "Kurs bewegt sich") else f" – {e.klasse}"
+        return f"{zeichen} {name}{klammer}{thema}: {m.titel} ({m.quelle}, {m.zeit.astimezone(BERLIN):%H:%M})"
 
     def _vorboerse_text(self, jetzt: datetime, auf: datetime) -> str:
         """Marktupdate vor dem US-Start: Futures und vor-/nachbörsliche Kurse seit dem letzten US-Schluss,

@@ -12,6 +12,8 @@ const GERAET = { viewport: { width: 440, height: 956 }, deviceScaleFactor: 2, is
   userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1" };
 
 const pruefungen = [];
+/** Scrollen wie mit dem Finger: Die App weiß dann, dass der Nutzer selbst scrollt. */
+const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart")); scrollTo(0, y); }, y);
 function pruefe(was, ok, info = "") {
   pruefungen.push(ok);
   console.log(`${ok ? "✅" : "❌"} ${was}${ok ? "" : "  " + info}`);
@@ -160,12 +162,16 @@ function attrappen({ standalone, push }) {
   await kurs(s, symbol, k + e * 0.002);
   await s.waitForTimeout(600);
   pruefe("Gewinn/Verlust läuft live mit", (await trade.locator(".ergebnis").innerText()) !== alt);
-  if (bilder) { await s.evaluate(() => scrollTo(0, 700)); await s.waitForTimeout(200); await bild(s, "start_unten"); await s.evaluate(() => scrollTo(0, 1700)); await s.waitForTimeout(200); await bild(s, "start_tief"); await s.evaluate(() => scrollTo(0, 0)); }
+  if (bilder) { await rolle(s, 700); await s.waitForTimeout(200); await bild(s, "start_unten"); await rolle(s, 1700); await s.waitForTimeout(200); await bild(s, "start_tief"); await rolle(s, 0); }
 
   // 4. Meldung öffnen: großer Chart mit Fadenkreuz
-  await (daten ? s.locator(".meldung:has(.chart)") : s.locator(".meldung").filter({ hasText: "KAUFEN" })).first().click();
+  await rolle(s, 420);
+  await s.waitForTimeout(100);
+  const stelle = await s.evaluate(() => scrollY);
+  await (daten ? s.locator(".meldung:has(.chart)") : s.locator(".meldung").filter({ hasText: "KAUFEN" })).first().evaluate((e) => e.click());
   await s.locator(".ganz .chart svg").waitFor();
   await s.waitForTimeout(350);
+  const oben = await s.evaluate(() => scrollY);
   await bild(s, "signal");
   const flaeche = await s.locator(".chart-flaeche.fassbar").boundingBox(), werte = await s.locator(".chart-zeile").innerText();
   if (art === "chromium") {
@@ -178,6 +184,9 @@ function attrappen({ standalone, push }) {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
   await s.getByRole("button", { name: "Zurück" }).click();
+  await s.waitForTimeout(350);
+  const wieder = await s.evaluate(() => scrollY);
+  pruefe("Meldung beginnt oben, „Zurück“ führt an dieselbe Stelle", stelle > 200 && oben < 3 && Math.abs(wieder - stelle) < 3, `${stelle} → ${oben} → ${wieder} px`);
 
   // 5. Frage stellen
   await s.getByRole("button", { name: "Stand jetzt" }).click();
@@ -201,7 +210,7 @@ function attrappen({ standalone, push }) {
   await s.waitForTimeout(500);
   pruefe("Aktien-Seite fragt das System von selbst", (await s.locator(".ganz .chart svg").count()) >= 1);
   await bild(s, "aktie");
-  if (bilder) { await s.evaluate(() => scrollTo(0, 720)); await s.waitForTimeout(300); await bild(s, "aktie_unten"); }
+  if (bilder) { await rolle(s, 720); await s.waitForTimeout(300); await bild(s, "aktie_unten"); }
 
   // 7. Trades und Einstellungen
   await s.locator("#leiste a", { hasText: "Trades" }).click();
@@ -222,7 +231,7 @@ function attrappen({ standalone, push }) {
   await s.locator("#leiste a", { hasText: "Signale" }).click();
   await s.locator(".schnellreihe").waitFor();
   await s.waitForTimeout(100);
-  await s.evaluate(() => scrollTo(0, 900));
+  await rolle(s, 900);
   await s.waitForTimeout(200);
   u.befehl("neu");
   await s.getByRole("button", { name: /1 neue Meldung/ }).waitFor();
@@ -270,7 +279,7 @@ function attrappen({ standalone, push }) {
   await h.waitForTimeout(500);
   await bild(h, "start_hell");
   if (bilder) {
-    await h.evaluate(() => scrollTo(0, 800)); await h.waitForTimeout(200); await bild(h, "start_hell_unten");
+    await rolle(h, 800); await h.waitForTimeout(200); await bild(h, "start_hell_unten");
     await h.goto(u.adresse + "#aktien"); await h.waitForTimeout(400); await bild(h, "aktien_hell");
     await h.goto(u.adresse + "#mehr"); await h.waitForTimeout(400); await bild(h, "mehr_hell");
   }

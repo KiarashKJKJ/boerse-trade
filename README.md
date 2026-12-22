@@ -329,7 +329,8 @@ Mitteilungen kommen direkt von Apple bzw. Google, etwa eine Sekunde nach dem Abs
 
 **Einmal online stellen** (nur mit Variante B aus Abschnitt 11): im Repository **Settings → Pages → Source:
 „GitHub Actions“** wählen. Den Rest erledigt der Workflow `app.yml`: Er testet die App und veröffentlicht sie
-unter `https://<dein-name>.github.io/<repository>/`.
+unter `https://<dein-name>.github.io/<repository>/`. Mo–Fr zwischen 6:30 und 22:20 Uhr merkt das System das von selbst
+und die App ist etwa 10 Minuten später online. Sonst: **Actions → App → Run workflow**.
 
 **Link aufs Handy schicken** (am bequemsten): im Repository **Actions → App → Run workflow**, dort „Danach den Link
 zum Einrichten in die ntfy-App schicken“ anhaken. Alle, die dein ntfy-Thema abonniert haben, bekommen dann einen Link.

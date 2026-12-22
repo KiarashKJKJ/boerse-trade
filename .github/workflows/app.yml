@@ -157,7 +157,7 @@ jobs:
             echo "an=true" >> "$GITHUB_OUTPUT"
           else
             echo "an=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Die App ist noch nicht online::Settings → Pages → Source „GitHub Actions“ wählen. Danach geht sie beim nächsten Live-Lauf von selbst online."
+            echo "::notice title=Die App ist noch nicht online::Settings → Pages → Source „GitHub Actions“ wählen. Danach geht sie von selbst online (Mo–Fr in etwa 10 Minuten)."
           fi
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

@@ -20,6 +20,19 @@
   }
   const tippe = async (wahl, text = "") => (await bis(() => finde(wahl, text), `${wahl} „${text}“`)).click();
 
+  /** Wie bewegt sich die Seite nach einem Tipp? Jede Änderung mit Zeitpunkt: „120ms:498/1310/790“ = Stelle/Höhe der Seite/Höhe des Bildschirms. */
+  function verfolge() {
+    const t0 = performance.now(), spur = [];
+    let alt = "";
+    (function takt() {
+      const jetzt = `${Math.round(scrollY)}/${document.documentElement.scrollHeight}/${innerHeight}`;
+      if (jetzt !== alt) spur.push(`${Math.round(performance.now() - t0)}ms:${jetzt}`);
+      alt = jetzt;
+      if (performance.now() - t0 < 2400) setTimeout(takt, 5);
+    })();
+    return spur;
+  }
+
   let fotos = 0;
   /** Bildschirmfoto anfordern und warten, bis es gemacht ist. */
   async function foto(name) {
@@ -52,12 +65,16 @@
     await foto("start");
     scrollTo(0, 640);
     await foto("start_unten");
-    scrollTo(0, 0);
+    const vorher = scrollY;
+    let spur = verfolge();
     await tippe(".meldung", "KAUFEN");
     await bis(() => document.querySelector(".ganz .chart svg"), "großer Chart");
     await foto("signal");
-    await melde("Geöffnete Meldung beginnt oben", scrollY < 5, `${Math.round(scrollY)} px`);
+    await melde("Geöffnete Meldung beginnt oben", scrollY < 5, `${Math.round(scrollY)} px · ${spur.join(" ")}`);
+    spur = verfolge();
     await tippe("button", "Zurück");
+    await warte(2500);
+    await melde("Zurück an dieselbe Stelle", Math.abs(scrollY - vorher) < 5, `${Math.round(vorher)} → ${Math.round(scrollY)} px · ${spur.join(" ")}`);
     await tippe("button.schnell", "Stand jetzt");
     const t1 = performance.now();
     await bis(() => finde(".karte", "Stand jetzt 17:05"), "Antwort");
@@ -72,9 +89,10 @@
     tv?.scrollIntoView();
     await warte(7000);
     await foto("tradingview");
+    spur = verfolge();
     await tippe("#leiste a", "Trades");
     await foto("trades");
-    await melde("Neuer Bereich beginnt oben", scrollY < 5, `${Math.round(scrollY)} px`);
+    await melde("Neuer Bereich beginnt oben", scrollY < 5, `${Math.round(scrollY)} px · ${spur.join(" ")}`);
     await tippe("#leiste a", "Mehr");
     await foto("mehr");
     await melde("Nichts ragt seitlich heraus", document.documentElement.scrollWidth <= innerWidth, `${document.documentElement.scrollWidth} von ${innerWidth}`);

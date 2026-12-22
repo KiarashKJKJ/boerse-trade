@@ -532,6 +532,20 @@ function neuZeichnen(anlass) {
   if (Math.abs(scrollY - hoehe) > 2) scrollTo(0, hoehe);
 }
 
+/** Safari verschluckt einen Sprung, wenn sich im selben Moment der Inhalt ändert. Deshalb kurz nachfassen, bis er sitzt.
+ *  Wer selbst scrollt, hat Vorrang (siehe los). */
+let sprung = 0;
+function springe(y) {
+  const nr = ++sprung, ende = Date.now() + 1500;
+  scrollTo(0, y);
+  const nachsehen = () => {
+    if (nr !== sprung || Date.now() > ende) return;
+    if (Math.abs(scrollY - y) > 2 && y <= document.documentElement.scrollHeight - innerHeight) scrollTo(0, y);
+    setTimeout(nachsehen, 50);
+  };
+  setTimeout(nachsehen, 50);
+}
+
 let hier = "";
 function wechsel() {
   if (/^#code=./.test(location.hash)) return location.reload(); // Link mit Code, während die App schon offen ist
@@ -541,7 +555,7 @@ function wechsel() {
   hier = location.hash;
   if (name !== "aktie") z.aktieAuffrischen = null;
   zeichne();
-  scrollTo(0, TABS[name] ? z.gescrollt[hier] || 0 : 0);
+  springe(TABS[name] ? z.gescrollt[hier] || 0 : 0);
   $("inhalt").classList.remove("auftritt");
   void $("inhalt").offsetWidth;
   $("inhalt").classList.add("auftritt");
@@ -780,6 +794,7 @@ async function los() {
   if (LINKCODE) codeInsSymbol(LINKCODE);
   if (LINKCODE && (!APPLE || INSTALLIERT)) history.replaceState(null, "", new URL("./", location.href)); // sonst bliebe er in der Adresse stehen
   history.scrollRestoration = "manual"; // wohin gescrollt wird, merkt sich die App selbst (wechsel)
+  for (const art of ["touchstart", "wheel", "keydown"]) addEventListener(art, () => { sprung += 1; }, { passive: true });
   addEventListener("hashchange", wechsel);
   addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();

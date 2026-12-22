@@ -49,7 +49,7 @@ def deutsch(kennung: str) -> None:
 
 def selbstlauf(nachbau, foto) -> bool:
     """Die Seite spielt sich selbst durch und meldet, was sie dabei sieht."""
-    gelesen, gut, ende = 0, True, time.monotonic() + 480
+    gelesen, gut, ende = 0, True, time.monotonic() + 540
     while time.monotonic() < ende:
         with nachbau.neu:
             nachbau.neu.wait(1)
