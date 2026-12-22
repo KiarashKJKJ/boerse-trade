@@ -111,7 +111,7 @@ _ERWARTET = r"(?:estimates?|expectations?|consensus|views?|forecasts?|erwartunge
 # Regeln: „beschließt Exportkontrollen“ ist schlecht, „lockert Exportkontrollen“ und „genehmigt Exporte“ sind gut
 _REGEL = r"(?:bills?|acts?|laws?|legislation|crackdown|curbs?|controls?|restrict\w*|ban|limits?|rules?|requir\w*)"
 _NAMENWORTE = r"(?:(?!(?:amid|as|after|over|due|because|on|under|to|with|in|for|ahead|and|but|of|at|by|from|lower|higher)\b)[\w'’.&-]+\s+){0,5}"
-_CHIPGESETZ = r"(?:(?:match|gain ai|chip security|ai overwatch) act|export controls? moderni[sz]ation (?:act|bill|law))"  # die US-Gesetze gegen Chip-Verkäufe nach China
+_CHIPGESETZ = r"(?:(?:match|gain ai|chip security|ai overwatch) act|export controls?(?: moderni[sz]ation)? (?:act|bill|law|package|legislation))"  # die US-Gesetze gegen Chip-Verkäufe nach China
 _GEGENMASSNAHME = r"(?:retaliat\w*|counter-?measures?|hits? back|gegenma(?:ß|ss)nahmen?|vergeltung\w*)"
 _UEBERSTIMMT = r"\boverr(?:id|od)\w*\b.{0,60}\bveto|\bveto override\b|\bveto\b.{0,40}\büberstimm\w*|\büberstimm\w*\b.{0,40}\bveto\b"
 _CHEF = r"(?:ceo|cfo|chief executive|chief financial officer|finanzchef\w*|konzernchef\w*|vorstandschef\w*)"
@@ -145,7 +145,8 @@ KLASSEN = (
                                           rf"\b{_CHIPGESETZ})\b|"
                                           r"\b(?:halt|stop|suspend|prohibit|restrict)\w*\b.{0,40}\b(?:exports?|shipments?|sales)\b.{0,30}\bchina\b|"
                                           r"\b(?:restrict|limit|curb|tighten|ban|block|halt|prohibit)\w*\s+(?:\w+\s+){0,2}(?:chips?|gpus?|semiconductors?)\s+(?:exports?|sales|shipments?)\b|"
-                                          r"\brequir\w+\b.{0,30}\blicen[cs]\w+|\blicen[cs]\w+ (?:requirements?|rules?)\b|"
+                                          r"\brequir\w+\b.{0,30}(?<!driver )(?<!driver['’]s )\blicen[cs]\w+\b(?! plates?)|(?<!driver )(?<!driver['’]s )\blicen[cs]\w+ (?:requirements?|rules?)\b|"
+                                          r"\bkeep\w*\b.{0,40}\b(?:chips?|gpus?)\b.{0,20}\bout of\b.{0,20}\b(?:china|chinese)\b|"
                                           r"\b(?:halt|stop|suspend|revok|rescind|cancel|freez|paus|den(?:y|ie[sd])|reject|pull)\w*\b.{0,40}\blicen[cs]es?\b|"
                                           rf"{_UEBERSTIMMT}|"
                                           rf"\b(?:trump|white house|president|weißes haus)\b.{{0,80}}\b(?:chips? (?:[\w-]+ ){{0,2}}(?:bills?|legislation|laws?|package)|{_CHIPGESETZ})\b|"
@@ -165,7 +166,9 @@ KLASSEN = (
                                          rf"^(?=.*\bchina\b).*\b(?:export|ausfuhr|verkauf|lieferung)\w*\b.{{0,60}}\b(?:erlaubt|genehmigt|freigegeben|gelockert)\b"),
     _k("Kartell, Klage oder Ermittlung", 2, -1, r"\bantitrust\b|\b(?:doj|ftc|sec|eu|european commission|justice department|federal reserve(?: board)?|occ|fdic|cfpb|cftc|finra)\b.{0,40}\b(?:sues?|sued|probes?|investigat\w+|examin(?:e|es|ed|ing)|cease[- ]and[- ]desist|charges?|fines?|fined|case|complaint|penalt\w+|scrutin\w+)\b|\bunder .{0,20}(?:safety review|investigation)\b|"
                                                r"\b(?:sues|sued (?:by|over)|lawsuit|investigat(?:es?|ed|ion)|probe[sd]?|subpoena\w*|indict\w*|fined|raided)\b|kartell\w*|wettbewerbs(?:behörde|hüter)\w*|\bermittel\w+|\bermittlung\w*|\bklagt\b|\bverklagt\b|\bklage\b|razzia|\bbußgeld\b|milliardenstrafe|"
-                                               r"\bfac(?:es|ed|ing)\b.{0,30}\b(?:review|scrutiny|probe|fine|charges|lawsuits?)\b|\b(?:senators?|lawmakers?|regulators?)\b.{0,50}\b(?:review|scrutini[sz]e|block)\b.{0,50}\b(?:deal|acquisition|purchase|merger)\b"),
+                                               r"\bfac(?:es|ed|ing)\b.{0,30}\b(?:review|scrutiny|probe|fine|charges|lawsuits?)\b|\b(?:senators?|lawmakers?|regulators?)\b.{0,50}\b(?:review|scrutini[sz]e|block)\b.{0,50}\b(?:deal|acquisition|purchase|merger)\b|"
+                                               r"\b(?:eu|european commission|ftc|doj|cma|regulators?|watchdogs?)\b.{0,20}\b(?:reviews?|reviewing|scrutini[sz]\w+|vets|vetting|looks? into)\b.{0,50}\b(?:deal|acquisition|takeover|purchase|merger|investment|stake)\b"),
+    _k("Vorwürfe gegen die Firma", 2, -1, r"\bcompliance (?:shortcuts?|workarounds?|failures?|violations?|lapses?|gaps?)\b|\bwhistle-?blowers?\b"),
     _k("Klage oder Ermittlung vom Tisch", 2, 1, rf"\b(?:dismiss(?:es|ed)|toss(?:es|ed)|throws? out|drops?|dropped|ends?|clos(?:es|ed)|settl(?:es|ed))\s+{_NAMENWORTE}(?:lawsuit|suit|case|probe|investigation)\b|"
                                                 r"\b(?:lawsuit|suit|case|probe|investigation)\b.{0,25}\b(?:dismissed|dropped|tossed|closed|settled|thrown out)\b|"
                                                 r"\b(?:judge|court)\b.{0,40}\b(?:reject\w*|den(?:y|ies|ied)|spare[sd]?)\b.{0,40}\b(?:break-?up|divest\w*|injunction)\b|\bavoids? (?:a )?break-?up\b|"
@@ -274,6 +277,9 @@ def serioes(anbieter: str) -> bool:
     return bool(_ANBIETER_GUT.search(anbieter))
 
 
+_TECHNIK_UPGRADE = re.compile(r"\b(?:your|pcs?|windows|gaming|gamers?|games?|iphones?|ipads?|pencil|airpods|macbooks?|macos|ios|cameras?|software|firmware|battery|displays?|cycles?|"
+                              r"model [sxy3]|cybertruck|autopilot|fsd|copilot|siri|gemini|features?|hardware|users?|owners?|customers?|servers?|free upgrade|20\d\d upgrade)\b", re.IGNORECASE)
+_ANALYST = re.compile(r"\b(?:buy|overweight|outperform|hold|neutral|equal[- ]?weight|analysts?|ratings?|price target|shares?|stock)\b", re.IGNORECASE)
 _SUBVENTION = re.compile(r"\b(?:subsid\w*|grants?|tax credits?|funding|subvention\w*|förder\w*)\b", re.IGNORECASE)
 
 
@@ -283,6 +289,8 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
         treffer = [k for k in treffer if not k.name.startswith("Übernahme")]
     if _SUBVENTION.search(titel) and not re.search(r"export|curb|\bban|china", titel, re.IGNORECASE):
         treffer = [k for k in treffer if not k.name.startswith("Exportregeln")]  # „$52 billion chip subsidies bill“ ist Geld, kein Verbot
+    if _TECHNIK_UPGRADE.search(titel) and not _ANALYST.search(titel):
+        treffer = [k for k in treffer if k.name != "Hochgestuft"]
     if not treffer:
         return None
     if re.search(_UEBERSTIMMT, titel, re.IGNORECASE) and any(k.name.startswith("Exportregeln") for k in treffer):
@@ -317,6 +325,7 @@ _ANHAENGSEL = r"-(?:chips?|aktien?|chefs?|chefin|konzern|gründer|rückrufe?|ver
 
 # Obst, Regenwald, Krypto-Orakel, Flughafen Belgrad: klingt wie die Firma, ist sie aber nicht
 _VERWECHSELT = {s: re.compile(m, re.IGNORECASE) for s, m in {
+    "AMD": r"\bamd ?\d[\d.,]* ?(?:million|billion|mln|bln|thousand)\b|\b(?:million|billion|mln|bln|thousand) amd\b",
     "AAPL": r"(?-i:\bapples?\b)|\bapple (?:growers?|orchards?|harvest\w*|cider|pies?|juice|sauce|farm\w*|crops?|trees?|pruning|producers? association|and (?:kiwi|pear|cherr|peach|orange)\w*)|\b(?:big|candy|fiona) apple\b",
     "AMZN": r"(?-i:\bamazon\b)|\bamazon (?:rain ?forest|river|basin|jungle|region|fund|tribes?|deforestation|delta|forest)\b|\b(?:in|across|through|from) the amazon(?=\s*(?:$|[,.;:–-]))|\bcaf[eé] amazon\b",
     "TSLA": r"\bnikola tesla\b",
@@ -339,7 +348,7 @@ def nennt(titel: str, aktie: dict) -> bool:
     return not (aktie["symbol"] == "JPM" and _BANK_ALS_ANALYST.search(titel))
 
 
-_CHIPREGEL = re.compile(rf"^(?=.*(?:\b(?:chips?|semiconductors?|gpus?|h20|h200|{_CHIPGESETZ})\b|halbleiter)).*\b(?:u\.?s\.?|usa|america\w*|trump|white house|commerce|congress|kongress|senate?|house|"
+_CHIPREGEL = re.compile(rf"^(?=.*(?:\b(?:chips?|chip ?makers?|semiconductors?|gpus?|h20|h200|{_CHIPGESETZ})\b|halbleiter)).*\b(?:u\.?s\.?|usa|america\w*|trump|white house|commerce|congress|kongress|senate?|house|"
                         r"lawmakers?|china|chinese|beijing|netherlands|dutch|eu)\b", re.IGNORECASE)
 
 
@@ -393,6 +402,20 @@ _RIVALE = re.compile(r"\b(?:launch|unveil|introduc|debut|releas|boost|buy|bought
 _BEHOERDE = re.compile(r"\b(?:court|judge|eu|ftc|doj|sec|regulators?|commission)\b", re.IGNORECASE)
 _BEHOERDE_KLAGT = re.compile(r"\b(?:doj|ftc|sec|eu|cfpb|justice department|states?|government|regulators?|prosecutors?|\w*behörde|kommission)\b", re.IGNORECASE)
 _BOERSENWERT = re.compile(r"\bvaluable\b|market (?:cap|value)|wertvollste|börsenwert", re.IGNORECASE)  # „Nvidia overtakes Apple as most valuable company“ ist kein Angriff
+
+
+# „Intel wins major China AI chip commitments as Nvidia falters“, „Nvidia loses ground in China“
+_WEIL_SCHWACH = re.compile(r"\b(?:wins?|won|secures?|secured|lands?|landed|snags?|clinch\w*|bags|scores?|gains?|grabs?|takes?)\b.*\b(?:orders?|commitments?|deals?|contracts?|customers?|clients?|share|market|breakthrough|business|sales|approval)\b.*\b(?:as|while|after|amid)\s+((?:[\w'’.&-]+\s+){1,3}?)"
+                           r"(?:falters?|stumbles?|struggles?|retreats?|loses|pulls? (?:back|out)|steps? back|(?:is )?shut out|exits?|faces?|halts?|pauses?|wanes?)\b", re.IGNORECASE)
+_VERLIERT_BODEN = re.compile(r"((?:[\w'’.&-]+\s+){1,3}?)(?:is |are )?(?:loses?|losing|lost|cedes?|ceding)\s+(?:\w+\s+)?(?:ground|market share|dominance)\b", re.IGNORECASE)
+
+
+def _verdraengt(titel: str, aktie: dict) -> bool:
+    """Ein Konkurrent bekommt, was diese Firma verliert."""
+    stelle = _WEIL_SCHWACH.search(titel)
+    if stelle and nennt(stelle[1], aktie) and not nennt(titel[:stelle.start(1)], aktie):
+        return True
+    return any(nennt(x[1], aktie) for x in _VERLIERT_BODEN.finditer(titel))
 
 
 def _gegen(titel: str, aktie: dict) -> bool:
@@ -570,6 +593,9 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     if not nennt(m.titel, aktie) and not (aktie["symbol"] == "NVDA" and _SCHNELL_MARKT.search(m.quelle) and chipregel(m.titel)):
         b = branche(m.titel) if serioes(m.quelle) and not _VERNEINT.search(m.titel) else None
         return b[1] if b and b[0] == aktie["symbol"] else None
+    if _verdraengt(m.titel, aktie):
+        wirkung = 2 if serioes(m.quelle) else 1
+        return Einordnung("Konkurrenz", wirkung, -_STAERKE[wirkung], False)
     if _gegen(m.titel, aktie):
         return Einordnung("Konkurrenz", 1, -0.45, False)
     e = _vor_gericht(m.titel, aktie) or _aus_klassen(m.titel, KLASSEN)
@@ -722,7 +748,7 @@ def lies_telegram(text: str, name: str) -> list[Meldung]:
     return ergebnis
 
 
-_ANHANG = re.compile(r"\s+(?:By|von) Investing\.com$|\s+[-–] [^()]{2,60}\((?:NASDAQ|NYSE)\w*: ?[\w.]+\)$|\s*\.\.\.$|\s+\$[A-Z]{1,5}(?=\s|$)")
+_ANHANG = re.compile(r"^(?:Exclusive|EXCLUSIVE|UPDATE \d+|WRAPUP \d+|BREAKING)\s?[-–:]\s?|\s+(?:By|von) (?:Investing\.com|Reuters|Bloomberg)$|\s+[-–] [^()]{2,60}\((?:NASDAQ|NYSE)\w*: ?[\w.]+\)$|\s*\.\.\.$|\s+\$[A-Z]{1,5}(?=\s|$)")
 
 
 def saeubern(titel: str, watchlist: list[dict] = ()) -> str:

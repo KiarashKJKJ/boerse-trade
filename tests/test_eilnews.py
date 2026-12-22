@@ -305,6 +305,8 @@ def test_firmennamen_und_saeubern():
     assert not nennt("Pineapple prices rise", AKTIEN["AAPL"])
     assert saeubern("Meta launches Muse Network for agents. $META") == "Meta launches Muse Network for agents."
     assert saeubern("Oracle slides on capex By Investing.com") == "Oracle slides on capex"
+    assert saeubern("Exclusive-Intel wins major China AI chip commitments as Nvidia falters By Reuters") == "Intel wins major China AI chip commitments as Nvidia falters"
+    assert saeubern("UPDATE 2-Nvidia shares fall") == "Nvidia shares fall" and saeubern("Exclusive rights deal for Netflix") == "Exclusive rights deal for Netflix"
     assert saeubern("Analyst backs chipmaker - NVIDIA (NASDAQ:NVDA)") == "Analyst backs chipmaker"
     assert saeubern("Fed holds rates - what now (live)") == "Fed holds rates - what now (live)"
     assert saeubern("CEO sees strong demand into 2027. $META $XYZ", list(AKTIEN.values())) == "CEO sees strong demand into 2027. (Meta)"
@@ -611,6 +613,30 @@ def test_kuendigt_an_ist_nur_bei_produkten_ein_neues_produkt():
         return einordnungen(Meldung(titel, "", "Reuters", JETZT), list(AKTIEN.values()))[0][1].klasse
     assert klasse("Apple kündigt neues iPhone an") == "Neues Produkt"
     assert klasse("Apple kündigt Klage gegen Patentamt an") != "Neues Produkt"
+
+
+@pytest.mark.parametrize("symbol, titel, quelle, soll", [   # echte Schlagzeilen vom 22.12.2026
+    ("NVDA", "Exclusive-Intel wins major China AI chip commitments as Nvidia falters", "Reuters", ("Konkurrenz", 2, -1)),
+    ("NVDA", "Nvidia loses ground in China? Alibaba, Tencent line up for Intel chips worth billions", "Reuters", ("Konkurrenz", 2, -1)),
+    ("NVDA", "Nvidia Struck Gold in China With Compliance Shortcuts and Workarounds", "WSJ", ("Vorwürfe gegen die Firma", 2, -1)),
+    ("NVDA", "EU to Review Nvidia's Hugging Face Deal", "Reuters", ("Kartell, Klage oder Ermittlung", 2, -1)),
+    ("NVDA", "Singapore Vows To Change Laws To Keep Nvidia Chips Out Of China", "Reuters", ("Exportregeln und Verbote", 3, -1)),
+    ("NVDA", "China commerce ministry: U.S. export control act severely disrupts global trade order", "FinancialJuice", ("Exportregeln und Verbote", 3, -1)),
+    ("NVDA", "China summons chipmakers over risks from new US export curbs: FT", "FinancialJuice", ("Exportregeln und Verbote", 3, -1)),
+    ("TSLA", "Yes, Washington requires a front license plate, even on your Tesla", "Reuters", ("Nachricht", 0, 0)),
+    ("AAPL", "Apple gains as Nvidia slips", "Reuters", ("Nachricht", 0, None)),
+    ("AAPL", "Citi upgrades Apple to buy on iPhone sales", "Reuters", ("Hochgestuft", 2, 1)),
+])
+def test_echte_schlagzeilen_vom_nvidia_tag(symbol, titel, quelle, soll):
+    e = next(e for a, e in einordnungen(Meldung(titel, "", quelle, JETZT), list(AKTIEN.values())) if a and a["symbol"] == symbol)
+    vorzeichen = (e.stimmung > 0.15) - (e.stimmung < -0.15)
+    assert (e.klasse, e.wirkung) == soll[:2] and soll[2] in (None, vorzeichen), e
+
+
+def test_armenische_dram_und_technik_upgrades():
+    assert not einordnungen(Meldung("Three people arrested over alleged AMD 28.9 million fraud at ENA", "", "Reuters", JETZT), list(AKTIEN.values()))
+    (_, e), = einordnungen(Meldung("Apple Pencil Pro Could Finally Fix Its Biggest Problem With a 2027 Upgrade", "", "Reuters", JETZT), list(AKTIEN.values()))
+    assert e.klasse != "Hochgestuft"
 
 
 def test_chip_subventionen_sind_kein_verbot():
