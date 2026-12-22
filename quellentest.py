@@ -608,68 +608,52 @@ def knoepfe_antippen(engine, server: str, thema: str) -> list[float]:
 
 
 REGISTER = "https://registers.esma.europa.eu/solr/esma_registers_firds/select"
-# Herausgeber der Scheine bei Trade Republic: Kennung im EU-Register und ihre öffentliche Seite zu einer ISIN
+# Herausgeber der Scheine bei Trade Republic: ihre öffentliche Seite zu einer ISIN und je zwei bekannte Scheine auf Nvidia
 HERAUSGEBER = {
-    "HSBC": ("JUNT405OW8OY5GN4DX16", "https://www.hsbc-zertifikate.de/home/suche?query={isin}"),
-    "Société Générale": ("529900W18LQJJN6SJ336", "https://www.sg-zertifikate.de/product-details/{wkn}"),
-    "UBS": ("BFM8T61CT2L1QCEMIK50", "https://keyinvest-de.ubs.com/produkt/detail/index/isin/{isin}"),
-    "Vontobel": ("5299009N4N61DPCDHR97", "https://markets.vontobel.com/de-de/produkte/hebel/turbo-optionsscheine-open-end/{isin}"),
+    "HSBC": ("https://www.hsbc-zertifikate.de/home/suche?query={isin}", ["DE000HS4ZUK6", "DE000HT52201"]),
+    "Société Générale": ("https://www.sg-zertifikate.de/product-details/{wkn}", ["DE000SJ1DL90", "DE000SJ33QJ6"]),
+    "UBS": ("https://keyinvest-de.ubs.com/produkt/detail/index/isin/{isin}", ["DE000UJ6HKP3", "DE000UP44ZK5"]),
+    "Vontobel": ("https://markets.vontobel.com/de-de/produkte/hebel/turbo-optionsscheine-open-end/{isin}", ["DE000VC7WJE2", "DE000VM4S9K1"]),
 }
 STAMMDATEN = re.compile(r"Basispreis|Knock-?\s?Out|Barriere|Bezugsverh|strike|barrier", re.I)
 
 
 def teste_scheine() -> None:
     """Woher kommen die Stammdaten eines Knock-out-Scheins? EU-Register (ESMA FIRDS) und öffentliche Seiten der Herausgeber.
-    Nimmt je Herausgeber den neuesten Schein auf Nvidia und zeigt nur Stammdaten, keine Kurse und nichts von euch."""
+    Zeigt nur Stammdaten bekannter Scheine, keine Kurse und nichts von euch."""
     kopf = {"User-Agent": USER_AGENT}
 
-    def register(**frage) -> dict:
-        t0 = time.monotonic()
-        r = requests.get(REGISTER, params={"wt": "json", **frage}, headers=kopf, timeout=25)
-        d = r.json() if "json" in r.headers.get("content-type", "") else {}
-        print(f"  HTTP {r.status_code} nach {time.monotonic() - t0:.1f} s, {len(r.content)} Zeichen, "
-              f"{d.get('response', {}).get('numFound')} Treffer {str(d.get('error', ''))[:200]}")
-        return d.get("response", {})
-
-    jetzt = datetime.now(timezone.utc)
-    print("\n== EU-Register: wie frisch?")
-    for feld in ("publication_date", "valid_from_date"):
-        for d in register(q=f"{feld}:[* TO NOW]", rows=1, sort=f"{feld} desc").get("docs", []):
-            print("   ", feld, d.get(feld), d.get("isin"))
-    for name, (lei, seite) in HERAUSGEBER.items():
-        print(f"\n== {name}")
+    def einer(name: str, seite: str, isin: str) -> list[str]:
+        zeilen = [f"\n== {name} {isin}"]
         try:
-            docs = register(q=f"drv_underlng_isin:US67066G1040 AND lei:{lei} AND latest_received_flag:1 AND mrkt_trdng_start_date:[* TO NOW]",
-                            rows=40, sort="mrkt_trdng_start_date desc").get("docs", [])
-            gesehen: dict[str, dict] = {}
-            for d in docs:
-                gesehen.setdefault(d["isin"], d)
-            for d in list(gesehen.values())[:6]:
-                print("   ", {k: d.get(k) for k in ("isin", "mic", "gnr_full_name", "gnr_cfi_code", "drv_option_type", "mrkt_trdng_start_date",
-                                                      "mrkt_trdng_trmination_date", "valid_from_date", "status_label", "publication_date")})
-            offen = [d for d in gesehen.values() if d.get("status") != "TERM"] or docs
-            if not offen:
-                continue
-            isin, wurzel = offen[0]["isin"], offen[0]["_root_"]
-            print(f"  alles zu {isin}, Eintrag {wurzel}:")
-            for d in register(q=f"_root_:{wurzel}", rows=20).get("docs", []):
-                print("    ", json.dumps({k: v for k, v in d.items() if k not in ("collectorParent", "_version_")}, ensure_ascii=False)[:1500])
-            for d in register(q=f"isin:{isin}", rows=60, sort="valid_from_date desc").get("docs", [])[:4]:
-                print("     Fassung", {k: d.get(k) for k in ("mic", "valid_from_date", "valid_to_date", "gnr_full_name", "status_label")})
-            url = seite.format(isin=isin, wkn=isin[5:11].lower())
             t0 = time.monotonic()
-            r = requests.get(url, headers=kopf, timeout=20)
+            r = requests.get(REGISTER, params={"wt": "json", "q": f"isin:{isin}", "rows": 2, "sort": "valid_from_date desc", "fl": "*,[child]"},
+                             headers=kopf, timeout=15)
+            d = r.json() if "json" in r.headers.get("content-type", "") else {}
+            zeilen.append(f"  Register: HTTP {r.status_code} nach {time.monotonic() - t0:.1f} s, {d.get('response', {}).get('numFound')} Einträge {str(d.get('error', ''))[:200]}")
+            for x in d.get("response", {}).get("docs", []):
+                zeilen.append("    " + json.dumps({k: v for k, v in x.items() if k not in ("collectorParent", "_version_", "_root_", "id", "type_s")},
+                                                  ensure_ascii=False)[:2300])
+        except Exception as e:
+            zeilen.append(f"  Register: {type(e).__name__}: {str(e)[:200]}")
+        try:
+            t0 = time.monotonic()
+            r = requests.get(seite.format(isin=isin, wkn=isin[5:11].lower()), headers=kopf, timeout=15)
             titel = re.search(r"<title[^>]*>(.*?)</title>", r.text, re.S)
-            print(f"  Seite: HTTP {r.status_code} nach {time.monotonic() - t0:.1f} s, {len(r.content)} Bytes, am Ende {r.url[:140]}, "
-                  f"Titel {titel.group(1).strip()[:90] if titel else None}")
+            zeilen.append(f"  Seite: HTTP {r.status_code} nach {time.monotonic() - t0:.1f} s, {len(r.content)} Bytes, am Ende {r.url[:140]}, "
+                          f"Titel {titel.group(1).strip()[:90] if titel else None}")
             gezeigt, wie_oft = -1000, 0
             for s in (m.start() for m in STAMMDATEN.finditer(r.text)):
-                if s - gezeigt > 200 and re.search(r"\d,\d|\d\.\d", r.text[s:s + 200]) and wie_oft < 14:
+                if s - gezeigt > 200 and re.search(r"\d,\d|\d\.\d", r.text[s:s + 200]) and wie_oft < 10:
                     gezeigt, wie_oft = s, wie_oft + 1
-                    print("     …" + re.sub(r"\s+", " ", r.text[max(0, s - 40):s + 200]))
+                    zeilen.append("     …" + re.sub(r"\s+", " ", r.text[max(0, s - 40):s + 200]))
         except Exception as e:
-            print(f"  {type(e).__name__}: {str(e)[:300]}")
-    print(f"fertig nach {(datetime.now(timezone.utc) - jetzt).total_seconds():.0f} s")
+            zeilen.append(f"  Seite: {type(e).__name__}: {str(e)[:200]}")
+        return zeilen
+
+    with ThreadPoolExecutor(4) as pool:
+        for zeilen in pool.map(lambda x: einer(*x), [(n, s, i) for n, (s, isins) in HERAUSGEBER.items() for i in isins]):
+            print("\n".join(zeilen))
 
 
 def probelauf(cfg: dict, minuten: float = 1.0) -> int:
