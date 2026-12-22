@@ -696,7 +696,8 @@ def test_grosser_chart_mit_allen_kerzenlaengen(buehne):
     assert n.chart.minuten == 5 and [c.minuten for c in n.rahmen] == [15, 60, 1440] and {x.name for x in n.chart.linien} == {"Long ab", "Short ab"}
     assert all(c.name == "Nvidia" and not c.linien and float(c.kerzen["close"].iloc[-1]) == 100.0 for c in n.rahmen), "jede Länge endet beim Kurs von jetzt"
     assert len(n.rahmen[2].kerzen) == 31 and [d["m"] for d in n.fuer_app()["cc"]] == [15, 60, 1440]
-    b.engine.charts_fuer_die_nacht(b.zeit)  # zum Feierabend für alle Handys und jede Aktie, von der es Kerzen gibt
+    b.engine.feierabend(b.zeit)  # für alle Handys und jede Aktie, von der es Kerzen gibt
+    assert app.staende[-1]["aus"] == 1 and all("aus" not in s for s in app.staende[:-1])
     nacht = next(d for d in app.fuer_alle if d["s"] == "NVDA")
     assert nacht["fr"] == "aktie" and "an" not in nacht and nacht["c"]["m"] == 5 and [c["m"] for c in nacht["cc"]] == [15, 60, 1440]
     assert len({d["s"] for d in app.fuer_alle}) == len(app.fuer_alle) and b.texte == []

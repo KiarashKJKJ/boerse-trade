@@ -1122,7 +1122,7 @@ def test_us_eroeffnung_in_deutscher_zeit():
 def test_dauerlauf_fuer_github(tmp_path, monkeypatch):
     import live
     ticks, pulse, gespeichert, nacht = [], [], [], []
-    engine = SimpleNamespace(zustand={"begruesst": "x"}, tick=lambda: ticks.append(1), puls=lambda: pulse.append(1), charts_fuer_die_nacht=nacht.append,
+    engine = SimpleNamespace(zustand={"begruesst": "x"}, tick=lambda: ticks.append(1), puls=lambda: pulse.append(1), feierabend=nacht.append,
                              speichern=lambda: gespeichert.append(1), senden=lambda t: None)
     monkeypatch.setattr(live, "verarbeite", lambda e, warten_s=0: 0)
     monkeypatch.setattr(live, "empfaenger", lambda cfg: "x")
@@ -1148,7 +1148,7 @@ def test_dauerlauf_fuer_github(tmp_path, monkeypatch):
     zeit[0] = datetime(2026, 12, 12, 10, 0, tzinfo=BERLIN)
     live.dauerlauf({}, engine, 30, 60, uhr=lambda: zeit[0], schlafen=schlafen)
     assert ticks == [] and ausgang.read_text().strip() == "weiter=false"
-    assert [f"{j:%d. %H:%M}" for j in nacht] == ["10. 22:20"], "die Charts für die Nacht nur zum Feierabend"
+    assert [f"{j:%d. %H:%M}" for j in nacht] == ["10. 22:20"], "die Charts für die Nacht kommen nur zum Feierabend"
 
 
 def test_dauerlauf_wartet_morgens_auf_den_beginn(tmp_path, monkeypatch):

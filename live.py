@@ -162,8 +162,8 @@ def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: fl
         gebraucht = (uhr() - jetzt).total_seconds()
         schlafen(max(0.5, min(takt, (naechster - jetzt).total_seconds()) - gebraucht))
     weiter = handelszeit(uhr())
-    if gelaufen and not weiter and (nacht := getattr(engine, "charts_fuer_die_nacht", None)):
-        nacht(uhr())
+    if gelaufen and not weiter and (feierabend := getattr(engine, "feierabend", None)):
+        feierabend(uhr())
     dienste_beenden(engine)
     engine.speichern()
     if os.environ.get("GITHUB_OUTPUT"):

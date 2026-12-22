@@ -50,7 +50,7 @@ function tagWort(t) {
 }
 const wann = (t) => (tag(t) === tag(jetzt()) ? "" : tagWort(t) + ", ") + uhr.format(t * 1000);
 const standFrisch = () => z.stand && jetzt() - z.stand.t < 20 * 60;
-const systemLaeuft = () => z.stand && jetzt() - z.stand.t < 7 * 60;
+const systemLaeuft = () => z.stand && !z.stand.aus && jetzt() - z.stand.t < 7 * 60; // aus: der letzte Stand vor Feierabend
 const pfeil = (v) => (Math.abs(v) < 0.0005 ? "" : v > 0 ? "▲ " : "▼ ");
 const richtung = (v) => (Math.abs(v) < 0.0005 ? "null" : v > 0 ? "hoch" : "runter");
 const waehrung = (s) => (/\.DE$/.test(s) ? "€" : "$");

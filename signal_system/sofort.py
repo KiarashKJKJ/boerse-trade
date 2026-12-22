@@ -673,9 +673,9 @@ class Sofort:
         chart = self._chart(symbol, jetzt, linien=self._ausloeser_linien(symbol, jetzt))
         return Nachricht(self.aktie_kurz_text(symbol, jetzt), "antwort", symbol, chart, rahmen=self._rahmen(chart) if chart else [])
 
-    def charts_fuer_die_nacht(self, jetzt: datetime) -> None:
-        """Zum Feierabend von jeder Aktie Stand und Charts in den Verlauf der App legen, ohne Mitteilung.
-        So hat sie ihren eigenen Chart auch dann, wenn das System schläft."""
+    def feierabend(self, jetzt: datetime) -> None:
+        """Von jeder Aktie Stand und Charts in den Verlauf der App legen, ohne Mitteilung: So hat sie ihren eigenen Chart
+        auch dann, wenn das System schläft. Danach ein letzter Stand, damit sie sofort weiß, dass jetzt niemand mehr antwortet."""
         if self.app is None:
             return
         da = 0
@@ -686,6 +686,7 @@ class Sofort:
             except Exception as e:  # Feierabend ist trotzdem
                 self.log(f"Chart für die Nacht {a['symbol']}: {type(e).__name__}: {e}")
         self.log(f"Charts für die Nacht: {da} von {len(self.cfg['watchlist'])}")
+        self.app.stand({**self.stand_daten(jetzt), "aus": 1})
 
     def _rahmen(self, chart: Chart) -> list[Chart]:
         """Derselbe Chart mit längeren Kerzen, für den großen Chart der App."""

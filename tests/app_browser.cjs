@@ -445,7 +445,7 @@ function attrappen({ standalone, push }) {
   if (!daten) { // nachts schläft das System: Dann stehen die eigenen Charts vom Feierabend da und nicht der verzögerte von TradingView
     u.befehl("nacht");
     const n = await seite("dark", { standalone: true, push: false });
-    await n.addInitScript(() => { const uhr = Date.now; Date.now = () => uhr() + 3 * 3600e3; });
+    await n.addInitScript(() => { const uhr = Date.now, spaeter = location.hash.includes("code=") ? 3 * 3600e3 : 0; Date.now = () => uhr() + spaeter; });
     await n.goto(u.adresse + "#code=" + u.code);
     await n.getByRole("button", { name: /Später|Los geht/ }).click();
     await n.locator(".meldung").first().waitFor();
@@ -456,6 +456,18 @@ function attrappen({ standalone, push }) {
     pruefe("Nachts steht der eigene Chart vom Feierabend da", /^Stand: .*Live geht es weiter, sobald das System läuft/.test(satz) && (await n.locator(".tv").count()) === 0
       && /Tages-Kerzen/.test(await sichtbar(n).first().getAttribute("aria-label")), satz);
     await bild(n, "nacht");
+    // Am Morgen geöffnet: Erst steht noch der Chart von gestern da, dann meldet sich das System
+    await n.evaluate(async () => { const st = await Speicher.wert("stand"); await Speicher.setze("stand", { ...st, t: st.t - 7200 }); });
+    await n.goto("about:blank");
+    await n.goto(u.adresse + "#aktie=META");
+    await sichtbar(n).first().waitFor();
+    const wach = await n.locator(".chartkarte > p.leise").waitFor({ state: "hidden" }).then(() => true, () => false);
+    await n.waitForTimeout(600);
+    await kurs(n, "META", 641.5);
+    const lebt = await sichtbar(n).locator(".chart-zeile").filter({ hasText: "● Live" }).waitFor().then(() => true, () => false);
+    pruefe("Morgens läuft er von selbst wieder live", wach && lebt);
+    u.befehl("feierabend");
+    pruefe("Feierabend: Die App weiß sofort, dass das System schläft", await n.locator(".zustand", { hasText: "Verbunden" }).waitFor().then(() => n.locator(".chartkarte > p.leise").isVisible(), () => false));
     await n.context().close();
   }
   const breite = await h.evaluate(() => document.documentElement.scrollWidth - innerWidth);
