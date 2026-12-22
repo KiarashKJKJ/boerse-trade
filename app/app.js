@@ -424,8 +424,12 @@ function ansichtInstallieren() {
   return el("div", { class: "einrichten" }, logo(), el("h1", null, "Hol dir die App"), el("p", null, "Kostenlos, ohne App Store. Vier kleine Schritte:".replace("Vier", APPLE ? "Vier" : "Drei")),
     el("ol", { class: "schritte" }, schritte.map(([zeichen, text], i) => schritt(i + 1, zeichen, text))),
     APPLE && !/Safari/.test(navigator.userAgent) && el("p", { class: "karte warnung" }, "Du bist gerade in einer anderen App. Öffne den Link am besten in Safari."),
-    el("button", { class: "knopf breit", onclick: teilen }, symbol("link"), "Link kopieren oder teilen"), weiter);
+    LINKCODE ? el("button", { class: "knopf breit", onclick: codeKopieren }, "Code kopieren, falls die App danach fragt")
+      : el("button", { class: "knopf breit", onclick: teilen }, symbol("link"), "Link kopieren oder teilen"), weiter);
 }
+
+const codeKopieren = () => navigator.clipboard.writeText(LINKCODE).then(
+  () => melde("Kopiert. Tippe in der neuen App auf „Kopierten Code einfügen“."), () => melde("Das Kopieren hat nicht geklappt."));
 
 const logo = () => el("img", { class: "logo", src: "icons/icon-192.png", alt: "", width: 84, height: 84 });
 
@@ -445,9 +449,15 @@ function ansichtCode() {
     fehler.textContent = z.konfig ? "Der Code stimmt nicht. Achte auf jeden Buchstaben und jede Zahl." : "Keine Verbindung. Bist du online?";
     feld.select();
   };
+  const einfuegen = async () => {
+    try { feld.value = (await navigator.clipboard.readText()).trim(); } catch { /* nicht erlaubt: dann eben von Hand */ }
+    if (feld.value) knopf.click();
+    else feld.focus();
+  };
   return el("form", { class: "einrichten", onsubmit: absenden }, logo(), el("h1", null, "Willkommen!"),
     el("p", { id: "code-hilfe" }, "Gib einmal deinen Code ein. Das ist der geheime Name deines Themas in der ntfy-App. Du findest ihn dort in der Liste und oben über den Meldungen."),
     el("label", { for: "code" }, "Dein Code"), feld, fehler, knopf,
+    navigator.clipboard?.readText && el("button", { class: "knopf breit", type: "button", onclick: einfuegen }, "Kopierten Code einfügen"),
     el("p", { class: "leise" }, "Der Code bleibt auf deinem Handy. Zeig ihn nur Freunden, die mitlesen dürfen."));
 }
 
@@ -715,7 +725,8 @@ async function artSchalten(art, an) {
 // ---------------------------------------------------------------- Einrichten
 async function schluesselPruefen(eingabe) {
   z.konfig ||= await konfigLaden();
-  const code = eingabe.trim().replace(/^(\w+:\/\/)?(www\.)?ntfy\.sh\//i, "").split(/[/?#\s]/)[0];
+  // auch der ganze Link zum Einrichten oder zum Thema ist recht
+  const code = eingabe.match(/#code=([\w-]{1,64})/)?.[1] || eingabe.trim().replace(/^(\w+:\/\/)?(www\.)?ntfy\.sh\//i, "").split(/[/?#\s]/)[0];
   for (const c of new Set([code, code.toLowerCase()])) {
     const s = await schluesselAusCode(c);
     if (s.pruefwert !== z.konfig.pruefwert) continue;

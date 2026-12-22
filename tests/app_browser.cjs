@@ -98,6 +98,11 @@ function attrappen({ standalone, push }) {
   await s0.getByRole("heading", { name: "Hol dir die App" }).waitFor();
   const cookies = await s0.context().cookies(u.adresse);
   pruefe("Der Code aus dem Link kommt mit aufs Handy", cookies.length === 1 && cookies[0].value === u.code && cookies[0].expires < Date.now() / 1000 + 86500, JSON.stringify(cookies));
+  await bild(s0, "installieren_mit_code");
+  await s0.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.kopiert = t; }; });
+  await s0.getByRole("button", { name: /Code kopieren/ }).click();
+  await s0.getByText("Kopiert.").waitFor();
+  pruefe("Code lässt sich zur Sicherheit kopieren", (await s0.evaluate(() => window.kopiert)) === u.code);
   await s0.getByRole("button", { name: "Erst mal nur hier ansehen" }).click();
   await s0.getByRole("heading", { name: "Passt!" }).waitFor();
   await s0.context().close();
@@ -121,6 +126,10 @@ function attrappen({ standalone, push }) {
   await sf.goto(u.adresse + "#code=gibtesnicht");
   await sf.getByRole("heading", { name: "Willkommen!" }).waitFor();
   pruefe("Falscher Code im Link: Die App fragt nach dem richtigen", (await sf.getByLabel("Dein Code").inputValue()) === "");
+  await sf.evaluate((t) => { navigator.clipboard.readText = async () => t; }, `Hier ist er: ${u.adresse}#code=${u.code} `); // die ganze Nachricht kopiert
+  await sf.getByRole("button", { name: "Kopierten Code einfügen" }).click();
+  await sf.getByRole("heading", { name: "Passt!" }).waitFor();
+  pruefe("Kopierter Link: ein Tipp genügt", true);
   await sf.context().close();
 
   // 2. Installiert: Code, Mitteilungen

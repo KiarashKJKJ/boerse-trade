@@ -337,7 +337,8 @@ zum Einrichten in die ntfy-App schicken“ anhaken. Alle, die dein ntfy-Thema ab
 Der Code steckt schon darin, niemand muss ihn abtippen.
 
 **Auf dem iPhone:** den Link in **Safari** öffnen → **•••** → **Teilen** → **Zum Home-Bildschirm** → **Hinzufügen**. Dann das
-neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Wer nur die Adresse öffnet, gibt einmal den Code ein: Das ist
+neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Fragt die App trotzdem nach einem Code: im Browser auf „Code
+kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die Adresse öffnet, gibt den Code einmal ein: Das ist
 **der geheime Name deines ntfy-Themas** (Secret `NTFY_THEMA`). Auf Android genauso, in Chrome mit „App installieren“.
 
 - *Sicherheit:* Die Seite ist öffentlich, ihr Inhalt nicht. Alles ist mit einem Schlüssel aus deinem Code

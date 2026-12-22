@@ -19,8 +19,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_umgebung import aufbauen  # noqa: E402
+from tls_davor import zertifikate  # noqa: E402
 
 PROJEKT = Path(__file__).resolve().parent / "iphone"
+RECHNER = "signale.example.com"  # zeigt auf diesen Mac (/etc/hosts, siehe app.yml)
 
 
 def simctl(*befehl: str, frist: float = 240) -> str:
@@ -72,20 +74,43 @@ def selbstlauf(nachbau, foto) -> bool:
 
 def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
     """Link mit Code öffnen, zum Home-Bildschirm hinzufügen, von dort starten, Mitteilungen erlauben."""
-    adresse, code, _, _ = aufbauen()
-    simctl("openurl", kennung, adresse)     # Der allererste Start von Safari dauert lange. Er soll nicht in den Test fallen.
+    stelle, zertifikat = zertifikate(RECHNER, Path(ablage))
+    simctl("keychain", kennung, "add-root-cert", str(stelle))
+    adresse, code, _, _ = aufbauen(rechner=RECHNER, zertifikat=zertifikat)
+    print(f"Testseite: {adresse}", flush=True)
+    try:
+        simctl("openurl", kennung, adresse)     # Der allererste Start von Safari dauert lange. Er soll nicht in den Test fallen.
+    except subprocess.TimeoutExpired:
+        print("Safari braucht lange zum Starten")
     time.sleep(60)
-    r = subprocess.run(["xcodebuild", "test-without-building", "-project", "Installieren.xcodeproj", "-scheme", "Installieren",
-                        "-destination", f"id={kennung}", "-derivedDataPath", ablage], cwd=PROJEKT, capture_output=True, text=True, timeout=1500,
-                       env={**os.environ, "TEST_RUNNER_ADRESSE": f"{adresse}#code={code}", "TEST_RUNNER_CODE": code, "TEST_RUNNER_BILDER": str(bilder.resolve())})
+    protokoll = Path(ablage) / "protokoll.txt"
+    with protokoll.open("w", encoding="utf-8") as ausgabe:
+        test = subprocess.Popen(["xcodebuild", "test-without-building", "-project", "Installieren.xcodeproj", "-scheme", "Installieren",
+                                 "-destination", f"id={kennung}", "-derivedDataPath", ablage], cwd=PROJEKT, stdout=ausgabe, stderr=subprocess.STDOUT,
+                                env={**os.environ, "TEST_RUNNER_ADRESSE": f"{adresse}#code={code}", "TEST_RUNNER_CODE": code,
+                                     "TEST_RUNNER_BILDER": str(bilder.resolve())})
+        ende = time.monotonic() + 1500
+        while test.poll() is None and time.monotonic() < ende:
+            for bitte in sorted(bilder.glob("*.bitte")):     # der Test bittet um ein Bild und wartet darauf
+                try:
+                    simctl("io", kennung, "screenshot", "--type=png", str(bitte.with_suffix(".png").resolve()), frist=60)
+                except subprocess.TimeoutExpired:
+                    print(f"Kein Bild: {bitte.stem}")
+                bitte.unlink()
+            time.sleep(0.2)
+        if test.poll() is None:
+            print("❌ Zeit abgelaufen")
+            test.kill()
+            test.wait()
     # Vom Protokoll nur die Schritte, Fehler und (falls etwas fehlt) das, was gerade zu sehen war
-    zeilen = [z for z in r.stdout.splitlines() if not re.match(r"\s*t =\s", z)]
+    text = protokoll.read_text(encoding="utf-8", errors="replace")
+    zeilen = [z for z in text.splitlines() if not re.match(r"\s*t =\s", z)]
     print("\n".join(z[:400] for z in zeilen if "SCHRITT" in z or "error:" in z or "label:" in z or "Test Case" in z)[:30000])
-    if r.returncode:
+    if test.returncode:
         print("Laufende Apps:\n" + "\n".join(z for z in simctl("spawn", kennung, "launchctl", "list").splitlines() if "UIKitApplication" in z))
         if not any("SCHRITT" in z for z in zeilen):
-            print((r.stdout + r.stderr)[-3000:])
-    return r.returncode == 0
+            print(text[-3000:])
+    return test.returncode == 0
 
 
 def main() -> int:

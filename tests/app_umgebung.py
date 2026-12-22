@@ -80,9 +80,10 @@ def stand(nr: int = 0) -> dict:
             "g": [82, 0.32, -13.0, 9], "rb": [716, 2493, 0.48, -3.16], "pa": False, "li": True}
 
 
-def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorspann: str = ""):
+def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorspann: str = "", rechner: str = "", zertifikat: Path | None = None):
     """Baut die Seite und startet Server und System. Rückgabe: (Adresse, Code, Befehl ausführen, ntfy-Nachbau).
-    vorspann: JavaScript, das vor der App läuft (nur im Test, für den Selbstlauf im iPhone-Simulator)."""
+    vorspann: JavaScript, das vor der App läuft (nur im Test, für den Selbstlauf im iPhone-Simulator).
+    rechner, zertifikat: Die App läuft unter https://<rechner> wie im echten Betrieb (siehe tls_davor.py)."""
     code = "probe-" + secrets.token_urlsafe(18) if echt else CODE
     ordner = Path(tempfile.mkdtemp(prefix="app-test-"))
     os.environ["SIGNAL_ARBEITSORDNER"] = str(ordner)
@@ -98,7 +99,12 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
     nachbau = Nachbau(str(seite))
     adresse = f"http://localhost:{server(nachbau, port).server_address[1]}"
     ntfy, relays = ("https://ntfy.sh", app_relays(lade_config())) if echt else (adresse, [Relay().adresse])
-    bauen(seite, code, ntfy, relays)
+    aussen = [ntfy, *relays]  # so erreicht die App die Server
+    if rechner:
+        from tls_davor import davor
+        aussen = [f"{'https' if a.startswith('http') else 'wss'}://{rechner}:{davor(int(a.rsplit(':', 1)[1]), zertifikat)}" for a in aussen]
+        adresse = aussen[0]
+    bauen(seite, code, aussen[0], aussen[1:])
     if vorspann:
         (seite / "vorspann.js").write_text(vorspann, encoding="utf-8")
         html = (seite / "index.html").read_text(encoding="utf-8")

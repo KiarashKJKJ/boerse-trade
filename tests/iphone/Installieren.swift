@@ -14,10 +14,14 @@ final class Installieren: XCTestCase {
 
     struct Fund { let name: String; let mitte: CGPoint }
 
+    /// Das Bild macht das Programm auf dem Mac (app_iphone.py), hier wird nur darum gebeten: Ist der Simulator gerade zu
+    /// langsam für ein Bild, würde der Test sonst abbrechen.
     func foto(_ name: String) {
         nr += 1
-        let ziel = URL(fileURLWithPath: umgebung["BILDER"] ?? NSTemporaryDirectory()).appendingPathComponent("\(nr)_\(name).png")
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: ziel)
+        let bitte = URL(fileURLWithPath: umgebung["BILDER"]!).appendingPathComponent("\(nr)_\(name).bitte")
+        try? Data().write(to: bitte)
+        let ende = Date().addingTimeInterval(70)
+        while FileManager.default.fileExists(atPath: bitte.path), Date() < ende { warte(0.3) }
     }
 
     func warte(_ sekunden: TimeInterval) { Thread.sleep(forTimeInterval: sekunden) }
@@ -66,6 +70,8 @@ final class Installieren: XCTestCase {
         if let hinweis = finde(["Schließen", "Close"], in: safari, frist: 3) { antippen(hinweis.mitte) }
         warte(2)
         foto("safari")
+        _ = tippe("Code kopieren, falls die App danach fragt", in: safari, schritt: "Zur Sicherheit kopieren", frist: 10)
+        warte(4)
         if finde(["Teilen", "ShareButton"], in: safari, frist: 2) == nil {
             guard tippe("Weitere", "MoreMenuButton", "More", in: safari, schritt: "Drei Punkte") else { return XCTFail("Menü") }
             warte(4)
@@ -109,12 +115,22 @@ final class Installieren: XCTestCase {
         } else {
             print("SCHRITT ❌ Der Code kam nicht mit. Zu sehen ist:\n\(app.debugDescription)")
             XCTFail("Code kam nicht mit")
-            let feld = app.textFields.firstMatch
-            guard feld.waitForExistence(timeout: 10) else { return XCTFail("Code-Feld") }
-            feld.tap()
-            feld.typeText(umgebung["CODE"]! + "\n")   // die Pfeil-Taste schickt ab. „Weiter“ rutscht mit der Tastatur an eine andere Stelle
-            foto("code")
-            guard finde(["Passt!"], in: app, frist: 90) != nil else { foto("code_falsch"); return XCTFail("Code nicht angenommen") }
+            _ = tippe("Kopierten Code einfügen", in: app, schritt: "Kopierten Code einfügen")
+            warte(3)
+            foto("einfuegen")
+            _ = tippe("Einsetzen", "Paste", in: app, schritt: "Einsetzen", frist: 10)   // iOS fragt nach
+            if finde(["Passt!"], in: app, frist: 40) != nil {
+                print("SCHRITT ✅ Kopierter Code angenommen")
+            } else {
+                print("SCHRITT ❌ Einfügen hat nicht geklappt")
+                foto("nicht_eingefuegt")
+                let feld = app.textFields.firstMatch
+                guard feld.waitForExistence(timeout: 10) else { return XCTFail("Code-Feld") }
+                feld.tap()
+                feld.typeText(umgebung["CODE"]! + "\n")   // die Pfeil-Taste schickt ab. „Weiter“ rutscht mit der Tastatur an eine andere Stelle
+                foto("code")
+                guard finde(["Passt!"], in: app, frist: 90) != nil else { foto("code_falsch"); return XCTFail("Code nicht angenommen") }
+            }
         }
         foto("passt")
         guard tippe("Mitteilungen erlauben", in: app, schritt: "Mitteilungen erlauben") else { return XCTFail("Mitteilungen") }
