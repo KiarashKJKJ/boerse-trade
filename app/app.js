@@ -12,7 +12,7 @@ const APPLE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platfor
 const INSTALLIERT = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const HANDY = APPLE || /Android/.test(navigator.userAgent);
 const NYSE = new Set(["ORCL", "LLY", "JPM", "DIS"]);
-const FUTURES = [["Nasdaq-Future", null, "NQ=F"], ["S&P-Future", null, "ES=F"]];
+const MAERKTE = [["Nasdaq 100", null, "QQQ"], ["S&P 500", null, "SPY"]]; // ETFs auf die Indizes: kommen auch vor der Börse live
 const ZEITEN = "Mo–Fr von 6:30 bis 22:20 Uhr";
 
 const FILTER = {
@@ -452,12 +452,12 @@ function kopfZeichnen() {
   const [name] = ort(), innen = z.schluessel && !["installieren", "code", "fertig"].includes(name);
   document.body.dataset.ort = innen ? "innen" : "einrichten";
   if (!innen) return;
-  const offenerStand = z.stand && jetzt() - z.stand.t < 40 * 60, werte = offenerStand && z.stand.i.length ? z.stand.i : FUTURES;
+  const offenerStand = z.stand && jetzt() - z.stand.t < 40 * 60, werte = offenerStand && z.stand.i.length ? z.stand.i : MAERKTE;
   $("kopf").replaceChildren(el("div", { class: "kopfzeile" },
     TABS[name] ? el("h1", null, TABS[name][0]) : el("button", { class: "zurueck", onclick: zurueck }, symbol("zurueck"), "Zurück"),
     el("span", { class: "zustand " + (z.verbunden ? "an" : "") }, z.verbunden ? (systemLaeuft() ? "Live" : "Verbunden") : "Offline")),
     TABS[name] ? el("div", { class: "marktzeile" }, el("p", null, offenerStand ? z.stand.l : z.stand ? `Letzter Stand: ${wann(z.stand.t)} Uhr` : "Einen Moment …"),
-      el("div", { class: "werte" }, werte.map(([wort, , s]) => el("span", null, wort.replace("-Future", " Fut."), " ", pille(s, "klein"))))) : "");
+      el("div", { class: "werte" }, werte.map(([wort, , s]) => el("span", null, wort, " ", pille(s, "klein"))))) : "");
 }
 
 function leisteZeichnen() {
@@ -577,7 +577,7 @@ function standAnnehmen(stand) {
   neuZeichnen("stand");
 }
 
-const stromStarten = () => strom.starten([...new Set([...(z.stand?.w || []).map((w) => w.s), ...(z.stand?.i || []).map((i) => i[2]), "NQ=F", "ES=F"])]);
+const stromStarten = () => strom.starten([...new Set([...(z.stand?.w || []).map((w) => w.s), ...(z.stand?.i || []).map((i) => i[2]), ...MAERKTE.map((m) => m[2])])]);
 
 async function sichtbar() {
   if (!z.schluessel || document.hidden) return;

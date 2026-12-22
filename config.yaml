@@ -167,7 +167,8 @@ live:
     aktiv: true
     mindestens_prozent: 0.8     # ruhige Aktien ab 0,8 % in 5 Minuten …
     atr_faktor: 0.35            # … wilde erst ab 35 % ihrer üblichen Tagesschwankung
-    markt_prozent: 0.45         # Nasdaq-Future
+    markt_symbol: QQQ           # für den Markt-Alarm: ETF auf den Nasdaq 100, kommt live (der Future nicht)
+    markt_prozent: 0.45
     ruhe_minuten: 30            # je Aktie und Richtung höchstens alle 30 Minuten
   app:
     stand_minuten: 4            # Startseite der eigenen App so oft auffrischen
@@ -176,7 +177,7 @@ live:
   makro_vorwarnung_minuten: 45  # Vorwarnung vor Zinsentscheiden, Inflationsdaten & Co.
   tagesbericht_uhrzeit: "07:45" # Tagesbericht automatisch erstellen
   marktupdate_stunden: [9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21]  # „📈 Marktupdate“ zur vollen Stunde
-                                # (vor 15:30: Futures + vorbörsliche Kurse; 15:00 Ausblick und ~15:45 US-Start kommen extra)
+                                # (vor 15:30: vorbörsliche Kurse; 15:00 Ausblick und ~15:45 US-Start kommen extra)
   vorboerse_grenze_prozent: 0.5 # vorbörsliche Bewegungen ab dieser Größe nennen
   abendbilanz_uhrzeit: "21:40"  # Tagesbilanz des Papierdepots (vor dem letzten GitHub-Lauf)
   fokus_intervall_minuten: 5    # Fokus-Modus: Zwischenstand so oft (geprüft wird jede Minute)
@@ -251,12 +252,15 @@ markt:
   vix: "^VIX"
   nasdaq: "^IXIC"    # Nasdaq Composite: US-Start um 15:30 Uhr bewerten
   us_future: "NQ=F"  # Nasdaq-100-Future: Ausblick vor dem US-Start
+  echtzeit:          # Yahoo liefert Futures rund 11 Minuten verspätet (gemessen). Sobald der passende ETF
+    "NQ=F": QQQ      # gehandelt wird (Mo–Fr ab 10:00 Uhr), nimmt das System den: Er kommt in Echtzeit.
+    "ES=F": SPY
   update:            # stündliches Marktupdate (während der US-Börse)
     S&P 500: "^GSPC"
     Nasdaq: "^IXIC"
   update_vorboerse:  # stündliches Marktupdate vor dem US-Start (seit US-Schluss gestern)
-    Nasdaq-Future: "NQ=F"
-    S&P-Future: "ES=F"
+    Nasdaq 100: "NQ=F"
+    S&P 500: "ES=F"
   indizes:
     DE: "^GDAXI"     # DAX für deutsche Aktien
     US: "^GSPC"      # S&P 500 für US-Aktien

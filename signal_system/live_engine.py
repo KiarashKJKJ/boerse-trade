@@ -532,7 +532,7 @@ class LiveEngine(Sofort):
     # 3a. US-Eröffnung (meist 15:30 Uhr) ------------------------------
     def _us_eroeffnung(self, jetzt: datetime):
         """Die Nasdaq-/NYSE-Eröffnung bewegt auch deutsche Aktien. Vorher: Ausblick über den
-        Nasdaq-Future, danach: wie der Start gelaufen ist. Einstiegs-Pause rund um die Eröffnung
+        Nasdaq 100, danach: wie der Start gelaufen ist. Einstiegs-Pause rund um die Eröffnung
         und der US-Markt als zusätzlicher Filter für deutsche Aktien stehen in _einstiege."""
         if not handelstag("US", jetzt.astimezone(NEW_YORK).date()):
             return
@@ -607,7 +607,7 @@ class LiveEngine(Sofort):
                 z.append(f"• {namen.get(sym, sym)} {eur(x['kurs'], symbol='$')} ({_pm_prozent(x['veraenderung'])} seit gestern)")
             else:
                 z.append(f"• {namen.get(sym, sym)}: noch kein vorbörslicher Kurs")
-        werte = self._futures_werte()
+        werte = self._futures_werte(jetzt)
         if werte:
             z.append("🌍 " + " · ".join(werte) + " seit US-Schluss")
         for sym in sp["symbole"]:
@@ -672,15 +672,15 @@ class LiveEngine(Sofort):
             future = self.cfg["markt"].get("us_future", "NQ=F")
             if not future:
                 raise KeineDaten("kein Future eingestellt")
-            x = self._ausserboerslich(future)  # gleiche Grundlage wie im Marktupdate
+            x = self._ausserboerslich(self._echtzeit(future, jetzt))  # gleiche Grundlage wie im Marktupdate
             if not x or not x["frisch"]:
                 raise KeineDaten("kein frischer Kurs")
             v = x["veraenderung"]
             stimmung = ("eher freundlicher Start erwartet" if v > 0.003 else
                         "eher schwacher Start erwartet" if v < -0.003 else "kaum verändert – Richtung offen")
-            z.append(f"Nasdaq-Future {_pm_prozent(v)} seit US-Schluss → {stimmung}")
+            z.append(f"Nasdaq 100 {_pm_prozent(v)} seit US-Schluss → {stimmung}")
         except (KeineDaten, KeyError, TypeError, ZeroDivisionError):
-            z.append("Nasdaq-Future gerade nicht abrufbar.")
+            z.append("Nasdaq gerade nicht abrufbar.")
         bewegt = sorted(((a["name"], x["veraenderung"]) for a in self.cfg["watchlist"] if a.get("region") == "US"
                          and (x := self._ausserboerslich(a["symbol"])) and x["frisch"]), key=lambda x: -abs(x[1]))
         if bewegt and abs(bewegt[0][1]) >= 0.005:
@@ -1125,7 +1125,7 @@ class LiveEngine(Sofort):
         auf = us_eroeffnung_berlin(jetzt)
         schluss = us_schluss_berlin(jetzt) or auf + timedelta(hours=6, minutes=30)
         spaet = int(self.cfg["live"].get("zock", {}).get("letzter_einstieg_vor_schluss_minuten", 90)) if zock_haupt(self.cfg) else 30
-        punkte += [(f"{auf - timedelta(minutes=30):%H:%M}", "Ausblick auf den US-Start (Nasdaq-Future) kommt per Nachricht"),
+        punkte += [(f"{auf - timedelta(minutes=30):%H:%M}", "Ausblick auf den US-Start kommt per Nachricht"),
                    (f"{auf:%H:%M}", "US-Börsen öffnen (Nasdaq, NYSE)" + (" – bewegt auch deutsche Aktien" if mit_de else "")
                                     + (f"; bis {auf + timedelta(minutes=15):%H:%M} keine neuen Einstiege" if mit_de else " – erst mal nur zuschauen")),
                    (f"{self._kauf_ab(auf):%H:%M}", "ab jetzt Einstiege bei US-Aktien möglich"),
@@ -1325,10 +1325,10 @@ class LiveEngine(Sofort):
             return liste
         return sorted(liste, key=lambda s: s["symbol"] not in sp["symbole"])
 
-    def _futures_werte(self) -> list[str]:
+    def _futures_werte(self, jetzt: datetime) -> list[str]:
         werte = []
         for name, sym in (self.cfg["markt"].get("update_vorboerse") or {}).items():
-            a = self._ausserboerslich(sym)
+            a = self._ausserboerslich(self._echtzeit(sym, jetzt))
             if a and a["frisch"]:
                 werte.append(f"{name} {_pm_prozent(a['veraenderung'])}")
         return werte
@@ -1400,7 +1400,7 @@ class LiveEngine(Sofort):
             z += [""] + chips + ["   → Hier kommt ein Kaufsignal schon beim bestätigten Ausbruch (nach oben Long, "
                                  "nach unten Short)."]
         if jetzt < auf and self.cfg["markt"].get("update_vorboerse"):
-            werte = self._futures_werte()
+            werte = self._futures_werte(jetzt)
             if werte:
                 z += ["", "🌍 " + " · ".join(werte) + " seit US-Schluss"]
         else:
@@ -1463,7 +1463,7 @@ class LiveEngine(Sofort):
         """Marktupdate vor dem US-Start: Futures und vor-/nachbörsliche Kurse seit dem letzten US-Schluss,
         dazu Schlagzeilen zu den größten Bewegungen und die Kandidaten des Tages."""
         z = [f"📈 Marktupdate {jetzt:%H:%M} · US-Börsen öffnen um {auf:%H:%M}"]
-        werte = self._futures_werte()
+        werte = self._futures_werte(jetzt)
         if werte:
             z.append(" · ".join(werte) + " seit US-Schluss")
         chip_werte = self._schwerpunkt_werte(jetzt, vor_start=True)

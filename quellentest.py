@@ -462,7 +462,7 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
         t1 = time.perf_counter()
         engine.puls()
         pulse.append(time.perf_counter() - t1)
-        for s in [a["symbol"] for a in cfg["watchlist"]] + ["NQ=F", "ES=F"]:
+        for s in [a["symbol"] for a in cfg["watchlist"]] + ["QQQ", "SPY"]:
             v = engine.speicher.verlauf(s, 10)
             kurse[s] = len(v)
         time.sleep(4)

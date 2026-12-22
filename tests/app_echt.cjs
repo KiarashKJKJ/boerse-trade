@@ -36,13 +36,14 @@ async function bis(tun, sekunden, pause = 100) {
   const [adresse, code] = await bereit;
   // Push geht nur mit dauerhaftem Profil und echtem Google Chrome
   const profil = fs.mkdtempSync(path.join(os.tmpdir(), "app-echt-"));
-  const k = await chromium.launchPersistentContext(profil, { channel: process.env.BROWSER || "chrome", headless: false, viewport: { width: 440, height: 956 }, deviceScaleFactor: 2,
+  const k = await chromium.launchPersistentContext(profil, { channel: process.env.BROWSER || "chrome", headless: false, viewport: { width: 440, height: 956 },
     locale: "de-DE", timezoneId: "Europe/Berlin", colorScheme: "dark", permissions: ["notifications"] });
   const s = k.pages()[0] || await k.newPage();
   s.setDefaultTimeout(20000);
   const fehler = [];
   s.on("pageerror", (e) => fehler.push(String(e)));
   s.on("console", (m) => { if (m.type() === "error") fehler.push(m.text()); });
+  s.on("response", (r) => { if (r.url().startsWith("https://ntfy.sh") && r.status() >= 400) console.log(`   ntfy: ${r.status()} auf ${r.request().method()} ${new URL(r.url()).pathname.slice(0, 12)}…`); });
   const bild = async (name) => { if (bilder) await s.screenshot({ path: path.join(bilder, name + ".jpg"), type: "jpeg", quality: 60 }).catch(() => {}); };
 
   notfall = async () => {
@@ -52,6 +53,19 @@ async function bis(tun, sekunden, pause = 100) {
   };
 
   await s.goto(adresse);
+  // Welche Schreibwege zu ntfy erlaubt der Server einem Browser?
+  const wege = await s.evaluate(async (thema) => {
+    const n = "https://ntfy.sh/", json = JSON.stringify({ topic: thema, message: "x", priority: 1 }), aus = {};
+    for (const [name, url, o] of [["Thema, ohne Kopfzeilen", `${n}${thema}?priority=1&firebase=no`, { method: "POST", body: "x" }],
+      ["Thema, mit Kopfzeilen", n + thema, { method: "POST", headers: { Priority: "1", Firebase: "no" }, body: "x" }],
+      ["JSON an die Wurzel (POST)", n, { method: "POST", body: json }], ["JSON an die Wurzel (PUT)", n, { method: "PUT", body: json }]]) {
+      aus[name] = await fetch(url, o).then((r) => r.status, (e) => "abgelehnt: " + e.message);
+    }
+    return aus;
+  }, "probe-" + Math.random().toString(36).slice(2) + Date.now());
+  console.log("   Schreibwege: " + JSON.stringify(wege));
+  fehler.length = 0;
+
   await s.getByLabel("Dein Code").fill(code);
   await s.getByRole("button", { name: "Weiter" }).click();
   await s.getByRole("heading", { name: "Passt!" }).waitFor();

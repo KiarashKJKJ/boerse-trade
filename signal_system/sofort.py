@@ -23,7 +23,7 @@ from .report import eur, zahl
 from .risk import zock_haupt, zock_plan
 
 BERLIN, NEW_YORK = ZoneInfo("Europe/Berlin"), ZoneInfo("America/New_York")
-US_BOERSE = {"^IXIC", "^GSPC"}
+INDIZES = {"^IXIC", "^GSPC", "QQQ", "SPY"}  # schwanken deutlich weniger als einzelne Aktien
 
 
 def pm_prozent(x: float | None, stellen: int = 1) -> str:
@@ -71,7 +71,24 @@ class Sofort:
         for s in (self.bericht() or {}).get("signale", []):
             if s["symbol"] == symbol and s.get("atr") and s.get("kurs"):
                 return float(s["atr"]) / float(s["kurs"])
-        return 0.012 if symbol in US_BOERSE or symbol.endswith("=F") else 0.025
+        return 0.012 if symbol in INDIZES or symbol.endswith("=F") else 0.025
+
+    def _echtzeit(self, symbol: str, jetzt: datetime) -> str:
+        """Yahoo liefert Futures rund 11 Minuten verspätet. Wird der passende ETF schon gehandelt, zählt der."""
+        etf = (self.cfg["markt"].get("echtzeit") or {}).get(symbol)
+        teile = self._kerzen(etf, jetzt) if etf and handelsphase(jetzt) != "zu" else None
+        return etf if teile and jetzt - teile[0].index[-1] < timedelta(minutes=15) else symbol
+
+    def _markt_symbol(self, jetzt: datetime) -> str:
+        """Woran sich zeigt, wie der Markt auf eine Nachricht reagiert."""
+        return self._echtzeit(self.cfg["markt"].get("us_future") or "NQ=F", jetzt)
+
+    def _marktwerte(self, jetzt: datetime) -> dict[str, str]:
+        """{Name: Symbol} der Leitmärkte: während und nach der Börse die Indizes, davor ETF bzw. Future."""
+        m = self.cfg["markt"]
+        if handelsphase(jetzt) in ("offen", "nach"):
+            return dict(m.get("update") or {})
+        return {name: self._echtzeit(sym, jetzt) for name, sym in (m.get("update_vorboerse") or {}).items()}
 
     def _kerzen(self, symbol: str, jetzt: datetime):
         """Kerzen samt Vor- und Nachbörse bis jetzt, oder None."""
@@ -114,8 +131,9 @@ class Sofort:
             if teile is None or len(teile[0]) < 6:
                 return None
             bewegung = self._tagesbewegung(symbol, jetzt)
-            namen = {**{v: k for k, v in (self.cfg["markt"].get("update_vorboerse") or {}).items()},
-                     **{v: k for k, v in (self.cfg["markt"].get("update") or {}).items()}}
+            m = self.cfg["markt"]
+            namen = {**{v: k for k, v in (m.get("update_vorboerse") or {}).items()}, **{v: k for k, v in (m.get("update") or {}).items()}}
+            namen |= {etf: f"{namen.get(future, future)} ({etf})" for future, etf in (m.get("echtzeit") or {}).items()}
             return Chart(teile[0].iloc[-100:], symbol, namen.get(symbol) or self._aktie(symbol)["name"],
                          "Punkte" if symbol.startswith("^") or symbol.endswith("=F") else self._waehrung(symbol),
                          list(linien), list(marken), etikett, bewegung[1] if bewegung else None)
@@ -124,7 +142,7 @@ class Sofort:
             return None
 
     def _uebersicht(self, jetzt: datetime, titel: str) -> tuple | None:
-        """Alle Aktien mit Tagesbewegung (für das Übersichtsbild), dazu die Indizes bzw. Futures."""
+        """Alle Aktien mit Tagesbewegung (für das Übersichtsbild), dazu die Leitmärkte."""
         try:
             return self._uebersicht_werte(jetzt, titel)
         except Exception as e:  # auch die Übersicht ist nur Zugabe
@@ -137,8 +155,7 @@ class Sofort:
         for a in self.cfg["watchlist"]:
             if a.get("region", "DE") == "US" and (x := self._tagesbewegung(a["symbol"], jetzt)):
                 werte.append((a["name"], x[1]))
-        quelle = "update" if phase in ("offen", "nach") else "update_vorboerse"
-        for name, sym in (self.cfg["markt"].get(quelle) or {}).items():
+        for name, sym in self._marktwerte(jetzt).items():
             if x := self._tagesbewegung(sym, jetzt):
                 indizes.append((name, x[1]))
         if len(werte) < 3:
@@ -177,7 +194,7 @@ class Sofort:
             letzte = gemeldet.get(schluessel(name, bewegung))
             return bool(letzte) and jetzt - datetime.fromisoformat(letzte) < frist
 
-        markt, viertelstunde = str(sc.get("markt_symbol", "NQ=F")), timedelta(minutes=15)
+        markt, viertelstunde = str(sc.get("markt_symbol", "QQQ")), timedelta(minutes=15)
         for sym in [a["symbol"] for a in self.cfg["watchlist"] if a.get("region") == "US"] + [markt]:
             if self.zustand["pause"] and not self.depot.offen_fuer(sym):
                 continue
@@ -328,10 +345,10 @@ class Sofort:
                 zeilen.append(deutsch[0] if deutsch else y["m"].titel)
                 wirkung += deutsch[1] if deutsch else 0
             e.stimmung = max(-0.6, min(0.6, 0.6 * wirkung))
-            teile = self._kerzen(str((self.cfg["live"].get("sprung") or {}).get("markt_symbol", "NQ=F")), jetzt)
+            teile = self._kerzen(self._markt_symbol(jetzt), jetzt)
             self._news_senden(x, reaktion(teile[0], m.zeit) if teile else None, jetzt, zeilen)
             return False
-        kurs_symbol = symbol if a else str((self.cfg["live"].get("sprung") or {}).get("markt_symbol", "NQ=F"))
+        kurs_symbol = symbol if a else self._markt_symbol(jetzt)
         teile = self._kerzen(kurs_symbol, jetzt)
         r = reaktion(teile[0], m.zeit) if teile else None
         atr = self._atr(kurs_symbol, jetzt)
@@ -353,7 +370,7 @@ class Sofort:
     def _news_senden(self, x: dict, r: float | None, jetzt: datetime, zeilen: list[str] | None = None):
         m, a, e = x["m"], x["a"], x["e"]
         symbol, name = (a["symbol"], a["name"]) if a else ("_MARKT", "Markt")
-        kurs_symbol = symbol if a else str((self.cfg["live"].get("sprung") or {}).get("markt_symbol", "NQ=F"))
+        kurs_symbol = symbol if a else self._markt_symbol(jetzt)
         atr = self._atr(kurs_symbol, jetzt)
         reagiert = bestaetigt(r, e.wirkung, atr)
         stimmung = e.stimmung
@@ -371,7 +388,7 @@ class Sofort:
         if heute:
             seit = "" if r is None else f"seit der Meldung {pm_prozent(r)}" if reagiert else "noch keine klare Reaktion"
             z.append(" · ".join(t for t in ("Kurs " + eur(heute[0], symbol=self._waehrung(symbol)) if a else "", ("Nasdaq " if not a else "") + seit
-                                            if seit else "", ("Nasdaq-Future " if not a and not seit else "") + f"{seit_wort(jetzt)} {pm_prozent(heute[1])}") if t))
+                                            if seit else "", ("Nasdaq " if not a and not seit else "") + f"{seit_wort(jetzt)} {pm_prozent(heute[1])}") if t))
         if gegenlaeufig:
             z.append("Achtung: Der Kurs läuft genau andersherum als erwartet. Es zählt der Kurs.")
         t = self.depot.offen_fuer(symbol) if a else None
@@ -535,7 +552,7 @@ class Sofort:
                     if (t.ausstieg_zeit or "").startswith(heute)]
         g = self.depot.bilanz(cfg=self.cfg, jetzt=jetzt)
         indizes = []
-        for name, sym in (self.cfg["markt"].get("update" if phase in ("offen", "nach") else "update_vorboerse") or {}).items():
+        for name, sym in self._marktwerte(jetzt).items():
             if x := self._tagesbewegung(sym, jetzt):
                 indizes.append([name, round(x[1], 4), sym, round(x[0], 2)])
         termine = [[f"{t.zeitpunkt.astimezone(BERLIN):%H:%M}", t.titel[:70]] for t in self.kalender(jetzt).makro(jetzt.date(), jetzt.date())

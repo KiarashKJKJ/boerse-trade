@@ -124,7 +124,7 @@ function attrappen({ standalone, push }) {
   await s.waitForTimeout(400);
   pruefe("Meldungen im Verlauf", (await s.locator(".meldung").count()) >= 4);
   pruefe("Kerzen-Chart gezeichnet", (await s.locator(".meldung svg .kerze-hoch").count()) >= 2);
-  pruefe("Live-Kurse abonniert", await s.evaluate(() => window.kursAbos.includes("NVDA") && window.kursAbos.includes("^IXIC") && window.kursAbos.includes("NQ=F")));
+  pruefe("Live-Kurse abonniert", await s.evaluate(() => window.kursAbos.includes("NVDA") && window.kursAbos.includes("^IXIC") && window.kursAbos.includes("QQQ")));
   await bild(s, "start");
   const trade = s.locator(".trade").first(), alt = await trade.locator(".ergebnis").innerText();
   const symbol = (await trade.getAttribute("href")).split("=")[1];

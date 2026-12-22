@@ -73,14 +73,19 @@ def server(nachbau: Nachbau, port: int = 0) -> ThreadingHTTPServer:
         def do_POST(self):
             koerper = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             pfad = urlsplit(self.path).path.strip("/")
+            frage = parse_qs(urlsplit(self.path).query)
             nachbau.anfragen.append(f"POST /{pfad}")
+            if not pfad and self.headers.get("Origin"):  # so verhält sich das echte ntfy.sh gegenüber einem Browser
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
             if not pfad:
                 d = json.loads(koerper)
                 if len(d.get("message", "").encode()) > 4096:
                     return self._antwort(b'{"code":41301}', code=413)
                 return self._antwort(json.dumps(nachbau.dazu(d)).encode())
             text = lambda name: str(make_header(decode_header(self.headers.get(name) or ""))).replace("\\n", "\n")  # noqa: E731
-            d = {"topic": pfad, "message": text("Message"), "title": text("Title"), "priority": int(self.headers.get("Priority") or 3)}
+            d = {"topic": pfad, "message": text("Message"), "title": text("Title"), "priority": int(self.headers.get("Priority") or frage.get("priority", ["3"])[0])}
             if self.headers.get("Actions"):
                 d["actions"] = json.loads(self.headers["Actions"])
             if self.headers.get("Filename"):

@@ -86,7 +86,8 @@ def live_dienste(cfg: dict, engine: LiveEngine) -> None:
 
     m = cfg["markt"]
     symbole = [a["symbol"] for a in cfg["watchlist"]] + [*(m.get("update") or {}).values(), *(m.get("update_vorboerse") or {}).values(),
-                                                         m.get("nasdaq"), m.get("vix"), m.get("us_future")]
+                                                         *(m.get("echtzeit") or {}).values(), m.get("nasdaq"), m.get("vix"), m.get("us_future"),
+                                                         (cfg["live"].get("sprung") or {}).get("markt_symbol")]
     speicher = Kursspeicher([s for s in symbole if s], log=engine.log)
     speicher.starten(float(cfg["live"].get("kurse_sekunden", 20)))
     speicher_aktivieren(engine, speicher)

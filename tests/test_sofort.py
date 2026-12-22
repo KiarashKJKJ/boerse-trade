@@ -43,7 +43,7 @@ class Buehne:
         self.cfg["watchlist"] = [{"symbol": s, "name": n, "region": "US", "suche": [n]} for s, n in AKTIEN.items()]
         self.cfg["live"]["zock"]["haupt"] = True
         uhr = lambda: self.zeit.astimezone(timezone.utc)  # noqa: E731
-        self.speicher = Kursspeicher([*AKTIEN, "NQ=F", "^GSPC", "^VIX"], log=lambda t: None, strom=False, uhr=uhr,
+        self.speicher = Kursspeicher([*AKTIEN, "QQQ", "SPY", "NQ=F", "ES=F", "^GSPC", "^VIX"], log=lambda t: None, strom=False, uhr=uhr,
                                      laden=lambda symbole: {s: kerzen(self.zeit) for s in symbole})
         self.speicher.aktualisieren()
         self.ticker = NewsTicker([], log=lambda t: None, uhr=uhr)
@@ -60,7 +60,7 @@ class Buehne:
         for i in range(1, schritte + 1):
             self.zeit += timedelta(seconds=takt)
             for s, ziel in preise.items():
-                self.speicher.neuer_kurs(s.replace("_F", "=F"), start[s] + (ziel - start[s]) * i / schritte, self.zeit)
+                self.speicher.neuer_kurs(s, start[s] + (ziel - start[s]) * i / schritte, self.zeit)
             self.engine.puls(self.zeit)
         fehler = [z for z in self.protokoll if z.startswith("Fehler in")]
         assert not fehler, fehler[0]
@@ -135,17 +135,30 @@ def test_kurssprung_ohne_grund_wird_nachgereicht(buehne):
 
 def test_viele_spruenge_ergeben_eine_meldung(buehne):
     b = buehne()
-    b.weiter(240, NVDA=100.0, AAPL=100.0, META=100.0, MSFT=100.0, NQ_F=100.0)
-    texte = b.weiter(80, NVDA=98.0, AAPL=98.4, META=98.2, MSFT=98.3, NQ_F=98.9)
+    b.weiter(240, NVDA=100.0, AAPL=100.0, META=100.0, MSFT=100.0, QQQ=100.0)
+    texte = b.weiter(80, NVDA=98.0, AAPL=98.4, META=98.2, MSFT=98.3, QQQ=98.9)
     assert len(texte) == 1 and texte[0].startswith("⚡ Der Markt fällt: Nasdaq −"), texte
     assert "Am stärksten: Nvidia −" in texte[0] and "Meta −" in texte[0]
 
 
+def test_markt_in_echtzeit_statt_verspaetetem_future(buehne):
+    """Yahoo liefert Futures 11 Minuten verspätet und nicht im Live-Strom: Sobald QQQ gehandelt wird, zählt QQQ."""
+    b = buehne(um(12, 0))
+    e = b.engine
+    b.cfg["markt"] = lade_config()["markt"]
+    assert e._markt_symbol(b.zeit) == "QQQ" and e._marktwerte(b.zeit) == {"Nasdaq 100": "QQQ", "S&P 500": "SPY"}
+    assert e._chart("QQQ", b.zeit).name == "Nasdaq 100 (QQQ)"
+    assert e._markt_symbol(um(8, 0)) == "NQ=F", "vor 10 Uhr gibt es nur den Future"
+    b.speicher._kerzen["QQQ"] = b.speicher._kerzen["QQQ"].iloc[:-6]
+    assert e._markt_symbol(b.zeit) == "NQ=F", "seit einer halben Stunde kein Kurs mehr vom ETF"
+    assert e._marktwerte(um(16, 0)) == {"S&P 500": "^GSPC", "Nasdaq": "^IXIC"}
+
+
 def test_nach_der_marktmeldung_keine_flut_von_einzelnen(buehne):
     b = buehne()
-    b.weiter(240, NVDA=100.0, AAPL=100.0, META=100.0, MSFT=100.0, TSLA=100.0, NQ_F=100.0)
+    b.weiter(240, NVDA=100.0, AAPL=100.0, META=100.0, MSFT=100.0, TSLA=100.0, QQQ=100.0)
     b.meldung("Fed's Powell says economy faces new risks", quelle="FinancialJuice", vor_sekunden=60)
-    texte = b.weiter(80, NQ_F=98.9, NVDA=99.4)
+    texte = b.weiter(80, QQQ=98.9, NVDA=99.4)
     assert len(texte) == 1 and texte[0].startswith("⚡ Der Markt fällt: Nasdaq −"), texte
     assert "📰 " in texte[0] and "Powell says economy faces new risks" in texte[0], "was kurz davor gemeldet wurde"
     # Aktien ziehen nach: keine Einzelmeldungen – außer eine bricht viel stärker ein als der Markt
@@ -208,7 +221,7 @@ def test_konjunkturdaten_werden_gebuendelt(buehne):
     b = buehne(um(14, 30, 20))
     for t in ("US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)", "US Core CPI MoM Actual 0.4% (Forecast 0.2%, Previous 0.2%)"):
         b.meldung(t, vor_sekunden=10, quelle="FinancialJuice", link=f"https://example.com/{len(t)}")
-    texte = b.weiter(60, takt=5, NQ_F=100.0)
+    texte = b.weiter(60, takt=5, QQQ=100.0)
     assert len(texte) == 1 and texte[0].startswith("🌍 Markt: US-Konjunkturdaten – eher schlecht 📉\n"), texte
     assert "• Inflation (Verbraucherpreise) zum Vorjahr: 3,1 %, erwartet 2,9 %, zuletzt 2,8 % → höher als erwartet" in texte[0]
     assert "• Inflation ohne Energie und Essen zum Vormonat: 0,4 %, erwartet 0,2 %" in texte[0]

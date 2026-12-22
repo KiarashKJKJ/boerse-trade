@@ -83,7 +83,8 @@ export class Kanal {
 
   async senden(daten) {
     const message = b64(await einpacken({ t: Math.floor(Date.now() / 1000), ...daten }, this.s.kanal, "eingang"));
-    const r = await fetch(this.server + "/", { method: "POST", headers: { Firebase: "no" }, body: JSON.stringify({ topic: this.s.eingang, message, priority: 1 }) });
+    // Direkt ans Thema und ohne eigene Kopfzeilen: So braucht der Browser keine Voranfrage. Als JSON an „/“ lehnt ntfy.sh ihn ab.
+    const r = await fetch(`${this.server}/${this.s.eingang}?priority=1&firebase=no`, { method: "POST", body: message });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
   }
 }

@@ -185,7 +185,7 @@ geprüft, alles Übrige einmal pro Minute.
 | 📊 Tagesbericht, 🗓 Fahrplan | Mo–Fr ab 7:45 Uhr, danach: Wann wird heute was wichtig? |
 | 🟢 JETZT LONG KAUFEN / 🔴 JETZT SHORT KAUFEN | Der Kursverlauf passt (siehe unten) und hält 20 Sekunden |
 | 🛑 Stop, ✅ Gewinn mitnehmen, 💥 Knock-out, ⏱ Tagesende | Sofort, wenn der Kurs die Marke erreicht |
-| ⚡ Kurssprung | Ruhige Aktien ab 0,8 % in 5 Minuten, wilde ab 35 % ihrer üblichen Tagesschwankung, der Nasdaq-Future ab 0,45 %. Mit möglichem Grund. Springen viele zugleich, kommt eine gemeinsame Meldung |
+| ⚡ Kurssprung | Ruhige Aktien ab 0,8 % in 5 Minuten, wilde ab 35 % ihrer üblichen Tagesschwankung, der Nasdaq 100 ab 0,45 %. Mit möglichem Grund. Springen viele zugleich, kommt eine gemeinsame Meldung |
 | 📰 🚨 Nachricht | Sehr große Meldungen sofort. Mittelgroße nur, wenn der Kurs innerhalb von 12 Minuten darauf reagiert. Werbung, Ratgeber und Wiederholungen fallen weg |
 | ⏰ Vorwarnung | 45 Min vor Zinsentscheiden, Inflations- und Arbeitsmarktdaten. 30 Min davor bis 30 Min danach keine neuen Einstiege |
 | 📅 Vor den Zahlen schließen | Quartalszahlen morgen früh oder heute Abend |
