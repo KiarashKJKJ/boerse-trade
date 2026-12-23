@@ -10,6 +10,8 @@ final class Installieren: XCTestCase {
     /// Das Teilen-Menü gehört einem anderen Programm. Seine Stellen zählen ab dem oberen Rand des Menüs, nicht des
     /// Bildschirms. Ganz aufgezogen liegt es direkt unter der Statusleiste.
     let menueOben: CGFloat = 62
+    /// Der Bildschirm in echt. UIScreen.main ist im Testprogramm nur 320 × 480 groß.
+    lazy var bild: CGRect = (try? system.snapshot().frame) ?? CGRect(x: 0, y: 0, width: 440, height: 956)
     var nr = 20
 
     struct Fund { let name: String; let mitte: CGPoint }
@@ -96,26 +98,25 @@ final class Installieren: XCTestCase {
         if da != soll { XCTFail(name) }
     }
 
-    func wische(hoch: Bool) {
-        let von = hoch ? 0.52 : 0.30, nach = hoch ? 0.30 : 0.52
-        system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: von))
-            .press(forDuration: 0.05, thenDragTo: system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: nach)))
+    /// Die Seite so weit hochschieben (unter null: herunter). Am Ende hält der Finger still, sonst rollt sie noch weiter.
+    func schiebe(um weg: CGFloat) {
+        let mitte = bild.height * 0.37, halb = max(-150, min(150, weg / 2)), null = system.coordinate(withNormalizedOffset: .zero)
+        let von = null.withOffset(CGVector(dx: bild.midX, dy: mitte + halb)), nach = null.withOffset(CGVector(dx: bild.midX, dy: mitte - halb))
+        von.press(forDuration: 0.05, thenDragTo: nach, withVelocity: .default, thenHoldForDuration: 0.5)
     }
 
-    /// Nötigenfalls erst hinwischen: Die Stelle soll nicht unter der Kopfzeile liegen und nicht hinter der Tastatur.
+    /// Nötigenfalls erst hinschieben: Die Stelle soll nicht unter der Kopfzeile liegen und nicht hinter der Tastatur.
     func insBild(_ suche: () -> CGPoint?) -> CGPoint? {
-        let hoehe = UIScreen.main.bounds.height
-        var stelle: CGPoint?, weg: [Int] = []
-        for _ in 1...6 {
-            stelle = suche()
-            guard let p = stelle else { return nil }
+        let oben = bild.height * 0.17, unten = bild.height * 0.55
+        var weg: [Int] = []
+        defer { if weg.count > 1 { print("SCHRITT … hingeschoben: \(weg.map(String.init).joined(separator: " → "))") } }
+        while let p = suche() {
             weg.append(Int(p.y))
-            if p.y > hoehe * 0.17 && p.y < hoehe * 0.55 { break }
-            wische(hoch: p.y >= hoehe * 0.55)
+            if (p.y > oben && p.y < unten) || weg.count > 6 { return p }   // gemessen wird immer nach dem letzten Schieben
+            schiebe(um: p.y - (oben + unten) / 2)
             warte(2)
         }
-        if weg.count > 1 { print("SCHRITT … hingewischt: \(weg.map(String.init).joined(separator: " → "))") }
-        return stelle
+        return nil
     }
 
     /// Ist die Tastatur da?
@@ -194,6 +195,11 @@ final class Installieren: XCTestCase {
         let weg = finde(["Dein Schein"], in: app, frist: 60) != nil
         print("SCHRITT \(weg ? "✅" : "❌") Kauf wieder ausgetragen")
         if !weg { XCTFail("Kauf nicht ausgetragen") }
+        warte(3)
+        let danach = feld(isin, in: app).map { Int($0.frame.midY) } ?? 0, sichtbar = danach > 130   // so weit reicht die Kopfzeile
+        print("SCHRITT \(sichtbar ? "✅" : "❌") Das ISIN-Feld steht danach im Bild: \(danach)")
+        if !sichtbar { XCTFail("ISIN-Feld verdeckt") }
+        foto("schein_danach")
         schreibe("DE000TEST025\n", inFeld: isin, app: app, erwartet: "DE000TEST025")   // diesmal getippt, die Eingabetaste schließt die Tastatur
         erwarte("144,53", inFeld: "Knock-out ($)", app: app)
         foto("schein_getippt")
@@ -294,7 +300,7 @@ final class Installieren: XCTestCase {
         wischeHoch()
         warte(3)
         foto("start_unten")
-        antippen(CGPoint(x: UIScreen.main.bounds.midX, y: UIScreen.main.bounds.height * 0.42))
+        antippen(CGPoint(x: bild.midX, y: bild.height * 0.21))
         warte(4)
         foto("meldung_offen")   // muss oben beginnen
         _ = tippe("Zurück", in: app, schritt: "Zurück")

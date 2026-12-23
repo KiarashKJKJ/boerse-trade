@@ -266,7 +266,7 @@ export class Schein {
   // ------------------------------------------------------------ Zeichnen
   /** Bei jedem Auffrischen der Seite. p: dein eingetragener Kauf zu dieser Aktie, null = keiner. */
   zeigen(p) {
-    const s = this.sendet, vorher = this.p;
+    const s = this.sendet, vorher = this.p, verkauft = !s && vorher && !p;
     this.p = p;
     if (s && p && quittiert(p, s)) {
       this.leeren();
@@ -276,6 +276,7 @@ export class Schein {
     if (this.wartet && this.app.laeuft()) this.suchen(this.wartet);
     this.element.hidden = Boolean(p) && !this.offen && !this.sendet && Boolean(this.app.gemerkt(this.s));
     this.zeichnen();
+    if (verkauft) this.app.ausgetragen(this.element);
   }
 
   zeichnen() {

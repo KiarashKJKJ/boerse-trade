@@ -385,6 +385,10 @@ const amSchein = {
     const karte = $("inhalt").querySelector(".mein-kauf"); // Er steht jetzt da, wo eben noch das lange Formular anfing
     if (karte?.getBoundingClientRect().top < $("kopf").offsetHeight) holen(karte);
   },
+  ausgetragen: (e) => { // Hier steht wieder das leere Formular. Fängt es unter der Kopfzeile an, wäre das ISIN-Feld verdeckt
+    const { top, bottom } = e.getBoundingClientRect(), kopf = $("kopf").offsetHeight;
+    if (top < kopf && bottom > kopf) holen(e); // wer schon weiter unten liest, bleibt dort
+  },
   zu: (s, isin, einsatz) => { formular(s).uebernehmen(isin, einsatz); geheZu("schein=" + s); },
 };
 

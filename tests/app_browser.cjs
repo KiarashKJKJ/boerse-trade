@@ -336,10 +336,18 @@ function pruefe(was, ok, info = "") {
     await s.locator("#leiste a", { hasText: "Aktien" }).click();
     pruefe("Liste zeigt den eigenen Kauf", /Selbst gekauft: Long/.test(await s.locator(".zeile").filter({ hasText: "Nvidia" }).innerText()));
     await s.locator(".zeile .zu").first().click();
+    const platz = (px) => s.evaluate((h) => { document.getElementById("inhalt").style.paddingBottom = h; }, px); // sonst stehen darunter noch Meldungen
+    await platz("900px");
+    await knopf("❌ Bin raus").waitFor();
+    await s.waitForTimeout(500); // solange die Seite hereingleitet, verschiebt Playwright sie beim Klicken von sich aus
+    await knopf("❌ Bin raus").evaluate((e) => { dispatchEvent(new Event("touchstart")); scrollBy(0, e.getBoundingClientRect().top - 190); }); // oben ist die Karte schon verdeckt
     await knopf("❌ Bin raus").click();
     await s.locator("#hinweis", { hasText: "Nvidia beendet: ungefähr +" }).waitFor();
     await schein.waitFor();
     pruefe("Bin raus: Das Formular ist wieder da, mit dem letzten Einsatz", !(await gleich({ isin: "", g: "1.100" })) && !(await meinKauf(s, "NVDA")), JSON.stringify(await werte()));
+    falsch = await imBild();
+    pruefe("Und es steht ganz im Bild, nicht halb unter der Kopfzeile", !falsch, falsch);
+    await platz("");
     // Der Schein gehört zu einer anderen Aktie: Die App bringt einen hin
     await s.evaluate(() => { navigator.clipboard.readText = async () => "Tesla Long, ISIN: DE000TEST033"; });
     await feld("Einsatz (€)").fill("60");
