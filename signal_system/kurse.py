@@ -85,6 +85,12 @@ def verdichten(df: pd.DataFrame, minuten: int, symbol: str) -> pd.DataFrame:
     return d.dropna(subset=["close"])
 
 
+def _eintragen(kerzen: dict, beginn: datetime, kurs: float) -> None:
+    """Ein Live-Kurs schreibt die Kerze ab `beginn` fort: [o, h, l, c]."""
+    k = kerzen.setdefault(beginn, [kurs, kurs, kurs, kurs])
+    k[1], k[2], k[3] = max(k[1], kurs), min(k[2], kurs), kurs
+
+
 class Kursspeicher:
     """Hält die Kerzen aller Werte aktuell. `hole` liefert dasselbe Format wie intraday.lade_intraday."""
 
@@ -188,7 +194,8 @@ class Kursspeicher:
         return pd.concat([alt[alt.index < neu.index[0]], neu])
 
     def minutenkerzen(self, symbol: str) -> pd.DataFrame | None:
-        """1-Minuten-Kerzen mit Vor- und Nachbörse. Erst wenn sie jemand sehen will, und höchstens alle 20 Sekunden neu."""
+        """1-Minuten-Kerzen mit Vor- und Nachbörse. Erst wenn sie jemand sehen will, und höchstens alle 20 Sekunden neu.
+        Die letzten Minuten kommen aus dem Strom: Zwischen 2 und 10 Uhr gibt es nur ihn, Yahoos Kerzen enden um 2 Uhr."""
         zeit, df = self._minuten.get(symbol, (-1e9, None))
         if time.monotonic() - zeit > 20:
             try:
@@ -199,7 +206,13 @@ class Kursspeicher:
             if neu is not None:
                 df = verdichten(neu, 1, symbol)  # Yahoos letzte Kerze beginnt mitten in der Minute
                 self._minuten[symbol] = (time.monotonic(), df)
-        return df
+        if df is None:
+            return None
+        live: dict = {}
+        with self._sperre:
+            for zeit, kurs in self._ticks.get(symbol, ()):
+                _eintragen(live, zeit.replace(second=0, microsecond=0), kurs)
+        return self._mit_live(df, live)
 
     # ------------------------------------------------------------ Live-Strom
     def starten(self, takt: float = 20.0) -> None:
@@ -290,11 +303,7 @@ class Kursspeicher:
                     return  # Ausreißer – außer der nächste Kurs bestätigt ihn
             self._letzter_tick = time.monotonic()
             self._anzahl[symbol] += 1
-            kerzen = self._live.setdefault(symbol, {})
-            if k := kerzen.get(beginn):
-                k[1], k[2], k[3] = max(k[1], kurs), min(k[2], kurs), kurs
-            else:
-                kerzen[beginn] = [kurs, kurs, kurs, kurs]
+            _eintragen(self._live.setdefault(symbol, {}), beginn, kurs)
             q = self._ticks.setdefault(symbol, deque())
             q.append((zeit, kurs))
             while q and zeit - q[0][0] > timedelta(minutes=20):

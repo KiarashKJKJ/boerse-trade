@@ -75,6 +75,24 @@ def test_minutenkerzen_nur_auf_wunsch(speicher):
     assert speicher.minutenkerzen("AAPL") is None
 
 
+def test_minutenkerzen_gehen_auch_nachts_bis_jetzt(speicher):
+    """Zwischen 2 und 10 Uhr schickt Yahoo nur den Strom, keine Kerzen. Der 1-Minuten-Chart darf dann nicht stehen bleiben."""
+    alt = kerzen(um(12, 0))
+    speicher._laden_lang = lambda *a: {"NVDA": alt}
+    ohne = speicher.minutenkerzen("NVDA")
+    for kurs, zeit in ((101.0, um(17, 0, 20)), (103.0, um(17, 0, 40)), (100.5, um(17, 1, 1)), (102.0, um(17, 1, 5))):
+        speicher.neuer_kurs("NVDA", kurs, zeit)
+    df = speicher.minutenkerzen("NVDA")
+    assert len(df) == len(ohne) + 2 and df.index[-1] == pd.Timestamp(um(17, 1)) and df.index.tz is not None and df.index.is_monotonic_increasing
+    assert df[["open", "high", "low", "close"]].iloc[-2:].values.tolist() == [[101.0, 103.0, 101.0, 103.0], [100.5, 102.0, 100.5, 102.0]]
+    assert len(speicher._minuten["NVDA"][1]) == len(ohne), "gemerkt bleibt nur, was Yahoo geschickt hat"
+    # Tagsüber gibt es die laufende Minute schon: Sie wächst nur mit
+    speicher._minuten.clear()
+    speicher._laden_lang = lambda *a: {"NVDA": kerzen(um(17, 1))}
+    ganz = speicher.minutenkerzen("NVDA")
+    assert ganz.index.is_unique and ganz.index[-1] == pd.Timestamp(um(17, 1)) and ganz["close"].iloc[-1] == 102.0
+
+
 def test_tageskerzen_haben_das_richtige_datum(monkeypatch):
     """Yahoo schickt Tageskerzen ohne Zeitzone. Als UTC gelesen lägen sie in New York am Abend davor."""
     import yfinance
