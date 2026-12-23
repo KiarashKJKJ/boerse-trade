@@ -361,6 +361,8 @@ kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die A
 **Installieren**). Dann das neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Der Code ist schon da. Manchmal fragt das Handy
 zweimal, erst für die App und dann für Chrome: beides zulassen. Fragt es gar nicht: Symbol „Signale“ gedrückt halten → **App-Info** → **Benachrichtigungen** einschalten, dann die App ganz
 schließen und neu öffnen. Die App zeigt das nach ein paar Sekunden auch selbst, dazu einen Prüfbericht zum Weiterschicken.
+Steht bei einer Mitteilung **„Möglicherweise Spam“**, ist das der Filter von Chrome: „Benachrichtigung anzeigen“ und dann
+„Immer zulassen“ tippen. Wer das nie tut, bekommt nach etwa neun solchen Warnungen in einer Woche gar nichts mehr angezeigt.
 
 - *Eigenen Kauf eintragen:* Aktie antippen, unter dem Chart bei „Dein Schein“ die **ISIN aus Trade Republic** und deinen
   **Einsatz** eingeben. Knock-out, Aktienkurs und Hebel kommen von selbst und lassen sich überschreiben. Danach meldet das

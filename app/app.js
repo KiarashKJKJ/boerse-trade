@@ -11,7 +11,9 @@ const $ = (id) => document.getElementById(id);
 const S = globalThis.Speicher;
 const APPLE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const INSTALLIERT = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
-const HANDY = APPLE || /Android/.test(navigator.userAgent);
+const ANDROID = !APPLE && /Android/.test(navigator.userAgent), HANDY = APPLE || ANDROID;
+// Chrome prüft auf Android jede Mitteilung auf Spam. Neun Warnungen in einer Woche, auf die niemand reagiert, und es entzieht die Erlaubnis.
+const SPAM_TIPP = "Steht bei einer Mitteilung „Möglicherweise Spam“? Das ist der Filter von Chrome. Tippe dort auf „Benachrichtigung anzeigen“ und dann auf „Immer zulassen“. Sonst schaltet Chrome sie irgendwann ganz ab.";
 // Der Link ging in einem Messenger auf (dort lässt sich nichts installieren) oder auf dem iPhone in Chrome (das gibt der neuen App den Code nicht mit)
 const FREMD = APPLE ? !/Safari/.test(navigator.userAgent) || /(?:Cr|Fx|Edgi)OS/i.test(navigator.userAgent) : /; wv\)/.test(navigator.userAgent);
 const NYSE = new Set(["ORCL", "LLY", "JPM", "DIS"]);
@@ -429,7 +431,7 @@ function hinweisMitteilungen() {
   const tippen = () => {
     if (laeuft) return;
     const hilfe = lage === "denied" || z.hakt; // beim ersten Mal ging es nicht: Diese Seite zeigt den Weg
-    if (!hilfe || fast) pushEinschalten();
+    if (!hilfe || fast) pushEinschalten().then(() => { if (ANDROID && !hilfe && mitteilungenAn() && ["start", "mehr"].includes(ort()[0])) geheZu("mitteilungen"); }); // dort steht der SPAM_TIPP
     if (hilfe) geheZu("mitteilungen");
   };
   return el("button", { class: "karte tipp", onclick: tippen }, symbol("glocke"),
@@ -647,6 +649,7 @@ function ansichtMehr() {
       el("div", { class: "schalter" }, Object.entries(ARTEN).filter(([k]) => !["info", "antwort"].includes(k)).map(([k, name]) => el("label", null, el("span", null, name),
         el("input", { type: "checkbox", role: "switch", checked: !z.aus.includes(k), onchange: (e) => artSchalten(k, e.target.checked) })))),
       el("p", { class: "leise" }, "Zu Aktien in deinem Fokus und zu deinen eigenen Käufen kommt mehr. Beides stellst du bei der Aktie ein."),
+      ANDROID ? el("p", { class: "leise" }, SPAM_TIPP) : "",
       el("button", { class: "knopf breit", onclick: (e) => { frage("test"); melde("Test angefordert – schließ die App, dann siehst du die Mitteilung."); e.target.disabled = true; } }, symbol("glocke"), "Testmitteilung schicken"));
   } else {
     mitteilungen.append(...[hinweisMitteilungen() || el("p", { class: "leise" }, "Dieser Browser kann keine Mitteilungen empfangen.")]);
@@ -746,7 +749,7 @@ function ansichtFertig() {
       // Solange das Handy noch fragt, bleibt diese Seite stehen. Dauert danach die Anmeldung bei Apple oder Google zu lange,
       // geht es schon mal weiter. Sie läuft im Hintergrund zu Ende. Kam gar keine Frage, zeigt die nächste Seite den Weg.
       await Promise.race([pushEinschalten(), erlaubt().then(() => z.hakt || warte(12000))]);
-      if (ort()[0] === "fertig") geheZu(z.hakt && z.hakt !== "dienst" ? "mitteilungen" : "start");
+      if (ort()[0] === "fertig") geheZu((z.hakt && z.hakt !== "dienst") || (ANDROID && mitteilungenAn()) ? "mitteilungen" : "start");
     } }, symbol("glocke"), "Mitteilungen erlauben"),
     el("button", { class: "knopf breit leise", onclick: () => geheZu("start") }, kann ? "Später" : "Los geht’s"), dazu);
 }
@@ -755,7 +758,10 @@ function ansichtFertig() {
 function ansichtMitteilungen() {
   const seite = (titel, text, ...rest) => el("div", { class: "einrichten" }, logo(), el("h1", null, titel), el("p", null, text), ...rest);
   const zurApp = (wort, art = "breit leise") => el("button", { class: "knopf " + art, onclick: () => geheZu("start") }, wort);
-  if (mitteilungenAn()) return seite("Geschafft!", "Mitteilungen sind an. Signale, Alarme und News kommen jetzt direkt auf dein Handy.", zurApp("Los geht’s", "haupt"));
+  if (mitteilungenAn()) {
+    return seite("Geschafft!", "Mitteilungen sind an. Signale, Alarme und News kommen jetzt direkt auf dein Handy.",
+      ANDROID && el("ol", { class: "schritte" }, el("li", null, el("span", { class: "zeichen" }, symbol("schild")), el("p", null, SPAM_TIPP))), zurApp("Los geht’s", "haupt"));
+  }
   if (!("PushManager" in window)) {
     return seite("Mitteilungen", HANDY && !INSTALLIERT ? "Sie gehen nur, wenn du die App auf dem Startbildschirm hast." : "Dieser Browser kann keine Mitteilungen empfangen.",
       HANDY && !INSTALLIERT && el("button", { class: "knopf haupt", onclick: () => geheZu("installieren") }, "Zeig mir, wie"), zurApp("Zur App"));

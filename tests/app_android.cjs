@@ -141,6 +141,35 @@ async function zulassen(f, s) {
   }
   if ((await s.erlaubnis()) !== "granted") sage(`Noch nicht erlaubt. Vorn: ${vorn()} · zu lesen: ${worte(lesen()) || "nichts"} · Seite: ${(await s.text()).slice(0, 200)}`);
 }
+
+const SPAM = /^(Möglicherweise Spam|Possible spam)/;
+/** Chrome prüft auf Android jede Mitteilung mit einem eigenen Filter. Hier der Weg, den die App nennt: „Benachrichtigung anzeigen“ → „Immer zulassen“. */
+async function spamErlauben() {
+  adb("shell", "cmd", "statusbar", "expand-notifications");
+  await warte(2000);
+  bild("spam");
+  for (const [nummer, wort] of [/^(Benachrichtigung(en)? anzeigen|Show notifications?)$/i, /^(Immer zulassen|Always allow)$/i].entries()) {
+    let knopf = null;
+    for (let i = 0; i < 6 && !knopf; i += 1) {
+      const l = lesen();
+      knopf = l.find((x) => wort.test(x.text));
+      if (knopf) break;
+      if (i === 0) sage(`Mitteilungen: ${worte(l)}`);
+      // zugeklappt: erst die Gruppe öffnen, dann die einzelne Mitteilung
+      const ziel = l.find((x) => SPAM.test(x.text)), auf = l.filter((x) => /^(Maximieren|Erweitern|Expand)/i.test(x.text)).sort((a, b) => Math.abs(a.y - (ziel?.y || 0)) - Math.abs(b.y - (ziel?.y || 0)))[0];
+      if (auf) antippen(auf); else if (ziel) adb("shell", "input", "swipe", ziel.x, ziel.y, ziel.x, ziel.y + 500, 300);
+      await warte(1500);
+    }
+    bild(nummer ? "immer_zulassen" : "spam_aufgeklappt");
+    if (!knopf) { sage(`Knopf fehlt: ${wort} · zu lesen: ${worte(lesen())}`); break; }
+    antippen(knopf);
+    sage(`„${knopf.text}“ angetippt`);
+    await warte(2500);
+    if (nummer) { bild("danach_erlaubt"); sage(`Danach: ${worte(lesen())}`); adb("shell", "cmd", "statusbar", "collapse"); return true; }
+  }
+  adb("shell", "cmd", "statusbar", "collapse");
+  return false;
+}
 const logcat = (muster, zeilen = 25) => versuche(() => adb("logcat", "-d", "-v", "time")).split("\n").filter((z) => muster.test(z)).slice(-zeilen).map((z) => "    " + z.slice(0, 260)).join("\n");
 
 (async () => {
@@ -218,15 +247,27 @@ const logcat = (muster, zeilen = 25) => versuche(() => adb("logcat", "-d", "-v",
   await zulassen(f, a);
   const erlaubt = Date.now(), abo = await bis(() => a.angemeldet(), 60);
   pruefe("Google hat das Handy angemeldet", abo, abo ? `${seitWann(erlaubt)} nach „Zulassen“, über ${abo}` : `${await a.erlaubnis()} · ${(await a.text()).slice(0, 300)}`);
-  const da = await bis(() => mitteilungen().find((t) => t.includes("Verbunden!")), 60);
-  pruefe("Echte Mitteilung ist angekommen", da, da ? `${seitWann(erlaubt)} nach „Zulassen“` : `Auf dem Handy: ${mitteilungen().join(" | ") || "keine"}`);
-  sage("Prüfbericht: " + (await a.bericht()).replace(/\n/g, " | "));
+  const da = await bis(() => mitteilungen().find((t) => t.includes("Verbunden!") || SPAM.test(t)), 60);
+  pruefe("Echte Mitteilung ist angekommen", da, da ? `${seitWann(erlaubt)} nach „Zulassen“: ${da}` : `Auf dem Handy: ${mitteilungen().join(" | ") || "keine"}`);
+  sage("Seite danach: " + (await a.text()).slice(0, 420));
+  bild("geschafft");
+  kind.stdin.write("alle\n");
+  await warte(20000);
+  sage("Jede Art Meldung einmal geschickt. Auf dem Handy: " + mitteilungen().filter(Boolean).join(" | "));
+  if (mitteilungen().some((t) => SPAM.test(t))) {
+    pruefe("Chrome hält etwas für Spam: „Benachrichtigung anzeigen“ und „Immer zulassen“ sind da", await spamErlauben());
+    const vorherig = mitteilungen().filter((t) => SPAM.test(t)).length;
+    kind.stdin.write("alle\n");
+    await warte(20000);
+    const jetzt = mitteilungen().filter(Boolean);
+    pruefe("Danach versteckt Chrome nichts mehr", jetzt.filter((t) => SPAM.test(t)).length <= vorherig && jetzt.some((t) => t.includes("JETZT SHORT KAUFEN")), `${vorherig} vorher · ${jetzt.join(" | ")}`);
+  } else sage("Chrome hat in diesem Lauf nichts für Spam gehalten (der Filter wird nach dem ersten Start erst geladen)");
   adb("shell", "cmd", "statusbar", "expand-notifications");
   await warte(2000);
-  bild("mitteilung");
+  bild("mitteilungen");
   adb("shell", "cmd", "statusbar", "collapse");
 
-  // 6. Später im Handy ausgeschaltet: Die App muss es merken. Dann noch einmal ablehnen und den Weg gehen, den sie zeigt:
+  // 6. Später im Handy ausgeschaltet: Die App sagt es, sobald sie es erfährt. Dann der Weg, den sie zeigt:
   //    Symbol gedrückt halten → App-Info → Benachrichtigungen → einschalten → neu öffnen
   if (abo) {
     const traeger = neu || CHROME; // als Verknüpfung zeigt Chrome die Mitteilungen an
@@ -238,25 +279,22 @@ const logcat = (muster, zeilen = 25) => versuche(() => adb("logcat", "-d", "-v",
     a = await oeffnen(adresse);
     await warte(5000);
     const start = await a.text();
-    pruefe("Später ausgeschaltet: Die App sagt es gleich auf der Startseite", start.includes("Mitteilungen einschalten"), `${await a.erlaubnis()} · ${start.slice(0, 260)}`);
-    bild("ausgeschaltet");
-    await a.tippe("Mitteilungen einschalten");
-    for (let nummer = 1; nummer <= 2; nummer += 1) { // die Seite erlauben, Chrome aber nicht
-      f = await frage(nummer === 1 ? 12 : 4);
-      if (!f) break;
-      sage(`Frage ${nummer} (${f.wer}): ${f.text}`);
-      const vonAndroid = /permissioncontroller/.test(f.wer);
-      antippen(vonAndroid ? f.nein : f.ja);
-      if (vonAndroid) break;
-      await warte(1500);
+    // Als Verknüpfung verrät Chrome der Seite nicht, dass Android seine Mitteilungen gesperrt hat: „granted“, obwohl nichts zu sehen ist
+    if ((await a.erlaubnis()) === "granted") sage("Später ausgeschaltet: Davon erfährt die App hier nichts");
+    else {
+      pruefe("Später ausgeschaltet: Die App sagt es gleich auf der Startseite", start.includes("Mitteilungen einschalten"), `${await a.erlaubnis()} · ${start.slice(0, 260)}`);
+      bild("ausgeschaltet");
+      await a.tippe("Mitteilungen einschalten");
+      f = await frage(12);
+      sage(f ? `Frage (${f.wer}): ${f.text}` : "Keine Frage · zu sehen: " + worte(lesen()));
+      if (f) antippen(f.nein);
+      await warte(2500);
+      if (!/App-Info/.test(await a.text())) await a.tippe("Mitteilungen einschalten"); // von der Startseite aus führt der Hinweis zur Hilfe
+      await warte(1000);
+      const hilfe = await a.text();
+      pruefe("Abgelehnt: Die App zeigt den Weg über die Einstellungen", hilfe.includes("App-Info"), `${await a.erlaubnis()} · ${hilfe.slice(0, 330)}`);
+      bild("hilfe_danach");
     }
-    await warte(2500);
-    bild("abgelehnt");
-    if (!/App-Info/.test(await a.text())) await a.tippe("Mitteilungen einschalten"); // von der Startseite aus führt der Hinweis zur Hilfe
-    await warte(1000);
-    const hilfe = await a.text();
-    pruefe("Abgelehnt: Die App zeigt den Weg über die Einstellungen", hilfe.includes("App-Info"), `${await a.erlaubnis()} · ${hilfe.slice(0, 330)}`);
-    bild("hilfe_danach");
     a.zu();
     const k = await symbol();
     adb("shell", "input", "swipe", k.x, k.y, k.x, k.y, 1200);

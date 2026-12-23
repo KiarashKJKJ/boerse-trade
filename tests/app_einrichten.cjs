@@ -81,6 +81,10 @@ let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
     await eigene.evaluate(() => { window.schonGefragt = true; });
     await u.naechsterPush(vorher).catch(() => {});
     pruefe("Android: Beim ersten Öffnen fehlt nur noch „Mitteilungen erlauben“", u.pushes.length > vorher && (await eigene.locator("button.karte.tipp").count()) === 0, `${vorher} → ${u.pushes.length}`);
+    await eigene.getByRole("heading", { name: "Geschafft!" }).waitFor();
+    pruefe("… und danach steht da, was bei „Möglicherweise Spam“ hilft", /Benachrichtigung anzeigen[^]*Immer zulassen/.test(await eigene.locator("#inhalt").innerText()));
+    await bild(eigene, "android_spam");
+    await eigene.getByRole("button", { name: "Los geht’s" }).click();
     await eigene.reload(); // die Frage kommt nur einmal
   }
   await eigene.locator(".meldung").first().waitFor();
@@ -258,8 +262,11 @@ let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
     await karte.click();
     await sg.clock.runFor(1500);
     const gemeldet = await sg.locator("#hinweis").innerText();
+    await geschafft(sg).waitFor();
+    pruefe("… und ein Tipp schaltet sie wieder ein", (await inhalt(sg)).includes("Immer zulassen") && gemeldet.includes("Mitteilungen sind an"), `${gemeldet} · ${(await inhalt(sg)).slice(0, 120).replace(/\n+/g, " | ")}`);
+    await sg.evaluate(() => { location.hash = "#mehr"; });
     for (let i = 0; i < 20 && !(await inhalt(sg)).includes("Das bekommst du"); i++) { await sg.clock.runFor(500); await new Promise((r) => setTimeout(r, 100)); }
-    pruefe("… und ein Tipp schaltet sie wieder ein", (await karte.count()) === 0 && (await inhalt(sg)).includes("Das bekommst du") && gemeldet.includes("Mitteilungen sind an"), `${gemeldet} · ${(await inhalt(sg)).slice(0, 120).replace(/\n+/g, " | ")}`);
+    pruefe("Unter „Mehr“ steht, was bei „Möglicherweise Spam“ hilft", (await karte.count()) === 0 && /Das bekommst du[^]*Möglicherweise Spam/.test(await inhalt(sg)), (await inhalt(sg)).slice(0, 120).replace(/\n+/g, " | "));
     await sg.context().close();
 
     // Das Handy lehnt ab, ohne überhaupt zu fragen

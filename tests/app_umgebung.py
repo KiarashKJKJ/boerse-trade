@@ -5,7 +5,7 @@ und ein System, das Meldungen schickt und Fragen beantwortet. Die Kurse sind aus
     python tests/app_umgebung.py 0 --echt     # echter ntfy-Server, echte Relays, Push-Dienste und Herausgeber der Scheine, mit einmaligem Zufalls-Code
     python tests/app_umgebung.py 0 --echt --https=signale.example.com   # dazu unter einem richtigen Namen (für das echte Android)
 
-Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
+Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "alle" (jede Art Meldung einmal), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
 passend zum Fokus jedes Handys), "nacht", "feierabend", "lage" (was zuletzt angekommen und verschickt ist), "verlieren NVDA" (der nächste
 Stand mit diesem Kauf geht verloren), "abreissen" (alle Leitungen), "github trödelt" und "github geht",
 "niemand da" (vom System kommt nichts mehr) und "wieder da", "ende".
@@ -329,6 +329,11 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             n.text, n.art, n.zeit = "⚡ Nvidia −1,2 % in 4 Minuten\nKurs 140,10 $ · heute −1,9 %\n📰 Kurz davor gemeldet: Testmeldung", "alarm", datetime.now(timezone.utc)
             t = time.time()
             ausgeben(f"GESENDET {kanal.senden(n)} {n.id} {t:.3f} {time.time() - t:.2f}")
+        elif wort == "alle":
+            for n in meldungen():
+                n.zeit = datetime.now(timezone.utc)
+                ausgeben(f"GESENDET {kanal.senden(n)} {n.text.splitlines()[0]}")
+                time.sleep(3)
         elif wort == "stand":
             senden_stand()
         elif wort.startswith("verlieren "):  # der nächste Stand mit einem eigenen Kauf dieser Aktie kommt nirgends an
