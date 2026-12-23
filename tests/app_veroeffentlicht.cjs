@@ -20,15 +20,20 @@ async function bis(tun, sekunden) {
 
 (async () => {
   if (!code || !adresse) throw new Error("Adresse oder Secret NTFY_THEMA fehlt");
-  const b = await playwright[art].launch(), k = await b.newContext({ viewport: { width: 440, height: 956 }, isMobile: true, hasTouch: true, locale: "de-DE", timezoneId: "Europe/Berlin",
-    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1" });
-  await k.addInitScript(() => { // wie vom Home-Bildschirm geöffnet
-    Object.defineProperty(navigator, "standalone", { value: true });
-    const echt = window.matchMedia.bind(window);
-    window.matchMedia = (f) => (f.includes("display-mode") ? { matches: true, addEventListener() {} } : echt(f));
-  });
-  const s = await k.newPage(), fehler = [];
-  s.setDefaultTimeout(20000);
+  const b = await playwright[art].launch(), fehler = [];
+  const handy = async () => {
+    const k = await b.newContext({ viewport: { width: 440, height: 956 }, isMobile: true, hasTouch: true, locale: "de-DE", timezoneId: "Europe/Berlin",
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1" });
+    await k.addInitScript(() => { // wie vom Home-Bildschirm geöffnet
+      Object.defineProperty(navigator, "standalone", { value: true });
+      const echt = window.matchMedia.bind(window);
+      window.matchMedia = (f) => (f.includes("display-mode") ? { matches: true, addEventListener() {} } : echt(f));
+    });
+    const s = await k.newPage();
+    s.setDefaultTimeout(20000);
+    return s;
+  };
+  const s = await handy();
   s.on("pageerror", (e) => fehler.push(String(e)));
   s.on("console", (m) => { if (m.type() === "error") fehler.push(m.text()); });
   const oeffne = (ort) => s.evaluate((ort) => { location.hash = ort; }, ort);
@@ -41,6 +46,16 @@ async function bis(tun, sekunden) {
   t = Date.now();
   await s.locator(".meldung").first().waitFor();
   pruefe("Verlauf entschlüsselt", true, `${await s.locator(".meldung").count()} Meldungen nach ${seit(t)}`);
+  await oeffne("mehr"); // „Freunde einladen“: Der Link geht nur an ein zweites Handy in dieser Probe
+  await s.evaluate(() => { navigator.share = async (was) => { window.geteilt = was.url; }; });
+  await s.getByRole("button", { name: "Link zur App teilen" }).click();
+  const einladung = await bis(() => s.evaluate(() => window.geteilt), 5) || "";
+  pruefe("Der Link für Freunde bringt den Code mit und bleibt beim Verschicken ganz", /#code=[\w-]*[A-Za-z0-9]$/.test(einladung)); // auf „-“ am Ende achten Messenger nicht
+  const freund = await handy();
+  await freund.goto(einladung || adresse);
+  pruefe("Ein Freund ist damit eingerichtet, ohne etwas einzutippen", await freund.getByRole("heading", { name: "Passt!" }).waitFor().then(() => true, () => false));
+  await freund.context().close();
+  await oeffne("start");
   const wach = await bis(async () => (await s.locator(".zustand").innerText()) === "Live", 60);
   if (!wach) {
     console.log("Das System schläft gerade (es läuft Mo–Fr von 6:30 bis 22:20 Uhr): ohne Frage und Stand");

@@ -3,7 +3,7 @@
 import { el, mitEmoji, sicherer, symbol, textbild } from "./ansicht.js";
 import { anteil, chartsZeichnen, entpacke, kerzenChart, kerzenTabelle, kurslinie, prozent, zahl } from "./chart.js";
 import { Kanal } from "./kanal.js";
-import { b64, kennungAus, schluesselAusCode, unb64 } from "./krypto.js";
+import { auspacken, b64, kennungAus, schluesselAusCode, unb64 } from "./krypto.js";
 import { LiveKurse } from "./kurse.js";
 import { quittiert, Schein } from "./schein.js";
 
@@ -12,6 +12,8 @@ const S = globalThis.Speicher;
 const APPLE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const INSTALLIERT = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const HANDY = APPLE || /Android/.test(navigator.userAgent);
+// Der Link ging in einem Messenger auf (dort lässt sich nichts installieren) oder auf dem iPhone in Chrome (das gibt der neuen App den Code nicht mit)
+const FREMD = APPLE ? !/Safari/.test(navigator.userAgent) || /(?:Cr|Fx|Edgi)OS/i.test(navigator.userAgent) : /; wv\)/.test(navigator.userAgent);
 const NYSE = new Set(["ORCL", "LLY", "JPM", "DIS"]);
 const MAERKTE = [["Nasdaq 100", null, "QQQ"], ["S&P 500", null, "SPY"]]; // ETFs auf die Indizes: kommen auch vor der Börse live
 const ZEITEN = "Mo–Fr von 6:30 bis 22:20 Uhr";
@@ -626,6 +628,7 @@ function rueckblick(tage, trades, treffer, jeTrade) {
 }
 
 function ansichtMehr() {
+  const link = einladungsLink(); // schon jetzt: Das Teilen geht nur direkt nach dem Antippen auf
   const mitteilungen = el("div", { class: "karte" }, el("h2", null, "Mitteilungen"));
   if (z.abo) {
     const bestaetigt = z.stand?.d?.includes(z.kennung.slice(0, 6));
@@ -645,11 +648,14 @@ function ansichtMehr() {
         el("dt", null, "Letzter Stand"), el("dd", null, z.stand ? wann(z.stand.t) + " Uhr" : "–"),
         el("dt", null, "Live-Kurse"), el("dd", { id: "strom" }, stromWort()),
         el("dt", null, "Läuft"), el("dd", null, ZEITEN))),
-    el("div", { class: "karte einladen" }, el("h2", null, "Freunde einladen"), el("p", null, "Schick ihnen den Link zur App. Beim ersten Start brauchen sie denselben Code wie du."),
+    el("div", { class: "karte einladen" }, el("h2", null, "Freunde einladen"),
+      el("p", null, z.konfig?.einladung ? "Schick ihnen diesen Link. Er geht auf iPhone und Android, und der Code steckt schon darin: Sie müssen nichts eintippen."
+        : "Schick ihnen den Link zur App. Beim ersten Start brauchen sie denselben Code wie du."),
       el("p", { class: "leise" }, "Jeder hat seinen eigenen Bereich: Fokus, eigene Käufe und Mitteilungen gelten nur auf dem eigenen Handy. Niemand kann bei den anderen etwas ändern. Nur die Kaufsignale sind für alle gleich."),
-      el("button", { class: "knopf breit", onclick: teilen }, symbol("teilen"), "Link zur App teilen")),
+      z.konfig?.einladung && el("p", { class: "leise" }, "Wer den Link hat, kann alle Signale mitlesen. Schick ihn also nur Leuten, die das dürfen."),
+      el("button", { class: "knopf breit", onclick: () => teilen(link) }, symbol("teilen"), "Link zur App teilen")),
     el("div", { class: "karte" }, el("h2", null, "Hilfe"),
-      el("details", null, el("summary", null, "Es kommen keine Mitteilungen"), el("p", null, "iPhone: Einstellungen → Mitteilungen → „Signale“ → „Mitteilungen erlauben“ einschalten. Prüfe auch, ob ein Fokus wie „Nicht stören“ an ist. Danach hier eine Testmitteilung schicken.")),
+      el("details", null, el("summary", null, "Es kommen keine Mitteilungen"), el("p", null, "iPhone: Einstellungen → Mitteilungen → „Signale“ → „Mitteilungen erlauben“ einschalten. Android: Einstellungen → Apps → „Signale“ → Benachrichtigungen erlauben, dasselbe bei „Chrome“. Prüfe auch, ob ein Fokus wie „Nicht stören“ an ist. Danach hier eine Testmitteilung schicken.")),
       el("details", null, el("summary", null, "Ich bekomme alles doppelt"), el("p", null, "Dann meldet sich auch noch die ntfy-App. Wenn hier alles klappt, schalte ihre Mitteilungen aus. iPhone: Einstellungen → Mitteilungen → „ntfy“. Android: das Thema in der ntfy-App stummschalten.")),
       el("details", null, el("summary", null, "Woher kommen die Kurse?"), el("p", null, "Direkt live von Yahoo, auch der große Chart. Nur der Chart von TradingView hinkt 15 Minuten hinterher: Für Live-Kurse müsste jede Website einzeln die Börsen bezahlen. Vor einem Kauf immer den Kurs in Trade Republic prüfen.")),
       el("details", null, el("summary", null, "Wie riskant ist das?"), el("p", null, "Sehr. Bei 30- bis 150-fachem Hebel sind die 50 € oft in Minuten weg. Setz nur Geld ein, das du ganz verlieren kannst."))),
@@ -673,12 +679,12 @@ function ansichtInstallieren() {
     ["dazu", "Wähle „Zum Home-Bildschirm“. Nicht zu sehen? Wisch das Menü nach oben oder tippe auf „Mehr“."],
     ["haken", "Tippe oben auf „Hinzufügen“. „Als Web-App öffnen“ muss an sein."],
     ["glocke", "Öffne ab jetzt immer das neue Symbol „Signale“ auf deinem Home-Bildschirm."],
-  ] : [["mehr", "Öffne das Menü deines Browsers (die drei Punkte)."], ["dazu", "Tippe auf „App installieren“ oder „Zum Startbildschirm hinzufügen“."], ["glocke", "Öffne danach das neue Symbol „Signale“."]];
+  ] : [["punkte", "Öffne das Menü deines Browsers (die drei Punkte)."], ["dazu", "Tippe auf „Zum Startbildschirm hinzufügen“ und dann auf „Installieren“. Steht dort gleich „App installieren“, nimm das."], ["glocke", "Öffne danach das neue Symbol „Signale“."]];
   return el("div", { class: "einrichten" }, logo(), el("h1", null, "Hol dir die App"), el("p", null, "Kostenlos, ohne App Store. Vier kleine Schritte:".replace("Vier", APPLE ? "Vier" : "Drei")),
+    FREMD && el("p", { class: "karte warnung" }, `Du bist gerade in einer anderen App. Öffne diese Seite zuerst in ${APPLE ? "Safari" : "Chrome"}, meist über die drei Punkte: Nur dort klappt alles von selbst.`),
     el("ol", { class: "schritte" }, schritte.map(([zeichen, text], i) => schritt(i + 1, zeichen, text))),
-    APPLE && !/Safari/.test(navigator.userAgent) && el("p", { class: "karte warnung" }, "Du bist gerade in einer anderen App. Öffne den Link am besten in Safari."),
     LINKCODE ? el("button", { class: "knopf breit", onclick: codeKopieren }, "Code kopieren, falls die App danach fragt")
-      : el("button", { class: "knopf breit", onclick: teilen }, symbol("link"), "Link kopieren oder teilen"), weiter);
+      : el("button", { class: "knopf breit", onclick: () => teilen() }, symbol("link"), "Link kopieren oder teilen"), weiter);
 }
 
 const codeKopieren = () => navigator.clipboard.writeText(LINKCODE).then(
@@ -741,7 +747,7 @@ function ort() {
   try { hash = decodeURIComponent(hash); } catch { /* unlesbare Adresse: so nehmen, wie sie ist */ }
   const [name, wert = ""] = hash.split("=", 2);
   if (name === "schein" && z.schluessel) return ["aktie", wert]; // die Aktien-Seite, gleich beim Formular geöffnet (siehe wechsel)
-  if (name === "code" && wert) return ["installieren", ""]; // Link mit Code im Safari auf dem iPhone (sonst ist er schon aus der Adresse verschwunden)
+  if (name === "code" && wert) return ["installieren", ""]; // Link mit Code im Safari auf dem iPhone oder in einem Messenger (sonst ist er schon aus der Adresse verschwunden)
   if (!z.schluessel && z.linkPruefen) return ["moment", ""];
   if (!z.schluessel) return [name === "installieren" || (!name && HANDY && !INSTALLIERT) ? "installieren" : "code", ""];
   return TABS[name] || EXTRA[name] ? [name, wert] : ["start", ""];
@@ -1094,8 +1100,12 @@ async function starten(schluessel, neu = false) {
   z.leitungDa();
   await S.aufraeumen();
   z.meldungen = (await S.alle()).filter((m) => m.h);
-  if (neu) geheZu("fertig");
-  else neuZeichnen("tipp"); // liegt schon ein Finger auf dem Bildschirm, wartet das
+  // Auf Android kam der Schlüssel schon in Chrome an. Die neue App fragt beim ersten Öffnen trotzdem einmal nach den Mitteilungen, so wie auf dem iPhone
+  const erstesOeffnen = INSTALLIERT && z.erstesMal && globalThis.Notification?.permission === "default" && !(await S.wert("begruesst"));
+  if (neu || erstesOeffnen) {
+    await S.setze("begruesst", true);
+    geheZu("fertig");
+  } else neuZeichnen("tipp"); // liegt schon ein Finger auf dem Bildschirm, wartet das
   sichtbar();
 }
 
@@ -1111,8 +1121,15 @@ async function abmelden() {
   location.reload();
 }
 
-async function teilen() {
-  const url = location.origin + location.pathname;
+/** Der Link für Freunde. Der Code steckt darin: Er kommt verschlüsselt mit der Konfiguration, und nur eingerichtete Handys können ihn lesen. */
+async function einladungsLink() {
+  const adresse = location.origin + location.pathname, paket = z.schluessel && z.konfig?.einladung;
+  const [code] = (paket && (await auspacken(unb64(paket), z.schluessel.kanal, "einladung"))) || [];
+  return code ? `${adresse}#code=${code}` : adresse;
+}
+
+async function teilen(link = einladungsLink()) {
+  const url = await link;
   try {
     if (navigator.share) return await navigator.share({ title: "Börsen-Signale", url });
     await navigator.clipboard.writeText(url);
@@ -1148,7 +1165,8 @@ async function linkUebernehmen(veraltet) {
 
 async function los() {
   if (LINKCODE) codeMitgeben(LINKCODE);
-  if (LINKCODE && (!APPLE || INSTALLIERT)) history.replaceState(null, "", new URL("./", location.href)); // sonst bliebe er in der Adresse stehen
+  // Sonst bliebe er in der Adresse stehen. In einem Messenger muss er das: „In Chrome öffnen“ nimmt nur die Adresse mit
+  if (LINKCODE && (INSTALLIERT || !(APPLE || FREMD))) history.replaceState(null, "", new URL("./", location.href));
   history.scrollRestoration = "manual"; // wohin gescrollt wird, merkt sich die App selbst (wechsel)
   for (const art of ["touchstart", "pointerdown", "wheel", "keydown"]) addEventListener(art, () => { sprung += 1; }, { capture: true, passive: true });
   // Finger drauf: kurz nichts neu zeichnen (siehe neuZeichnen). Nach dem Loslassen kommt gleich der Klick

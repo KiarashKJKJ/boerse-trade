@@ -4,7 +4,7 @@
 //   node tests/app_browser.cjs [chromium|webkit] [Ordner für Bilder] [Daten.json]
 const path = require("node:path");
 const playwright = require("playwright");
-const { GERAET, attrappen, lageZeigen, umgebung } = require("./app_hilfen.cjs");
+const { ANDROID, GERAET, attrappen, lageZeigen, umgebung } = require("./app_hilfen.cjs");
 
 const [art = "chromium", bilder = "", daten = ""] = process.argv.slice(2);
 let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
@@ -24,7 +24,7 @@ function pruefe(was, ok, info = "") {
   const fehler = [];
   abbruch = () => { fehler.forEach((f) => console.log("   Fehler: " + f)); return lageZeigen(browser, u); };
   const seite = async (farbe, wahl) => {
-    const k = await browser.newContext({ ...GERAET, colorScheme: farbe, ...(art === "chromium" ? { permissions: ["notifications"] } : {}) });
+    const k = await browser.newContext({ ...(wahl.android ? ANDROID : GERAET), ...(wahl.browser && { userAgent: wahl.browser }), colorScheme: farbe, ...(art === "chromium" ? { permissions: ["notifications"] } : {}) });
     await k.addInitScript(attrappen, wahl);
     await k.route(/tradingview\.com/, (r) => r.fulfill({ contentType: "text/html", body: "<body style='margin:0;background:#888'>TradingView (im Test nicht geladen)" }));
     const s = await k.newPage();
@@ -87,6 +87,47 @@ function pruefe(was, ok, info = "") {
   await sf.getByRole("heading", { name: "Passt!" }).waitFor();
   pruefe("Kopierter Link: ein Tipp genügt", true);
   await sf.context().close();
+
+  // Android: derselbe Link. Chrome installiert die App auf Knopfdruck, und sie hat denselben Speicher wie Chrome
+  const sa = await seite("light", { standalone: false, push: false, android: true });
+  await sa.goto(u.adresse + "#code=" + u.code);
+  await sa.getByRole("heading", { name: "Hol dir die App" }).waitFor();
+  await sa.waitForFunction(() => Speicher.wert("schluessel"));
+  pruefe("Android: drei Schritte, und der Code steht nicht mehr in der Adresse", (await sa.locator(".schritte li").count()) === 3 && !sa.url().includes("code="), sa.url());
+  await bild(sa, "android_schritte");
+  await sa.evaluate(() => dispatchEvent(Object.assign(new Event("beforeinstallprompt"), { prompt: () => { window.gefragt = true; } })));
+  await sa.getByRole("button", { name: "App installieren" }).click();
+  pruefe("Android: „App installieren“ ist nur ein Tipp", await sa.evaluate(() => window.gefragt === true));
+  await bild(sa, "android_knopf");
+  const eigene = await sa.context().newPage(); // vom Startbildschirm geöffnet
+  eigene.setDefaultTimeout(9000);
+  await eigene.addInitScript(attrappen, { standalone: true, push: true });
+  if (art === "chromium") await eigene.addInitScript(() => Object.defineProperty(Notification, "permission", { get: () => (window.schonGefragt ? "granted" : "default") }));
+  await eigene.goto(u.adresse);
+  if (art === "chromium") { // Safari unter Linux kennt keine Mitteilungen
+    await eigene.getByRole("heading", { name: "Passt!" }).waitFor();
+    const vorher = u.pushes.length;
+    await eigene.getByRole("button", { name: "Mitteilungen erlauben" }).click();
+    await eigene.evaluate(() => { window.schonGefragt = true; });
+    await u.naechsterPush(vorher).catch(() => {});
+    pruefe("Android: Beim ersten Öffnen fehlt nur noch „Mitteilungen erlauben“", u.pushes.length > vorher && (await eigene.locator("button.karte.tipp").count()) === 0, `${vorher} → ${u.pushes.length}`);
+    await eigene.reload(); // die Frage kommt nur einmal
+  }
+  await eigene.locator(".meldung").first().waitFor();
+  pruefe("Android: Die App kennt den Code nach dem Installieren schon", (await eigene.getByLabel("Dein Code").count()) === 0 && (await eigene.getByRole("heading", { name: "Passt!" }).count()) === 0 && (await eigene.locator("#leiste a").count()) === 4, eigene.url());
+  await sa.context().close();
+
+  // Der Link ging in einem Messenger auf statt im richtigen Browser: Die Seite sagt es, und der Code bleibt in der Adresse, damit er mitkommt
+  for (const [wo, wahl] of [["Safari", { browser: GERAET.userAgent.replace(/ Version.*? Mobile/, " Mobile").replace(/ Safari.*/, "") }],
+    ["Chrome", { android: true, browser: ANDROID.userAgent.replace("K)", "SM-S931B Build/AP3A; wv)") }]]) {
+    const sm = await seite("light", { standalone: false, push: false, ...wahl });
+    await sm.goto(u.adresse + "#code=" + u.code);
+    await sm.getByRole("heading", { name: "Hol dir die App" }).waitFor();
+    const hinweis = sm.getByText(`Öffne diese Seite zuerst in ${wo}`);
+    pruefe(`Link in einem Messenger geöffnet: Es geht in ${wo} weiter`, (await hinweis.count()) === 1 && (await hinweis.boundingBox()).y < (await sm.locator(".schritte").boundingBox()).y && sm.url().endsWith("#code=" + u.code), sm.url());
+    if (wo === "Chrome") await bild(sm, "messenger");
+    await sm.context().close();
+  }
 
   // Das iPhone meldet „denied“, solange seine Frage noch auf dem Bildschirm steht (gesehen im Simulator, iOS 26.2)
   if (art === "chromium") { // Safari unter Linux kennt keine Mitteilungen
@@ -560,13 +601,18 @@ function pruefe(was, ok, info = "") {
   await h.waitForTimeout(700);
   const nachErstemKurs = await h.locator("#strom").innerText();
   pruefe("Kommt der erste Live-Kurs, steht das gleich auf der Seite „Mehr“", vorErstemKurs === "gerade keine" && nachErstemKurs === "🟢 verbunden", `${vorErstemKurs} → ${nachErstemKurs}`);
+  // Freunde einladen: ein Link, in dem der Code schon steckt. Er kommt verschlüsselt mit der Seite, niemand muss ihn noch einmal eintippen
+  await h.evaluate(() => { navigator.share = async (was) => { window.geteilt = { ...was, erlaubt: navigator.userActivation?.isActive !== false }; }; });
+  await h.getByRole("button", { name: "Link zur App teilen" }).click();
+  const einladung = await h.waitForFunction(() => window.geteilt).then((x) => x.jsonValue());
+  await bild(h, "freunde_einladen");
+  pruefe("Freunde einladen: Der Link bringt den Code mit", einladung.url === u.adresse + "#code=" + u.code && einladung.erlaubt, JSON.stringify(einladung));
   if (!daten) { // zweites Handy: Jeder hat seinen eigenen Bereich, derselbe Code hin oder her
     const freund = await seite("dark", { standalone: true, push: false }), knopf = knopfIn, feld = (seite, name) => seite.getByLabel(name, { exact: true });
     const nummer = (seite) => seite.evaluate(() => Speicher.wert("kennung")), an = async (seite, name) => (await knopf(seite, name + " im Fokus").getAttribute("aria-pressed")) === "true";
     const kaeufe = (seite, anzahl) => seite.waitForFunction(async (n) => (await Speicher.wert("stand")).dr?.length === n, anzahl).then(() => true, () => false);
-    await freund.goto(u.adresse);
-    await freund.getByLabel("Dein Code").fill(u.code);
-    await freund.getByRole("button", { name: "Weiter" }).click();
+    await freund.goto(einladung.url);
+    await freund.getByRole("heading", { name: "Passt!" }).waitFor(); // ohne Eintippen
     await freund.getByRole("button", { name: /Später|Los geht/ }).click();
     await freund.locator(".trade").first().waitFor();
     await freund.goto(u.adresse + "#aktien");

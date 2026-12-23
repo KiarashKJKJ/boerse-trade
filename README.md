@@ -348,10 +348,17 @@ und die App ist etwa 5 Minuten später online. Sonst: **Actions → App → Run 
 zum Einrichten in die ntfy-App schicken“ anhaken. Alle, die dein ntfy-Thema abonniert haben, bekommen dann einen Link.
 Der Code steckt schon darin, niemand muss ihn abtippen.
 
+**Freunde einladen:** in der App auf **Mehr → Freunde einladen → Link zur App teilen** tippen und den Link verschicken, zum
+Beispiel mit WhatsApp. Er geht auf iPhone und Android, und auch hier steckt der Code schon darin. Wer den Link hat, kann alle
+Signale mitlesen, also gib ihn nur Leuten, die das dürfen.
+
 **Auf dem iPhone:** den Link in **Safari** öffnen → **•••** → **Teilen** → **Zum Home-Bildschirm** → **Hinzufügen**. Dann das
 neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Fragt die App trotzdem nach einem Code: im Browser auf „Code
 kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die Adresse öffnet, gibt den Code einmal ein: Das ist
-**der geheime Name deines ntfy-Themas** (Secret `NTFY_THEMA`). Auf Android genauso, in Chrome mit „App installieren“.
+**der geheime Name deines ntfy-Themas** (Secret `NTFY_THEMA`).
+
+**Auf Android:** den Link in **Chrome** öffnen → **App installieren** (oder die drei Punkte → **Zum Startbildschirm hinzufügen** →
+**Installieren**). Dann das neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Der Code ist schon da.
 
 - *Eigenen Kauf eintragen:* Aktie antippen, unter dem Chart bei „Dein Schein“ die **ISIN aus Trade Republic** und deinen
   **Einsatz** eingeben. Knock-out, Aktienkurs und Hebel kommen von selbst und lassen sich überschreiben. Danach meldet das
@@ -372,7 +379,9 @@ kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die A
   Meldungen in den Ordner `_vorschau`. Sie braucht keinen Code und kein Internet, nur einen Webserver
   (`python -m http.server -d _vorschau`).
 - *Sicherheit:* Die Seite ist öffentlich, ihr Inhalt nicht. Alles ist mit einem Schlüssel aus deinem Code
-  verschlüsselt (AES-256), auch unterwegs. Die Adresse allein nützt niemandem etwas. Auf dem iPhone nimmt ein Cookie
+  verschlüsselt (AES-256), auch unterwegs. Die Adresse allein nützt niemandem etwas. Damit die App den Link für Freunde
+  bauen kann, liegt auch der Code in der Seite, aber verschlüsselt mit sich selbst: Lesen kann ihn nur, wer ihn schon hat.
+  Ein kurzer oder leicht zu erratender Name fürs Thema wäre trotzdem unsicher. Auf dem iPhone nimmt ein Cookie
   den Code aus dem Link mit in die neue App (etwas anderes gibt Safari nicht weiter). Er verfällt nach einem Tag.
 - *Wege:* Mitteilungen gehen vom System direkt an Apple bzw. Google, der Verlauf liegt 12 Stunden bei ntfy.sh.
   Deine Anmeldung und deine Fragen nehmen einen anderen Weg, weil ntfy.sh fremde Webseiten nicht schreiben lässt:

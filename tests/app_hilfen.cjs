@@ -7,6 +7,8 @@ const readline = require("node:readline");
 const GERAET = { viewport: { width: 440, height: 956 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "de-DE", timezoneId: "Europe/Berlin",
   userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1" };
 
+const ANDROID = { ...GERAET, viewport: { width: 412, height: 915 }, userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36" }; // so meldet sich Chrome auf jedem Android-Handy
+
 async function umgebung(daten) {
   const kind = spawn("python3", [path.join(__dirname, "app_umgebung.py"), "0", ...(daten ? [daten] : [])], { stdio: ["pipe", "pipe", "inherit"] });
   const pushes = [], warten = [], fokus = {}, lagen = [];
@@ -75,4 +77,4 @@ async function lageZeigen(browser, u) {
   }
 }
 
-module.exports = { GERAET, attrappen, lageZeigen, umgebung };
+module.exports = { ANDROID, GERAET, attrappen, lageZeigen, umgebung };

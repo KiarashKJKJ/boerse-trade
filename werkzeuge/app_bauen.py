@@ -3,12 +3,13 @@
     NTFY_THEMA=… python werkzeuge/app_bauen.py _seite
 
 In die fertige Seite kommt nur Öffentliches: der Push-Schlüssel und ein Prüfwert, an dem die App erkennt,
-ob der eingetippte Code stimmt. Der Code selbst steht nirgends.
+ob der eingetippte Code stimmt. Der Code selbst steht nur verschlüsselt darin (siehe einladung).
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -28,6 +29,12 @@ def _eintragen(datei: Path, platz: str, wert: str) -> None:
     datei.write_text(text.replace(platz, wert), encoding="utf-8")
 
 
+def einladung(code: str) -> str:
+    """Der Code, verschlüsselt mit dem Schlüssel, der aus ihm selbst entsteht: Lesen kann ihn nur, wer ihn schon einmal bekommen
+    hat. Daraus baut die App unter „Freunde einladen“ den fertigen Link. Immer gleich lang, damit die Länge nichts verrät."""
+    return push.b64(push.einpacken([code, push.b64(os.urandom(48))[len(code):]], push.schluessel_aus_code(code).kanal, "einladung"))
+
+
 def bauen(ziel: Path, code: str, server: str, relays: list[str]) -> dict:
     quelle = WURZEL / "app"
     summe = hashlib.sha256()
@@ -38,7 +45,8 @@ def bauen(ziel: Path, code: str, server: str, relays: list[str]) -> dict:
     _eintragen(ziel / "sw.js", "__VERSION__", version)
     _eintragen(ziel / "index.html", "__SERVER__", " ".join([server, *relays]))  # nur mit diesen darf die App sprechen
     s = push.schluessel_aus_code(code)
-    konfig = {"server": server, "relays": relays, "vapid": s.vapid_oeffentlich, "pruefwert": s.pruefwert, "version": version}
+    konfig = {"server": server, "relays": relays, "vapid": s.vapid_oeffentlich, "pruefwert": s.pruefwert, "version": version,
+              "einladung": einladung(code)}
     (ziel / "konfig.json").write_text(json.dumps(konfig), encoding="utf-8")
     return konfig
 

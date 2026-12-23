@@ -246,6 +246,18 @@ def test_bauen_ohne_geheimnis(tmp_path):
     assert bauen(tmp_path / "noch-einmal", CODE, "https://ntfy.sh", [])["version"] == k["version"], "gleiche Dateien, gleiche Version"
 
 
+def test_einladung_liest_nur_wer_den_code_schon_hat():
+    """Für „Freunde einladen“ liegt der Code verschlüsselt in der öffentlichen Seite."""
+    from app_bauen import einladung
+    paket = push.unb64(einladung(CODE))
+    kanal = push.schluessel_aus_code(CODE).kanal
+    assert push.auspacken(paket, kanal, "einladung")[0] == CODE
+    assert push.auspacken(paket, push.schluessel_aus_code(CODE + "x").kanal, "einladung") is None, "falscher Code"
+    assert push.auspacken(paket, kanal, "stand") is None, "gilt nur als Einladung"
+    laengen = [len(einladung(c)) for c in ("kurz-x7", "boersen-k2v9x4w7q1zt", "Qm3v9x-Tz7Lw2_Kr8Ny5Bd4Hf6Gj1Pc0SaUeXiZoVtWqRbMgDhFkJlCnEyAs")]
+    assert max(laengen) - min(laengen) <= 6, f"die Länge verrät nichts über den Code: {laengen}"
+
+
 def test_link_zum_einrichten(monkeypatch):
     """Der Link in der ntfy-App bringt den Code mit – niemand muss ihn abtippen."""
     from signal_system import notify
