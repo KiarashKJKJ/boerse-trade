@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from signal_system import konsole_utf8
 from signal_system.config import kostenlos, lade_config
 from signal_system.live_engine import LiveEngine
+from signal_system import notify
 from signal_system.notify import app_adresse, app_relays, empfaenger, kanaele, ntfy_server, ntfy_thema, telegram_aktiv
 from signal_system.quellen import finnhub_aktiv, x_aktiv
 from signal_system.telegram_bot import verarbeite
@@ -150,6 +151,9 @@ def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: fl
         gelaufen = jetzt - beginn
         if gelaufen >= timedelta(minutes=dauer_minuten) and (uebergabe_moeglich(jetzt) or gelaufen >= LAENGSTENS):
             break
+        if notify.KONTINGENT.von_anderen_verbraucht and gelaufen >= timedelta(minutes=5):
+            print("ntfy nimmt von dieser Adresse heute nichts mehr an, andere Projekte auf GitHub haben das Limit verbraucht. Der nächste Lauf übernimmt gleich.")
+            break
         if jetzt >= naechster:
             naechster = jetzt + timedelta(seconds=intervall)
             verarbeite(engine, warten_s=0)
@@ -169,6 +173,8 @@ def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: fl
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
             f.write(f"weiter={'true' if weiter else 'false'}\n")
+    limit = notify.KONTINGENT
+    print(f"ntfy: {limit.summe} von 250 Nachrichten am Tag gebraucht, davon {limit.app} für die eigene App")
     print(f"Dauerlauf beendet ({uhr():%H:%M}). " + ("Nächster Lauf schließt an." if weiter else "Feierabend."))
     return 0
 

@@ -13,7 +13,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import eilnews, intraday, konjunktur
+from . import eilnews, intraday, konjunktur, notify
 from .alarme import Sprung, bestaetigt, finde_sprung, reaktion, sprung_schwelle
 from .app_kanal import jetzt_genau
 from .bilder import Linie, Marke
@@ -828,7 +828,7 @@ class Sofort:
         if self.app is None or not self.app.gebraucht():
             return
         takt = 60 * float((self.cfg["live"].get("app") or {}).get("stand_minuten", 4))
-        if self.app.gesendet > 150:  # ntfy erlaubt 250 Nachrichten am Tag: Meldungen gehen vor
+        if notify.KONTINGENT.app > 100:  # die Relays fallen aus, alles geht über ntfy: Dort gehen Meldungen vor
             takt *= 4
         alt = time.monotonic() - self._stand_zeit
         if alt < 15 or (alt < takt and not self._stand_sofort and not self.app.gerade_geoeffnet):

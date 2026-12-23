@@ -390,8 +390,10 @@ Steht bei einer Mitteilung **„Möglicherweise Spam“**, ist das der Filter vo
 - *Wege:* Mitteilungen gehen vom System direkt an Apple bzw. Google, der Verlauf liegt 12 Stunden bei ntfy.sh.
   Deine Anmeldung und deine Fragen nehmen einen anderen Weg, weil ntfy.sh fremde Webseiten nicht schreiben lässt:
   über mehrere öffentliche Nostr-Relays gleichzeitig (`benachrichtigung → app_relays`). Dort liegt die Anmeldung
-  wochenlang bereit, du kannst dich also auch nachts oder am Wochenende anmelden. Fällt ein Relay aus, genügt ein
-  anderes. `node werkzeuge/relays_messen.mjs --alle` zeigt, welche gerade taugen.
+  wochenlang bereit, du kannst dich also auch nachts oder am Wochenende anmelden. Auf demselben Weg kommen Startseite
+  und Antworten zurück, denn ntfy.sh nimmt nur 250 Nachrichten am Tag an, und die bleiben so für die Meldungen. Fallen
+  Relays aus, genügen zwei andere; reicht das nicht, springt ntfy ein.
+  `node werkzeuge/relays_messen.mjs --alle` zeigt, welche gerade taugen.
 - *Charts:* Der große Kerzen-Chart auf der Aktien-Seite läuft live mit, mit Kerzen von 1 Minute bis 1 Tag. Darunter
   lässt sich der Chart von TradingView aufklappen, zum Zoomen und Zeichnen. Er hinkt 15 Minuten hinterher, denn für
   Live-Kurse in eingebauten Charts verlangen die Börsen Geld von jeder einzelnen Website. Zum Feierabend legt das System

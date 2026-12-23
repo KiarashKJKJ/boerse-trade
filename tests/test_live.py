@@ -522,6 +522,29 @@ def test_umstellung_schliesst_alte_signale_einmal(umgebung):
     assert "(Umstellung auf 50-€-Stil)" in e.bilanz_text(_um(22, 20))
 
 
+def test_was_ntfy_nicht_mehr_annahm_schickt_der_naechste_lauf(umgebung, monkeypatch):
+    """Auf GitHub teilen sich viele Projekte eine Adresse. Ist deren Tageslimit bei ntfy verbraucht, darf kein Signal verloren gehen."""
+    from signal_system import notify
+    from signal_system.nachricht import Nachricht
+    u, e = umgebung, umgebung.engine
+    jetzt, geschickt = _um(16, 42), []
+    monkeypatch.setattr(live_engine, "sende", lambda n, cfg: geschickt.append(n.text) or not notify.KONTINGENT.leer)
+    e._an_alle(Nachricht("📰 kommt an", "news", zeit=jetzt))
+    notify.KONTINGENT.leer = True
+    e._an_alle(Nachricht("🟢 JETZT LONG KAUFEN: Nvidia (NVDA)\n50 €", "kauf", "NVDA", zeit=jetzt))
+    e._an_alle(Nachricht("⚡ Micron −1,0 % in 5 Minuten", "alarm", "MU", zeit=jetzt - timedelta(minutes=14)))
+    e._nachsenden(jetzt)
+    assert len(geschickt) == 3 and len(e.zustand["nachsenden"]) == 2, "von hier aus geht heute nichts mehr"
+    e.speichern()
+    monkeypatch.setattr(notify, "KONTINGENT", notify.Kontingent())
+    neu = live_engine.LiveEngine(u.cfg, senden=u.gesendet.append, kalender=e._kalender_fest, log=lambda t: None)
+    u.gesendet.clear()
+    neu._nachsenden(jetzt + timedelta(minutes=2))
+    assert u.gesendet == ["🟢 JETZT LONG KAUFEN: Nvidia (NVDA)\n50 €\n⏱ Von 16:42 Uhr, kommt wegen einer Störung erst jetzt."], "den alten Alarm nicht mehr"
+    neu._nachsenden(jetzt + timedelta(minutes=3))
+    assert len(u.gesendet) == 1 and neu.zustand["nachsenden"] == []
+
+
 def test_stand_jetzt_auf_wunsch(umgebung, monkeypatch):
     """„📍 Stand jetzt“: vor dem US-Start noch kein Kaufsignal, Kandidaten mit 50-€-Plan und Vorbörse."""
     u, e = umgebung, umgebung.engine

@@ -66,6 +66,8 @@ class Relay:
     def __init__(self, port: int = 0):
         self.eintraege: dict[tuple, dict] = {}
         self.abgelehnt: list[str] = []
+        self.voll = ""      # Grund, aus dem es gerade nichts annimmt
+        self.still = False  # wie am Wochenende: Was das System abgelegt hat, bekommt die App nicht
         self._leser: list[tuple] = []
         self._sperre = threading.RLock()
         self._server = serve(self._bedienen, "localhost", port)
@@ -81,29 +83,41 @@ class Relay:
         with self._sperre:
             if fach not in self.eintraege or self.eintraege[fach]["created_at"] < e["created_at"]:
                 self.eintraege[fach] = e
-            leser = [(ws, abo) for ws, abo, wer in self._leser if e["pubkey"] in wer]
+            leser = [(ws, abo) for ws, abo, filter_ in self._leser if self._passt(e, filter_)]
         for ws, abo in leser:
             try:
                 ws.send(json.dumps(["EVENT", abo, e]))
             except Exception:  # Leser ist weg
                 pass
 
+    def abreissen(self) -> None:
+        """Alle Leitungen der App brechen ab (sie fragt nach Fächern, das System nach dem Absender)."""
+        with self._sperre:
+            leitungen = [ws for ws, _, filter_ in self._leser if any("#d" in f for f in filter_)]
+        for ws in leitungen:
+            ws.close()
+
+    def _passt(self, e: dict, filter_: list[dict]) -> bool:
+        faecher = {t[1] for t in e["tags"] if t[0] == "d"}
+        return any(e["kind"] in f.get("kinds", [e["kind"]]) and e["pubkey"] in f.get("authors", [e["pubkey"]]) and e["created_at"] >= f.get("since", 0)
+                   and ("#d" not in f or (faecher & set(f["#d"]) and not self.still)) for f in filter_)
+
     def _bedienen(self, ws) -> None:
         try:
             for roh in ws:
                 art, *rest = json.loads(roh)
                 if art == "EVENT":
-                    grund = grund_zur_ablehnung(rest[0])
+                    grund = self.voll or grund_zur_ablehnung(rest[0])
                     if grund:
                         self.abgelehnt.append(grund)
                     ws.send(json.dumps(["OK", rest[0]["id"], not grund, grund]))
                     if not grund:
                         self.ablegen(rest[0])
                 elif art == "REQ":
-                    abo, wer = rest[0], rest[1]["authors"]
+                    abo, *filter_ = rest
                     with self._sperre:
-                        da = [e for e in self.eintraege.values() if e["pubkey"] in wer]
-                        self._leser.append((ws, abo, wer))
+                        da = [e for e in self.eintraege.values() if self._passt(e, filter_)]
+                        self._leser.append((ws, abo, filter_))
                     for e in da:
                         ws.send(json.dumps(["EVENT", abo, e]))
                     ws.send(json.dumps(["EOSE", abo]))

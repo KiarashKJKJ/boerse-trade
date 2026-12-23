@@ -639,6 +639,23 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await bild(n, "schein_nacht");
     await n.context().close();
   }
+  if (!daten) { // So war es am 23.12.2026: Das Tageslimit bei ntfy ist verbraucht. Startseite und Antworten kommen trotzdem, denn sie gehen über die Relays
+    const w = await seite("light", { standalone: true, push: false }), standZeit = async () => (await w.evaluate(() => Speicher.wert("stand")))?.t || 0;
+    u.befehl("ntfy voll");
+    await w.goto(u.adresse + "#code=" + u.code);
+    await w.getByRole("button", { name: /Später|Los geht/ }).click();
+    await w.locator(".zustand", { hasText: "Live" }).waitFor();
+    const vorher = await standZeit();
+    u.befehl("stand");
+    const frisch = await bis(async () => (await standZeit()) > vorher), weg = await w.evaluate(async () => (await Speicher.wert("stand")).weg);
+    await w.getByRole("button", { name: "Stand jetzt" }).click();
+    const geantwortet = await w.getByText("Stand jetzt 17:05").first().waitFor().then(() => true, () => false);
+    pruefe("Tageslimit bei ntfy verbraucht: Startseite und Antworten kommen trotzdem an", frisch && weg === "relay" && geantwortet, `${frisch} · ${weg} · ${geantwortet}`);
+    u.befehl("ntfy geht");
+    const { ntfy } = JSON.parse(await u.lage());
+    pruefe("Über ntfy gehen nur noch die Meldungen selbst, der erste Stand und der vor jedem Feierabend", ntfy.stand <= 4 && ntfy.daten < 40, JSON.stringify(ntfy));
+    await w.context().close();
+  }
   const breite = await h.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   pruefe("Nichts ragt seitlich heraus", breite <= 0, `${breite} px`);
   await probe.schluss();

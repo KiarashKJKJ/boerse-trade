@@ -96,6 +96,8 @@ async function bis(tun, sekunden, pause = 100) {
   await s.getByRole("button", { name: "Stand jetzt" }).click();
   await s.getByText("Stand jetzt 17:05").first().waitFor().catch(() => {});
   pruefe("Antwort auf eine Frage über den echten Server", (await s.getByText("Stand jetzt 17:05").count()) > 0, `${((Date.now() - t1) / 1000).toFixed(1)} s`);
+  const weg = await bis(async () => (await s.evaluate(async () => (await Speicher.wert("stand"))?.weg)) === "relay", 20, 300);
+  pruefe("Startseite kommt über die Relays, ntfy bleibt für die Meldungen frei", Boolean(weg));
   await bild("start");
 
   // Aktien-Seite: Der eigene Kerzen-Chart läuft mit den echten Kursen weiter

@@ -1,9 +1,51 @@
-// Datenkanal zum System: verpasste Meldungen nachladen und live mitlesen (über ntfy), Fragen stellen (rueckweg.js).
-// Alles ist verschlüsselt; die Server dazwischen sehen nur Zeichensalat.
+// Datenkanal zum System: verpasste Meldungen nachladen und live mitlesen (über ntfy), Startseite und Antworten (über Relays, ersatzweise
+// auch ntfy), Fragen stellen (rueckweg.js). Alles ist verschlüsselt; die Server dazwischen sehen nur Zeichensalat.
 import { auspacken, b64, einpacken, unb64 } from "./krypto.js";
 
+const FAECHER = 12; // so viele Antworten liegen auf den Relays nebeneinander (wie in app_kanal.py)
+
+/** Liest bei einem Relay mit, was das System dort ablegt, und verbindet sich von selbst neu. */
+class Leitung {
+  constructor(adresse, frage, beiEintrag, beiZustand) {
+    Object.assign(this, { adresse, frage, beiEintrag, beiZustand, da: false, pause: 3000 });
+    this.auf();
+  }
+
+  auf() {
+    let ws;
+    try { ws = this.ws = new WebSocket(this.adresse); } catch { return; }
+    let seit = Infinity;
+    ws.onopen = () => { seit = Date.now(); ws.send(this.frage()); this._ist(true); };
+    ws.onmessage = ({ data }) => {
+      let m = [];
+      try { m = JSON.parse(data); } catch { /* fremde Zeile */ }
+      if (m[0] === "EVENT" && m[2]) this.beiEintrag(m[2]);
+      else if (m[0] === "CLOSED") ws.close();
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this._ist(false);
+      if (Date.now() - seit > 30_000) this.pause = 3000; // sonst lehnt es uns wohl ab: immer seltener fragen
+      this.wecker = setTimeout(() => this.auf(), this.pause);
+      this.pause = Math.min(120_000, this.pause * 2);
+    };
+  }
+
+  _ist(da) {
+    this.da = da;
+    this.beiZustand();
+  }
+
+  zu() {
+    clearTimeout(this.wecker);
+    const ws = this.ws;
+    this.ws = null;
+    ws?.close();
+  }
+}
+
 export class Kanal {
-  /** beiDaten(meldungen, kennung), beiStand(stand), beiVerbindung(an): werden aufgerufen, sobald etwas ankommt. */
+  /** beiDaten(meldungen, kennung), beiStand(stand, weg), beiVerbindung(an): werden aufgerufen, sobald etwas ankommt. */
   constructor(server, relays, schluessel, { beiDaten, beiStand, beiVerbindung, letzte }) {
     Object.assign(this, { server: server.replace(/\/$/, ""), relays, s: schluessel, beiDaten, beiStand, beiVerbindung });
     this.letzte = letzte || "12h"; // ab hier nachladen (ntfy hebt Nachrichten 12 Stunden auf)
@@ -11,6 +53,8 @@ export class Kanal {
     this.strom = null;
     this.gehoert = 0; // wann zuletzt ein Lebenszeichen vom Server kam
     this.pause = 5000;
+    this.leitungen = [];
+    this.gesehen = new Set();
   }
 
   async _holen(thema, since) {
@@ -19,9 +63,47 @@ export class Kanal {
     for (const zeile of (await r.text()).split("\n")) if (zeile) await this._annehmen(JSON.parse(zeile));
   }
 
+  /** Bei allen Relays mitlesen. Dasselbe kommt also mehrfach, dafür darf fast jedes davon ausfallen. */
+  async _mitlesen() {
+    const lauf = (this.lauf = {});
+    this.erneuert = Date.now();
+    const { ART, systemAbsender } = await import("./rueckweg.js"); // erst hier: Die App startet dadurch schneller
+    this.system ||= await systemAbsender(this.s.rueckweg);
+    if (this.lauf !== lauf) return; // inzwischen getrennt oder neu begonnen
+    for (const l of this.leitungen) l.zu();
+    const von = { authors: [this.system], kinds: [ART] };
+    const frage = () => JSON.stringify(["REQ", "app", { ...von, "#d": ["stand"] }, // Antworten nur, wenn sie eben erst kamen
+      { ...von, "#d": Array.from({ length: FAECHER }, (_, i) => `antwort-${i}`), since: Math.floor(Date.now() / 1000) - 120, limit: 4 }]);
+    this.leitungen = this.relays.map((r) => new Leitung(r, frage, (e) => this._vomRelay(e).catch(() => {}), () => this._zustand()));
+  }
+
+  async _vomRelay(e) {
+    if (this.gesehen.has(e.id)) return;
+    this.gesehen.add(e.id);
+    if (this.gesehen.size > 300) this.gesehen = new Set([...this.gesehen].slice(-150));
+    this.erneuert = Date.now();
+    if (e.tags.some((t) => t[0] === "d" && t[1] === "stand")) {
+      const stand = await auspacken(unb64(e.content), this.s.kanal, "stand");
+      if (stand) this.beiStand(stand, "relay");
+      return;
+    }
+    const liste = await auspacken(unb64(e.content), this.s.kanal, "daten");
+    if (Array.isArray(liste)) await this.beiDaten(liste);
+  }
+
+  _zustand() {
+    this.beiVerbindung(Boolean(this.ntfyDa) || this.leitungen.some((l) => l.da));
+  }
+
   /** Live mitlesen und dabei alles Verpasste holen. */
   async verbinden() {
     this.trennen();
+    this._mitlesen().catch(() => {});
+    await this._ntfy();
+  }
+
+  async _ntfy() {
+    this.strom?.close();
     const strom = (this.strom = new EventSource(`${this.server}/${this.s.daten},${this.s.stand}/sse`));
     const lebt = () => { this.gehoert = Date.now(); };
     lebt();
@@ -30,16 +112,18 @@ export class Kanal {
       lebt();
       if (e.data !== undefined) return; // ntfy schickt zusätzlich eine eigene Nachricht namens „open“
       this.pause = 5000;
-      this.beiVerbindung(true);
+      this.ntfyDa = true;
+      this._zustand();
       // Was zwischen dem ersten Nachladen und dem Start des Stroms kam, oder während die Leitung weg war
       this._holen(this.s.daten, this.letzte).catch(() => {});
       this._holen(this.s.stand, "latest").catch(() => {});
     };
     strom.onerror = () => {
-      this.beiVerbindung(false);
+      this.ntfyDa = false;
+      this._zustand();
       // Meist verbindet sich der Browser von selbst neu. Hat der Server abgelehnt (z. B. überlastet), müssen wir es tun.
       if (strom.readyState !== EventSource.CLOSED || this.strom !== strom) return;
-      this.wecker = setTimeout(() => this.verbinden().catch(() => {}), this.pause);
+      this.wecker = setTimeout(() => this._ntfy().catch(() => {}), this.pause);
       this.pause = Math.min(120_000, this.pause * 2);
     };
     strom.onmessage = (e) => {
@@ -47,18 +131,23 @@ export class Kanal {
       try { this._annehmen(JSON.parse(e.data)); } catch { /* fremde Zeile */ }
     };
     const ergebnis = await Promise.allSettled([this._holen(this.s.stand, "latest"), this._holen(this.s.daten, this.letzte)]);
-    if (ergebnis.every((x) => x.status === "rejected")) throw ergebnis[0].reason;
+    if (ergebnis.every((x) => x.status === "rejected") && !this.leitungen.some((l) => l.da)) throw ergebnis[0].reason;
   }
 
   trennen() {
     clearTimeout(this.wecker);
     this.strom?.close();
     this.strom = null;
+    this.ntfyDa = false;
+    this.lauf = null;
+    for (const l of this.leitungen) l.zu();
+    this.leitungen = [];
   }
 
   /** Still abgerissene Verbindung (Netzwechsel, Ruhezustand) erkennen und erneuern. */
   pruefen() {
     if (this.strom && Date.now() - this.gehoert > 110_000) this.verbinden().catch(() => {});
+    else if (this.strom && Date.now() - this.erneuert > 330_000) this._mitlesen().catch(() => {}); // alle vier Minuten käme sonst ein neuer Stand
   }
 
   async _annehmen(e) {
@@ -66,7 +155,7 @@ export class Kanal {
     const inhalt = String(e.message || "");
     if (e.topic === this.s.stand) {
       const stand = await auspacken(unb64(inhalt), this.s.kanal, "stand");
-      if (stand) this.beiStand(stand);
+      if (stand) this.beiStand(stand, "ntfy");
       return;
     }
     const [kennung, nr, anzahl] = inhalt.split(".", 3);

@@ -1,7 +1,8 @@
 """Verbindung zur eigenen App: Push an die angemeldeten Handys, Verlauf zum Nachladen, Fragen aus der App.
 
-  System -> App   Push direkt über Apple/Google (kommt sofort) und derselbe Inhalt im Datenkanal (ntfy, 12 Stunden)
-  App -> System   Anmeldung und Fragen wie „Stand jetzt“ über öffentliche Relays (siehe rueckweg.py)
+  System -> App   Meldungen: Push direkt über Apple/Google (kommt sofort) und derselbe Inhalt im Datenkanal (ntfy, 12 Stunden)
+                  Startseite und Antworten: über öffentliche Relays (siehe rueckweg.py), nur ersatzweise über ntfy
+  App -> System   Anmeldung und Fragen wie „Stand jetzt“ über dieselben Relays
 
 Ist kein geheimes Thema eingestellt (NTFY_THEMA), bleibt das alles aus.
 """
@@ -19,7 +20,7 @@ from typing import Callable, Iterable
 
 import requests
 
-from . import push
+from . import notify, push
 from .config import ordner
 from .nachricht import ARTEN, Nachricht
 from .rueckweg import Rueckweg
@@ -31,6 +32,10 @@ NEU_S = 180                    # so lange gilt eine Anmeldung als frisch: Google
 FRAGE_GUELTIG_S = 5 * 60       # ältere Fragen nicht mehr beantworten
 FRAGEN_JE_MINUTE = 30          # Schutz vor Dauerfeuer, je Handy
 STAND_GRENZE = 4000            # die Startseite muss in eine einzige ntfy-Nachricht passen
+STAND_NTFY_S = 15 * 60         # so oft geht sie zusätzlich über ntfy, für Handys, die gerade kein Relay erreichen
+FAECHER = 12                   # so viele Antworten liegen auf den Relays höchstens nebeneinander (wie in app/kanal.js)
+ANTWORT_GUELTIG_S = 600
+NTFY_FUER_DIE_APP = 170        # hat ein Lauf so viel über ntfy geschickt, bleibt der Rest des Tageslimits für die Meldungen
 FOKUS_AKTIEN = 3               # mehr Aktien im Fokus eines Handys wären zu viele Meldungen
 
 
@@ -107,7 +112,8 @@ class AppKanal:
         self._weg: dict[str, float] = {}  # abgemeldete Handys und seit wann
         self._ohne_push: dict[str, dict] = {}  # Kennung -> Fokus und wann die App zuletzt offen war (ohne Mitteilungen, etwa am Rechner)
         self._laden()
-        self.rueckweg = Rueckweg(list(relays), self.s.absender, self._aufnehmen, log)
+        self.rueckweg = Rueckweg(list(relays), self.s.absender, self._aufnehmen, log, self.s.hinweg)
+        self._fach, self._stand_ntfy = 0, -1e9
         self._eingang: queue.Queue[dict] = queue.Queue(maxsize=200)
         self._gesehen: dict[str, bool] = {}
         self._pool = ThreadPoolExecutor(max_workers=12, thread_name_prefix="push")
@@ -117,7 +123,6 @@ class AppKanal:
         self._wege: list[float] = []      # so viele Sekunden waren Fragen und Käufe vom Handy hierher unterwegs
         self.zuletzt_offen = 0.0          # wann zuletzt jemand die App geöffnet hat
         self.gerade_geoeffnet = False     # dann gleich eine frische Startseite schicken
-        self.gesendet = 0                 # Nachrichten im Datenkanal (ntfy erlaubt 250 am Tag)
         self._stand_sperre, self._neuester_stand = threading.Lock(), 0.0
 
     # ------------------------------------------------------------ angemeldete Handys (verschlüsselt gespeichert)
@@ -281,7 +286,8 @@ class AppKanal:
 
     def antworten(self, frage: dict, n: Nachricht) -> bool:
         """Antwort nur für das Handy, das gefragt hat: Ist die App offen, erscheint sie direkt darin, sonst als Push."""
-        ok = self.verlauf([{**n.fuer_app(), "an": frage["von"], "fr": frage.get("name", "")}], n.id)
+        inhalt = [{**n.fuer_app(), "an": frage["von"], "fr": frage.get("name", "")}]
+        ok = self._ueber_relays(inhalt) or self._ueber_ntfy(inhalt, n.id, wichtig=False)
         return ok if frage.get("offen") else self.an_eines(frage["von"], n) or ok
 
     def nur_an(self, kennung: str, n: Nachricht, immer: bool = False) -> bool:
@@ -328,20 +334,31 @@ class AppKanal:
         return False
 
     def verlauf(self, inhalte: list[dict], kennung: str) -> bool:
-        """Verschlüsselt in den Datenkanal legen. Die App holt sich dort alles, was sie verpasst hat."""
-        teile = push.in_teile(push.einpacken(inhalte, self.s.kanal, "daten"), kennung)
-        return all([self._in_den_kanal(self.s.thema_daten, teil) for teil in teile])
+        """Verschlüsselt in den Datenkanal legen. Die App holt sich dort alles, was sie verpasst hat. Nimmt ntfy nichts mehr an, bekommt es
+        wenigstens, wer die App gerade offen hat."""
+        return self._ueber_ntfy(inhalte, kennung) or self._ueber_relays(inhalte)
 
-    def _in_den_kanal(self, thema: str, text: str) -> bool:
+    def _ueber_relays(self, inhalte: list[dict]) -> bool:
+        with self._sperre:
+            self._fach = (self._fach + 1) % FAECHER
+            fach = f"antwort-{self._fach}"
+        return self.rueckweg.ablegen(fach, push.b64(push.einpacken(inhalte, self.s.kanal, "daten")), ANTWORT_GUELTIG_S)
+
+    def _ueber_ntfy(self, inhalte: list[dict], kennung: str, wichtig: bool = True) -> bool:
+        teile = push.in_teile(push.einpacken(inhalte, self.s.kanal, "daten"), kennung)
+        return all([self._in_den_kanal(self.s.thema_daten, teil, wichtig) for teil in teile])
+
+    def _in_den_kanal(self, thema: str, text: str, wichtig: bool = True) -> bool:
+        limit = notify.KONTINGENT
+        if limit.leer or (not wichtig and limit.summe >= NTFY_FUER_DIE_APP):
+            return False
         for versuch in range(2):
             try:
                 r = requests.post(self.server, json={"topic": thema, "message": text, "priority": 1},
                                   headers={"Firebase": "no"}, timeout=15)
-                self.gesendet += 1
-                if r.ok:
+                if not (grund := limit.zaehlen(r, app=True)):
                     return True
-                grund = f"HTTP {r.status_code}"
-                if r.status_code not in (429, 500, 502, 503, 504):
+                if limit.leer or r.status_code not in (429, 500, 502, 503, 504):
                     break
             except requests.RequestException as e:
                 grund = type(e).__name__
@@ -370,4 +387,9 @@ class AppKanal:
                 text = push.b64(push.einpacken({**daten, "w": werte}, self.s.kanal, "stand"))
                 if len(text) <= STAND_GRENZE:
                     break
-            return self._in_den_kanal(self.s.thema_stand, text)
+            schluss = bool(daten.get("aus"))  # der letzte vor Feierabend: Den sieht die App auch noch nach dem Wochenende
+            ok = self.rueckweg.ablegen("stand", text, 4 * 86400 if schluss else OFFEN_S)
+            if not ok or schluss or time.monotonic() - self._stand_ntfy > STAND_NTFY_S:
+                self._stand_ntfy = time.monotonic()
+                ok = self._in_den_kanal(self.s.thema_stand, text, wichtig=schluss) or ok
+            return ok

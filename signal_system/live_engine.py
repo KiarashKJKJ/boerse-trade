@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from . import marktnews
+from . import marktnews, notify
 from .alarme import bestaetigt, reaktion
 from .bedienung import Bedienung
 from .bilder import HOCH, RUNTER, Linie, Marke
@@ -82,6 +82,7 @@ STANDARD_ZUSTAND = {
     "telegram_offset": 0, "befehle_gesetzt": False, "gewarnt": [], "einstiege": {}, "news_sperre": {},
     "news_voll": "", "beobachtet": {}, "begruesst": "", "vorgewarnt": [], "fokus": {},
     "vorgewarnt_um": "", "titel_genannt": [], "sprung": {}, "schlagzeilen": {}, "news_gesendet": [], "news_zeiten": [], "news_gesehen": [],
+    "nachsenden": [],
 }
 
 
@@ -243,7 +244,7 @@ class LiveEngine(Sofort, Bedienung):
             return
         if self.app is not None and not n.nur_ntfy:
             self._sendungen.append(self._app_pool.submit(self._sicher_senden, self.app.senden, n))
-        self._sendungen.append(self._sendepool.submit(self._sicher_senden, lambda x: sende(x, self.cfg), n))
+        self._sendungen.append(self._sendepool.submit(self._sicher_senden, self._an_alle, n))
         self._sendungen = [f for f in self._sendungen if not f.done()]
         self._stand_sofort = self._stand_sofort or art in ("kauf", "verkauf")
 
@@ -257,6 +258,22 @@ class LiveEngine(Sofort, Bedienung):
         self._sendungen = [f for f in self._sendungen if not f.done()]
         self._sendungen.append(self._app_pool.submit(self._sicher_senden, lambda x: self.app.nur_an(handy, x, immer), n))
         self._ungespeichert = True
+
+    def _an_alle(self, n: Nachricht):
+        """Über ntfy (und Telegram). Ist das Tageslimit dieser Adresse verbraucht, übernimmt der nächste Lauf die Meldung (_nachsenden)."""
+        if not sende(n, self.cfg) and notify.KONTINGENT.leer:
+            self.zustand["nachsenden"] = [*self.zustand["nachsenden"], {"t": n.zeit.isoformat(), "x": n.text, "a": n.art, "s": n.symbol}][-12:]
+            self._ungespeichert = True
+
+    def _nachsenden(self, jetzt: datetime):
+        """Was der letzte Lauf bei ntfy nicht mehr losgeworden ist. In der eigenen App steht es schon."""
+        if notify.KONTINGENT.leer or not self.zustand["nachsenden"]:
+            return
+        liste, self.zustand["nachsenden"] = self.zustand["nachsenden"], []
+        for x in liste:
+            zeit = datetime.fromisoformat(x["t"]).astimezone(BERLIN)
+            if jetzt - zeit < timedelta(minutes=15):
+                self.senden(f"{x['x']}\n⏱ Von {zeit:%H:%M} Uhr, kommt wegen einer Störung erst jetzt.", art=x["a"], symbol=x["s"], nur_ntfy=True)
 
     def _sicher_senden(self, weg: Callable, n: Nachricht):
         try:
@@ -455,7 +472,7 @@ class LiveEngine(Sofort, Bedienung):
         self._neuer_tag(jetzt)
         self._fokus_anwenden(jetzt)
         self._markt_ik = {}
-        schritte = (self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._makro_danach, self._markt_check,
+        schritte = (self._nachsenden, self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._makro_danach, self._markt_check,
                     self._tipps, self._us_eroeffnung, self._fokus_meldungen, self._eilnews if self.ticker is not None else self._news,
                     self._positionen, self._eigene_positionen, self._einstiege, self._marktupdate, self._abendbilanz, self._knoepfe_erklaeren, self._app_stand)
         if self.fokus_aktiv(jetzt):

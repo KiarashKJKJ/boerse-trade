@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from hilfen import BERLIN, FakeAntwort
-from signal_system import app_kanal, push
+from signal_system import app_kanal, notify, push, rueckweg
 from signal_system.app_kanal import AppKanal, push_inhalt
 from signal_system.bilder import Linie, Marke
 from signal_system.nachricht import Chart, Nachricht
@@ -503,6 +503,98 @@ def test_rueckweg_liest_bei_mehreren_relays_mit(aufbau):
         assert [f["name"] for f in gefragt + k.fragen()] == ["jetzt"], "von zwei Relays, aber nur einmal"
     finally:
         k.beenden(); a.beenden(); b.beenden()
+
+
+def test_unterschrift_wie_im_standard():
+    """BIP 340: das erste Beispiel aus dem Standard, dazu Stichproben mit einer unabhängigen Prüfung."""
+    from relay_nachbau import grund_zur_ablehnung
+    drei = ec.derive_private_key(3, ec.SECP256K1())
+    assert rueckweg.unterschreiben(drei, bytes(32), bytes(32)).hex().upper() == (
+        "E907831F80848D1069A5371B402410364BDF1C5F8307B0084C55F1CE2DCA8215" "25F66A4A85EA8B71E482A74F382D2CE5EBEEE8FDB2172F477DF4900D310536C0")
+    for i in range(12):
+        geheim = push.schluessel_aus_code(CODE).hinweg if i % 2 else ec.generate_private_key(ec.SECP256K1())
+        assert grund_zur_ablehnung(rueckweg.eintrag(geheim, f"fach-{i}", "Inhalt mit „Umlauten“ äöü €", 600, int(time.time()))) == ""
+
+
+@pytest.fixture
+def mit_relays(aufbau):
+    """Dasselbe System, mit zwei Relays verbunden."""
+    from relay_nachbau import Relay
+    a, b = Relay(), Relay()
+    k = AppKanal(CODE, ADRESSE, relays=[a.adresse, b.adresse], log=aufbau.protokoll.append)
+    k.starten()
+    ende = time.monotonic() + 5
+    while len(k.rueckweg.verbunden) < 2 and time.monotonic() < ende:
+        threading.Event().wait(0.01)
+    aufbau.k, aufbau.relays = k, (a, b)
+    yield aufbau
+    k.beenden(); a.beenden(); b.beenden()
+
+
+def abgelegt(relay, k: AppKanal, zweck: str) -> dict:
+    """Fach -> Inhalt, wie ihn die App dort liest."""
+    alle = {e["tags"][0][1]: push.auspacken(push.unb64(e["content"]), k.s.kanal, zweck) for e in relay.eintraege.values()}
+    return {fach: d for fach, d in alle.items() if d is not None}
+
+
+def test_startseite_und_antworten_gehen_ueber_die_relays(mit_relays):
+    """ntfy.sh nimmt nur 250 Nachrichten am Tag an. Am 23.12.2026 waren sie um 16:41 Uhr aufgebraucht, und 15 Minuten lang kam nichts mehr an."""
+    k, netz, (a, b) = mit_relays.k, mit_relays.netz, mit_relays.relays
+    for i in range(20):
+        assert k.stand({"l": f"Stand {i}"})
+        assert k.antworten({"von": "h1", "name": "aktie", "offen": True}, Nachricht(f"🔎 Nvidia +{i} %", "antwort", "NVDA"))
+    for relay in (a, b):
+        assert abgelegt(relay, k, "stand")["stand"]["l"] == "Stand 19", "auch mehrere in derselben Sekunde: Der neueste bleibt liegen"
+        antworten = abgelegt(relay, k, "daten")
+        assert set(antworten) == {f"antwort-{i}" for i in range(app_kanal.FAECHER)}, "alte werden überschrieben"
+        offen = json.dumps(list(relay.eintraege.values()))
+        assert not any(geheim in offen for geheim in (k.s.thema_daten, k.s.thema_stand, CODE)), "die Namen der ntfy-Themen gehen niemanden etwas an"
+        assert {d[0]["h"] for d in antworten.values()} == {f"🔎 Nvidia +{i} %" for i in range(8, 20)} and all(d[0]["an"] == "h1" for d in antworten.values())
+        assert relay.abgelehnt == []
+    assert [v["topic"] for v in netz.kanal] == [k.s.thema_stand], "über ntfy geht nur alle 15 Minuten einer mit"
+    k._stand_ntfy -= app_kanal.STAND_NTFY_S
+    k.stand({"l": "nach einer Viertelstunde"})
+    k.stand({"l": "Feierabend", "aus": 1})
+    assert len(netz.kanal) == 3 and notify.KONTINGENT.app == 3
+    letzter = next(e for e in a.eintraege.values() if e["tags"][0][1] == "stand")
+    assert int(letzter["tags"][1][1]) - letzter["created_at"] == 4 * 86400, "den letzten vor Feierabend sieht die App noch nach dem Wochenende"
+    # Meldungen bleiben im Verlauf bei ntfy: Dort holt die App nach, was sie in den letzten 12 Stunden verpasst hat
+    k.senden(Nachricht("📰 Nvidia: Testmeldung", "news", "NVDA"))
+    assert netz.kanal[-1]["topic"] == k.s.thema_daten
+
+
+def test_nehmen_die_relays_nichts_an_geht_es_ueber_ntfy(mit_relays):
+    k, netz, b = mit_relays.k, mit_relays.netz, mit_relays.relays[1]
+    b.voll = "rate-limited: you are noting too much"
+    frage = {"von": "h1", "name": "jetzt", "offen": True}
+    k.rueckweg.ablegen = lambda *x, ablegen=k.rueckweg.ablegen: ablegen(*x, frist=0.3)
+    for _ in range(2):
+        assert k.antworten(frage, Nachricht("📍 Stand jetzt 17:05", "antwort"))
+    assert [v["topic"] for v in netz.kanal] == [k.s.thema_daten] * 2, "eines von zweien genügt nicht: Vielleicht erreicht die App gerade dieses nicht"
+    assert [t for t in mit_relays.protokoll if "nimmt etwas nicht an" in t] == [f"App: {b.adresse} nimmt etwas nicht an (rate-limited)"], "einmal genügt"
+    # Dann hebt es bei ntfy den Rest des Tageslimits für die Meldungen auf
+    notify.KONTINGENT.meldungen = app_kanal.NTFY_FUER_DIE_APP
+    assert not k.antworten(frage, Nachricht("📍 Stand jetzt 17:06", "antwort")) and not k.stand({"l": "x"}) and len(netz.kanal) == 2
+    k.senden(Nachricht("📰 Nvidia: Testmeldung", "news", "NVDA"))
+    k.stand({"l": "Feierabend", "aus": 1})
+    assert [v["topic"] for v in netz.kanal[2:]] == [k.s.thema_daten, k.s.thema_stand]
+
+
+def test_tageslimit_bei_ntfy_erreicht(mit_relays, monkeypatch):
+    """Wer die App offen hat, bekommt trotzdem alles. Und es fragt nicht immer wieder vergeblich nach."""
+    k, (a, _), versuche = mit_relays.k, mit_relays.relays, []
+
+    def voll(url, json=None, headers=None, timeout=None):
+        versuche.append(json["topic"])
+        return FakeAntwort(429, {"code": 42908, "http": 429, "error": "limit reached: daily message quota reached"})
+
+    monkeypatch.setattr(app_kanal.requests, "post", voll)
+    k.senden(Nachricht("📰 Nvidia: Testmeldung", "news", "NVDA"))
+    assert notify.KONTINGENT.leer and versuche == [k.s.thema_daten], "nicht noch einmal versuchen"
+    assert [d[0]["h"] for d in abgelegt(a, k, "daten").values()] == ["📰 Nvidia: Testmeldung"]
+    k._stand_ntfy = -1e9
+    assert k.stand({"l": "x"}) and len(versuche) == 1
+    assert "App-Datenkanal: HTTP 429, Tageslimit erreicht" in mit_relays.protokoll
 
 
 def test_startseite_nur_im_datenkanal(aufbau):

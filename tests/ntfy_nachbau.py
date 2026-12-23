@@ -26,6 +26,7 @@ class Nachbau:
         self.abgerissen = 0  # wie oft alle Leitungen schon abgebrochen sind
         self.anfragen: list[str] = []
         self.troedelt: set[str] = set()  # diese Pfade antworten erst nach 8 Sekunden
+        self.voll = False   # das Tageslimit ist verbraucht
         self.still = False  # wie am Wochenende: Es liegt nichts bereit, und es kommt auch nichts
 
     def dazu(self, d: dict) -> dict:
@@ -96,6 +97,8 @@ def server(nachbau: Nachbau, port: int = 0) -> ThreadingHTTPServer:
                 self.send_response(403)
                 self.send_header("Content-Length", "0")
                 return self.end_headers()
+            if nachbau.voll:
+                return self._antwort(b'{"code":42908,"http":429,"error":"limit reached: daily message quota reached"}', code=429)
             if not pfad:
                 d = json.loads(koerper)
                 if len(d.get("message", "").encode()) > 4096:

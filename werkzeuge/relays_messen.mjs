@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Misst, welche Nostr-Relays für den Rückweg der App taugen: Annehmen sie unsere Einträge, kommen die beim
-// Mitleser sofort an, und liegen sie danach noch da? Legt je Relay nur einen kleinen Zufalls-Eintrag ab.
+// Misst, welche Nostr-Relays zwischen App und System taugen: Annehmen sie unsere Einträge, kommen die beim
+// Mitleser sofort an, und liegen sie danach noch da? Legt je Relay nur einen Zufalls-Eintrag ab: erst so groß wie eine
+// Anmeldung, dann so groß wie eine Antwort mit allen Kerzen. Gelesen wird wie im System (Absender) und wie in der App (Fach).
 //
 //   node werkzeuge/relays_messen.mjs                    die eingestellten Relays (config.yaml)
 //   node werkzeuge/relays_messen.mjs --alle             dazu bekannte andere, falls mal eins ersetzt werden muss
@@ -18,15 +19,15 @@ const BEKANNT = ["relay.damus.io", "nos.lol", "relay.primal.net", "relay.nostr.b
 let relays = process.argv.slice(2).filter((a) => a.startsWith("ws"));
 if (!relays.length) relays = readFileSync(new URL("../config.yaml", import.meta.url), "utf8").match(/wss:\/\/[\w./-]+/g) || [];
 if (process.argv.includes("--alle")) relays = [...new Set([...relays, ...BEKANNT])];
-const saat = new Uint8Array(randomBytes(48));
-const inhalt = () => randomBytes(360).toString("base64url"); // so groß wie eine echte Anmeldung
+const saat = new Uint8Array(randomBytes(48)), fach = "messung-" + randomBytes(9).toString("base64url");
+const inhalt = (bytes) => randomBytes(bytes).toString("base64url");
 const mitFrist = (p, ms, was) => Promise.race([p, new Promise((_, f) => setTimeout(() => f(new Error(was)), ms))]);
 
 async function messen(relay) {
   const e = { relay, verbunden: "", angenommen: "", live: "", liegt: "", hinweis: "" };
   let ws;
   try {
-    const erster = await eintrag(saat, "messung", inhalt(), 900), zweiter = await eintrag(saat, "messung", inhalt(), 900);
+    const erster = await eintrag(saat, fach, inhalt(360), 900), zweiter = await eintrag(saat, fach, inhalt(5200), 900);
     let t = Date.now();
     ws = new WebSocket(relay);
     const gelesen = [], warten = new Set();
@@ -40,9 +41,8 @@ async function messen(relay) {
     const bis = (pruefe, ms, was) => mitFrist(new Promise((ok) => { const w = (m) => { if (pruefe(m)) { warten.delete(w); ok(m); } }; warten.add(w); }), ms, was);
     await mitFrist(new Promise((ok, f) => { ws.onopen = ok; ws.onerror = () => f(new Error("keine Verbindung")); }), 8000, "verbindet nicht");
     e.verbunden = Date.now() - t;
-    const filter = { authors: [erster.pubkey], kinds: [ART] };
     const bereit = bis((m) => m[0] === "EOSE" && m[1] === "a", 6000, "Abfrage wird nicht beantwortet");
-    ws.send(JSON.stringify(["REQ", "a", filter]));
+    ws.send(JSON.stringify(["REQ", "a", { authors: [erster.pubkey], kinds: [ART] }]));
     await bereit;
     for (const x of [erster, zweiter]) {
       const da = bis((m) => m[0] === "EVENT" && m[1] === "a" && m[2].id === x.id, 8000, "kommt beim Mitleser nicht an");
@@ -55,7 +55,7 @@ async function messen(relay) {
     }
     await new Promise((r) => setTimeout(r, 1500));
     const fertig = bis((m) => m[0] === "EOSE" && m[1] === "b", 6000, "zweite Abfrage wird nicht beantwortet");
-    ws.send(JSON.stringify(["REQ", "b", filter]));
+    ws.send(JSON.stringify(["REQ", "b", { kinds: [ART], "#d": [fach] }]));
     await fertig;
     const da = gelesen.filter((m) => m[1] === "b").map((m) => m[2].id);
     e.liegt = da.length === 1 && da[0] === zweiter.id ? "ja" : `${da.length} Einträge${da.includes(zweiter.id) ? "" : ", neuester fehlt"}`;

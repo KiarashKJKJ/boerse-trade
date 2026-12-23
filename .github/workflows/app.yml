@@ -139,10 +139,10 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: bash werkzeuge/browser_holen.sh chrome
-      - name: Relays für den Rückweg der App messen
-        if: always() && inputs.bilder
+      - name: Relays zwischen App und System messen
+        if: always()
         continue-on-error: true
-        run: node --version && node werkzeuge/relays_messen.mjs --alle
+        run: node --version && node werkzeuge/relays_messen.mjs ${{ inputs.bilder && '--alle' || '' }}
       - name: Mitteilungen in Chrome erlauben
         run: |
           sudo mkdir -p /etc/opt/chrome/policies/managed

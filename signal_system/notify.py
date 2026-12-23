@@ -44,6 +44,39 @@ def _warnen(text: str) -> None:
 
 
 # ---------------------------------------------------------------- ntfy
+class Kontingent:
+    """ntfy.sh nimmt je Adresse 250 Nachrichten am Tag an. Hier zählt, was dieser Lauf dorthin schickt."""
+    TAGESLIMIT = 42908  # so meldet ntfy, dass es erreicht ist
+
+    def __init__(self):
+        self.meldungen = self.app = 0  # app: der Datenkanal der eigenen App
+        self.leer = False              # heute nimmt ntfy von hier nichts mehr an
+
+    @property
+    def summe(self) -> int:
+        return self.meldungen + self.app
+
+    @property
+    def von_anderen_verbraucht(self) -> bool:
+        """Auf GitHub teilen sich viele Projekte eine Adresse."""
+        return self.leer and self.summe < 200
+
+    def zaehlen(self, r, app: bool = False) -> str:
+        """Nach jedem Senden. Rückgabe: warum ntfy es nicht angenommen hat, sonst ""."""
+        if r.ok:
+            self.app, self.meldungen = self.app + app, self.meldungen + (not app)
+            return ""
+        try:
+            code = r.json().get("code") if r.status_code == 429 else 0
+        except (ValueError, AttributeError):
+            code = 0
+        self.leer = self.leer or code == self.TAGESLIMIT
+        return f"HTTP {r.status_code}" + (", Tageslimit erreicht" if code == self.TAGESLIMIT else "")
+
+
+KONTINGENT = Kontingent()
+
+
 def ntfy_thema(cfg: dict, umgebung=None) -> str:
     """Thema (Kanal) für ntfy. Die Umgebungsvariable NTFY_THEMA hat Vorrang vor config.yaml.
     Eine mitkopierte Adresse (https://ntfy.sh/thema) stört nicht. Leer = ntfy aus."""
@@ -167,10 +200,9 @@ def _ntfy_post(server: str, daten: dict, versuche: int = 4) -> bool:
         except requests.RequestException as e:
             fehler = type(e).__name__
         else:
-            if r.ok:
+            if not (fehler := KONTINGENT.zaehlen(r)):
                 return True
-            fehler = f"HTTP {r.status_code}"
-            if r.status_code not in (429, 500, 502, 503, 504):
+            if KONTINGENT.leer or r.status_code not in (429, 500, 502, 503, 504):
                 break
         if versuch + 1 < versuche:
             time.sleep((2, 5, 12)[min(versuch, 2)])
@@ -196,9 +228,8 @@ def _ntfy_mit_bild(server: str, daten: dict, bild: bytes) -> bool:
     except requests.RequestException as e:
         grund = type(e).__name__
     else:
-        if r.ok:
+        if not (grund := KONTINGENT.zaehlen(r)):
             return True
-        grund = f"HTTP {r.status_code}"
     print(f"ntfy: Bild nicht angenommen ({grund}), sende ohne Bild.")
     return False
 

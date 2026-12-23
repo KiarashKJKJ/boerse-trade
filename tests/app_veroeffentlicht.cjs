@@ -67,7 +67,7 @@ async function bis(tun, sekunden) {
       pruefe("Nachts steht der eigene Chart da", tag && (await s.locator(".tv").count()) === 0, (await s.locator(".chartkarte > p.leise").innerText()).split(". ")[0]);
     }
   } else {
-    pruefe("Stand vom laufenden System", true, seit(t));
+    pruefe("Stand vom laufenden System", true, `${seit(t)}, über ${await s.evaluate(async () => (await Speicher.wert("stand")).weg)}`);
     t = Date.now();
     await s.locator(".schnell", { hasText: "Stand jetzt" }).click();
     const da = await bis(async () => (await s.locator(".meldung").filter({ hasText: /Stand jetzt \d\d:\d\d/ }).count()) > 0 && (await s.locator(".karte.warten").count()) === 0, 25);

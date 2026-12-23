@@ -60,10 +60,13 @@ def test_app_unterschreibt_wie_ein_relay_es_verlangt():
     assert unterschrift_stimmt(bytes(32), *vektor) and not unterschrift_stimmt(bytes(31) + b"\1", *vektor)
     e = js("""
         import { schluesselAusCode } from "./krypto.js";
-        import { eintrag } from "./rueckweg.js";
+        import { eintrag, systemAbsender } from "./rueckweg.js";
         const s = await schluesselAusCode(d.code);
-        gib([await eintrag(s.rueckweg, "abo/x", "Inhalt-1", 600), await eintrag(s.rueckweg, "abo/x", "Inhalt_2", 600)]);
+        gib([await eintrag(s.rueckweg, "abo/x", "Inhalt-1", 600), await eintrag(s.rueckweg, "abo/x", "Inhalt_2", 600), await systemAbsender(s.rueckweg)]);
     """, code=CODE)
+    from signal_system import rueckweg
+    system = rueckweg.eintrag(push.schluessel_aus_code(CODE).hinweg, "stand", "x", 600, 1_800_000_000)["pubkey"]
+    assert e.pop() == system != e[0]["pubkey"], "daran erkennt die App, was wirklich vom System kommt"
     assert [grund_zur_ablehnung(x) for x in e] == ["", ""] and {x["pubkey"] for x in e} == {push.schluessel_aus_code(CODE).absender}
     assert e[0]["tags"][0] == ["d", "abo/x"] and int(e[0]["tags"][1][1]) == e[0]["created_at"] + 600
     assert e[1]["created_at"] > e[0]["created_at"], "auch in derselben Sekunde ersetzt der neue Eintrag den alten"

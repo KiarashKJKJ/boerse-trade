@@ -33,7 +33,7 @@ SALZ = b"boersen-signal/app/v1"
 RUNDEN = 600_000
 KURVE = ec.SECP256R1()
 ORDNUNG = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
-ORDNUNG_K1 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141  # Kurve secp256k1 (Rückweg)
+ORDNUNG_K1 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141  # Kurve secp256k1 (Relays)
 # Kontaktangabe, die der Standard verlangt – bewusst allgemein, keine persönlichen Daten
 KONTAKT = "mailto:noreply@example.com"
 PUSH_GRENZE = 3990  # Klartext je Push-Nachricht (4096 minus Verschlüsselung)
@@ -64,6 +64,7 @@ class Schluessel:
     thema_daten: str        # ntfy-Thema: System -> App (Verlauf)
     thema_stand: str        # ntfy-Thema: System -> App (Startseite, nur der neueste Stand zählt)
     absender: str           # damit unterschreibt die App ihre Einträge für das System (Anmeldung, Fragen)
+    hinweg: ec.EllipticCurvePrivateKey  # damit unterschreibt das System, was es für die App auf den Relays bereitlegt
     pruefwert: str          # damit die App einen Tippfehler im Code sofort erkennt
 
 
@@ -71,12 +72,13 @@ class Schluessel:
 def schluessel_aus_code(code: str) -> Schluessel:
     haupt = hashlib.pbkdf2_hmac("sha256", code.encode(), SALZ, RUNDEN)
     vapid = ec.derive_private_key(int.from_bytes(_hkdf(haupt, "vapid", 48), "big") % (ORDNUNG - 1) + 1, KURVE)
-    app = ec.derive_private_key(int.from_bytes(_hkdf(haupt, "rueckweg", 48), "big") % (ORDNUNG_K1 - 1) + 1, ec.SECP256K1())
+    saat = _hkdf(haupt, "rueckweg", 48)  # aus ihr errechnet die App auch, woran sie das System erkennt (rueckweg.js)
+    app, system = (ec.derive_private_key(int.from_bytes(s, "big") % (ORDNUNG_K1 - 1) + 1, ec.SECP256K1()) for s in (saat, _hkdf(saat, "hinweg", 48)))
     return Schluessel(kanal=_hkdf(haupt, "kanal"), speicher=_hkdf(haupt, "speicher"), vapid=vapid,
                       vapid_oeffentlich=b64(_punkt(vapid.public_key())),
                       thema_daten="bs-" + b64(_hkdf(haupt, "thema-daten", 18)),
                       thema_stand="bs-" + b64(_hkdf(haupt, "thema-stand", 18)),
-                      absender=f"{app.public_key().public_numbers().x:064x}",
+                      absender=f"{app.public_key().public_numbers().x:064x}", hinweg=system,
                       pruefwert=b64(_hkdf(haupt, "pruefwert", 9)))
 
 

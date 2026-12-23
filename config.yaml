@@ -317,7 +317,8 @@ benachrichtigung:
   ntfy_thema: ""   # steht als geheimes GitHub-Secret NTFY_THEMA (Repository ist öffentlich)
   ntfy_server: "https://ntfy.sh"   # eigener ntfy-Server möglich
   knoepfe: true   # Knöpfe unter den Meldungen: Details, Stand, News. Fokus und eigene Käufe stellt jeder in der eigenen App ein, nur für sich
-  # Rückweg der eigenen App (Anmeldung und Fragen, verschlüsselt). Eines davon genügt, die anderen sind Reserve.
+  # Darüber sprechen eigene App und System miteinander (Anmeldung, Fragen, Startseite und Antworten, alles verschlüsselt).
+  # Zwei davon genügen, die anderen sind Reserve. ntfy bleibt für die Meldungen frei: Es nimmt nur 250 Nachrichten am Tag an.
   # Prüfen oder ersetzen: node werkzeuge/relays_messen.mjs --alle
   app_relays: ["wss://nos.lol", "wss://relay.primal.net", "wss://relay.ditto.pub", "wss://nostr.mom", "wss://relay.snort.social", "wss://nostr.bitcoiner.social"]
 

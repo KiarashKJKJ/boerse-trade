@@ -1008,10 +1008,11 @@ function meldungenLaden(neu = 0, anlass = "meldungen") {
   }, 60);
 }
 
-function standAnnehmen(stand) {
+function standAnnehmen(stand, weg) {
   if (!Array.isArray(stand.w) || (z.stand && stand.t < z.stand.t)) return;
   const schlief = !systemLaeuft();
-  z.stand = { i: [], p: [], e: [], g: [0, 0, 0, 0], ...stand };
+  if (stand.t === z.stand?.t && z.standKam >= z.geoeffnet) return; // derselbe kam schon auf dem anderen Weg
+  z.stand = { i: [], p: [], e: [], g: [0, 0, 0, 0], ...stand, weg };
   z.standKam = Date.now();
   const getippt = z.tippt;
   z.tippt = "";

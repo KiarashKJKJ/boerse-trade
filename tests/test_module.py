@@ -483,6 +483,15 @@ def test_ntfy_senden(monkeypatch):
     posts.clear()
     antworten[:] = [FakeAntwort(400)]
     assert not notify.sende("Test", cfg) and len(posts) == 1
+    # „Zu schnell“ (42901) geht vorbei. Ist aber das Tageslimit erreicht (42908), hilft auch Warten nicht
+    posts.clear()
+    antworten[:] = [FakeAntwort(429, {"code": 42901}), FakeAntwort(200)]
+    vorher = notify.KONTINGENT.meldungen
+    assert notify.sende("Test", cfg) and len(posts) == 2 and not notify.KONTINGENT.leer and notify.KONTINGENT.meldungen == vorher + 1
+    posts.clear()
+    antworten[:] = [FakeAntwort(429, {"code": 42908})]
+    assert not notify.sende("Test", cfg) and len(posts) == 1 and notify.KONTINGENT.leer
+    notify.KONTINGENT.leer = False
 
     def kein_netz(*a, **k):
         raise notify.requests.ConnectionError("weg")
@@ -1144,6 +1153,15 @@ def test_dauerlauf_fuer_github(tmp_path, monkeypatch):
     zeit[0] = datetime(2026, 12, 10, 10, 0, tzinfo=BERLIN)
     live.dauerlauf({}, engine, 30, 60, uhr=lambda: zeit[0], schlafen=schlafen)
     assert len(ticks) == 30 and ausgang.read_text().strip() == "weiter=true"
+    # Haben andere Projekte an derselben Adresse das Tageslimit bei ntfy verbraucht, übernimmt gleich der nächste Lauf, auch rund um den US-Start.
+    # War es dieser Lauf selbst, bleibt es dabei
+    for eigene, durchlaeufe in ((20, 5), (240, 195)):
+        ticks.clear(); ausgang.write_text("")
+        zeit[0] = datetime(2026, 12, 10, 14, 30, tzinfo=BERLIN)
+        live.notify.KONTINGENT.leer, live.notify.KONTINGENT.meldungen = True, eigene
+        live.dauerlauf({}, engine, 120, 60, uhr=lambda: zeit[0], schlafen=schlafen)
+        assert len(ticks) == durchlaeufe and ausgang.read_text().strip() == "weiter=true"
+    live.notify.KONTINGENT.leer = False
     # Wochenende: nichts tun
     ticks.clear(); ausgang.write_text("")
     zeit[0] = datetime(2026, 12, 12, 10, 0, tzinfo=BERLIN)

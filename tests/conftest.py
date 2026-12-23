@@ -25,6 +25,13 @@ def keine_echten_push_nachrichten(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def ntfy_zaehler_frisch(monkeypatch):
+    """Jeder Test beginnt mit dem vollen Tageslimit."""
+    from signal_system import notify
+    monkeypatch.setattr(notify, "KONTINGENT", notify.Kontingent())
+
+
+@pytest.fixture(autouse=True)
 def yahoo_frisch():
     """Die Merkfunktion „Yahoo bremst (429)“ gilt nur innerhalb eines Tests."""
     from signal_system import data
