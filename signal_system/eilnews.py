@@ -74,7 +74,7 @@ _MUELL = re.compile("|".join((
     r"\bprice (?:cut|drop)s?\b.{0,20}\$\d{1,3}(?:\.\d\d)?(?![\d,.])", r"\bprice(?:s|d)? (?:starts?|starting|in (?:india|nepal|pakistan|bangladesh|nigeria|kenya))\b",
     # Jahresrückblicke, „1.000 $ in Disney wären heute …“, Texte von Hobby-Autoren, Verbrechen ohne Bezug zur Firma
     r"\b(?:year|20\d\d) in review\b", r"\b(?:wild|eventful) 20\d\d\b", r"\bjahresrückblick\b", r"^\$[\d,.]+ in \w+", r"^in (?:a|the) (?:year|world|week|month) of\b",
-    r"\bthe author\b", r"\bseeking alpha (?:analyst|author|contributor)\b", r"\b(?:bet on|buy|consider) these\b", r":\s*(?:how|what|warum|wieso|weshalb|darum|deshalb)\b", r"^(?:darum|deshalb|das ist der grund)\b", r":\s*why (?:the|its|this|shares|stocks?|investors|wall street|analysts|it|you)\b",
+    r"\bthe author\b", r"\binvestors (?:may|might|should|could|need to|have to)\b.{0,20}\b(?:chase|buy|sell|avoid|consider|wait|be patient|look|think|brace)\b", r"\bseeking alpha (?:analyst|author|contributor)\b", r"\b(?:bet on|buy|consider) these\b", r":\s*(?:how|what|warum|wieso|weshalb|darum|deshalb)\b", r"^(?:darum|deshalb|das ist der grund)\b", r":\s*why (?:the|its|this|shares|stocks?|investors|wall street|analysts|it|you)\b",
     r"^(?!.*\b(?:ceo|chief|founder|chef)\b).*\b(?:murder\w*|homicide|manslaughter|kidnapp\w*|stabbed|stabbing)\b",
 )), re.IGNORECASE)
 # Anwalts-Werbung: Kanzleien suchen nach jedem Kursrutsch Kläger, am liebsten über Pressedienste. Ermittelt eine Behörde, ist es dagegen eine Nachricht
@@ -480,6 +480,8 @@ _CHIPREGEL = re.compile(rf"^(?=.*(?:\b(?:chips?|chipgesetz\w*|chip ?makers?|semi
 # „European shares up, US stocks set to fall on US chip curbs“ erzählt vom Markt, nicht von der Regel
 _MARKTBERICHT = re.compile(r"\b(?:(?:european?|u\.?s\.?|asian?|global|world|japan\w*|chinese|hong kong) (?:shares|stocks|markets|equities)|"
                            r"(?:asian?|asia[- ]pacific|european?|japan\w*|chinese|china|hong kong|(?:south )?korean?|taiwan\w*) (?:[\w-]+ ){1,3}(?:shares|stocks|equities)|wall street|"
+                           # andere Branchen: „Rare earth stocks rally on U.S. chip curbs“
+                           r"(?:rare[- ]earths?|mining|miners?|defen[cs]e|energy|oil|gold|silver|copper|steel|solar|uranium|nuclear|bank(?:ing)?|airline|shipping|crypto|retail|pharma|biotech|auto|value|small[- ]cap) (?:[\w-]+ )?(?:shares|stocks|equities)|"
                            r"(?:stock|nasdaq|s&p 500|dow)(?: \w+)? futures|stoxx|nikkei|hang seng)\b.{0,60}"
                            r"\b(?:up|down|falls?|fell|rises?|rose|slips?|drops?|gains?|mixed|higher|lower|set to|slides?|sinks?|climbs?|opens?|retreats?|advance[sd]?|jump(?:s|ed)?|surge[sd]?|rall(?:y|ies|ied)|tumble[sd]?|plunge[sd]?)\b", re.IGNORECASE)
 # Rundumschläge: „Opening Bell: …; WTI, US-Renditen, Nvidia, AMD“, „Pre-Market Movers: …“
@@ -503,7 +505,7 @@ def _nur_erzaehlt(titel: str) -> str:
     if _SAMMELBERICHT.search(titel):
         return "bericht"
     neu = _schritte(titel, "Exportregeln") - _NUR_BERICHT  # „Most Asian markets advance as Trump weighs chip bill veto“: Das Veto ist neu
-    if _MARKTBERICHT.search(titel) and not neu:
+    if _MARKTBERICHT.search(titel) and not neu and not _BESCHLUSS.search(titel):
         return "bericht"
     ohne = re.sub(r"\b(?:amid|inmitten)\b[^,;:]*", " ", titel, flags=re.IGNORECASE)
     if ohne != titel and not any(k.muster.search(ohne) for k in KLASSEN if k.name.startswith("Exportregeln")):
@@ -523,13 +525,13 @@ _BRANCHE_ZUERST = re.compile(r"^(?:(?:u\.?s\.?|ai|big|megacap|mega-cap) )*(?:chi
 
 
 def _marktbericht(titel: str) -> bool:
-    """Erzählt nur, wie die Kurse laufen. Steht in einem Branchenbericht ein neuer Schritt („… as Trump signs …“), ist es eine Nachricht."""
-    return bool(_MARKT_ZUERST.search(titel) or (_BRANCHE_ZUERST.search(titel) and not _schritte(titel, "Exportregeln und Verbote")))
+    """Erzählt nur, wie die Kurse laufen. Steht in einem Branchenbericht ein neuer Schritt („… as Trump signs …“, „… after US tightens …“), ist es eine Nachricht."""
+    return bool(_MARKT_ZUERST.search(titel) or (_BRANCHE_ZUERST.search(titel) and not _schritte(titel, "Exportregeln und Verbote") and not _BESCHLUSS.search(titel)))
 
 
 def chipregel(titel: str) -> bool:
     """Neue oder gelockerte Exportregeln für Chips: Das trifft zuerst Nvidia, auch wenn kein Firmenname dasteht."""
-    return bool(_CHIPREGEL.search(titel)) and (not _MARKTBERICHT.search(titel) or bool(_schritte(titel, "Exportregeln") - _NUR_BERICHT)) \
+    return bool(_CHIPREGEL.search(titel)) and (not _MARKTBERICHT.search(titel) or bool(_BESCHLUSS.search(titel) or _schritte(titel, "Exportregeln") - _NUR_BERICHT)) \
         and any(k.muster.search(titel) for k in KLASSEN if k.name.startswith("Exportregeln"))
 
 

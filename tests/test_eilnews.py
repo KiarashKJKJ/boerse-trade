@@ -1113,6 +1113,11 @@ def test_trump_spricht_wird_nur_einmal_gemeldet():
 @pytest.mark.parametrize("symbol, titel, hoechstens, mindestens, richtung", [
     # Erzählt nur nach, oder jemand äußert sich: Das kommt nur noch, wenn der Kurs darauf reagiert
     ("NVDA", "Asia rare earth stocks jump as China retaliation fears grow over U.S. chip curbs", 1, 0, None),
+    ("NVDA", "Rare earth stocks rally on U.S. chip curbs as China retaliation fears grow", 0, 0, None),
+    ("GOOGL", "Google, Meta, and Tesla are market leaders again, and Dan Niles says investors may have to chase the rally", 0, 0, None),
+    ("NVDA", "Chip stocks tumble as Trump signs export bill", 3, 3, -1),
+    ("NVDA", "AI stocks slide after US tightens chip export rules", 3, 3, -1),
+    ("NVDA", "Chip stocks slide on export worries", 0, 0, None),
     ("MU", "Exportkontrollen und Analystenskepsis: Warum die Aktie von Micron Technology heute unter Druck gerät", 0, 0, None),
     ("NVDA", "Darum fällt die Nvidia-Aktie nach dem Exportgesetz", 0, 0, None),
     ("NVDA", "China and EU criticise US move to restrict AI chip exports", 1, 1, 0),
