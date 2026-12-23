@@ -74,7 +74,7 @@ _MUELL = re.compile("|".join((
     r"\bprice (?:cut|drop)s?\b.{0,20}\$\d{1,3}(?:\.\d\d)?(?![\d,.])", r"\bprice(?:s|d)? (?:starts?|starting|in (?:india|nepal|pakistan|bangladesh|nigeria|kenya))\b",
     # Jahresrückblicke, „1.000 $ in Disney wären heute …“, Texte von Hobby-Autoren, Verbrechen ohne Bezug zur Firma
     r"\b(?:year|20\d\d) in review\b", r"\b(?:wild|eventful) 20\d\d\b", r"\bjahresrückblick\b", r"^\$[\d,.]+ in \w+", r"^in (?:a|the) (?:year|world|week|month) of\b",
-    r"\bthe author\b", r"\bseeking alpha (?:analyst|author|contributor)\b", r"\b(?:bet on|buy|consider) these\b", r":\s*(?:how|what)\b", r":\s*why (?:the|its|this|shares|stocks?|investors|wall street|analysts|it|you)\b",
+    r"\bthe author\b", r"\bseeking alpha (?:analyst|author|contributor)\b", r"\b(?:bet on|buy|consider) these\b", r":\s*(?:how|what|warum|wieso|weshalb|darum|deshalb)\b", r"^(?:darum|deshalb|das ist der grund)\b", r":\s*why (?:the|its|this|shares|stocks?|investors|wall street|analysts|it|you)\b",
     r"^(?!.*\b(?:ceo|chief|founder|chef)\b).*\b(?:murder\w*|homicide|manslaughter|kidnapp\w*|stabbed|stabbing)\b",
 )), re.IGNORECASE)
 # Anwalts-Werbung: Kanzleien suchen nach jedem Kursrutsch Kläger, am liebsten über Pressedienste. Ermittelt eine Behörde, ist es dagegen eine Nachricht
@@ -309,6 +309,8 @@ _AUFFORDERUNG = re.compile(r"\b(?:urg(?:es?|ed|ing)|calls? on|asks?|press(?:es)?
 _FIRMA_SPRICHT = re.compile(r"\b(?:nvidia|amd|broadcom|micron|huang)\b(?:['’]s)?\s+(?:\w+\s+){0,3}?(?:responds?|says?|sees|expects?|comments?|reacts?|calls?)\b", re.IGNORECASE)
 _EIGENE_KONTROLLE = re.compile(r"\bcompliance (?:overhaul|program\w*|push|team|plan|effort|measures?|changes?|chief|officer|unit)\b|"
                                r"\b(?:overhauls?|tightens?|strengthens?|steps? up|boosts?|bolsters?|beefs? up|revamps?|verschärft|verstärkt)\s+(?:[\w-]+\s+){0,3}(?:compliance|interne\w* kontrollen)\b", re.IGNORECASE)
+# „Broadcom is co-signing OpenAI's chip bill“: Hier ist „bill“ die Rechnung, nicht das Gesetz
+_RECHNUNG = re.compile(r"\bco-?sign\w*\b.{0,50}\bbill\b|\bfoot(?:s|ing)?\b.{0,40}\bbill\b|\b(?:openai|anthropic|xai|meta|microsoft|google|amazon|oracle|coreweave|customers?)['’]s? (?:\$?[\w.]+ ){0,3}chips? bill\b", re.IGNORECASE)
 _STAAT = re.compile(r"\b(?:us|u\.s\.?|trump\w*|congress|house|senat\w*|commerce|washington|lawmakers?|chin\w+|beijing|eu|usa)\b", re.IGNORECASE)
 _WIDERSTAND = re.compile(r"\b(?:block\w*|reject\w*|oppos\w*|refus\w*|against|fail\w*|unless)\b", re.IGNORECASE)
 _VERNEINT = re.compile(r"\b(?:not|no|never|denies|denied|unlikely to|rules out|without|kein\w*|nicht|dementiert)\b", re.IGNORECASE)
@@ -399,6 +401,8 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
         treffer = [k for k in treffer if not k.name.startswith("Übernahme")]
     if _SUBVENTION.search(titel) and not re.search(r"export|curb|\bban|china", titel, re.IGNORECASE):
         treffer = [k for k in treffer if not k.name.startswith("Exportregeln")]  # „$52 billion chip subsidies bill“ ist Geld, kein Verbot
+    if _RECHNUNG.search(titel):
+        treffer = [k for k in treffer if not k.name.startswith("Exportregeln")]
     if _EIGENE_KONTROLLE.search(titel) and not _STAAT.search(titel):
         treffer = [k for k in treffer if not k.name.startswith("Exportregeln")]  # „Huang details compliance overhaul to curb export-control leaks“
     if _POLITIKER.search(titel) and not _POLITIK_HILFT.search(titel):
@@ -474,9 +478,40 @@ _CHIPREGEL = re.compile(rf"^(?=.*(?:\b(?:chips?|chipgesetz\w*|chip ?makers?|semi
 
 
 # „European shares up, US stocks set to fall on US chip curbs“ erzählt vom Markt, nicht von der Regel
-_MARKTBERICHT = re.compile(r"\b(?:(?:european?|u\.?s\.?|asian?|global|world|japan\w*|chinese|hong kong) (?:shares|stocks|markets|equities)|wall street|"
+_MARKTBERICHT = re.compile(r"\b(?:(?:european?|u\.?s\.?|asian?|global|world|japan\w*|chinese|hong kong) (?:shares|stocks|markets|equities)|"
+                           r"(?:asian?|asia[- ]pacific|european?|japan\w*|chinese|china|hong kong|(?:south )?korean?|taiwan\w*) (?:[\w-]+ ){1,3}(?:shares|stocks|equities)|wall street|"
                            r"(?:stock|nasdaq|s&p 500|dow)(?: \w+)? futures|stoxx|nikkei|hang seng)\b.{0,60}"
-                           r"\b(?:up|down|falls?|fell|rises?|rose|slips?|drops?|gains?|mixed|higher|lower|set to|slides?|sinks?|climbs?|opens?|retreats?)\b", re.IGNORECASE)
+                           r"\b(?:up|down|falls?|fell|rises?|rose|slips?|drops?|gains?|mixed|higher|lower|set to|slides?|sinks?|climbs?|opens?|retreats?|advance[sd]?|jump(?:s|ed)?|surge[sd]?|rall(?:y|ies|ied)|tumble[sd]?|plunge[sd]?)\b", re.IGNORECASE)
+# Rundumschläge: „Opening Bell: …; WTI, US-Renditen, Nvidia, AMD“, „Pre-Market Movers: …“
+_SAMMELBERICHT = re.compile(r"^(?:(?:opening|closing) bell|pre-?market movers|(?:us |u\.s\. )?markets? (?:today|wrap|update|live|recap)|stocks? (?:market )?(?:today|to watch|news|wrap)|money matters|morning \w+|evening \w+|"
+                            r"börsen? (?:heute|aktuell|am \w+)|marktbericht|aktien (?:new york|frankfurt|europa|asien)\w*)\b[^:]{0,25}:", re.IGNORECASE)
+# Wer nur redet, ändert die Regel nicht: „China and EU criticise US move …“, „…, ASML warns“
+_DRITTE_REDEN = re.compile(r"(?<!to )(?<!in )(?<!for )(?<!from )(?<!with )(?<!against )(?<!on )(?<!of )(?<!into )\b(?:china|beijing|peking|eu|europe|brussels|brüssel|asml|tsmc|samsung|sk hynix|arm|japan|south korea|taiwan|the netherlands|dutch|allies|analysts?|economists?|experts?|investors|critics|"
+                           r"(?:chip|tech|semiconductor|industry|trade|business|lobby)[\w-]* (?:groups?|lobby|association|bodies|body|firms|industry|giants|makers|executives)|ministry|ministerium)\b(?:['’]s)?"
+                           r"(?::|,? (?:(?!(?:trump|us|usa|white|nvidia|amd|huang|sources?|officials?|lutnick|bessent)\b)[\w'’-]+ ){0,4}?(?:criticis\w+|criticiz\w+|condemn\w*|rebuk\w+|slam\w*|blast\w*|decr(?:y|ies|ied)|denounc\w*|warn(?:s|ed)?|protest\w*|object\w*|push(?:es|ed)? back|oppos\w+|says?|said|fears?|"
+                           r"lament\w*|kritisier\w+|warnt|verurteil\w+|beklagt)\b)", re.IGNORECASE)
+_BESCHLUSS = re.compile(r"\b(?:us|u\.s\.?|usa|congress|house|senate|trump|white house|commerce(?: department)?|washington|lawmakers|china|beijing|dutch|netherlands|(?:us-)?kongress|repräsentantenhaus|us-regierung)\b(?!['’]s)(?: (?:to|will) \w+|(?: \w+){0,2}? "
+                        r"(?:pass(?:es|ed)|approv(?:es|ed)|clear(?:s|ed)|sign(?:s|ed)|veto(?:es|ed)|restricts|restricted|bans|banned|tighten(?:s|ed)|blocks|blocked|halt(?:s|ed)|orders|ordered|impos(?:es|ed)|expand(?:s|ed)|add(?:s|ed)|extend(?:s|ed)|"
+                        r"unveil(?:s|ed)|announc(?:es|ed)|plans|planned|propos(?:es|ed)|weigh(?:s|ed)|consider(?:s|ed)|mull(?:s|ed)|launch(?:es|ed)|summon(?:s|ed)|beschließt|verabschiedet|verschärft|verbietet|verhängt))\b", re.IGNORECASE)
+# „China warns firms against buying Nvidia chips“ ist mehr als Gerede
+_AN_FIRMEN = re.compile(r"\b(?:china|beijing|peking)\b.{0,40}\b(?:avoid|not to|to (?:stop|halt|cancel|suspend)|against (?:buying|using|purchas\w+|orders?))\b", re.IGNORECASE)
+_NUR_BERICHT = {"Trump spricht", "Firma spricht", "China handelt", "gestoppt"}  # davon allein wird aus einem Bericht keine Neuigkeit
+
+
+def _nur_erzaehlt(titel: str) -> str:
+    """Steht in der Schlagzeile über Exportregeln gar nichts Neues? „bericht“: nur der Anlass für Kurse oder eine Aufzählung. „meinung“: Dritte äußern sich."""
+    if _SAMMELBERICHT.search(titel):
+        return "bericht"
+    neu = _schritte(titel, "Exportregeln") - _NUR_BERICHT  # „Most Asian markets advance as Trump weighs chip bill veto“: Das Veto ist neu
+    if _MARKTBERICHT.search(titel) and not neu:
+        return "bericht"
+    ohne = re.sub(r"\b(?:amid|inmitten)\b[^,;:]*", " ", titel, flags=re.IGNORECASE)
+    if ohne != titel and not any(k.muster.search(ohne) for k in KLASSEN if k.name.startswith("Exportregeln")):
+        return "bericht"  # „NVIDIA expands compliance amid tougher chip-export rules“
+    if _DRITTE_REDEN.search(titel) and not _BESCHLUSS.search(titel) and not _AN_FIRMEN.search(titel) and not neu - {"beschlossen"} and not re.search(_GEGENMASSNAHME, titel, re.IGNORECASE):
+        return "meinung"
+    return ""
+
 
 
 # „Wall St posts fourth day of gains as Alphabet, Meta climb“
@@ -494,7 +529,8 @@ def _marktbericht(titel: str) -> bool:
 
 def chipregel(titel: str) -> bool:
     """Neue oder gelockerte Exportregeln für Chips: Das trifft zuerst Nvidia, auch wenn kein Firmenname dasteht."""
-    return bool(_CHIPREGEL.search(titel)) and not _MARKTBERICHT.search(titel) and any(k.muster.search(titel) for k in KLASSEN if k.name.startswith("Exportregeln"))
+    return bool(_CHIPREGEL.search(titel)) and (not _MARKTBERICHT.search(titel) or bool(_schritte(titel, "Exportregeln") - _NUR_BERICHT)) \
+        and any(k.muster.search(titel) for k in KLASSEN if k.name.startswith("Exportregeln"))
 
 
 # Zulieferer und große Kunden: Ihre Zahlen und Pläne bewegen auch die eigenen Aktien – KI-Chips zuerst Nvidia, Speicher zuerst Micron
@@ -772,6 +808,8 @@ def _nur_am_rand(titel: str, aktie: dict) -> Einordnung | None:
 
 # Ratingagenturen bewerten, wie sicher eine Firma ihre Schulden zurückzahlt: „S&P cuts Nvidia outlook to negative“ ist keine Gewinnwarnung
 _AGENTUR = re.compile(r"\bs&p\b(?!\s?(?:\d|(?:mid|small)[- ]?cap|futures|index|dow\b))|\bmoody['’]?s\b|\bfitch\b|\bdbrs\b|\bratingagentur\w*|\b(?:credit|debt|bond) ratings?\b|\bcredit (?:down|up)grad\w*|\bkredit(?:rating|note)\w*|\bkreditwürdigkeit\b|\bbonität\w*", re.IGNORECASE)
+# Eilmeldungen kommen zeilenweise: „S&P: Nvidia faces potential export-control violations“ ist die Begründung zum Urteil, keine neue Exportregel
+_AGENTUR_SAGT = re.compile(r"^(?:[\w.& ]{2,25}: ?)?(?:s&p|moody['’]?s|fitch)(?: global)?(?: ratings)?(?::| says\b| sees\b)", re.IGNORECASE)
 _NOTE = re.compile(r"\b(?:credit\w*|\w*ratings?|outlook|downgrad\w*|upgrad\w*|junk|investment[- ]grade|bonität\w*|kreditnote|kreditwürdigkeit|ausblick|stuft|\w+stufung)\b|(?-i:\b(?:AAA|AA|BBB|BB|Aaa|(?:Aa|Baa|Ba)[123])\b)", re.IGNORECASE)
 _NOTE_BLEIBT = re.compile(r"\b(?:re)?(?:affirm\w*|confirm\w*)\b|\b(?:maintains?|keeps?|holds?|bestätigt|belässt)\b", re.IGNORECASE)
 _NOTE_RUNTER = re.compile(r"\b(?:downgrad\w*|cuts?|lower(?:s|ed)?|slash\w*|los(?:es|t)|strip\w*|senkt|gesenkt|verliert|herab\w*|abstufung)\b|\bstuft\b.{0,60}\bab\b", re.IGNORECASE)
@@ -790,7 +828,7 @@ def _kreditnote(titel: str, aktie: dict) -> Einordnung | None:
     if kopf != titel and nennt(kopf, aktie) and (e := _kreditnote(kopf, aktie)) and e.klasse.endswith("gestuft"):
         return e  # „S&P cuts Nvidia's credit rating, warns of another downgrade“: Das Urteil steht vorn, die Warnung ist Beiwerk
     if not _AGENTUR.search(titel) or not _NOTE.search(titel) or ((x := _NOTE_VON.search(titel)) and not nennt(x[1], aktie)):
-        return None
+        return _agentur_begruendet(titel)
     note_neu = bool(re.search(r"\bdowngrad(?:es?|ed|ing)\b(?! (?:watch|review))|\bupgrad(?:es?|ed|ing)\b|\b\w*rating\b|\b(?:kredit|bonitäts)note\b|\bstuft\b|(?-i:\b(?:AAA|AA|BBB|BB|Aaa|(?:Aa|Baa|Ba)[123])\b)", titel, re.IGNORECASE)) \
         and not _NOTE_BLEIBT.search(titel) and not re.search(r"\b(?:review|watch|creditwatch|warns?|could|may|might)\b|\b(?:risks?|at risk of)\s+(?:a\s+)?(?:\w+\s+)?(?:downgrad|cut|losing)", titel, re.IGNORECASE)
     for runter, note, ausblick in ((True, _NOTE_RUNTER, _AUSBLICK_RUNTER), (False, _NOTE_HOCH, _AUSBLICK_HOCH)):
@@ -798,7 +836,15 @@ def _kreditnote(titel: str, aktie: dict) -> Einordnung | None:
             return Einordnung("Kreditwürdigkeit herabgestuft" if runter else "Kreditwürdigkeit hochgestuft", 2, -_STAERKE[2] if runter else _STAERKE[2], False)
         if ausblick.search(titel) and not (runter and re.search(r"\b(?:remov\w+|takes?|taken|took|off)\b.{0,50}\b(?:watch|creditwatch)\b", titel, re.IGNORECASE)):
             return Einordnung("Kreditwürdigkeit in Gefahr" if runter else "Kreditausblick verbessert", 2, -_STAERKE[2] if runter else _STAERKE[2], False)
-    return Einordnung("Nachricht", 0, 0.0, False) if _NOTE_BLEIBT.search(titel) else None
+    return Einordnung("Nachricht", 0, 0.0, False) if _NOTE_BLEIBT.search(titel) else _agentur_begruendet(titel)
+
+
+def _agentur_begruendet(titel: str) -> Einordnung | None:
+    if not _AGENTUR_SAGT.search(titel):
+        return None
+    if re.search(r"\b(?:risks?|violations?|investigations?|downside|weak\w*|pressure|concerns?|governance)\b", titel, re.IGNORECASE):
+        return Einordnung("Kreditwürdigkeit in Gefahr", 2, -_STAERKE[2], False)
+    return Einordnung("Nachricht", 0, 0.0, False)
 
 
 _GEWICHT = {k.name: k.wirkung for k in KLASSEN} | {"Konkurrenz": 2, "Exportregeln wackeln": 3, "Kreditwürdigkeit herabgestuft": 2, "Kreditwürdigkeit hochgestuft": 2,
@@ -817,6 +863,8 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
             e.wirkung = 0  # Kleinigkeit aus unbekannter Quelle („iMac in Nepal vorgestellt“). Was den Kurs bewegt, steht Minuten später auch bei den großen
     if e and e.kritisch and _SCHUTZ.search(m.titel):
         e.kritisch = False
+    if e and aktie and e.wirkung > 1 and e.klasse.startswith("Exportregeln") and (nur := _nur_erzaehlt(m.titel)):
+        e.wirkung, e.stimmung = 1, 0.0 if nur == "meinung" else round(max(-_STAERKE[1], min(_STAERKE[1], e.stimmung)), 2)
     return e
 
 
@@ -942,7 +990,7 @@ _SCHRITTE = tuple((name, re.compile(muster, re.IGNORECASE)) for name, muster in 
 
 # „… bill that Congress passed“ und „asked if he will sign“ erzählen nur, worum es geht
 _NEBENSATZ = re.compile(r"\b(?:that|which)\s+(?:the\s+)?(?:u\.?s\.?\s+)?(?:congress|house|senate|lawmakers)\s+(?:\w+\s+)?(?:pass|approv|clear)\w*", re.IGNORECASE)
-_KEINE_ANTWORT = re.compile(rf"\b(?:daring|dares?|could|may|might|fears?|risks?|whether|könnte\w*)\b.{{0,30}}\b{_GEGENMASSNAHME}", re.IGNORECASE)
+_KEINE_ANTWORT = re.compile(rf"\b(?:daring|dares?|could|may|might|fears?|risks?|whether|könnte\w*)\b.{{0,30}}\b{_GEGENMASSNAHME}|\b{_GEGENMASSNAHME} (?:fears?|worries|concerns?|risks?|threats?)\b", re.IGNORECASE)
 
 
 def _schritte(titel: str, klasse: str) -> set[str]:
@@ -954,6 +1002,8 @@ def _schritte(titel: str, klasse: str) -> set[str]:
         schritte.discard("Antwort")  # „curbs daring China to hit back“
     if schritte & {"Veto möglich", "Veto droht", "kein Veto"} and not re.search(r"\bvetoe[sd]\b", titel, re.IGNORECASE):
         schritte.discard("abgelehnt")  # „considers vetoing“ ist noch kein Veto
+    if "Veto droht" in schritte and re.search(r"\bveto\b[^.!?]*\?", titel, re.IGNORECASE):
+        schritte = schritte - {"Veto droht"} | {"Veto möglich"}
     if len(schritte) > 1:
         schritte.discard("Trump spricht")  # „Trump says he'll veto“ ist dasselbe wie „Trump vows to veto“
     return schritte | chef | {z.replace(" ", "") for z in zahlen}
@@ -963,6 +1013,19 @@ def wiederholt(titel: str, klasse: str, andere: str) -> bool:
     """Erzählt `titel` nur, was schon in der anderen Schlagzeile stand? „Trump signs chip bill“ klingt fast wie
     „Trump says he will sign chip bill“, ist aber der nächste Schritt."""
     return aehnlich(titel, andere) and not _schritte(titel, klasse) - _schritte(andere, klasse)
+
+
+_URTEIL_GILT = timedelta(hours=72)
+_CHIPS = {"NVDA", "AMD", "AVGO", "MU"}  # Exportregeln treffen alle vier
+_KURSBERICHT = re.compile(r"\b(?:falls?|fell|slides?|slid|slips?|slipped|slumps?|drops?|dropped|sinks?|sank|tumbles?|tumbled|plunges?|plunged|declines?|loses?|lost|sell-?off|under pressure|(?:move|head|trade)s? (?:lower|higher)|down \d|up \d|"
+                          r"rises?|rose|jumps?|jumped|gains?|surges?|surged|climbs?|climbed|soars?|rebounds?|rall(?:y|ies|ied)|fällt|fallen|verliert|verlieren|rutscht|sinkt|sinken|unter druck|drück\w+|belaste\w*|steigt|steigen|springt|gewinnt|erholt)\b",
+                          re.IGNORECASE)
+
+
+def _neue_note(titel: str) -> str:
+    """„lowered to 'AA-'“, „auf A+“ → die neue Note"""
+    x = re.search(r"\b(?:to|auf)\s+[\W_]{0,2}(aaa|aa\d?|a\d|bbb|baa\d|bb|ba\d|[ab](?=[+-]))([+-]?)(?!\w)", titel, re.IGNORECASE)
+    return (x[1] + x[2]).upper() if x else ""
 
 
 class NewsGedaechtnis:
@@ -976,18 +1039,27 @@ class NewsGedaechtnis:
                 and jetzt - datetime.fromisoformat(e["zeit"]) < timedelta(minutes=minuten)]
 
     def _agentur_schon(self, titel: str, symbol: str, klasse: str, jetzt: datetime) -> bool:
-        """Eine Ratingagentur urteilt höchstens einmal am Tag über eine Firma – alles Weitere erzählt nur davon."""
+        """Eine Ratingagentur urteilt höchstens alle paar Tage über eine Firma – alles Weitere erzählt nur davon, auch am nächsten Morgen und nach dem
+        Wochenende („Nvidia Just Lost Its AA Credit Rating“ kam 17 Stunden danach). Neu ist eine andere Agentur oder eine andere neue Note."""
         def wer(t: str) -> set[str]:
             return {x for x in ("s&p", "moody", "fitch", "dbrs") if x in t.lower()}
         if not klasse.startswith("Kredit"):
             return False
-        alte = [e["titel"] for e in self.eintraege if e["symbol"] == symbol and _AGENTUR.search(e["titel"]) and _NOTE.search(e["titel"])
-                and jetzt - datetime.fromisoformat(e["zeit"]) < timedelta(hours=12)]
-        return any(not wer(titel) or not wer(t) or wer(titel) & wer(t) for t in alte)
+        for e in self.eintraege:
+            alt, alter = e["titel"], jetzt - datetime.fromisoformat(e["zeit"])
+            if e["symbol"] != symbol or alter >= _URTEIL_GILT or not _AGENTUR.search(alt) or not _NOTE.search(alt):
+                continue
+            dieselbe = not wer(titel) or bool(wer(titel) & wer(alt)) or (not wer(alt) and alter < timedelta(hours=12))
+            if dieselbe and not (_neue_note(titel) and _neue_note(alt) and _neue_note(titel) != _neue_note(alt)):
+                return True
+        return False
 
     def erzaehlt(self, titel: str, symbol: str, klasse: str, jetzt: datetime, minuten: float = 720) -> bool:
-        """Kam zu dieser Aktie schon eine Meldung derselben Art, und ist seitdem nichts Neues passiert?"""
+        """Kam zu dieser Aktie schon eine Meldung derselben Art, und ist seitdem nichts Neues passiert?
+        „AMD falls 7% as export bill passes“ ist nach der Nvidia-Meldung über das Gesetz auch nichts Neues: Dort stand schon, dass es AMD mitbewegt."""
         alte = self._gleiche(symbol, klasse, jetzt, minuten)
+        if symbol in _CHIPS and klasse.startswith("Exportregeln") and _KURSBERICHT.search(titel):
+            alte += [t for s in _CHIPS - {symbol} for t in self._gleiche(s, klasse, jetzt, minuten)]
         return bool(alte) and not _schritte(titel, klasse) - set().union(*(_schritte(t, klasse) for t in alte))
 
     def bekannt(self, titel: str, symbol: str, klasse: str, jetzt: datetime, wirkung: int = 1) -> bool:
@@ -999,13 +1071,14 @@ class NewsGedaechtnis:
 
     def gezeigt(self, titel: str, symbol: str, klasse: str, jetzt: datetime, wirkung: int) -> bool:
         """Für laufende Stände: Stand diese Schlagzeile dort schon, bei großen Themen auch mit anderen Worten?"""
-        return any(wiederholt(titel, klasse, e["titel"]) for e in self.eintraege) or (wirkung >= 3 and self.erzaehlt(titel, symbol, klasse, jetzt)) \
+        return any(wiederholt(titel, klasse, e["titel"]) for e in self.eintraege if jetzt - datetime.fromisoformat(e["zeit"]) <= timedelta(hours=18)) \
+            or (wirkung >= 3 and self.erzaehlt(titel, symbol, klasse, jetzt)) \
             or self._agentur_schon(titel, symbol, klasse, jetzt)
 
     def merken(self, titel: str, symbol: str, klasse: str, jetzt: datetime) -> None:
         self.eintraege.append({"titel": titel[:200], "symbol": symbol, "klasse": klasse, "zeit": jetzt.isoformat()})
-        grenze = jetzt - timedelta(hours=18)
-        self.eintraege[:] = [e for e in self.eintraege[-150:] if datetime.fromisoformat(e["zeit"]) > grenze]
+        self.eintraege[:] = [e for e in self.eintraege[-150:] if jetzt - datetime.fromisoformat(e["zeit"])
+                             < (_URTEIL_GILT if _AGENTUR.search(e["titel"]) and _NOTE.search(e["titel"]) else timedelta(hours=18))]
 
 
 # ---------------------------------------------------------------- 3. Schnelle Quellen

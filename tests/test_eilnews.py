@@ -959,7 +959,7 @@ def test_kuendigt_an_ist_nur_bei_produkten_ein_neues_produkt():
     ("NVDA", "Nvidia Struck Gold in China With Compliance Shortcuts and Workarounds", "WSJ", ("Vorwürfe gegen die Firma", 2, -1)),
     ("NVDA", "EU to Review Nvidia's Hugging Face Deal", "Reuters", ("Kartell, Klage oder Ermittlung", 2, -1)),
     ("NVDA", "Singapore Vows To Change Laws To Keep Nvidia Chips Out Of China", "Reuters", ("Exportregeln und Verbote", 3, -1)),
-    ("NVDA", "China commerce ministry: U.S. export control act severely disrupts global trade order", "FinancialJuice", ("Exportregeln und Verbote", 3, -1)),
+    ("NVDA", "China commerce ministry: U.S. export control act severely disrupts global trade order", "FinancialJuice", ("Exportregeln und Verbote", 1, 0)),
     ("NVDA", "China summons chipmakers over risks from new US export curbs: FT", "FinancialJuice", ("Exportregeln und Verbote", 3, -1)),
     ("TSLA", "Yes, Washington requires a front license plate, even on your Tesla", "Reuters", ("Nachricht", 0, 0)),
     ("AAPL", "Apple gains as Nvidia slips", "Reuters", ("Nachricht", 0, None)),
@@ -1108,3 +1108,73 @@ def test_trump_spricht_wird_nur_einmal_gemeldet():
     g.merken("Trump: Chip exports legislation would “likely cause a large-scale trade war, and worse.” - WSJ.", "NVDA", "Exportregeln und Verbote", JETZT)
     assert g.bekannt("Trump says bill restricting chip exports to China will likely cause trade war – wsj", "NVDA", "Exportregeln und Verbote", JETZT + timedelta(minutes=1), 3)
     assert not g.bekannt("Trump signs bill restricting chip exports to China", "NVDA", "Exportregeln und Verbote", JETZT + timedelta(minutes=2), 3)
+
+
+@pytest.mark.parametrize("symbol, titel, hoechstens, mindestens, richtung", [
+    # Erzählt nur nach, oder jemand äußert sich: Das kommt nur noch, wenn der Kurs darauf reagiert
+    ("NVDA", "Asia rare earth stocks jump as China retaliation fears grow over U.S. chip curbs", 1, 0, None),
+    ("MU", "Exportkontrollen und Analystenskepsis: Warum die Aktie von Micron Technology heute unter Druck gerät", 0, 0, None),
+    ("NVDA", "Darum fällt die Nvidia-Aktie nach dem Exportgesetz", 0, 0, None),
+    ("NVDA", "China and EU criticise US move to restrict AI chip exports", 1, 1, 0),
+    ("NVDA", "Europe pushes back on U.S. chip export bill as Nvidia and AMD slide", 1, 1, 0),
+    ("NVDA", "U.S. export curbs could exacerbate chip shortages, boost China’s push to build its own machines, ASML warns", 1, 1, 0),
+    ("NVDA", "Analysts warn US chip export curbs could hurt Nvidia", 1, 1, 0),
+    ("NVDA", "Opening Bell: Exportkontrollen bringen Chip-Aktien unter Druck; WTI, US-Renditen, Nvidia, AMD, Crowdstrike", 1, 0, None),
+    ("AVGO", "Pre-Market Movers: Nvidia, AMD and Broadcom Fall as Chip Export Bill Passes", 1, 0, None),
+    ("NVDA", "NVIDIA expands compliance amid tougher chip-export rules and scrutiny", 1, 0, None),
+    ("AVGO", "Broadcom Is Reportedly Co-Signing OpenAI’s Chip Bill", 0, 0, None),
+    ("NVDA", "S&p: business and financial fundamentals strong but potential export-control violations, ongoing investigations pose downside credit risks. $NVDA", 2, 2, -1),
+    # Das hier ist neu und muss sofort kommen
+    ("NVDA", "Most Asian markets advance as Trump weighs chip bill veto", 3, 3, 1),
+    ("NVDA", "China Slams US ‘Frenzy’ of Chip Curbs, Vows Countermeasures", 3, 3, -1),
+    ("NVDA", "US House Passes Chip Export Bill, Drawing Criticism From China", 3, 3, -1),
+    ("NVDA", "US restricts AI chip exports to China, EU criticises move", 3, 3, -1),
+    ("NVDA", "US blocks Nvidia chip sales to China as tensions rise", 3, 3, -1),
+    ("NVDA", "Commerce Department warns chipmakers of new export curbs", 3, 3, -1),
+    ("NVDA", "China warns firms against buying Nvidia H20 chips", 3, 2, -1),
+    ("NVDA", "Nvidia can resume H20 sales to China, Trump says", 3, 3, 1),
+    ("NVDA", "Nvidia warns new export rules will cost $5.5 billion", 3, 3, None),
+])
+def test_neu_oder_nur_erzaehlt(symbol, titel, hoechstens, mindestens, richtung):
+    e = einordnen(Meldung(titel, "", "Reuters", JETZT), {a["symbol"]: a for a in lade_config()["watchlist"]}[symbol])
+    wirkung = e.wirkung if e else 0
+    assert mindestens <= wirkung <= hoechstens, e
+    assert richtung is None or not wirkung or (e.stimmung > 0.15) - (e.stimmung < -0.15) == richtung, e
+
+
+def test_urteil_der_ratingagentur_wird_tagelang_nacherzaehlt():
+    """22.12.2026, 18:04: „S&P downgrades Nvidia to 'AA-'“. Am nächsten Morgen um 10:31 kam dieselbe Geschichte noch einmal als Neuigkeit."""
+    eintraege = []
+    g, klasse = NewsGedaechtnis(eintraege), "Kreditwürdigkeit herabgestuft"
+    g.merken("S&P downgrades Nvidia to 'AA-'; outlook negative", "NVDA", "Herabgestuft", JETZT)
+    spaeter = JETZT + timedelta(hours=16, minutes=27)
+    g.merken("Tesla recalls 1.2 million vehicles", "TSLA", "Rückruf", spaeter - timedelta(hours=1))
+    assert g.bekannt("Nvidia Just Lost Its AA Credit Rating. But 93% of the Stock’s Drop Came Before the Downgrade", "NVDA", klasse, spaeter, 1)
+    g.merken("Apple sued by DOJ", "AAPL", "Kartell, Klage oder Ermittlung", JETZT + timedelta(hours=60))  # räumt auf
+    montag = JETZT + timedelta(hours=64)
+    assert g.bekannt("S&P senkt Bonitätsrating von NVIDIA – Negativer Ausblick wegen Governance-Bedenken", "NVDA", klasse, montag, 2), "auch nach dem Wochenende"
+    assert not g.bekannt("Moody's downgrades Nvidia to Aa3", "NVDA", klasse, montag, 2), "eine andere Agentur ist neu"
+    assert not g.bekannt("S&P cuts Nvidia rating to A+", "NVDA", klasse, montag, 2), "eine andere Note ist neu"
+    assert not g.bekannt("S&P cuts Oracle rating to BBB-", "ORCL", klasse, montag, 2)
+    assert not g.bekannt("S&P cuts Nvidia credit rating again", "NVDA", klasse, JETZT + timedelta(hours=73), 2)
+    assert not any("Tesla" in e["titel"] for e in eintraege), "alles andere bleibt nur 18 Stunden"
+
+
+def test_kursberichte_zu_anderen_chip_aktien_wiederholen_nur_das_gesetz():
+    """22.12.2026: Nach der Nvidia-Meldung über das Gesetz kamen noch eine zu AMD und eine zu Micron, ohne dass etwas Neues passiert war."""
+    g, klasse = NewsGedaechtnis([]), "Exportregeln und Verbote"
+    g.merken("Congress passes AI chip export controls amid fallout from Nvidia scandal", "NVDA", klasse, JETZT)
+    spaeter = JETZT + timedelta(hours=4)
+    assert g.erzaehlt("AMD falls 7% as proposed U.S. export restrictions hit chip stocks", "AMD", klasse, spaeter)
+    assert g.erzaehlt("Micron stock slides after Congress passes chip export controls bill", "MU", klasse, spaeter)
+    assert not g.erzaehlt("AMD falls 7% after Trump signs chip export bill", "AMD", klasse, spaeter), "Unterschrieben ist neu"
+    assert not g.erzaehlt("US bans AMD MI308 chip exports to China", "AMD", klasse, spaeter), "ein eigenes Verbot für AMD ist neu"
+    assert not g.erzaehlt("Tesla shares fall as US bans Chinese car software", "TSLA", klasse, spaeter), "keine Chip-Aktie"
+
+
+def test_frage_nach_dem_veto_ist_keine_ankuendigung():
+    g, klasse = NewsGedaechtnis([]), "Exportregeln wackeln"
+    g.merken("Most Asian markets advance as Trump weighs chip bill veto", "NVDA", klasse, JETZT)
+    frage = "Trump to Veto Chip Export Restrictions Bill? President Warns Curbs Could Hurt Semiconductor Stocks 'Very"
+    assert g.bekannt(frage, "NVDA", klasse, JETZT + timedelta(minutes=57), 3) and g.erzaehlt(frage, "NVDA", klasse, JETZT + timedelta(hours=3))
+    assert not g.bekannt("Trump says he will veto chip export bill", "NVDA", klasse, JETZT + timedelta(minutes=57), 3)
