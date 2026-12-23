@@ -99,6 +99,15 @@ def _wert(m: re.Match, vor: str, nach: str) -> tuple[float, str, str]:
     return float(zahl.replace(",", "")) * _EINHEIT[einheit], einheit, zahl_deutsch(zahl + kurz)
 
 
+def _gerundet(wert: tuple[float, str, str], stellen: int) -> tuple[float, str, str]:
+    """„3,413079 %“ -> „3,4 %“: Manche Quelle schreibt alle Stellen hin. Amtliche Zahl und Prognose haben nur eine."""
+    zahl, einheit, text = wert
+    if einheit != "%" or len(text.partition(",")[2].rstrip(" %")) <= stellen:
+        return wert
+    zahl = round(zahl, stellen) + 0.0
+    return zahl, einheit, zahl_deutsch(f"{zahl:.{stellen}f}%")
+
+
 def _rolle(vor: str, nach: str, naechste_ist_soll: bool, hat_wert: bool) -> str:
     """Ist diese Zahl der neue Wert, die Prognose oder der letzte Wert? Das sagen die Wörter direkt davor und dahinter."""
     if _KORRIGIERT.search(vor) and hat_wert:
@@ -183,12 +192,20 @@ _MENGEN = {"Neue Jobs": "neue Jobs", "Neue Anträge auf Arbeitslosenhilfe": "Ant
 
 
 def _rang(z: Zahl) -> int:
+    if z.name.endswith(" im Quartal"):  # steht im Bericht zum BIP, die Monatszahlen dazu kennt der Markt schon
+        return len(_RANG)
     return next((i for i, anfang in enumerate(_RANG) if z.name.startswith(anfang)), len(_RANG))
 
 
 def wichtig(z: Zahl) -> bool:
     """Lohnt diese Zahl kurz nach der ersten Meldung noch eine eigene? Beiwerk nicht, Artikel ohne Prognose auch nicht."""
     return _rang(z) < len(_RANG) and ", erwartet " in z.text
+
+
+def schon_gesagt(namen) -> set[str]:
+    """Größen ohne Zeitraum. Nach der Kernrate ist auch die Gesamtrate nichts Neues mehr: Der Markt schaut auf die Kernrate."""
+    groessen = {n.split(" zum ")[0] for n in namen}
+    return groessen | {gesamt for gesamt, kern in _KERN.items() if kern in groessen}
 
 
 def geordnet(zahlen: list[Zahl]) -> list[Zahl]:
@@ -207,7 +224,7 @@ def richtung(zahlen: list[Zahl]) -> int:
 def ueberschrift(zahlen: list[Zahl]) -> str:
     """Das Wichtigste in einem Satz: „Kerninflation höher als erwartet“. Eine Abweichung zählt mehr als „wie erwartet“."""
     z = min(zahlen, key=lambda z: (z.wirkung == 0 and not _arbeitsmarkt(z), _rang(z), z.text.endswith("wie erwartet")))
-    name, wort = re.split(r" \(| zum | im Quartal", z.name)[0], z.text.rsplit("→ ", 1)[1]
+    name, wort = re.split(r" \(| zum ", z.name)[0] + (" im Quartal" if z.name.endswith(" im Quartal") else ""), z.text.rsplit("→ ", 1)[1]
     if name in _MENGEN and wort != "wie erwartet":
         return f"{wort.split()[0].title()} {_MENGEN[name]} als erwartet"  # „Mehr neue Jobs als erwartet“
     return f"{name} {wort}"
@@ -236,6 +253,10 @@ def lesen(titel: str, prognosen: dict[str, tuple[str, str]] | None = None) -> li
             soll = _aus_kalender(prognosen[name][0])
             if "zuletzt" not in s and (alt := _aus_kalender(prognosen[name][1])):
                 s["zuletzt"] = alt
+        stellen = max(1, len(soll[2].partition(",")[2].rstrip(" %"))) if soll and soll[1] == "%" else 2
+        ist, einheit, text = _gerundet(s["ist"], stellen)
+        if "zuletzt" in s:
+            s["zuletzt"] = _gerundet(s["zuletzt"], stellen)
         if soll:
             groesser, kleiner = max(abs(ist), abs(soll[0])), min(abs(ist), abs(soll[0]))
             if {einheit, soll[1]} >= {"%", "k"} or (groesser > 20 and groesser > 25 * max(kleiner, 1e-9) and "%" not in (einheit, soll[1])):

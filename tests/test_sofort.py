@@ -632,6 +632,23 @@ def test_nachzuegler_zu_den_zahlen_klingeln_nicht_noch_einmal(buehne):
     assert b.weiter(20, QQQ=99.6) == [], "„wie erwartet“ würde der ersten Meldung nur widersprechen"
 
 
+def test_nach_der_kernrate_des_amtes_ist_ruhe(buehne):
+    """So war es am 23.12.2026: Um 14:30:29 stimmte alles, danach kamen noch zwei Meldungen, die der ersten zu widersprechen schienen."""
+    b = buehne(um(14, 25))
+    _termine_1430(b)
+    b.weiter(304, QQQ=100.0)
+    b.meldung("US GDP QoQ Final Actual 4.3% (Forecast 4.3%, Previous 4.3%)", quelle="FinancialJuice", vor_sekunden=3, link="1")
+    assert ["Wirtschaftswachstum wie erwartet" in t for t in b.weiter(20, QQQ=100.0)] == [True]
+    b.meldung("US core PCE m/m 0.2%; US PCE m/m 0.1%; US core PCE y/y 3.4%; US PCE y/y 3.8%", quelle="US-Statistikamt", vor_sekunden=1, link="2")
+    assert ["Kerninflation wie erwartet" in t for t in b.weiter(8, QQQ=100.0)] == [True]
+    b.meldung("US Core PCE Price Index YoY Actual 3.413079% (Forecast 3.3%, Previous 3.3%)", quelle="FinancialJuice", vor_sekunden=2, link="3")
+    b.meldung("US PCE Price Index MoM Actual 0.1% (Forecast 0.0%, Previous 0.3%)", quelle="FinancialJuice", vor_sekunden=2, link="4")
+    b.meldung("US PCE Price Index YoY Actual 3.8% (Forecast 3.7%, Previous 3.8%)", quelle="FinancialJuice", vor_sekunden=2, link="5")
+    assert b.weiter(90, QQQ=100.0) == [], "die Gesamtrate nach der Kernrate"
+    b.meldung("US Core PCE Prices QoQ Final Actual 2.6% (Forecast 2.5%, Previous 2.5%)", quelle="marketfeed", vor_sekunden=2, link="6")
+    assert b.weiter(60, QQQ=100.0) == [], "und die Quartalszahl aus dem Bericht zum BIP"
+
+
 def test_eine_andere_wichtige_zahl_kommt_auch_spaeter_noch(buehne):
     b = buehne(um(14, 25))
     _termine_1430(b)

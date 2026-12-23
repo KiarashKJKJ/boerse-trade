@@ -94,6 +94,19 @@ def test_ueberschrift_nennt_das_wichtigste():
     assert richtung(zahlen(hilfe, bip, jahr)) == -1 and richtung(zahlen(hilfe, bip, monat)) == 0
     assert [z.name.split()[0] for z in geordnet(zahlen(hilfe, bip, jahr))] == ["Kerninflation", "Wirtschaftswachstum", "Neue"]
     assert [wichtig(z) for z in zahlen(hilfe, bip, "US core PCE at 2.8% y/y, as expected")] == [False, True, False]
+    quartal = zahlen("US Core PCE Prices QoQ Final Actual 2.6% (Forecast 2.5%, Previous 2.5%)")
+    assert ueberschrift(quartal + zahlen(bip)) == "Kerninflation im Quartal höher als erwartet", "ohne den Zusatz klingt es nach der Zahl des Monats"
+    assert ueberschrift(quartal + zahlen(jahr)) == "Kerninflation höher als erwartet" and not wichtig(*quartal)
+
+
+@pytest.mark.parametrize("titel, zeile", [
+    ("US Core PCE Price Index YoY Actual 3.413079% (Forecast 3.3%, Previous 3.312%)", f"{KERN_PCE} zum Vorjahr: 3,4 %, erwartet 3,3 %, zuletzt 3,3 % → höher als erwartet"),
+    ("US Core CPI MoM Actual 0.158% (Forecast 0.2%, Previous 0.3%)", "Kerninflation (CPI) zum Vormonat: 0,2 %, erwartet 0,2 %, zuletzt 0,3 % → wie erwartet"),
+    ("US Retail Sales MoM Actual -0.04% (Forecast 0%, Previous 0.25%)", "Einzelhandelsumsätze zum Vormonat: 0,0 %, erwartet 0 %, zuletzt 0,2 % → wie erwartet"),
+    ("US CPI YoY Actual 2.75% (Forecast 2.70%, Previous 2.70%)", "Inflation (CPI) zum Vorjahr: 2,75 %, erwartet 2,70 %, zuletzt 2,70 % → höher als erwartet"),
+])
+def test_krumme_stellen_wie_beim_amt(titel, zeile):
+    assert [z.text for z in lesen(titel)] == [zeile]
 
 
 def test_hoehere_inflation_ist_schlecht_der_rest_bleibt_offen():

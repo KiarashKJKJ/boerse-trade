@@ -507,7 +507,7 @@ class Sofort:
         if x["a"] is None:
             neu = {z.name: z for z in konjunktur.geordnet(list(neu.values()))}
             # Nachzügler und Artikel zu den Zahlen von eben: kein zweites Klingeln, auch nicht für die Jahresrate nach der Monatsrate
-            gesagt = {k.split("|")[1].split(" zum ")[0] for k in schon}
+            gesagt = konjunktur.schon_gesagt(k.split("|")[1] for k in schon)
             if letzte and jetzt - letzte < timedelta(minutes=20) and not any(konjunktur.wichtig(z) and z.name.split(" zum ")[0] not in gesagt for z in neu.values()):
                 return False
             thema = konjunktur.ueberschrift(list(neu.values()))
