@@ -5,18 +5,21 @@ und ein System, das Meldungen schickt und Fragen beantwortet. Die Kurse sind aus
     python tests/app_umgebung.py 0 --echt     # echter ntfy-Server, echte Relays, Push-Dienste und Herausgeber der Scheine, mit einmaligem Zufalls-Code
 
 Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
-passend zum Fokus jedes Handys), "nacht", "feierabend", "ende".
+passend zum Fokus jedes Handys), "nacht", "feierabend", "lage" (was zuletzt angekommen und verschickt ist), "verlieren NVDA" (der nächste
+Stand mit diesem Kauf geht verloren), "abreissen" (alle Leitungen), "ende".
 Ausgabe: "BEREIT <Adresse> <Code>", danach für jede Push-Mitteilung "PUSH <Inhalt>" und "FOKUS <Handy: Aktien>", sobald sich etwas ändert.
 """
 from __future__ import annotations
 
 import json
 import os
+import random
 import secrets
 import sys
 import tempfile
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
@@ -131,6 +134,7 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
     """Beantwortet die App mit den echten Regeln für Fokus, eigene Käufe und Scheine (bedienung.py, sofort.py). Ausgedacht sind nur die Kurse,
     die Scheine und die Texte zu den übrigen Fragen. echt: Zu einer ISIN fragt es wirklich beim Herausgeber nach."""
     from signal_system import scheine
+    from signal_system.app_kanal import jetzt_genau
     from signal_system.bedienung import Bedienung
     from signal_system.bilder import Linie
     from signal_system.nachricht import Chart, Nachricht
@@ -147,6 +151,7 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
             self.app, self.cfg, self.log, self.namen = kanal, scheine_cfg(), lambda t: ausgeben("# " + t), {a[0]: a[1] for a in AKTIEN}
             self.cfg["live"]["schwerpunkt"] = {"symbole": ["NVDA"], "bis": "2099-12-31"}  # für alle im Fokus, bis es jemand abwählt
             self.zustand, self._handy, self._auswahl, self._scheine, self._ungespeichert, self._stand_zeit = {}, "", {}, {}, False, 0.0
+            self._schein_sperren, self._gebucht = {}, {}
             self.ticker, self.speicher, self.nr, self.kurse = None, object(), 0, {a[0]: a[2] for a in AKTIEN}
             self._app_pool, self._schein_pool = ThreadPoolExecutor(4), ThreadPoolExecutor(2)
             self.depot = SimpleNamespace(offen_fuer=lambda s: next((
@@ -164,12 +169,12 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
             if daten:
                 return daten["staende"][-1]
             self.nr += 1
-            d, sp = stand(self.nr), self.cfg["live"]["schwerpunkt"]
+            beginn, d, sp = jetzt_genau(), stand(self.nr), self.cfg["live"]["schwerpunkt"]
             for w in d["w"]:
                 w["k"] = self.kurse[w["s"]]
-            selbst = [{**self._trade_daten(PapierTrade(**x["trade"]), jetzt), "an": handy[:6]}
+            selbst = [{**self._trade_daten(PapierTrade(**x["trade"]), jetzt), "an": handy[:6], "q": x["q"]}
                       for handy, drin in self.zustand.get("drin_app", {}).items() for x in drin.values()]
-            return {**d, "sp": sp["symbole"], "spb": sp["bis"], "dr": selbst}
+            return {"t": beginn, **d, "sp": sp["symbole"], "spb": sp["bis"], "dr": selbst}
 
         def _aktie_nachricht(self, symbol, jetzt, titel="+0,4 %"):
             return Nachricht(f"🔎 {symbol} {titel}{TEXT}", "antwort", symbol, chart(symbol), rahmen=[chart(symbol, m, 110) for m in (15, 60, 1440)])
@@ -219,7 +224,8 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
     seite = ordner / "seite"
     nachbau = Nachbau(str(seite))
     adresse = f"http://localhost:{server(nachbau, port).server_address[1]}"
-    ntfy, relays = ("https://ntfy.sh", app_relays(lade_config())) if echt else (adresse, [Relay().adresse])
+    relay = None if echt else Relay()
+    ntfy, relays = ("https://ntfy.sh", app_relays(lade_config())) if echt else (adresse, [relay.adresse])
     aussen = [ntfy, *relays]  # so erreicht die App die Server
     if rechner:
         from tls_davor import davor
@@ -238,9 +244,40 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
 
     if not echt:
         app_kanal.push.push_senden = push_senden
+    if os.environ.get("DAUERPROBE"):
+        app_kanal.FRAGEN_JE_MINUTE = 100_000
     kanal = app_kanal.AppKanal(code, adresse + "/", ntfy, relays, log=lambda t: ausgeben("# " + t))
     kanal.starten()
     system = system_bauen(kanal, daten, echt)
+    verschickt, gefragt, verlieren = deque(maxlen=8), deque(maxlen=16), []  # für die Fehlersuche (Befehl „lage“) und zum Üben eines Ausfalls
+    # Dauerprobe mit Ausfällen: Nie gehen zwei Stände hintereinander verloren, und jeder Tipp höchstens einmal
+    ausfaelle, stand_weg, tipp_weg = os.environ.get("DAUERPROBE") == "ausfaelle", [False], set()
+
+    def stand_schicken(d: dict, weg=kanal.stand) -> bool:
+        stand_weg[0] = ausfaelle and not stand_weg[0] and random.random() < 0.5
+        if stand_weg[0] or verlieren and any(x["s"] == verlieren[0] for x in d.get("dr", [])):
+            verlieren.clear()
+            kanal.gerade_geoeffnet = False  # das System glaubt, er ist angekommen
+            verschickt.append(f"{time.time() % 1000:.2f} unterwegs verloren")
+            return True
+        ok = weg(d)
+        verschickt.append(f"{time.time() % 1000:.2f} {[x['an'] + ' ' + x['s'] for x in d.get('dr', [])]} {'' if ok else 'NICHT ANGEKOMMEN'}")
+        return ok
+
+    def kommt_an(f: dict) -> bool:
+        tipp = (f["von"], f.get("t") or f["arg"])
+        weg = ausfaelle and f["name"] in ("kauf", "tipp", "schein") and tipp not in tipp_weg and random.random() < 0.4
+        if weg:
+            tipp_weg.add(tipp)
+        elif f["name"] == "schein":
+            tipp_weg.discard(tipp)  # dieselbe ISIN kommt noch oft
+        gefragt.append(f"{time.time() % 1000:.2f} {f['von'][:6]} {f['name']} {f['arg']}{' unterwegs verloren' if weg else ''}")
+        return not weg
+
+    def fragen_lesen(lesen=kanal.fragen) -> list[dict]:
+        return [f for f in lesen() if kommt_an(f)]
+
+    kanal.stand, kanal.fragen = stand_schicken, fragen_lesen
 
     def jetzt() -> datetime:
         return datetime.now(ZoneInfo("Europe/Berlin"))
@@ -288,6 +325,14 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             ausgeben(f"GESENDET {kanal.senden(n)} {n.id} {t:.3f} {time.time() - t:.2f}")
         elif wort == "stand":
             senden_stand()
+        elif wort.startswith("verlieren "):  # der nächste Stand mit einem eigenen Kauf dieser Aktie kommt nirgends an
+            verlieren.append(wort.split()[1])
+        elif wort == "abreissen":  # alle Leitungen der App brechen ab, sie muss sich neu verbinden
+            nachbau.abreissen()
+        elif wort == "lage":  # was ist beim System angekommen, was hat es geschickt?
+            zuletzt = sorted((e["created_at"] % 1000, e["tags"][0][1][:12]) for e in list(relay.eintraege.values()))[-6:] if relay else []
+            ausgeben("LAGE " + json.dumps({"jetzt": round(time.time() % 1000, 2), "gefragt": list(gefragt), "staende": list(verschickt), "relay": zuletzt,
+                                           "abgelehnt": relay.abgelehnt[-3:] if relay else [], "kaeufe": {h[:6]: list(x) for h, x in system.zustand.get("drin_app", {}).items()}}, ensure_ascii=False))
         elif wort.startswith("kurs "):  # derselbe Kurs, den die Seite im Test von „Yahoo“ bekommt
             system.kurse[wort.split()[1]] = float(wort.split()[2])
             senden_stand()

@@ -696,7 +696,7 @@ class Sofort:
                     continue
                 if name in ("kauf", "tipp"):  # „tipp“ schickt eine App, die noch nicht neu geladen ist
                     with self._nur_fuer(f["von"]):
-                        problem = self._aus_der_app(name, f["arg"], f.get("d") or {}, jetzt)
+                        problem = self._aus_der_app(name, f["arg"], f.get("d") or {}, jetzt, f.get("t") or 0.0)
                     self._ungespeichert = True
                     if problem:
                         self._app_pool.submit(self.app.antworten, f, Nachricht(problem, "antwort", next((s for s in arg.split() if s in self.namen), "")))
@@ -856,8 +856,8 @@ class Sofort:
                 eintrag |= {"r": b["richtung"], "f": fehlt_kurz(b["fehlt"], 1)[:90], "z": len(b["fehlt"])}
             aktien.append(eintrag)
         offen = [self._trade_daten(t, jetzt) for t in self.depot.offene()]
-        # Eigene Käufe, „an“: auf welchem Handy eingetragen. Nur dort zeigt die App sie an
-        selbst = [{**self._trade_daten(PapierTrade(**d["trade"]), jetzt), "an": handy[:6]}
+        # Eigene Käufe, „an“: auf welchem Handy eingetragen. Nur dort zeigt die App sie an. „q“: Quittung für genau diesen Tipp
+        selbst = [{**self._trade_daten(PapierTrade(**d["trade"]), jetzt), "an": handy[:6], **({"q": d["q"]} if d.get("q") else {})}
                   for handy, drin in self.zustand.get("drin_app", {}).items() for d in drin.values()]
         heute = jetzt.date().isoformat()
         zu_heute = [[t.name, t.richtung, round(t.ergebnis_eur or 0, 1), t.grund] for t in self.depot.geschlossene()

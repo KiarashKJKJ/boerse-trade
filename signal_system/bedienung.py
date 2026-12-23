@@ -8,6 +8,7 @@ Die Regeln für Kaufsignale sind für alle gleich. Ein eigener Fokus bringt mehr
 from __future__ import annotations
 
 import json
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -186,7 +187,8 @@ class Bedienung:
 
     # ------------------------------------------------------------ Eigene Käufe eintragen
     def _drin(self) -> dict[str, dict]:
-        """Aktie -> {trade, letzte (Meldung), gemeldet, signal (Ziel und Stop vom Kaufsignal?), gefragt und gewarnt (an welchem Tag)}"""
+        """Aktie -> {trade, letzte (Meldung), gemeldet, signal (Ziel und Stop vom Kaufsignal?), q (wann auf dem Handy angetippt, die Quittung für
+        die App), gefragt und gewarnt (an welchem Tag)}"""
         return self.zustand.setdefault("drin_app", {}).setdefault(self._handy, {})
 
     def _umziehen(self, alt: str, neu: str) -> None:
@@ -196,16 +198,24 @@ class Bedienung:
             if x := alle.pop(alt, None):
                 alle[neu] = {**x, **alle.get(neu, {})}
 
-    def _aus_der_app(self, name: str, arg: str, d: dict, jetzt: datetime) -> str:
-        """Eigener Kauf oder Verkauf. Rückgabe: was nicht geht. Dass es geklappt hat, zeigt der frische Stand."""
+    def _aus_der_app(self, name: str, arg: str, d: dict, jetzt: datetime, zeit: float = 0.0) -> str:
+        """Eigener Kauf oder Verkauf. zeit: wann er auf dem Handy angetippt wurde. Rückgabe: was nicht geht. Dass es geklappt hat, zeigt der
+        frische Stand. Bleibt der aus, schickt die App dasselbe noch einmal: Dann ist hier nichts mehr zu tun."""
         t = tipp_aus(arg if name == "tipp" else f"drin {arg}")
-        self.log("Aus der App: eigener Kauf")  # das Protokoll auf GitHub ist öffentlich
-        if t and t.name == "drin" and t.aktie in self.namen and t.zusatz in ("LONG", "SHORT"):
-            return self._kauf_eintragen(t.aktie, t.zusatz, d, jetzt)
-        if t and t.name == "raus":
-            self._drin().pop(t.aktie, None)
+        nochmal = bool(t and zeit) and 0 <= self._gebucht.get((self._handy, t.aktie), 0.0) - zeit < 60  # oder ein älterer Tipp, der erst jetzt ankommt
+        self.log("Aus der App: eigener Kauf" + (" (noch einmal geschickt)" if nochmal else ""))  # das Protokoll auf GitHub ist öffentlich
+        if nochmal:
             return ""
-        return "🔄 Bitte die App neu laden\nSchließe sie einmal ganz und öffne sie wieder: Fokus und Käufe gelten jetzt nur noch auf deinem Handy."
+        if t and t.name == "drin" and t.aktie in self.namen and t.zusatz in ("LONG", "SHORT"):
+            if problem := self._kauf_eintragen(t.aktie, t.zusatz, d, jetzt):
+                return problem
+            self._drin()[t.aktie]["q"] = zeit
+        elif t and t.name == "raus":
+            self._drin().pop(t.aktie, None)
+        else:
+            return "🔄 Bitte die App neu laden\nSchließe sie einmal ganz und öffne sie wieder: Fokus und Käufe gelten jetzt nur noch auf deinem Handy."
+        self._gebucht[self._handy, t.aktie] = zeit
+        return ""
 
     def _kauf_eintragen(self, sym: str, richtung: str, d: dict, jetzt: datetime) -> str:
         """„Ich bin drin“, mit eigenen Zahlen oder ohne (dann gilt der Plan vom Kaufsignal). Rückgabe: was nicht stimmt, leer = notiert.
@@ -441,19 +451,20 @@ class Bedienung:
 
     def _schein_suchen(self, isin: str, jetzt: datetime) -> Schein | str:
         """Der Schein oder warum es nicht geklappt hat. Fragen zwei nach demselben oder tippt einer noch einmal, reicht die erste Antwort."""
-        beginn, alt = time.monotonic(), self._scheine.get(isin)
-        if alt and beginn - alt[0] < (SCHEIN_MERKEN_S if isinstance(alt[1], Schein) else 120):
-            return alt[1]
-        try:
-            gefunden: Schein | str = scheine.nachschlagen(isin, jetzt)
-        except scheine.Beendet:
-            gefunden = "beendet"
-        except scheine.NichtGefunden:
-            gefunden = "unbekannt"
-        except (requests.RequestException, ValueError, KeyError) as e:
-            self.log(f"Schein nachgeschlagen: keine Antwort ({type(e).__name__})")
-            return "stumm"
-        self._scheine[isin] = (beginn, gefunden)
+        with self._schein_sperren.setdefault(isin, threading.Lock()):  # läuft die Suche danach schon, auf sie warten
+            beginn, alt = time.monotonic(), self._scheine.get(isin)
+            if alt and beginn - alt[0] < (SCHEIN_MERKEN_S if isinstance(alt[1], Schein) else 120):
+                return alt[1]
+            try:
+                gefunden: Schein | str = scheine.nachschlagen(isin, jetzt)
+            except scheine.Beendet:
+                gefunden = "beendet"
+            except scheine.NichtGefunden:
+                gefunden = "unbekannt"
+            except (requests.RequestException, ValueError, KeyError) as e:
+                self.log(f"Schein nachgeschlagen: keine Antwort ({type(e).__name__})")
+                return "stumm"
+            self._scheine[isin] = (beginn, gefunden)
         da = isinstance(gefunden, Schein)
         self.log(f"Schein nachgeschlagen: {f'gefunden ({gefunden.haus})' if da else gefunden}, {time.monotonic() - beginn:.0f} s")
         return gefunden

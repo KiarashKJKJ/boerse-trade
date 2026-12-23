@@ -23,6 +23,7 @@ class Nachbau:
         self.extra: dict[str, bytes] = {}      # Pfad -> Inhalt (z. B. konfig.json für die App)
         self.ordner = Path(ordner).resolve() if ordner else None
         self.neu = threading.Condition()
+        self.abgerissen = 0  # wie oft alle Leitungen schon abgebrochen sind
         self.anfragen: list[str] = []
 
     def dazu(self, d: dict) -> dict:
@@ -31,6 +32,11 @@ class Nachbau:
             self.nachrichten.append(d)
             self.neu.notify_all()
         return d
+
+    def abreissen(self) -> None:
+        with self.neu:
+            self.abgerissen += 1
+            self.neu.notify_all()
 
     def ab(self, themen: str, since: str) -> list[dict]:
         liste = [n for n in self.nachrichten if n["topic"] in themen.split(",")]
@@ -144,16 +150,20 @@ def server(nachbau: Nachbau, port: int = 0) -> ThreadingHTTPServer:
                 self.wfile.write((b"" if art == "message" else b"event: " + art.encode() + b"\n") + b"data: " + zeile + b"\n\n" if sse else zeile + b"\n")
 
             try:
+                with nachbau.neu:  # ab hier geht nichts mehr verloren
+                    gesendet, alte, leitung = {n["id"] for n in nachbau.nachrichten}, nachbau.ab(themen, since), nachbau.abgerissen
                 schreiben({"event": "open"})
-                gesendet = {n["id"] for n in nachbau.nachrichten}
-                for n in nachbau.ab(themen, since):
+                for n in alte:
                     schreiben(n)
                 self.wfile.flush()
-                while True:
-                    with nachbau.neu:
-                        nachbau.neu.wait(5)
-                        neue = [n for n in nachbau.nachrichten if n["topic"] in themen.split(",") and n["id"] not in gesendet]
+                while leitung == nachbau.abgerissen:
+                    with nachbau.neu:  # erst nachsehen, dann warten: Während des Schreibens kann schon die nächste gekommen sein
+                        nachbau.neu.wait_for(lambda: leitung != nachbau.abgerissen or nachbau.nachrichten[-1:] and nachbau.nachrichten[-1]["id"] not in gesendet, 5)
+                        if leitung != nachbau.abgerissen:
+                            break
+                        neue = [n for n in nachbau.nachrichten if n["id"] not in gesendet]
                         gesendet |= {n["id"] for n in neue}
+                        neue = [n for n in neue if n["topic"] in themen.split(",")]
                     for n in neue or [{"event": "keepalive"}]:
                         schreiben(n)
                     self.wfile.flush()

@@ -357,6 +357,7 @@ kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die A
   **Einsatz** eingeben. Knock-out, Aktienkurs und Hebel kommen von selbst und lassen sich überschreiben. Danach meldet das
   System alle 5 Minuten deinen ungefähren Gewinn und warnt vor dem Knock-out, bis du „❌ Bin raus“ tippst. Unter einem
   Kaufsignal genügt „✅ Bin drin“, die ISIN kannst du dort nachtragen. Ohne ISIN geht es auch: Knock-out selbst eintippen.
+  Geht unterwegs etwas verloren, schickt die App den Kauf von selbst noch einmal. Gebucht wird er nur einmal.
 - *Woher die Zahlen kommen:* aus dem öffentlichen Informationsblatt des Herausgebers (HSBC, Société Générale, UBS, Vontobel;
   andere Knock-outs hat Trade Republic nicht) und, wenn das Blatt älter ist, aus dem Wertpapierregister der EU
   ([ESMA](https://registers.esma.europa.eu/publication/)). Das dauert ein paar Sekunden. Der Hebel ist gerechnet und
@@ -707,6 +708,8 @@ Eigene Kursdaten (z. B. falls Yahoo nicht erreichbar ist): CSV mit den Spalten
 pip install pytest
 python -m pytest                                 # alles in Python, dazu die App-Module mit Node
 node tests/app_browser.cjs chromium bilder/      # die App im Browser durchspielen, mit Bildschirmfotos
+node tests/app_dauerprobe.cjs chromium 60        # eine Minute lang auf zwei Handys kaufen und verkaufen: findet seltene Fehler
+node tests/app_dauerprobe.cjs chromium 60 ausfaelle   # dasselbe, aber unterwegs geht ständig etwas verloren
 ```
 
 Rund 900 Tests, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,

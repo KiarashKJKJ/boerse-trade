@@ -189,6 +189,8 @@ class LiveEngine(Sofort, Bedienung):
         self._fokus_takte: list[str] = []            # … und die Aktien darin, zu denen Nachrichten schneller kommen
         self._ungespeichert = False
         self._scheine: dict[str, tuple] = {}         # ISIN -> (Zeit, Schein oder warum nicht)
+        self._schein_sperren: dict[str, threading.Lock] = {}
+        self._gebucht: dict[tuple[str, str], float] = {}  # (Handy, Aktie) -> wann der letzte eigene Kauf oder Verkauf dort angetippt wurde
         self._reddit: tuple | None = None
         self._schein_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="schein")
         self._fokus_anwenden(datetime.now(BERLIN))

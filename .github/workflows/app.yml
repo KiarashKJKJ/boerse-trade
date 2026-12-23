@@ -23,6 +23,10 @@ on:
         description: "Auch im iPhone-Simulator prüfen (dauert etwa 20 Minuten)?"
         type: boolean
         default: false
+      dauer:
+        description: "Auch die Dauerprobe: Zwei Handys kaufen und verkaufen 3 Minuten lang immer wieder?"
+        type: boolean
+        default: false
       mac:
         description: "Auf welchem Mac? Ist eine Sorte gerade überall belegt, bricht GitHub nach 15 Minuten ab"
         type: choice
@@ -57,7 +61,7 @@ jobs:
   tests:
     name: Alle Tests
     needs: geprueft
-    if: needs.geprueft.outputs.schon != 'true' || inputs.bilder || inputs.iphone
+    if: needs.geprueft.outputs.schon != 'true' || inputs.bilder || inputs.iphone || inputs.dauer
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -72,7 +76,7 @@ jobs:
   browser:
     name: App im Browser (${{ matrix.browser }})
     needs: geprueft
-    if: needs.geprueft.outputs.schon != 'true' || inputs.bilder || inputs.iphone
+    if: needs.geprueft.outputs.schon != 'true' || inputs.bilder || inputs.iphone || inputs.dauer
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
@@ -88,6 +92,14 @@ jobs:
       - run: pip install -r requirements.txt
       - run: bash werkzeuge/browser_holen.sh ${{ matrix.browser }}
       - run: mkdir bilder && node tests/app_browser.cjs ${{ matrix.browser }} bilder
+      - name: Dauerprobe (dreimal gleichzeitig, einmal davon mit Ausfällen)
+        if: always() && inputs.dauer
+        run: |
+          laeufe=()
+          for probe in 1 1 ausfaelle; do node tests/app_dauerprobe.cjs ${{ matrix.browser }} 180 "$probe" & laeufe+=($!); done
+          schlecht=0
+          for lauf in "${laeufe[@]}"; do wait "$lauf" || schlecht=1; done
+          exit "$schlecht"
       - name: Bilder ins Protokoll
         if: always() && inputs.bilder
         run: python tests/bilder_protokoll.py bilder

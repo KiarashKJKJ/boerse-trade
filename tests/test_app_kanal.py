@@ -206,6 +206,19 @@ def test_dauerfeuer_an_fragen_wird_gebremst(aufbau):
     assert len(aufbau.k.fragen()) == app_kanal.FRAGEN_JE_MINUTE == 30
 
 
+def test_dauerfeuer_bremst_weder_andere_handys_noch_den_eigenen_kauf(aufbau):
+    """Blättert ein Freund wild durch die Aktien, darf dein Kauf nicht verloren gehen. Und seiner auch nicht."""
+    for i in range(40):
+        aufbau.k._aufnehmen(eintrag(aufbau.k, {"typ": "frage", "t": time.time(), "id": "freund", "name": "aktie", "arg": "NVDA"}, f"f{i}"))
+    zeit = time.time()
+    for wer in ("freund", "ich"):
+        aufbau.k._aufnehmen(eintrag(aufbau.k, {"typ": "frage", "t": zeit, "id": wer, "name": "kauf", "arg": "NVDA LONG", "d": {"g": 50}}, "kauf" + wer))
+    aufbau.k._aufnehmen(eintrag(aufbau.k, {"typ": "frage", "t": zeit, "id": "ich", "name": "aktie", "arg": "META"}, "meta"))
+    *viele, seiner, meiner, meta = aufbau.k.fragen()
+    assert len(viele) == 30 and seiner == {"von": "freund", "name": "kauf", "arg": "NVDA LONG", "offen": False, "d": {"g": 50}, "t": zeit}
+    assert meiner["von"] == "ich" and meta == {"von": "ich", "name": "aktie", "arg": "META", "offen": False}
+
+
 def test_antwort_bei_offener_app_ohne_push(aufbau):
     kennung = anmelden(aufbau, Handy())
     aufbau.netz.pushes.clear()
@@ -571,3 +584,12 @@ def test_app_adresse_aus_dem_repository():
     assert app_adresse({}, {}) == "" and app_adresse({"benachrichtigung": {"app_adresse": "aus"}}, {"GITHUB_REPOSITORY": "a/b"}) == ""
     assert app_adresse({"benachrichtigung": {"app_adresse": "https://app.example.com"}}, {}) == "https://app.example.com/"
     assert datetime.now(timezone.utc).tzinfo and BERLIN
+
+
+def test_staende_im_selben_augenblick_haben_eine_reihenfolge(monkeypatch):
+    """Tragen zwei Handys gleichzeitig einen Kauf ein, gehen zwei Stände fast zugleich raus. Der ältere darf den neueren nie verdrängen."""
+    monkeypatch.setattr(app_kanal, "_uhr", {"zuletzt": 0.0, "sperre": threading.Lock()})
+    monkeypatch.setattr(app_kanal.time, "time", lambda: 1000.004)
+    assert [app_kanal.jetzt_genau() for _ in range(3)] == [1000.0, 1000.01, 1000.02]
+    monkeypatch.setattr(app_kanal.time, "time", lambda: 1001.0)
+    assert app_kanal.jetzt_genau() == 1001.0

@@ -4,6 +4,14 @@ import { el, textbild } from "./ansicht.js";
 import { zahl } from "./chart.js";
 
 const GEDULD = 25000; // ms: So lange dauert das Nachschlagen höchstens, meist sind es ein paar Sekunden
+const NACHFRAGEN = 12000; // ms: Keine Antwort? Vielleicht ging sie verloren, dann noch einmal fragen
+
+/** Ist der eingetragene Kauf p schon der, der zur Zeit t angetippt wurde? p.q ist die Quittung vom System. Fehlt sie, läuft es noch mit der
+ *  Fassung von vorher: Dann müssen Einsatz und Knock-out stimmen. */
+export function quittiert(p, { r, g, ko, t }) {
+  if (p.r !== r) return false;
+  return p.q === undefined ? (!g || Math.abs(p.b - g) < 0.01) && (!ko || Math.abs(p.ko - ko) < 0.01) : p.q >= t - 0.001;
+}
 
 /** „1.234,50“, „141.7“ oder „50 €“ als Zahl, null = keine. Ein Punkt vor genau drei Ziffern trennt die Tausender („1.234“), außer die
  *  Zahl läge damit viel weiter weg von der, die ungefähr zu erwarten ist. */
@@ -178,13 +186,13 @@ export class Schein {
     this.ergebnis(this.app.laeuft() ? { sucht: isin } : { wartet: isin });
     this.zeichnen();
     if (!this.sucht) return;
-    this.wecker = setTimeout(() => { this.langsam = this.hand = true; this.zeichnen(); }, GEDULD);
+    const nochDabei = (tun) => this.app.ohneFinger(() => { if (this.sucht === isin) { tun(); this.zeichnen(); } });
+    this.wecker = setTimeout(nochDabei, GEDULD, () => { this.langsam = this.hand = true; });
+    setTimeout(() => { if (this.sucht === isin) this.app.nachschlagen(this.s, isin).catch(() => {}); }, NACHFRAGEN);
     try {
       await this.app.nachschlagen(this.s, isin);
     } catch {
-      if (this.sucht !== isin) return;
-      this.ergebnis({ text: "📡 Keine Verbindung\nBist du online?", nochmal: true });
-      this.zeichnen();
+      nochDabei(() => this.ergebnis({ text: "📡 Keine Verbindung\nBist du online?", nochmal: true }));
     }
   }
 
@@ -229,14 +237,14 @@ export class Schein {
     const kauf = Object.fromEntries(Object.entries({ g, e, ko, b: basis, h: eigenerHebel }).filter(([, x]) => x));
     clearTimeout(this.wecker);
     this.sucht = "";
-    const vorher = this.app.gemerkt(this.s);
-    this.sendet = { r, g, ko, vorher };
+    const vorher = this.app.gemerkt(this.s), t = Date.now() / 1000;
+    this.sendet = { r, g, ko, t, vorher };
     this.app.merken(this.s, von?.i ? { i: von.i, hs: von.hs, b: basis } : {}); // schon jetzt: Der frische Stand kann schneller da sein als die Quittung vom Versand
     this.sagen("");
     this.zeichnen();
-    const unterwegs = await this.app.eintragen(this.s, r, kauf);
+    const unterwegs = await this.app.eintragen(this.s, r, kauf, t);
     if (!this.sendet) return;
-    if (unterwegs) this.wecker = setTimeout(() => this.problem("Das dauert gerade länger. Steht dein Kauf in einer Minute noch nicht da, tippe noch einmal."), 15000);
+    if (unterwegs) this.wecker = setTimeout(this.app.ohneFinger, 15000, () => this.problem("Das dauert gerade länger. Steht dein Kauf in einer Minute noch nicht da, tippe noch einmal."));
     else {
       this.app.merken(this.s, vorher);
       this.sendet = null;
@@ -260,7 +268,7 @@ export class Schein {
   zeigen(p) {
     const s = this.sendet, vorher = this.p;
     this.p = p;
-    if (s && p && p.r === s.r && Math.abs(p.b - s.g) < 0.01 && (!s.ko || Math.abs(p.ko - s.ko) < 0.01)) {
+    if (s && p && quittiert(p, s)) {
       this.leeren();
       this.app.eingetragen(p, Boolean(vorher));
     } else if (!s && Boolean(p) !== Boolean(vorher)) this.leeren(); // verkauft, oder beim Kaufsignal „Bin drin“ getippt
@@ -282,7 +290,8 @@ export class Schein {
     this.wahl.hidden = !voll || Boolean(this.schein);
     this.fertig.hidden = !voll;
     this.fertig.disabled = Boolean(this.sendet || (this.sucht && !this.langsam));
-    this.fertig.replaceChildren(...(this.sendet ? [el("span", { class: "dreher" }), "Einen Moment …"] : [p ? "Speichern" : "✅ Ich bin drin"]));
+    const wort = this.sendet ? "Einen Moment …" : p ? "Speichern" : "✅ Ich bin drin";
+    if (this.fertig.textContent !== wort) this.fertig.replaceChildren(...(this.sendet ? [el("span", { class: "dreher" })] : []), wort); // sonst verschluckt Safari den Klick, der gerade läuft
     this.fuss.textContent = "Zeigt Trade Republic etwas anderes, tippe es einfach über." + (p ? "" : " Der Aktienkurs läuft mit, bis du ihn änderst.");
     this.ohne.hidden = voll || Boolean(this.sucht);
     this.zurueck.hidden = !this.offen;

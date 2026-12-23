@@ -29,7 +29,7 @@ ABO_GUELTIG_S = 45 * 86400     # ältere Anmeldungen nicht mehr übernehmen (die
 OFFEN_S = 12 * 3600            # so lange nach dem letzten Öffnen die Startseite weiter auffrischen
 NEU_S = 180                    # so lange gilt eine Anmeldung als frisch: Google und Apple kennen sie nicht immer sofort
 FRAGE_GUELTIG_S = 5 * 60       # ältere Fragen nicht mehr beantworten
-FRAGEN_JE_MINUTE = 30          # Schutz vor Dauerfeuer (alle Handys zusammen)
+FRAGEN_JE_MINUTE = 30          # Schutz vor Dauerfeuer, je Handy
 STAND_GRENZE = 4000            # die Startseite muss in eine einzige ntfy-Nachricht passen
 FOKUS_AKTIEN = 3               # mehr Aktien im Fokus eines Handys wären zu viele Meldungen
 
@@ -44,9 +44,14 @@ def _kuerzen(text: str, grenze: int) -> str:
     return (kurz[:schnitt] if schnitt > len(kurz) // 2 else kurz).rstrip() + " …"
 
 
+_uhr = {"zuletzt": 0.0, "sperre": threading.Lock()}
+
+
 def jetzt_genau() -> float:
-    """Zeit in Sekunden, auf Hundertstel: Auch zwei Stände in derselben Sekunde haben eine Reihenfolge."""
-    return round(time.time(), 2)
+    """Zeit in Sekunden auf Hundertstel, und nie zweimal dieselbe: So haben auch zwei Stände im selben Augenblick eine Reihenfolge."""
+    with _uhr["sperre"]:
+        _uhr["zuletzt"] = max(round(time.time(), 2), round(_uhr["zuletzt"] + 0.01, 2))
+        return _uhr["zuletzt"]
 
 
 def _fokus_aus(d: dict) -> dict:
@@ -108,7 +113,7 @@ class AppKanal:
         self._pool = ThreadPoolExecutor(max_workers=12, thread_name_prefix="push")
         self._sitzung = requests.Session()
         self.weckruf = weckruf or threading.Event()  # gesetzt, sobald etwas aus der App ankommt
-        self._fragezeiten: deque[float] = deque(maxlen=FRAGEN_JE_MINUTE)
+        self._fragezeiten: dict[tuple[str, bool], deque[float]] = {}  # (Handy, Kauf oder Verkauf?) -> wann es zuletzt etwas wollte
         self.zuletzt_offen = 0.0          # wann zuletzt jemand die App geöffnet hat
         self.gerade_geoeffnet = False     # dann gleich eine frische Startseite schicken
         self.gesendet = 0                 # Nachrichten im Datenkanal (ntfy erlaubt 250 am Tag)
@@ -179,7 +184,8 @@ class AppKanal:
                 pass
 
     def fragen(self) -> list[dict]:
-        """Neue Fragen aus der App als [{"von": Handy-Kennung, "name": …, "arg": …, "offen": …}], dazu „d“ mit Zahlen zum eigenen Kauf.
+        """Neue Fragen aus der App als [{"von": Handy-Kennung, "name": …, "arg": …, "offen": …}], beim eigenen Kauf dazu „d“ mit den Zahlen
+        und „t“, wann er auf dem Handy angetippt wurde.
         offen: Die App ist gerade zu sehen und liest im Datenkanal mit. Anmeldungen und den Fokus erledigt es selbst. Hat ein Handy dabei eine
         neue Kennung bekommen (Mitteilungen aus- und wieder eingeschaltet), steht das als „umzug“ mit der alten Kennung in der Liste."""
         self.weckruf.clear()
@@ -212,14 +218,25 @@ class AppKanal:
                     if self._entfernen(str(d.get("id"))[:16], zeit):
                         self.log("App: ein Handy abgemeldet")
                 elif typ == "frage" and alter < FRAGE_GUELTIG_S:
-                    jetzt = time.monotonic()
-                    if len(self._fragezeiten) == FRAGEN_JE_MINUTE and jetzt - self._fragezeiten[0] < 60:
+                    von, name = str(d.get("id", ""))[:16], str(d.get("name", ""))[:20]
+                    kauf = name in ("kauf", "tipp")
+                    if self._dauerfeuer(von, kauf):
                         continue
-                    self._fragezeiten.append(jetzt)
-                    ergebnis.append({"von": str(d.get("id", ""))[:16], "name": str(d.get("name", ""))[:20],
-                                     "arg": str(d.get("arg", ""))[:40], "offen": bool(d.get("offen")), **({"d": x} if (x := _angaben(d.get("d"))) else {})})
+                    ergebnis.append({"von": von, "name": name, "arg": str(d.get("arg", ""))[:40], "offen": bool(d.get("offen")),
+                                     **({"d": x} if (x := _angaben(d.get("d"))) else {}), **({"t": zeit} if kauf else {})})
             except (TypeError, ValueError):
                 continue
+
+    def _dauerfeuer(self, handy: str, kauf: bool) -> bool:
+        """Will dieses Handy gerade zu viel? Das bremst nie die anderen. Käufe und Verkäufe zählen für sich: Auch wer viel blättert, kann noch
+        einen eintragen."""
+        if len(self._fragezeiten) > 4 * MAX_ABOS:
+            self._fragezeiten.clear()
+        jetzt, zeiten = time.monotonic(), self._fragezeiten.setdefault((handy, kauf), deque(maxlen=FRAGEN_JE_MINUTE))
+        if len(zeiten) == FRAGEN_JE_MINUTE and jetzt - zeiten[0] < 60:
+            return True
+        zeiten.append(jetzt)
+        return False
 
     def _anmelden(self, d: dict, zeit: float, frisch: bool = True) -> str:
         """Rückgabe: Kennung des Handys. frisch=False: beim Start nachgelesen, das Handy wurde also schon begrüßt."""
@@ -337,8 +354,8 @@ class AppKanal:
         passen: notfalls werden die kleinen Kursverläufe gröber oder fallen weg. „t“ in den Daten: von wann sie sind. Ist schon ein
         neuerer unterwegs, fällt dieser weg, sonst stünde ein gerade eingetragener Kauf auf dem Handy plötzlich wieder nicht mehr da."""
         self.gerade_geoeffnet = False
-        daten = {"a": "stand", "t": jetzt_genau(), "d": [k[:6] for k in self.abos], **daten}
         with self._sperre:
+            daten = {"a": "stand", "t": jetzt_genau(), "d": [k[:6] for k in self.abos], **daten}
             self._neuester_stand = max(self._neuester_stand, daten["t"])
         with self._stand_sperre:
             if daten["t"] < self._neuester_stand:

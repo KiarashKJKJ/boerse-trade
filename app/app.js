@@ -5,7 +5,7 @@ import { anteil, chartsZeichnen, entpacke, kerzenChart, kerzenTabelle, kurslinie
 import { Kanal } from "./kanal.js";
 import { b64, kennungAus, schluesselAusCode, unb64 } from "./krypto.js";
 import { LiveKurse } from "./kurse.js";
-import { Schein } from "./schein.js";
+import { quittiert, Schein } from "./schein.js";
 
 const $ = (id) => document.getElementById(id);
 const S = globalThis.Speicher;
@@ -309,17 +309,28 @@ const eigene = () => (standFrisch() ? (z.stand.dr || []).filter((x) => x.an && x
 const selbstDrin = (s) => eigene().find((x) => x.s === s) || null;
 const selbstGekauft = () => (eigene().length ? el("section", null, el("h3", { class: "tag" }, "Selbst gekauft"), eigene().map(trade)) : null);
 
-/** Kauf oder Verkauf an das System, je Aktie zählt nur das Neueste. Gleich danach kommt ein frischer Stand. Rückgabe: Ist es unterwegs? */
-async function buchen(s, inhalt) {
+/** Kauf oder Verkauf an das System, je Aktie zählt nur das Neueste. Gleich danach kommt ein frischer Stand. Bleibt er aus, ging unterwegs
+ *  etwas verloren: Dann schickt die App dasselbe noch einmal. An t erkennt das System es wieder und bucht es nur einmal. Rückgabe: Ist es unterwegs? */
+const unterwegs = new Map(); // Aktie → der Tipp, auf dessen Quittung die App gerade wartet
+async function buchen(s, inhalt, t, erledigt) {
   if (!systemLaeuft()) return melde(`Das geht nur, wenn das System läuft: ${ZEITEN}.`);
+  const schicken = () => z.kanal.senden(`kauf/${z.kennung}/${s}`, { typ: "frage", id: z.kennung, offen: true, t, ...inhalt });
+  const dies = Symbol(s), nachhaken = (noch) => setTimeout(() => {
+    if (unterwegs.get(s) !== dies || erledigt(selbstDrin(s)) || Date.now() / 1000 - t > 13) return; // war die App zwischendurch zu, dann lieber nicht mehr
+    schicken().catch(() => {});
+    if (noch) nachhaken(noch - 1);
+  }, 5000);
+  unterwegs.set(s, dies);
   try {
-    await z.kanal.senden(`kauf/${z.kennung}/${s}`, { typ: "frage", id: z.kennung, offen: true, ...inhalt });
-    return true;
+    await schicken();
   } catch {
     return melde("Keine Verbindung. Bist du online?");
   }
+  nachhaken(1);
+  return true;
 }
-const eintragen = (s, r, d) => buchen(s, { name: "kauf", arg: `${s} ${r}`, d });
+const eintragen = (s, r, d, t = Date.now() / 1000) => buchen(s, { name: "kauf", arg: `${s} ${r}`, d }, t, (p) => p && quittiert(p, { ...d, r, t }));
+const austragen = (s) => buchen(s, { name: "tipp", arg: `raus ${s}` }, Date.now() / 1000, (p) => !p);
 
 /** Ein Knopf, der etwas einträgt. Danach sind alle solchen Knöpfe gesperrt, bis der frische Stand da ist. */
 const tippKnopf = (attribute, tun, danke, wort, ziel = "") => el("button", { type: "button", disabled: Boolean(z.tippt), ...attribute, onclick: async () => {
@@ -342,14 +353,15 @@ function selbst(s) {
   const p = selbstDrin(s), ergebnis = () => euro(rendite(p, kursVon(s)?.kurs ?? p.k) * p.b);
   return p && el("section", null, trade(p), el("div", { class: "knoepfe" },
     z.scheine[s] && el("button", { type: "button", class: "knopf", onclick: () => { formular(s).aendern(); zumSchein(s); } }, "✏️ Ändern"),
-    tippKnopf({ class: "knopf" }, async () => (await buchen(s, { name: "tipp", arg: `raus ${s}` })) && (scheinMerken(s, null), true), () => `${p.n} beendet: ungefähr ${ergebnis()}.`, "❌ Bin raus")));
+    tippKnopf({ class: "knopf" }, async () => (await austragen(s)) && (scheinMerken(s, null), true), () => `${p.n} beendet: ungefähr ${ergebnis()}.`, "❌ Bin raus")));
 }
 
 // ---------------------------------------------------------------- Dein Schein (das Formular dazu: schein.js)
 const amSchein = {
   waehrung, name: nameVon, laeuft: () => Boolean(systemLaeuft()), einsatz: () => z.einsatz, gemerkt: (s) => z.scheine[s], merken: scheinMerken, zeiten: ZEITEN,
+  ohneFinger: (tun) => ohneFinger(tun),
   nachschlagen: (s, isin) => z.kanal.senden("schein/" + z.kennung, { typ: "frage", id: z.kennung, name: "schein", arg: `${s} ${isin}`, offen: true }),
-  eintragen: (s, r, d) => { S.setze("einsatz", (z.einsatz = d.g)); return eintragen(s, r, d); },
+  eintragen: (s, r, d, t) => { S.setze("einsatz", (z.einsatz = d.g)); return eintragen(s, r, d, t); },
   eingetragen: (p, geaendert) => melde(geaendert ? "✅ Gespeichert." : "✅ Eingetragen. Alle 5 Minuten kommt der Stand, nur auf dein Handy."),
   zu: (s, isin, einsatz) => { formular(s).uebernehmen(isin, einsatz); geheZu("schein=" + s); },
 };
@@ -361,8 +373,10 @@ function formular(s) {
 
 /** Antwort zu deinem Schein: gehört ins Formular. Nur wenn das gerade niemand sieht, sagt es ein Hinweis. */
 function scheinAntwort(m) {
+  if (Date.now() < finger.bis) return ohneFinger(() => scheinAntwort(m));
   if (m.fr === "schein") return z.formulare.get(m.s)?.antwort(m);
   z.tippt = "";
+  unterwegs.delete(m.s); // die Antwort ist da
   if (!z.formulare.get(m.s)?.problem(m) || ort().join() !== `aktie,${m.s}`) melde(m.h);
   neuZeichnen("tipp");
 }
@@ -514,7 +528,7 @@ function ansichtAktie(s) {
   const kopf = el("header", { class: "aktie" }, el("div", null, titel, el("div", { class: "unter" }, el("span", { class: "leise" }, s), stern)), rechts);
   const chart = el("div"), kauf = el("div"), schein = el("div"), check = el("div"), antworten = el("div"), mehr = TRADINGVIEW ? tvAufWunsch(s) : el("div");
   const sonst = { warten: el("div", { class: "karte chartkarte warten", role: "status" }, el("span", { class: "dreher" }), "Der Live-Chart kommt …") };
-  z.aktieAuffrischen = () => { // direkt geöffnet kommen Name und Kurs erst mit dem Stand
+  const diese = z.aktieAuffrischen = () => { // direkt geöffnet kommen Name und Kurs erst mit dem Stand
     const alt = !systemLaeuft() && !z.fragen.has("aktie" + s) && gemerkt(s);
     if (alt) z.fragen.set("aktie" + s, alt);
     const bekannt = Boolean(z.stand?.w.some((x) => x.s === s)), name = bekannt ? nameVon(s) : z.meldungen.find((m) => m.s === s)?.c?.n || s;
@@ -540,7 +554,7 @@ function ansichtAktie(s) {
     antworten.replaceChildren(...[oben !== sonst.warten && antwort(f, { gross: true }), (!f || f.zustand !== "laeuft") && el("button", { class: "knopf breit", onclick: () => frage("aktie", s) }, symbol("lupe"), f ? "Noch einmal prüfen" : `Was sagt das System zu ${name}?`)].filter(Boolean));
   };
   z.aktieAuffrischen();
-  setTimeout(() => z.aktieAuffrischen?.(), 5100); // meldet sich das System nicht, dann doch TradingView
+  setTimeout(() => { if (z.aktieAuffrischen === diese) neuZeichnen("tipp"); }, 5100); // meldet sich das System nicht, dann doch TradingView
   const dazu = z.meldungen.filter((m) => m.s === s && m.a !== "antwort").slice(0, 8);
   return el("article", { class: "ganz" },
     kopf, chart, kauf, schein, check, antworten,
@@ -737,6 +751,7 @@ function zeichne() {
 /** Nach neuen Daten auffrischen. Liegt gerade ein Finger auf dem Bildschirm, wartet das einen Moment: Würde genau dann der Knopf darunter
  *  ersetzt, ginge der Tipp verloren. anlass: "tipp" = immer, "stand", "meldungen", "kopf" = nur die Kopfzeile. */
 const finger = { bis: 0, wecker: 0 }, faellig = new Set();
+const ohneFinger = (tun) => (Date.now() < finger.bis ? setTimeout(ohneFinger, 100, tun) : tun());
 function neuZeichnen(anlass) {
   faellig.add(anlass);
   clearTimeout(finger.wecker);
@@ -1095,7 +1110,7 @@ async function los() {
   if (LINKCODE) codeMitgeben(LINKCODE);
   if (LINKCODE && (!APPLE || INSTALLIERT)) history.replaceState(null, "", new URL("./", location.href)); // sonst bliebe er in der Adresse stehen
   history.scrollRestoration = "manual"; // wohin gescrollt wird, merkt sich die App selbst (wechsel)
-  for (const art of ["touchstart", "wheel", "keydown"]) addEventListener(art, () => { sprung += 1; }, { passive: true });
+  for (const art of ["touchstart", "pointerdown", "wheel", "keydown"]) addEventListener(art, () => { sprung += 1; }, { capture: true, passive: true });
   // Finger drauf: kurz nichts neu zeichnen (siehe neuZeichnen). Nach dem Loslassen kommt gleich der Klick
   for (const [art, ms] of [["pointerdown", 1500], ["pointerup", 400], ["pointercancel", 0], ["click", 0]]) {
     addEventListener(art, () => { finger.bis = Date.now() + ms; }, { capture: true, passive: true });

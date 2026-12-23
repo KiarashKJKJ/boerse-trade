@@ -2,14 +2,12 @@
 // Frage stellen, neue Meldung live, Push bei geschlossener App. Ohne Internet (tests/app_umgebung.py).
 //
 //   node tests/app_browser.cjs [chromium|webkit] [Ordner für Bilder] [Daten.json]
-const { spawn } = require("node:child_process");
 const path = require("node:path");
-const readline = require("node:readline");
 const playwright = require("playwright");
+const { GERAET, attrappen, lageZeigen, umgebung } = require("./app_hilfen.cjs");
 
 const [art = "chromium", bilder = "", daten = ""] = process.argv.slice(2);
-const GERAET = { viewport: { width: 440, height: 956 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "de-DE", timezoneId: "Europe/Berlin",
-  userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1" };
+let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
 
 const pruefungen = [];
 /** Scrollen wie mit dem Finger: Die App weiß dann, dass der Nutzer selbst scrollt. */
@@ -19,56 +17,12 @@ function pruefe(was, ok, info = "") {
   console.log(`${ok ? "✅" : "❌"} ${was}${ok ? "" : "  " + info}`);
 }
 
-async function umgebung() {
-  const kind = spawn("python3", [path.join(__dirname, "app_umgebung.py"), "0", ...(daten ? [daten] : [])], { stdio: ["pipe", "pipe", "inherit"] });
-  const pushes = [], warten = [], fokus = {};
-  let bereit;
-  const start = new Promise((r) => { bereit = r; });
-  readline.createInterface({ input: kind.stdout }).on("line", (z) => {
-    if (z.startsWith("BEREIT ")) bereit(z.split(" ").slice(1));
-    else if (z.startsWith("PUSH ")) { pushes.push(z.slice(5)); warten.splice(0).forEach((f) => f()); }
-    else if (z.startsWith("FOKUS ")) fokus.jetzt = JSON.parse(z.slice(6)); // Handy → seine Aktien, so wie das System sie kennt
-    else if (process.env.LAUT) console.log(z);
-  });
-  const [adresse, code] = await start;
-  return { adresse, code, pushes, fokus, befehl: (b) => kind.stdin.write(b + "\n"),
-    naechsterPush: async (ab) => { while (pushes.length <= ab) await Promise.race([new Promise((r) => warten.push(r)), new Promise((_, n) => setTimeout(() => n(new Error("kein Push")), 8000))]); return pushes[ab]; } };
-}
-
-/** Im Test gibt es weder Apple noch Yahoo: Push-Anmeldung und Kurs-Strom werden nachgestellt. */
-function attrappen({ standalone, push }) {
-  if (standalone) {
-    Object.defineProperty(navigator, "standalone", { value: true });
-    const echt = window.matchMedia.bind(window);
-    window.matchMedia = (f) => (f.includes("display-mode") ? { matches: true, addEventListener() {} } : echt(f));
-  }
-  if (push && window.PushManager) {
-    let abo = null;
-    const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    PushManager.prototype.getSubscription = async () => abo;
-    PushManager.prototype.subscribe = async function subscribe(wahl) {
-      if (!navigator.userActivation?.isActive && !window.schonErlaubt) throw new DOMException("ohne Antippen", "NotAllowedError"); // die Frage gibt es nur nach einem Antippen
-      const k = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
-      window.pushWahl = { sichtbar: wahl.userVisibleOnly, laenge: wahl.applicationServerKey.length };
-      const daten = { endpoint: "https://web.push.apple.com/Test" + Date.now(), keys: { p256dh: b64(await crypto.subtle.exportKey("raw", k.publicKey)), auth: b64(crypto.getRandomValues(new Uint8Array(16))) } };
-      abo = { endpoint: daten.endpoint, toJSON: () => daten, unsubscribe: async () => { abo = null; return true; } };
-      return abo;
-    };
-  }
-  class Strom extends EventTarget {
-    constructor() { super(); window.kursStrom = this; setTimeout(() => this.onopen?.(), 20); }
-    send(t) { window.kursAbos = [...(window.kursAbos || []), ...JSON.parse(t).subscribe]; }
-    close() {}
-  }
-  const Echt = window.WebSocket;
-  window.WebSocket = new Proxy(Echt, { construct: (_, [url]) => (url.includes("yahoo") ? new Strom() : new Echt(url)) });
-}
-
 (async () => {
-  const u = await umgebung();
+  const u = await umgebung(daten);
   // „channel“: der vollständige Browser – die abgespeckte Variante kennt keine Mitteilungen
   const browser = await playwright[art].launch(art === "chromium" ? { channel: "chromium", args: ["--no-proxy-server"] } : {});
   const fehler = [];
+  abbruch = () => { fehler.forEach((f) => console.log("   Fehler: " + f)); return lageZeigen(browser, u); };
   const seite = async (farbe, wahl) => {
     const k = await browser.newContext({ ...GERAET, colorScheme: farbe, ...(art === "chromium" ? { permissions: ["notifications"] } : {}) });
     await k.addInitScript(attrappen, wahl);
@@ -420,6 +374,7 @@ function attrappen({ standalone, push }) {
     await s.locator(".meldung.runter").first().click();
     await knopf("✅ Bin drin").click();
     await s.locator("#hinweis a").click();
+    const offenSeit = Date.now();
     await s.getByRole("heading", { name: "Welchen Schein hast du?" }).waitFor();
     falsch = await imBild();
     pruefe("Der Hinweis führt direkt zum Formular", !falsch, falsch);
@@ -429,7 +384,7 @@ function attrappen({ standalone, push }) {
     // Kommt ein frischer Stand, während der Finger auf dem Knopf liegt, darf der Tipp nicht verloren gehen
     const raus = knopf("❌ Bin raus"), standZeit = async () => (await s.evaluate(() => Speicher.wert("stand"))).t;
     await raus.evaluate((e) => { dispatchEvent(new Event("touchstart")); e.scrollIntoView({ block: "center" }); }); // selbst gescrollt: nicht unter die Kopfzeile
-    const kiste = await raus.boundingBox(), vorher = await standZeit();
+    const kiste = await bis(() => raus.boundingBox()), vorher = await standZeit(); // gerade neu gezeichnet: noch einmal nachsehen
     await s.mouse.move(kiste.x + kiste.width / 2, kiste.y + kiste.height / 2);
     await s.mouse.down();
     u.befehl("stand");
@@ -437,6 +392,23 @@ function attrappen({ standalone, push }) {
     await s.waitForTimeout(50);
     await s.mouse.up();
     pruefe("Frischer Stand mitten im Tippen: Der Tipp zählt trotzdem", kam && await s.getByRole("heading", { name: "Dein Schein" }).waitFor().then(() => true, () => false));
+    // 5 Sekunden nach dem Öffnen zeichnet sich die Seite einmal von selbst neu. Auch dann darf der Finger gerade auf einem Knopf liegen
+    await s.waitForTimeout(Math.max(0, offenSeit + 4900 - Date.now()));
+    await knopf("Noch einmal prüfen").click({ delay: 500 });
+    pruefe("Die Seite zeichnet sich neu, während der Finger drauf liegt: Der Tipp zählt trotzdem", await s.evaluate(() => window.protokoll.some((z) => z.includes("click BUTTON Noch einmal"))));
+    // Geht unterwegs etwas verloren, merkt die App es selbst
+    u.befehl("verlieren AVGO");
+    await knopf("Ohne ISIN: Knock-out selbst eintippen").click();
+    await feld("Knock-out ($)").fill("355,68");
+    await knopf("✅ Ich bin drin").click();
+    const nachgehakt = await knopf("❌ Bin raus").waitFor().then(() => true, () => false), k5 = await meinKauf(s, "AVGO"), lage = await u.lage();
+    pruefe("Quittung verloren: Die App schickt den Kauf noch einmal, gebucht wird er nur einmal", nachgehakt && k5.ko === 355.68 && /unterwegs verloren/.test(lage) && (lage.match(/ kauf AVGO SHORT/g) || []).length >= 2, lage);
+    await knopf("❌ Bin raus").click();
+    await s.getByRole("heading", { name: "Dein Schein" }).waitFor();
+    const davor = await standZeit();
+    u.befehl("abreissen");
+    u.befehl("stand");
+    pruefe("Leitung abgerissen: Den verpassten Stand holt die App nach, sobald sie wieder verbunden ist", await bis(async () => (await standZeit()) > davor, 9));
     // Auch auf kleinen Handys passt alles nebeneinander
     await knopf("Ohne ISIN: Knock-out selbst eintippen").click();
     for (const [breite, schrift] of [[320, 17], [375, 17], [375, 21]]) { // zuletzt mit größerer Schrift (iPhone: Textgröße)
@@ -667,4 +639,4 @@ function attrappen({ standalone, push }) {
   pruefe("Keine Fehler im Browser", !echte.length, echte.join("\n   "));
   console.log(`${pruefungen.filter(Boolean).length} von ${pruefungen.length} Prüfungen bestanden`);
   process.exit(pruefungen.every(Boolean) ? 0 : 1);
-})().catch((e) => { console.error("ABBRUCH", e); process.exit(2); });
+})().catch(async (e) => { console.error("ABBRUCH", e); await abbruch(); process.exit(2); });

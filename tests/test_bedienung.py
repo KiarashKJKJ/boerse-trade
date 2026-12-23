@@ -6,7 +6,7 @@ import itertools
 import json
 import threading
 import time
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date, timedelta, timezone
 from types import SimpleNamespace
 
@@ -366,9 +366,9 @@ class EigeneApp:
     def __getattr__(self, name):
         return lambda *a, **k: True
 
-    def frage(self, arg: str, von: str = "handy1", name: str = "kauf", **d) -> list[str]:
-        """In der App getippt. Rückgabe: was dazu an alle geht."""
-        self.offen.append({"von": von, "name": name, "arg": arg, "offen": True, **({"d": d} if d else {})})
+    def frage(self, arg: str, von: str = "handy1", name: str = "kauf", t: float = 0.0, **d) -> list[str]:
+        """In der App getippt (t: wann, Uhr des Handys). Rückgabe: was dazu an alle geht."""
+        self.offen.append({"von": von, "name": name, "arg": arg, "offen": True, **({"d": d} if d else {}), **({"t": t} if t else {})})
         return self.b.weiter(1)
 
     def stern(self, *dazu: str, von: str = "handy1", weg: dict | None = None) -> None:
@@ -853,6 +853,46 @@ ISIN = {"NVDA": "US67066G1040", "TSLA": "US88160R1014"}
 HSBC = "DE000HT1ABC5"
 
 
+def test_kauf_mehrmals_geschickt_zaehlt_einmal(buehne):
+    """Bleibt nach dem Tippen der frische Stand aus, schickt die App dasselbe noch einmal. Gebucht wird es einmal, der Stand kommt jedes Mal."""
+    b = buehne()
+    app = EigeneApp(b)
+    b.weiter(4, NVDA=100.0)
+    app.frage("NVDA LONG", e=100.0, ko=98.0, g=50, t=1000.25)
+    d, = app.staende[-1]["dr"]
+    assert d["q"] == 1000.25 and d["b"] == 50, "die Quittung für genau diesen Tipp"
+    stand = b.engine.zustand["drin_app"]["handy1"]["NVDA"]
+    vorher, bisher = dict(stand), len(app.staende)
+    b.weiter(8, NVDA=100.4)
+    app.frage("NVDA LONG", e=100.0, ko=98.0, g=50, t=1000.25)
+    assert b.engine.zustand["drin_app"]["handy1"]["NVDA"] == vorher and len(app.staende) == bisher + 1, "nichts geändert, aber ein neuer Stand"
+    assert sum(z.endswith("eigener Kauf (noch einmal geschickt)") for z in b.protokoll) == 1
+    # Nur eine Zahl geändert: neue Quittung. Der alte Tipp, der auf einem langsamen Weg erst jetzt ankommt, ändert nichts mehr
+    app.frage("NVDA LONG", e=100.0, ko=98.0, g=50, h=60, t=1010.5)
+    app.frage("NVDA LONG", e=100.0, ko=98.0, g=50, t=1000.25)
+    d, = app.staende[-1]["dr"]
+    assert (d["h"], d["q"]) == (60, 1010.5)
+    app.frage("raus NVDA", name="tipp", t=1020.0)
+    app.frage("NVDA LONG", e=100.0, ko=98.0, g=50, h=60, t=1010.5)
+    assert "dr" not in app.staende[-1], "verkauft bleibt verkauft"
+    # Ein neuer Kauf zählt, auch einer vom anderen Handy, dessen Uhr nachgeht
+    app.frage("NVDA LONG", e=100.0, ko=98.0, g=30, t=1021.0)
+    app.frage("NVDA SHORT", e=100.0, ko=102.0, g=20, t=900.0, von="freund")
+    assert sorted((d["an"], d["b"], d["q"]) for d in app.staende[-1]["dr"]) == [("freund", 20, 900.0), ("handy1", 30, 1021.0)] and app.nur == []
+
+
+def test_abgelehnter_kauf_wird_beim_zweiten_mal_wieder_geprueft(buehne):
+    b = buehne()
+    app = EigeneApp(b)
+    b.weiter(4, NVDA=100.0)
+    for _ in range(2):  # auch die Antwort kann verloren gehen
+        app.frage("NVDA LONG", e=100.0, ko=101.0, g=50, t=1000.0)
+    assert [t.split("\n")[0] for _, t in app.abholen()] == ["↔️ Der Knock-out liegt auf der falschen Seite"] * 2 and "dr" not in app.staende[-1]
+    app.frage("NVDA LONG", g=75, t=1005.0)
+    app.frage("NVDA LONG", g=75, t=1009.0)
+    assert app.staende[-1]["dr"][0]["q"] == 1009.0, "noch einmal „Bin drin“ getippt: nichts geändert, trotzdem quittiert"
+
+
 def _schein(**k) -> Schein:
     return Schein(**{"isin": HSBC, "haus": "HSBC", "richtung": "LONG", "basis": 97.0, "ko": 97.5, "name": "NVIDIA Corp.", "basis_isin": ISIN["NVDA"],
                      "verhaeltnis": 0.1, "waehrung": "USD", "stand": date(2026, 12, 9), "register": False, **k})
@@ -894,6 +934,21 @@ def test_isin_fuellt_das_formular(buehne, nachschlagen):
     assert app.nur[0][1].text == "✅ Nvidia Long von HSBC\nEr gehört zu Nvidia, nicht zu Tesla." and app.nur[0][1].daten["s"] == "NVDA"
     assert not any(HSBC in z or "NVDA" in z or "Nvidia" in z for z in b.protokoll), "wonach jemand fragt, geht niemanden etwas an"
     assert any(z.startswith("Schein nachgeschlagen: gefunden (HSBC), ") for z in b.protokoll)
+
+
+def test_zwei_suchen_gleichzeitig_nach_derselben_isin(buehne, monkeypatch):
+    """Der Herausgeber wird nur einmal gefragt, beide bekommen die Antwort."""
+    b, fragen, los = buehne(), [], threading.Event()
+
+    def langsam(isin, jetzt):
+        fragen.append(isin)
+        assert los.wait(5)
+        return _schein()
+    monkeypatch.setattr(scheine, "nachschlagen", langsam)
+    with ThreadPoolExecutor(2) as pool:
+        beide = [pool.submit(b.engine._schein_suchen, HSBC, b.zeit) for _ in range(2)]
+        los.set()
+        assert [x.result(5).ko for x in beide] == [97.5, 97.5] and fragen == [HSBC]
 
 
 @pytest.mark.parametrize("antwort, text, f", [

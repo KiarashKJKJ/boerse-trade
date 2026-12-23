@@ -31,8 +31,9 @@ export class Kanal {
       if (e.data !== undefined) return; // ntfy schickt zusätzlich eine eigene Nachricht namens „open“
       this.pause = 5000;
       this.beiVerbindung(true);
-      // Was zwischen dem ersten Nachladen und dem Start des Stroms kam
+      // Was zwischen dem ersten Nachladen und dem Start des Stroms kam, oder während die Leitung weg war
       this._holen(this.s.daten, this.letzte).catch(() => {});
+      this._holen(this.s.stand, "latest").catch(() => {});
     };
     strom.onerror = () => {
       this.beiVerbindung(false);
