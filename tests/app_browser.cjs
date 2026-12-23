@@ -408,8 +408,17 @@ function attrappen({ standalone, push }) {
     const k4 = await meinKauf(s, "AVGO");
     pruefe("„Bin drin“ unter dem Kaufsignal nimmt dessen Plan und den letzten Einsatz", /Broadcom[^]*SHORT/.test(await s.locator(".trade").first().innerText()) && k4.ko === 355.68 && k4.st === 353.34 && k4.b === 60, JSON.stringify(k4));
     await bild(s, "schein_nach_signal");
-    await knopf("❌ Bin raus").click();
-    await s.getByRole("heading", { name: "Dein Schein" }).waitFor();
+    // Kommt ein frischer Stand, während der Finger auf dem Knopf liegt, darf der Tipp nicht verloren gehen
+    const raus = knopf("❌ Bin raus"), standZeit = async () => (await s.evaluate(() => Speicher.wert("stand"))).t;
+    await raus.evaluate((e) => { dispatchEvent(new Event("touchstart")); e.scrollIntoView({ block: "center" }); }); // selbst gescrollt: nicht unter die Kopfzeile
+    const kiste = await raus.boundingBox(), vorher = await standZeit();
+    await s.mouse.move(kiste.x + kiste.width / 2, kiste.y + kiste.height / 2);
+    await s.mouse.down();
+    u.befehl("stand");
+    const kam = await bis(async () => (await standZeit()) > vorher);
+    await s.waitForTimeout(50);
+    await s.mouse.up();
+    pruefe("Frischer Stand mitten im Tippen: Der Tipp zählt trotzdem", kam && await s.getByRole("heading", { name: "Dein Schein" }).waitFor().then(() => true, () => false));
     // Auch auf kleinen Handys passt alles nebeneinander
     await knopf("Ohne ISIN: Knock-out selbst eintippen").click();
     for (const [breite, schrift] of [[320, 17], [375, 17], [375, 21]]) { // zuletzt mit größerer Schrift (iPhone: Textgröße)

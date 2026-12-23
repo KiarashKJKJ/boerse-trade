@@ -15,7 +15,6 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
-from datetime import datetime, timezone
 from typing import Callable, Iterable
 
 import requests
@@ -43,6 +42,11 @@ def _kuerzen(text: str, grenze: int) -> str:
     kurz = roh[:max(0, grenze - 4)].decode(errors="ignore")
     schnitt = max(kurz.rfind("\n"), kurz.rfind(" "))
     return (kurz[:schnitt] if schnitt > len(kurz) // 2 else kurz).rstrip() + " …"
+
+
+def jetzt_genau() -> float:
+    """Zeit in Sekunden, auf Hundertstel: Auch zwei Stände in derselben Sekunde haben eine Reihenfolge."""
+    return round(time.time(), 2)
 
 
 def _fokus_aus(d: dict) -> dict:
@@ -108,6 +112,7 @@ class AppKanal:
         self.zuletzt_offen = 0.0          # wann zuletzt jemand die App geöffnet hat
         self.gerade_geoeffnet = False     # dann gleich eine frische Startseite schicken
         self.gesendet = 0                 # Nachrichten im Datenkanal (ntfy erlaubt 250 am Tag)
+        self._stand_sperre, self._neuester_stand = threading.Lock(), 0.0
 
     # ------------------------------------------------------------ angemeldete Handys (verschlüsselt gespeichert)
     def _laden(self) -> None:
@@ -329,12 +334,18 @@ class AppKanal:
 
     def stand(self, daten: dict) -> bool:
         """Momentaufnahme für die Startseite der App (offene Signale, Aktien, Marktlage). Muss in eine Nachricht
-        passen: notfalls werden die kleinen Kursverläufe gröber oder fallen weg."""
+        passen: notfalls werden die kleinen Kursverläufe gröber oder fallen weg. „t“ in den Daten: von wann sie sind. Ist schon ein
+        neuerer unterwegs, fällt dieser weg, sonst stünde ein gerade eingetragener Kauf auf dem Handy plötzlich wieder nicht mehr da."""
         self.gerade_geoeffnet = False
-        daten = {"a": "stand", "t": int(datetime.now(timezone.utc).timestamp()), "d": [k[:6] for k in self.abos], **daten}
-        for schritt in (1, 2, 4, 0):
-            werte = [{**w, "m": w["m"][::-schritt][::-1] if schritt else []} for w in daten.get("w") or []]
-            text = push.b64(push.einpacken({**daten, "w": werte}, self.s.kanal, "stand"))
-            if len(text) <= STAND_GRENZE:
-                break
-        return self._in_den_kanal(self.s.thema_stand, text)
+        daten = {"a": "stand", "t": jetzt_genau(), "d": [k[:6] for k in self.abos], **daten}
+        with self._sperre:
+            self._neuester_stand = max(self._neuester_stand, daten["t"])
+        with self._stand_sperre:
+            if daten["t"] < self._neuester_stand:
+                return True
+            for schritt in (1, 2, 4, 0):
+                werte = [{**w, "m": w["m"][::-schritt][::-1] if schritt else []} for w in daten.get("w") or []]
+                text = push.b64(push.einpacken({**daten, "w": werte}, self.s.kanal, "stand"))
+                if len(text) <= STAND_GRENZE:
+                    break
+            return self._in_den_kanal(self.s.thema_stand, text)

@@ -734,10 +734,26 @@ function zeichne() {
   chartsZeichnen($("inhalt"));
 }
 
-/** Nach neuen Daten auffrischen, ohne den Leser zu stören. */
+/** Nach neuen Daten auffrischen. Liegt gerade ein Finger auf dem Bildschirm, wartet das einen Moment: Würde genau dann der Knopf darunter
+ *  ersetzt, ginge der Tipp verloren. anlass: "tipp" = immer, "stand", "meldungen", "kopf" = nur die Kopfzeile. */
+const finger = { bis: 0, wecker: 0 }, faellig = new Set();
 function neuZeichnen(anlass) {
+  faellig.add(anlass);
+  clearTimeout(finger.wecker);
+  if (Date.now() < finger.bis) {
+    finger.wecker = setTimeout(neuZeichnen, 100, anlass);
+    return;
+  }
+  const alle = faellig.has("tipp") ? ["tipp"] : [...faellig];
+  faellig.clear();
+  alle.forEach(auffrischen);
+}
+
+/** Zeigt die neuen Daten, ohne den Leser zu stören. */
+function auffrischen(anlass) {
   const [name] = ort();
   if (!z.schluessel || ["installieren", "code", "fertig"].includes(name)) return;
+  if (anlass === "kopf") return kopfZeichnen();
   if (name === "aktie") {
     kopfZeichnen();
     return z.aktieAuffrischen?.();
@@ -894,7 +910,7 @@ async function sichtbar() {
     await z.kanal.verbinden();
   } catch {
     z.verbunden = false;
-    kopfZeichnen();
+    neuZeichnen("kopf");
   }
 }
 
@@ -1019,7 +1035,7 @@ async function starten(schluessel, neu = false) {
   const letzte = await S.wert("letzte");
   z.erstesMal = !letzte; // beim allerersten Start ist der ganze Verlauf unbekannt, aber nicht „neu“
   z.kanal = z.konfig && new Kanal(z.konfig.server, z.konfig.relays, schluessel, {
-    letzte, beiDaten: aufnehmen, beiStand: standAnnehmen, beiVerbindung: (an) => { if (z.verbunden !== an) { z.verbunden = an; kopfZeichnen(); } },
+    letzte, beiDaten: aufnehmen, beiStand: standAnnehmen, beiVerbindung: (an) => { if (z.verbunden !== an) { z.verbunden = an; neuZeichnen("kopf"); } },
   });
   await S.aufraeumen();
   z.meldungen = (await S.alle()).filter((m) => m.h);
@@ -1080,6 +1096,10 @@ async function los() {
   if (LINKCODE && (!APPLE || INSTALLIERT)) history.replaceState(null, "", new URL("./", location.href)); // sonst bliebe er in der Adresse stehen
   history.scrollRestoration = "manual"; // wohin gescrollt wird, merkt sich die App selbst (wechsel)
   for (const art of ["touchstart", "wheel", "keydown"]) addEventListener(art, () => { sprung += 1; }, { passive: true });
+  // Finger drauf: kurz nichts neu zeichnen (siehe neuZeichnen). Nach dem Loslassen kommt gleich der Klick
+  for (const [art, ms] of [["pointerdown", 1500], ["pointerup", 400], ["pointercancel", 0], ["click", 0]]) {
+    addEventListener(art, () => { finger.bis = Date.now() + ms; }, { capture: true, passive: true });
+  }
   addEventListener("hashchange", wechsel);
   addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
@@ -1092,7 +1112,7 @@ async function los() {
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (ort()[0] !== "code") zeichne(); });
   setInterval(() => {
     if (!z.schluessel || document.hidden) return;
-    kopfZeichnen();
+    neuZeichnen("kopf");
     z.kanal?.pruefen();
   }, 30000);
   new BroadcastChannel("signale").onmessage = (e) => {

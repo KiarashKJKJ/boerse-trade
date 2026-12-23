@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from . import eilnews, intraday, konjunktur
 from .alarme import Sprung, bestaetigt, finde_sprung, reaktion, sprung_schwelle
+from .app_kanal import jetzt_genau
 from .bilder import Linie, Marke
 from .config import ordner, schwerpunkt
 from .data import KeineDaten
@@ -834,7 +835,7 @@ class Sofort:
 
     def stand_daten(self, jetzt: datetime) -> dict:
         """Inhalt der Startseite in kurzen Schlüsseln (muss verschlüsselt in eine ntfy-Nachricht passen)."""
-        phase = handelsphase(jetzt)
+        beginn, phase = jetzt_genau(), handelsphase(jetzt)
         aktien, signale = [], {s["symbol"]: s for s in self.signale(jetzt)}
         for a in self.cfg["watchlist"]:
             sym, x = a["symbol"], self._tagesbewegung(a["symbol"], jetzt)
@@ -869,7 +870,7 @@ class Sofort:
         termine = [[f"{t.zeitpunkt.astimezone(BERLIN):%H:%M}", t.titel[:70]] for t in self.kalender(jetzt).makro(jetzt.date(), jetzt.date())
                    if t.zeitpunkt and t.zeitpunkt > jetzt][:4]
         sp = schwerpunkt(self.cfg, jetzt.date())
-        return {"l": us_lage(jetzt), "ph": phase, "i": indizes, "w": aktien, "p": offen, "e": zu_heute[-8:], "te": termine,
+        return {"t": beginn, "l": us_lage(jetzt), "ph": phase, "i": indizes, "w": aktien, "p": offen, "e": zu_heute[-8:], "te": termine,
                 "g": [g["trades"], round(g["trefferquote"], 2), round(g["summe_eur"], 1), g["knockouts"]],
                 "pa": bool(self.zustand["pause"]), "li": bool(self.speicher and self.speicher.live),
                 **({"sp": sp["symbole"], "spb": str(sp.get("bis") or "")} if sp else {}), **({"dr": selbst} if selbst else {}),

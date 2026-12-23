@@ -496,6 +496,15 @@ def test_startseite_nur_im_datenkanal(aufbau):
     assert d["d"] == [kennung[:6]], "daran sieht die App, dass ihr Handy angemeldet ist"
 
 
+def test_alter_stand_ueberholt_nie_den_neuen(aufbau):
+    """Zwei Stände gehen fast gleichzeitig hinaus, jeder in seinem eigenen Thread. Sonst wäre ein gerade eingetragener Kauf plötzlich wieder weg."""
+    t = time.time()
+    for versatz, text in ((0.5, "mit dem Kauf"), (0.2, "von davor"), (0.51, "gleich danach")):
+        assert aufbau.k.stand({"t": t + versatz, "l": text})
+    da = [push.auspacken(push.unb64(v["message"]), aufbau.k.s.kanal, "stand")["l"] for v in aufbau.netz.kanal]
+    assert da == ["mit dem Kauf", "gleich danach"]
+
+
 def test_startseite_passt_immer_in_eine_nachricht(aufbau):
     """Auch mit vielen Aktien, offenen Trades und langen Texten (ntfy erlaubt 4096 Zeichen)."""
     import random
