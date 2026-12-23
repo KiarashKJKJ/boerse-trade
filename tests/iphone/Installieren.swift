@@ -282,7 +282,10 @@ final class Installieren: XCTestCase {
         guard tippe("Mitteilungen erlauben", in: app, schritt: "Mitteilungen erlauben") else { return XCTFail("Mitteilungen") }
         warte(5)
         foto("frage")
-        _ = tippe("Erlauben", "Allow", in: system, schritt: "Erlauben")
+        if !tippe("Erlauben", "Allow", in: system, schritt: "Erlauben", frist: 150) {
+            XCTFail("iOS hat nicht gefragt")
+            _ = tippe("Später", in: app, schritt: "Später")   // die übrigen Schritte sollen trotzdem etwas zeigen
+        }
         warte(12)
         foto("danach")
         XCTAssertNotNil(finde(["Stand jetzt"], in: app, frist: 40), "Startseite")

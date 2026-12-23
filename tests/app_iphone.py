@@ -81,7 +81,7 @@ def _test_laufen_lassen(kennung: str, ablage: str, bilder: Path, umgebung: dict[
         test = subprocess.Popen(["xcodebuild", "test-without-building", "-project", "Installieren.xcodeproj", "-scheme", "Installieren",
                                  "-destination", f"id={kennung}", "-derivedDataPath", ablage], cwd=PROJEKT, stdout=ausgabe, stderr=subprocess.STDOUT,
                                 env={**os.environ, "TEST_RUNNER_BILDER": str(bilder.resolve()), **{f"TEST_RUNNER_{k}": v for k, v in umgebung.items()}})
-        ende = time.monotonic() + 1500
+        ende = time.monotonic() + 2100
         while test.poll() is None and time.monotonic() < ende:
             if (kopie := bilder / "zwischenablage.kopieren").exists():     # der Test möchte etwas in die Zwischenablage legen
                 try:
