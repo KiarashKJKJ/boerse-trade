@@ -11,11 +11,13 @@ const FRIST = probe === "ausfaelle" ? 17000 : 9000; // ms: Zweimal schickt die A
 const pause = (s, hoechstens = 250) => s.waitForTimeout(Math.random() * hoechstens);
 const tippe = (ziel) => ziel.click({ delay: Math.random() * 150 }); // so lange liegt ein Finger auf dem Knopf
 
+let abbruch = () => {}; // was bei einem Abbruch noch zu zeigen ist
 (async () => {
   process.env.DAUERPROBE = probe; // so viele Fragen stellt kein Mensch: Das System soll sie trotzdem alle annehmen
   const u = await umgebung(), ende = Date.now() + sekunden * 1000, zeiten = [];
   const browser = await playwright[art].launch(art === "chromium" ? { channel: "chromium", args: ["--no-proxy-server"] } : {});
   let gekauft = 0, fehlt = 0;
+  abbruch = () => { console.log(`Nach ${gekauft} Käufen, ${((Date.now() / 1000) % 1000).toFixed(2)}:`); return lageZeigen(browser, u); };
   const handy = async (farbe) => {
     const s = await (await browser.newContext({ ...GERAET, colorScheme: farbe })).newPage();
     await s.context().addInitScript(attrappen, { standalone: true, push: false });
@@ -64,4 +66,4 @@ const tippe = (ziel) => ziel.click({ delay: Math.random() * 150 }); // so lange 
   console.log(`${fehlt ? "❌" : "✅"} ${gekauft} Käufe und Verkäufe, ${fehlt} ohne Bestätigung · meist nach ${zeiten[zeiten.length >> 1]} ms, spätestens nach ${zeiten.at(-1)} ms`);
   await browser.close();
   process.exit(fehlt ? 1 : 0);
-})().catch((e) => { console.error("ABBRUCH", e); process.exit(2); });
+})().catch(async (e) => { console.error("ABBRUCH", e); await abbruch(); process.exit(2); });
