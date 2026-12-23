@@ -114,6 +114,7 @@ class AppKanal:
         self._sitzung = requests.Session()
         self.weckruf = weckruf or threading.Event()  # gesetzt, sobald etwas aus der App ankommt
         self._fragezeiten: dict[tuple[str, bool], deque[float]] = {}  # (Handy, Kauf oder Verkauf?) -> wann es zuletzt etwas wollte
+        self._wege: list[float] = []      # so viele Sekunden waren Fragen und Käufe vom Handy hierher unterwegs
         self.zuletzt_offen = 0.0          # wann zuletzt jemand die App geöffnet hat
         self.gerade_geoeffnet = False     # dann gleich eine frische Startseite schicken
         self.gesendet = 0                 # Nachrichten im Datenkanal (ntfy erlaubt 250 am Tag)
@@ -162,6 +163,9 @@ class AppKanal:
     def beenden(self) -> None:
         self.rueckweg.beenden()
         self._pool.shutdown(wait=True)
+        if wege := sorted(self._wege):  # nur Anzahl und Dauer: Das Protokoll auf GitHub ist öffentlich
+            self.log(f"Aus der App kamen {len(wege)} Fragen und Käufe: unterwegs meist {wege[len(wege) // 2]:.1f} s, "
+                     f"{sum(w > 5 for w in wege)} davon länger als 5 s")
 
     def _aufnehmen(self, eintrag: dict) -> None:
         """Einen Eintrag aus der App prüfen und einreihen. Jeder kommt von mehreren Relays, Fremde und Verändertes fallen weg."""
@@ -222,6 +226,7 @@ class AppKanal:
                     kauf = name in ("kauf", "tipp")
                     if self._dauerfeuer(von, kauf):
                         continue
+                    self._wege.append(max(0.0, alter))
                     ergebnis.append({"von": von, "name": name, "arg": str(d.get("arg", ""))[:40], "offen": bool(d.get("offen")),
                                      **({"d": x} if (x := _angaben(d.get("d"))) else {}), **({"t": zeit} if kauf else {})})
             except (TypeError, ValueError):

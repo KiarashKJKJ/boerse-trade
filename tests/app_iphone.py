@@ -24,6 +24,7 @@ from tls_davor import zertifikate  # noqa: E402
 
 PROJEKT = Path(__file__).resolve().parent / "iphone"
 RECHNER = "signale.example.com"  # zeigt auf diesen Mac (/etc/hosts, siehe app.yml)
+SCHREIBER = (Path(__file__).resolve().parent / "app_fahrtenschreiber.js").read_text(encoding="utf-8")
 
 
 def simctl(*befehl: str, frist: float = 240) -> str:
@@ -121,12 +122,16 @@ def kurz(text: str) -> str:
     return "\n".join(zeilen)
 
 
+def fahrt_zeigen(nachbau) -> None:
+    print("Fahrtenschreiber (nur die ausgedachte Testseite):")
+    print("\n".join(n["message"] for n in nachbau.nachrichten if n["topic"] == "fahrt")[-60000:], flush=True)
+
+
 def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
     """Link mit Code öffnen, zum Home-Bildschirm hinzufügen, von dort starten, Mitteilungen erlauben, einen Kauf eintragen."""
     stelle, zertifikat = zertifikate(RECHNER, Path(ablage))
     simctl("keychain", kennung, "add-root-cert", str(stelle))
-    schreiber = (Path(__file__).parent / "app_fahrtenschreiber.js").read_text(encoding="utf-8")
-    adresse, code, befehl, nachbau = aufbauen(rechner=RECHNER, zertifikat=zertifikat, vorspann=OHNE_BOERSE + schreiber)
+    adresse, code, befehl, nachbau = aufbauen(rechner=RECHNER, zertifikat=zertifikat, vorspann=OHNE_BOERSE + SCHREIBER)
     print(f"Testseite: {adresse}", flush=True)
 
     def wach():     # ohne frischen Stand denkt die App nach sieben Minuten, das System schläft
@@ -146,8 +151,7 @@ def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
             break
         print("Der Simulator war noch nicht bereit", flush=True)   # kam gar nicht bis zur App: noch ein Versuch
     print(kurz(text)[:60000])
-    print("Fahrtenschreiber (nur die ausgedachte Testseite):")
-    print("\n".join(n["message"] for n in nachbau.nachrichten if n["topic"] == "fahrt")[-60000:])
+    fahrt_zeigen(nachbau)
     if code_ende:
         print("Laufende Apps:\n" + "\n".join(z for z in simctl("spawn", kennung, "launchctl", "list").splitlines() if "UIKitApplication" in z))
         if "SCHRITT" not in text:
@@ -157,7 +161,7 @@ def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
 
 def main() -> int:
     vorspann = (Path(__file__).parent / "app_selbstlauf.js").read_text(encoding="utf-8")
-    adresse, _, _, nachbau = aufbauen(vorspann=OHNE_BOERSE + vorspann)
+    adresse, _, _, nachbau = aufbauen(vorspann=OHNE_BOERSE + SCHREIBER + vorspann)
     print(f"Testseite: {adresse}", flush=True)
     if "--nur-server" in sys.argv:
         return 0 if selbstlauf(nachbau, lambda name: None) else 1
@@ -183,6 +187,7 @@ def main() -> int:
         simctl("openurl", kennung, adresse)
         gut = selbstlauf(nachbau, lambda name: simctl("io", kennung, "screenshot", "--type=png", str(bilder / f"{name}.png")))
         print("Durchlauf in Safari", "bestanden" if gut else "NICHT bestanden", f"({time.monotonic() - t0:.0f} s)", flush=True)
+        fahrt_zeigen(nachbau)
     if bau:
         fertig = not bau.returncode and einrichten(kennung, ablage, bilder)
         print("Einrichten auf dem Home-Bildschirm", "bestanden" if fertig else "NICHT bestanden", f"({time.monotonic() - t0:.0f} s)")

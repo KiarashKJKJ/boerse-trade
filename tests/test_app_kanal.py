@@ -200,6 +200,16 @@ def test_fragen_aus_der_app(aufbau):
     assert k.gebraucht() and k.gerade_geoeffnet, "jemand hat die App offen: gleich eine frische Startseite schicken"
 
 
+def test_am_ende_steht_wie_lange_fragen_unterwegs_waren(aufbau):
+    zeilen, k = [], aufbau.k
+    k.log = zeilen.append
+    for nr, weg in enumerate((1.0, 1.2, 8.0)):
+        k._aufnehmen(eintrag(k, {"typ": "frage", "t": time.time() - weg, "id": "h1", "name": "aktie", "arg": "NVDA"}, f"w{nr}"))
+    k.fragen()
+    k.beenden()
+    assert zeilen == ["Aus der App kamen 3 Fragen und Käufe: unterwegs meist 1.2 s, 1 davon länger als 5 s"], "ohne Inhalt: Das Protokoll ist öffentlich"
+
+
 def test_dauerfeuer_an_fragen_wird_gebremst(aufbau):
     for i in range(40):
         aufbau.k._aufnehmen(eintrag(aufbau.k, {"typ": "frage", "t": time.time(), "id": "h1", "name": "jetzt"}, f"f{i}"))

@@ -1,5 +1,5 @@
-// Läuft in der Testseite im iPhone-Simulator mit (tests/app_iphone.py, Teil „einrichten“) und schreibt auf, was dort wirklich ankommt:
-// Finger, Klicks, Tastatur, Scrollen. Der Test von außen sieht nur Bilder und Stellen auf dem Bildschirm.
+// Läuft in der Testseite im iPhone-Simulator mit (tests/app_iphone.py) und schreibt auf, was dort wirklich ankommt: Finger, Klicks,
+// Tastatur, Scrollen, und wie lange eine Nachricht an das System braucht. Der Test von außen sieht nur Bilder und Stellen auf dem Bildschirm.
 (() => {
   const zeilen = [], jetzt = () => new Date().toISOString().slice(14, 22);
   const schreibe = (text) => { if (zeilen.at(-1)?.text !== text) zeilen.push({ zeit: jetzt(), text }); };
@@ -11,6 +11,17 @@
   addEventListener("click", (e) => schreibe(`click ${wort(e.target)}`), { capture: true });
   addEventListener("focusin", (e) => schreibe(`Tastatur an ${wort(e.target)}`));
   addEventListener("focusout", (e) => schreibe(`Tastatur aus ${wort(e.target)}`));
+  let leitungen = 0;
+  const Vorher = window.WebSocket;
+  window.WebSocket = new Proxy(Vorher, { construct(ziel, args) {
+    const ws = Reflect.construct(ziel, args), nr = ++leitungen, t0 = performance.now();
+    if (String(args[0]).includes("yahoo")) return ws; // Kurse, im Test ausgeschaltet
+    schreibe(`Leitung ${nr} wird aufgebaut`);
+    for (const [art, wort] of [["open", "steht"], ["message", "bestätigt"], ["error", "gestört"]]) {
+      ws.addEventListener(art, () => schreibe(`Leitung ${nr} ${wort} nach ${Math.round(performance.now() - t0)} ms`), { once: true });
+    }
+    return ws;
+  } });
   let ruhe = 0;
   const bewegt = () => { clearTimeout(ruhe); ruhe = setTimeout(() => schreibe(seite()), 150); };
   addEventListener("scroll", bewegt, { passive: true });
