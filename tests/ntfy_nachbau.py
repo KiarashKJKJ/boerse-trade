@@ -26,6 +26,7 @@ class Nachbau:
         self.abgerissen = 0  # wie oft alle Leitungen schon abgebrochen sind
         self.anfragen: list[str] = []
         self.troedelt: set[str] = set()  # diese Pfade antworten erst nach 8 Sekunden
+        self.still = False  # wie am Wochenende: Es liegt nichts bereit, und es kommt auch nichts
 
     def dazu(self, d: dict) -> dict:
         with self.neu:
@@ -40,7 +41,7 @@ class Nachbau:
             self.neu.notify_all()
 
     def ab(self, themen: str, since: str) -> list[dict]:
-        liste = [n for n in self.nachrichten if n["topic"] in themen.split(",")]
+        liste = [n for n in self.nachrichten if n["topic"] in themen.split(",") and not self.still]
         ids = [n["id"] for n in liste]
         if since in ids:
             return liste[ids.index(since) + 1:]
@@ -166,7 +167,7 @@ def server(nachbau: Nachbau, port: int = 0) -> ThreadingHTTPServer:
                             break
                         neue = [n for n in nachbau.nachrichten if n["id"] not in gesendet]
                         gesendet |= {n["id"] for n in neue}
-                        neue = [n for n in neue if n["topic"] in themen.split(",")]
+                        neue = [n for n in neue if n["topic"] in themen.split(",") and not nachbau.still]
                     for n in neue or [{"event": "keepalive"}]:
                         schreiben(n)
                     self.wfile.flush()

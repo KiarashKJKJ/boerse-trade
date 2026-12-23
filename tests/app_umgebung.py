@@ -6,7 +6,8 @@ und ein System, das Meldungen schickt und Fragen beantwortet. Die Kurse sind aus
 
 Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
 passend zum Fokus jedes Handys), "nacht", "feierabend", "lage" (was zuletzt angekommen und verschickt ist), "verlieren NVDA" (der nächste
-Stand mit diesem Kauf geht verloren), "abreissen" (alle Leitungen), "github trödelt" und "github geht", "ende".
+Stand mit diesem Kauf geht verloren), "abreissen" (alle Leitungen), "github trödelt" und "github geht",
+"niemand da" (vom System kommt nichts mehr) und "wieder da", "ende".
 Ausgabe: "BEREIT <Adresse> <Code>", danach für jede Push-Mitteilung "PUSH <Inhalt>" und "FOKUS <Handy: Aktien>", sobald sich etwas ändert.
 """
 from __future__ import annotations
@@ -331,6 +332,8 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             nachbau.abreissen()
         elif wort in ("github trödelt", "github geht"):  # die Einstellungen der App kommen erst nach 8 Sekunden
             nachbau.troedelt = {"konfig.json"} if wort == "github trödelt" else set()
+        elif wort in ("niemand da", "wieder da"):  # wie am Wochenende: Vom System kommt nichts
+            nachbau.still = wort == "niemand da"
         elif wort == "lage":  # was ist beim System angekommen, was hat es geschickt?
             zuletzt = sorted((e["created_at"] % 1000, e["tags"][0][1][:12]) for e in list(relay.eintraege.values()))[-6:] if relay else []
             ausgeben("LAGE " + json.dumps({"jetzt": round(time.time() % 1000, 2), "gefragt": list(gefragt), "staende": list(verschickt), "relay": zuletzt,

@@ -629,12 +629,12 @@ function pruefe(was, ok, info = "") {
       && !/Das geht nur/.test(await l.locator("#hinweis").innerText()), await l.locator("#hinweis").innerText());
     u.befehl("github geht");
     // Am Wochenende meldet sich niemand: Das muss dann auch da stehen
-    await l.context().route(/\/json\?|\/sse/, (r) => r.abort());
+    u.befehl("niemand da");
     await oeffnen();
     const einleitung = l.locator(".schein p").first();
     await einleitung.waitFor();
     pruefe("Meldet sich niemand, steht nach fünf Sekunden da, wann das System läuft", /verbindet sich/.test(await einleitung.innerText()) && await bis(async () => /schläft gerade.*Mo–Fr von 6:30 bis 22:20/.test(await einleitung.innerText()), 9), await einleitung.innerText());
-    await l.context().unroute(/\/json\?|\/sse/);
+    u.befehl("wieder da");
     // Der Code wurde geändert: Die App merkt es nebenher und fragt nach dem neuen
     await l.evaluate(async () => { const k = await Speicher.wert("schluessel"); await Speicher.setze("schluessel", { ...k, pruefwert: "früher" }); await Speicher.setze("konfig", { ...(await Speicher.wert("konfig")), pruefwert: "früher" }); });
     await l.goto("about:blank");
