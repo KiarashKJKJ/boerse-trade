@@ -57,6 +57,7 @@ function attrappen({ standalone, push }) {
   const protokoll = (window.protokoll = []), merke = (was) => { protokoll.push(`${((Date.now() / 1000) % 1000).toFixed(2)} ${was}`); if (protokoll.length > 40) protokoll.shift(); };
   for (const art of ["pointerdown", "click", "submit"]) addEventListener(art, (e) => merke(`${art} ${e.target?.tagName} ${String(e.target?.textContent || "").slice(0, 16)}`), true);
   addEventListener("unhandledrejection", (e) => merke("Fehler: " + e.reason));
+  addEventListener("error", (e) => { if (/ResizeObserver/.test(e.message)) console.error(e.message); }); // Safari zählt das als Fehler, Chrome verschweigt es
   const lauschen = (x, name) => { for (const art of ["open", "message", "error", "close"]) x.addEventListener(art, (e) => merke(`${name} ${art} ${String(e.data ?? "").replace(/"message": ?"[^"]*"/, "").slice(0, 90)}`)); return x; };
   const Echt = window.WebSocket, Quelle = window.EventSource;
   window.WebSocket = new Proxy(Echt, { construct: (_, [url]) => (url.includes("yahoo") ? new Strom() : lauschen(new Echt(url), "Relay")) });

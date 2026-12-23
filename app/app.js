@@ -536,14 +536,14 @@ const oben = { satz: el("h1", { class: "satz" }), licht: new Licht(), text: "", 
 function satzEinpassen() {
   const e = oben.satz;
   if (!e.clientWidth) return;
+  oben.breite = e.clientWidth;
   e.style.fontSize = "";
   e.classList.remove("umbruch");
   const platz = e.clientWidth - parseFloat(getComputedStyle(e).paddingLeft), mass = platz / Math.max(1, ...[...e.children].map((zeile) => zeile.scrollWidth));
   if (mass < 0.78) e.classList.add("umbruch");
   else if (mass < 1) e.style.fontSize = `${Math.floor(parseFloat(getComputedStyle(e).fontSize) * mass * 10) / 10}px`;
 }
-let satzBreite = 0;
-new ResizeObserver(() => { if (oben.satz.clientWidth !== satzBreite) { satzBreite = oben.satz.clientWidth; satzEinpassen(); } }).observe(oben.satz);
+new ResizeObserver(() => requestAnimationFrame(() => { if (oben.satz.clientWidth !== oben.breite) satzEinpassen(); })).observe(oben.satz); // Handy gedreht. Erst im nächsten Bild: Die Höhe ändert sich dabei auch
 document.fonts?.ready.then(satzEinpassen);
 
 /** Worum es da geht: dein neuester Kauf, sonst das neueste Signal, sonst die erste Aktie in deinem Fokus. */
@@ -1030,6 +1030,7 @@ function zeichne() {
   lichterMalen($("inhalt"));
   if (name !== "start") { document.body.dataset.licht = ""; return; }
   obenZeigen();
+  satzEinpassen(); // der Satz kann sich geändert haben, während die Seite nicht zu sehen war
   for (const l of z.live) if (l.e === oben.satz) z.live.delete(l);
   for (const s of new Set(["^IXIC", hauptsache().aktie, ...offene().map((p) => p.s)])) z.live.add({ e: oben.satz, s, tun: obenZeigen });
 }

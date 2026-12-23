@@ -282,7 +282,7 @@ export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
     if (neu > 80 && neu !== breite) zeichnen((breite = neu));
   };
   ZEICHNER.set(flaeche, anpassen);
-  new ResizeObserver(anpassen).observe(flaeche); // Handy gedreht, Schrift vergrößert
+  new ResizeObserver(() => requestAnimationFrame(anpassen)).observe(flaeche); // Handy gedreht, Schrift vergrößert
   return huelle;
 }
 
