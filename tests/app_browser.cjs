@@ -546,6 +546,13 @@ function pruefe(was, ok, info = "") {
     await h.goto(u.adresse + "#aktien"); await h.waitForTimeout(400); await bild(h, "aktien_hell");
     await h.goto(u.adresse + "#mehr"); await h.waitForTimeout(400); await bild(h, "mehr_hell");
   }
+  await h.goto(u.adresse + "#mehr"); // gleich nach dem Öffnen: Es kam noch kein Kurs
+  await h.waitForTimeout(2500); // bis der frische Stand da ist: Dabei zeichnet die App die Seite neu, danach nicht mehr
+  const vorErstemKurs = await h.locator("#strom").innerText();
+  await kurs(h, "QQQ", 598.2);
+  await h.waitForTimeout(700);
+  const nachErstemKurs = await h.locator("#strom").innerText();
+  pruefe("Kommt der erste Live-Kurs, steht das gleich auf der Seite „Mehr“", vorErstemKurs === "gerade keine" && nachErstemKurs === "🟢 verbunden", `${vorErstemKurs} → ${nachErstemKurs}`);
   if (!daten) { // zweites Handy: Jeder hat seinen eigenen Bereich, derselbe Code hin oder her
     const freund = await seite("dark", { standalone: true, push: false }), knopf = knopfIn, feld = (seite, name) => seite.getByLabel(name, { exact: true });
     const nummer = (seite) => seite.evaluate(() => Speicher.wert("kennung")), an = async (seite, name) => (await knopf(seite, name + " im Fokus").getAttribute("aria-pressed")) === "true";

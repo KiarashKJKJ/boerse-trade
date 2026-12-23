@@ -81,6 +81,7 @@ function kurseZeigen() {
     else if (z.geaendert.has(l.s)) l.tun(l.e, kursVon(l.s));
   }
   z.geaendert.clear();
+  stromZeigen();
 }
 
 const strom = new LiveKurse((k) => {
@@ -88,6 +89,13 @@ const strom = new LiveKurse((k) => {
   z.geaendert.add(k.symbol);
   z.wecker ??= setTimeout(kurseZeigen, 350);
 });
+
+/** Kommen gerade Live-Kurse an? Die Zeile auf „Mehr“ geht mit, auch wenn dort sonst nichts neu gezeichnet wird. */
+const stromWort = () => (strom.live ? "🟢 verbunden" : "gerade keine");
+function stromZeigen() {
+  const e = $("strom");
+  if (e) e.textContent = stromWort();
+}
 
 const pille = (s, klasse = "") => live(el("span"), s, (e, k) => {
   e.className = `pille ${k ? richtung(k.v) : "null"} ${klasse}`;
@@ -635,7 +643,7 @@ function ansichtMehr() {
     el("div", { class: "karte" }, el("h2", null, "System"),
       el("dl", null, el("dt", null, "Zustand"), el("dd", null, systemLaeuft() ? "🟢 läuft" : "💤 schläft gerade"),
         el("dt", null, "Letzter Stand"), el("dd", null, z.stand ? wann(z.stand.t) + " Uhr" : "–"),
-        el("dt", null, "Live-Kurse"), el("dd", null, strom.live ? "🟢 verbunden" : "gerade keine"),
+        el("dt", null, "Live-Kurse"), el("dd", { id: "strom" }, stromWort()),
         el("dt", null, "Läuft"), el("dd", null, ZEITEN))),
     el("div", { class: "karte einladen" }, el("h2", null, "Freunde einladen"), el("p", null, "Schick ihnen den Link zur App. Beim ersten Start brauchen sie denselben Code wie du."),
       el("p", { class: "leise" }, "Jeder hat seinen eigenen Bereich: Fokus, eigene Käufe und Mitteilungen gelten nur auf dem eigenen Handy. Niemand kann bei den anderen etwas ändern. Nur die Kaufsignale sind für alle gleich."),
@@ -1160,6 +1168,7 @@ async function los() {
   setInterval(() => {
     if (!z.schluessel || document.hidden) return;
     neuZeichnen("kopf");
+    stromZeigen();
     z.kanal?.pruefen();
   }, 30000);
   new BroadcastChannel("signale").onmessage = (e) => {

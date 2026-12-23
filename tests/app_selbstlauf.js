@@ -109,7 +109,14 @@
     await foto("schein_drin");
     await tippe("button", "Bin raus");
     await bis(() => finde("h2", "Dein Schein"), "Formular wieder da");
-    await melde("Kauf wieder ausgetragen");
+    await warte(2500);   // die App rückt das leere Formular ins Bild
+    const { left, top, width, height } = eingabe("isin").getBoundingClientRect(), dort = document.elementFromPoint(left + width / 2, top + height / 2);
+    await melde("Kauf wieder ausgetragen, das leere ISIN-Feld lässt sich gleich antippen", dort === eingabe("isin") && !eingabe("isin").value,
+      `${Math.round(top)} bis ${Math.round(top + height)} px von ${innerHeight}, dort liegt ${dort?.id || dort?.className || dort?.tagName || "nichts"}`);
+    await foto("schein_danach");
+    schreibe("isin", "DE000TEST025");
+    await bis(() => eingabe("ko").value, "Knock-out zur zweiten ISIN");
+    await melde("Zweite ISIN direkt nach dem Verkauf", eingabe("ko").value === "144,53", `KO ${eingabe("ko").value} · Hebel ${eingabe("h").value}`);
     const tv = document.querySelector(".tv");
     tv?.scrollIntoView();
     await warte(7000);
