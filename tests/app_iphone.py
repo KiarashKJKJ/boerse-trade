@@ -1,5 +1,5 @@
 """Probiert die App im iPhone-Simulator aus (läuft auf GitHub, braucht einen Mac mit Xcode und XcodeGen):
-ein Durchlauf in echtem Safari (app_selbstlauf.js) und das Einrichten wie auf dem Handy (iphone/Installieren.swift).
+ein Durchlauf in echtem Safari (app_selbstlauf.js) und das Einrichten wie auf dem Handy samt eigenem Kauf (iphone/Installieren.swift).
 
     python tests/app_iphone.py [Ordner für Bilder]
     python tests/app_iphone.py bilder --teil=durchlauf     # nur das eine, oder --teil=einrichten
@@ -14,11 +14,12 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from app_umgebung import aufbauen  # noqa: E402
+from app_umgebung import OHNE_BOERSE, aufbauen  # noqa: E402
 from tls_davor import zertifikate  # noqa: E402
 
 PROJEKT = Path(__file__).resolve().parent / "iphone"
@@ -81,6 +82,13 @@ def _test_laufen_lassen(kennung: str, ablage: str, bilder: Path, umgebung: dict[
                                 env={**os.environ, "TEST_RUNNER_BILDER": str(bilder.resolve()), **{f"TEST_RUNNER_{k}": v for k, v in umgebung.items()}})
         ende = time.monotonic() + 1500
         while test.poll() is None and time.monotonic() < ende:
+            if (kopie := bilder / "zwischenablage.kopieren").exists():     # der Test möchte etwas in die Zwischenablage legen
+                try:
+                    r = subprocess.run(["xcrun", "simctl", "pbcopy", kennung], input=kopie.read_text(), text=True, capture_output=True, timeout=60)
+                    print("Zwischenablage gefüllt" if not r.returncode else f"Zwischenablage: {r.stderr.strip()[:300]}", flush=True)
+                except subprocess.TimeoutExpired:
+                    print("Zwischenablage: dauert zu lange", flush=True)
+                kopie.unlink()
             for bitte in sorted(bilder.glob("*.bitte")):     # der Test bittet um ein Bild und wartet darauf
                 ziel = bitte.with_suffix(".png")
                 for _ in range(2):   # der Simulator hängt manchmal kurz
@@ -101,11 +109,18 @@ def _test_laufen_lassen(kennung: str, ablage: str, bilder: Path, umgebung: dict[
 
 
 def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
-    """Link mit Code öffnen, zum Home-Bildschirm hinzufügen, von dort starten, Mitteilungen erlauben."""
+    """Link mit Code öffnen, zum Home-Bildschirm hinzufügen, von dort starten, Mitteilungen erlauben, einen Kauf eintragen."""
     stelle, zertifikat = zertifikate(RECHNER, Path(ablage))
     simctl("keychain", kennung, "add-root-cert", str(stelle))
-    adresse, code, _, _ = aufbauen(rechner=RECHNER, zertifikat=zertifikat)
+    adresse, code, befehl, _ = aufbauen(rechner=RECHNER, zertifikat=zertifikat, vorspann=OHNE_BOERSE)
     print(f"Testseite: {adresse}", flush=True)
+
+    def wach():     # ohne frischen Stand denkt die App nach sieben Minuten, das System schläft
+        while True:
+            time.sleep(60)
+            befehl("stand")
+
+    threading.Thread(target=wach, daemon=True).start()
     try:
         simctl("openurl", kennung, adresse)     # Der allererste Start von Safari dauert lange. Er soll nicht in den Test fallen.
     except subprocess.TimeoutExpired:
@@ -128,7 +143,7 @@ def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
 
 def main() -> int:
     vorspann = (Path(__file__).parent / "app_selbstlauf.js").read_text(encoding="utf-8")
-    adresse, _, _, nachbau = aufbauen(vorspann=vorspann)
+    adresse, _, _, nachbau = aufbauen(vorspann=OHNE_BOERSE + vorspann)
     print(f"Testseite: {adresse}", flush=True)
     if "--nur-server" in sys.argv:
         return 0 if selbstlauf(nachbau, lambda name: None) else 1

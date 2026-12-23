@@ -85,6 +85,30 @@
     await tippe(".zeile a", "Nvidia");
     await bis(() => document.querySelector(".ganz .chart svg"), "Aktien-Seite");
     await foto("aktie");
+    // „Dein Schein“: ISIN und Einsatz eintippen, den Rest sucht das System heraus
+    const eingabe = (name) => document.getElementById(`${name}-NVDA`);
+    const schreibe = (name, text) => {
+      eingabe(name).focus();
+      eingabe(name).value = text;
+      eingabe(name).dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+      eingabe(name).blur();
+    };
+    schreibe("isin", "DE000TEST017");
+    const t2 = performance.now();
+    await bis(() => eingabe("ko").value, "Knock-out zur ISIN");
+    const [ko, kurs, hebel] = ["ko", "e", "h"].map((name) => eingabe(name).value);
+    await melde("ISIN eingetippt: Der Rest kommt von selbst", ko === "138,87" && kurs === "141,70" && hebel === "50", `${((performance.now() - t2) / 1000).toFixed(1)} s · KO ${ko} · Kurs ${kurs} · Hebel ${hebel}`);
+    schreibe("g", "20");
+    eingabe("g").scrollIntoView({ block: "center" });
+    await foto("schein");
+    await tippe("button.haupt", "Ich bin drin");
+    await bis(() => finde("button", "Bin raus"), "Kauf eingetragen");
+    await melde("Eigener Kauf steht da", /Nvidia/.test(finde(".trade")?.textContent), finde(".trade")?.textContent.slice(0, 60));
+    finde(".trade").scrollIntoView({ block: "center" });
+    await foto("schein_drin");
+    await tippe("button", "Bin raus");
+    await bis(() => finde("h2", "Dein Schein"), "Formular wieder da");
+    await melde("Kauf wieder ausgetragen");
     const tv = document.querySelector(".tv");
     tv?.scrollIntoView();
     await warte(7000);

@@ -1,8 +1,8 @@
 import XCTest
 
 /// Macht im iPhone-Simulator genau das, was du auf dem Handy machst: Seite in Safari öffnen, zum Home-Bildschirm
-/// hinzufügen, öffnen, Mitteilungen erlauben. Der Code steckt im Link und soll von selbst mitkommen. Von jedem
-/// Schritt gibt es ein Bild.
+/// hinzufügen, öffnen, Mitteilungen erlauben, einen eigenen Kauf eintragen. Der Code steckt im Link und soll von selbst
+/// mitkommen. Von jedem Schritt gibt es ein Bild.
 final class Installieren: XCTestCase {
     let umgebung = ProcessInfo.processInfo.environment
     let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
@@ -60,6 +60,127 @@ final class Installieren: XCTestCase {
         print("SCHRITT ❌ \(schritt): nicht gefunden. Zu sehen ist:\n\(app.debugDescription)")
         foto("fehlt_\(schritt)")
         return false
+    }
+
+    // MARK: „Dein Schein“ mit Fingertipps, Tastatur und Zwischenablage
+
+    /// Etwas in die Zwischenablage legen, als hättest du es in Trade Republic kopiert. Das macht das Programm auf dem Mac.
+    func kopiere(_ text: String) {
+        let bitte = URL(fileURLWithPath: umgebung["BILDER"]!).appendingPathComponent("zwischenablage.kopieren")
+        try? Data(text.utf8).write(to: bitte, options: .atomic)
+        let ende = Date().addingTimeInterval(70)
+        while FileManager.default.fileExists(atPath: bitte.path), Date() < ende { warte(0.3) }
+    }
+
+    /// Ein Textfeld der App, so wie es gerade dasteht.
+    func feld(_ name: String, in app: XCUIApplication, frist: TimeInterval = 20) -> XCUIElementSnapshot? {
+        let ende = Date().addingTimeInterval(frist)
+        let wahl = NSPredicate(format: "label ==[c] %@", name)
+        repeat {
+            if let s = try? app.textFields.matching(wahl).firstMatch.snapshot(), s.frame.width > 0 { return s }
+            warte(1)
+        } while Date() < ende
+        return nil
+    }
+
+    /// Steht das im Feld? Manches kommt erst nach ein paar Sekunden.
+    func erwarte(_ soll: String, inFeld name: String, app: XCUIApplication, frist: TimeInterval = 40) {
+        let ende = Date().addingTimeInterval(frist)
+        var da = "(Feld fehlt)"
+        repeat {
+            if let s = feld(name, in: app, frist: 3) { da = (s.value as? String) ?? "" }
+            if da == soll { break }
+            warte(1)
+        } while Date() < ende
+        print("SCHRITT \(da == soll ? "✅" : "❌") \(name): „\(da)“, erwartet „\(soll)“")
+        if da != soll { XCTFail(name) }
+    }
+
+    func wische(hoch: Bool) {
+        let von = hoch ? 0.52 : 0.30, nach = hoch ? 0.30 : 0.52
+        system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: von))
+            .press(forDuration: 0.05, thenDragTo: system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: nach)))
+    }
+
+    /// Nötigenfalls erst hinwischen: Die Stelle soll nicht unter der Kopfzeile liegen und nicht hinter der Tastatur.
+    func insBild(_ suche: () -> CGPoint?) -> CGPoint? {
+        let hoehe = UIScreen.main.bounds.height
+        var stelle: CGPoint?
+        for _ in 1...12 {
+            stelle = suche()
+            guard let p = stelle else { return nil }
+            if p.y > hoehe * 0.17 && p.y < hoehe * 0.55 { return p }
+            wische(hoch: p.y >= hoehe * 0.55)
+            warte(2)
+        }
+        return stelle
+    }
+
+    func tippeImBild(_ name: String, in app: XCUIApplication, schritt: String) -> Bool {
+        guard let stelle = insBild({ self.finde([name], in: app, frist: 40)?.mitte }) else {
+            print("SCHRITT ❌ \(schritt): nicht gefunden. Zu sehen ist:\n\(app.debugDescription)")
+            foto("fehlt_\(schritt)")
+            XCTFail(schritt)
+            return false
+        }
+        antippen(stelle)
+        print("SCHRITT ✅ \(schritt) angetippt bei \(Int(stelle.x)), \(Int(stelle.y))")
+        return true
+    }
+
+    /// Ins Feld tippen, mit der Tastatur schreiben und nachsehen, was danach wirklich darin steht.
+    func schreibe(_ text: String, inFeld name: String, app: XCUIApplication, erwartet: String) {
+        guard let stelle = insBild({ self.feld(name, in: app).map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } }) else {
+            print("SCHRITT ❌ Feld „\(name)“ nicht gefunden. Zu sehen ist:\n\(app.debugDescription)")
+            return XCTFail(name)
+        }
+        antippen(stelle)
+        warte(4)
+        app.typeText(text)
+        warte(2)
+        erwarte(erwartet, inFeld: name, app: app)
+    }
+
+    /// ISIN einfügen, Einsatz tippen, eintragen, wieder austragen. Scheine und Kurse sind ausgedacht (siehe app_umgebung.py).
+    func eigenerKauf(in app: XCUIApplication) {
+        let isin = "ISIN aus Trade Republic", long = "DE000TEST017", zeile = NSPredicate(format: "label CONTAINS[c] %@", "Nvidia")
+        guard let nvidia = try? app.links.matching(zeile).firstMatch.snapshot() else {
+            print("SCHRITT ❌ Nvidia: nicht gefunden. Zu sehen ist:\n\(app.debugDescription)")
+            return XCTFail("Nvidia")
+        }
+        antippen(CGPoint(x: nvidia.frame.midX, y: nvidia.frame.midY))
+        warte(8)
+        foto("aktie")
+        kopiere(long)
+        guard tippeImBild("Einfügen", in: app, schritt: "Einfügen") else { return }
+        warte(3)
+        foto("schein_einfuegen")
+        _ = tippe("Einsetzen", "Paste", in: app, schritt: "Einsetzen", frist: 10)   // iOS fragt nach
+        erwarte(long, inFeld: isin, app: app)
+        if (feld(isin, in: app, frist: 3)?.value as? String) != long {   // damit die nächsten Schritte trotzdem etwas zeigen
+            schreibe(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40) + long + "\n", inFeld: isin, app: app, erwartet: long)
+        }
+        erwarte("138,87", inFeld: "Knock-out ($)", app: app)
+        erwarte("50", inFeld: "Hebel (ungefähr)", app: app)
+        foto("schein_gefunden")
+        schreibe("20", inFeld: "Einsatz (€)", app: app, erwartet: "20")   // ersetzt, was schon dasteht
+        foto("schein_einsatz")
+        guard tippeImBild("✅ Ich bin drin", in: app, schritt: "Ich bin drin") else { return }
+        let drin = finde(["❌ Bin raus"], in: app, frist: 60) != nil
+        print("SCHRITT \(drin ? "✅" : "❌") Kauf eingetragen")
+        if !drin { XCTFail("Kauf nicht eingetragen") }
+        warte(2)
+        foto("schein_drin")
+        guard tippeImBild("❌ Bin raus", in: app, schritt: "Bin raus") else { return }
+        let weg = finde(["Dein Schein"], in: app, frist: 60) != nil
+        print("SCHRITT \(weg ? "✅" : "❌") Kauf wieder ausgetragen")
+        if !weg { XCTFail("Kauf nicht ausgetragen") }
+        schreibe("DE000TEST025\n", inFeld: isin, app: app, erwartet: "DE000TEST025")   // diesmal getippt, die Eingabetaste schließt die Tastatur
+        erwarte("144,53", inFeld: "Knock-out ($)", app: app)
+        foto("schein_getippt")
+        _ = tippeImBild("Nvidia im Fokus", in: app, schritt: "Stern")
+        warte(3)
+        foto("stern")
     }
 
     func testAufDenHomeBildschirm() throws {
@@ -160,6 +281,7 @@ final class Installieren: XCTestCase {
         _ = tippe("Aktien", in: app, schritt: "Aktien")
         warte(3)
         foto("aktien")
+        eigenerKauf(in: app)
         _ = tippe("Mehr", in: app, schritt: "Mehr")
         warte(3)
         foto("mehr")

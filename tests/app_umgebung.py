@@ -40,6 +40,14 @@ SCHEINE = {"DE000TEST017": ("NVDA", "LONG", 0.98, 0.98, "HSBC", None), "DE000TES
            "DE000TEST033": ("TSLA", "LONG", 0.97, 0.97, "Société Générale", None)}
 
 
+# Für den iPhone-Simulator: Der Kurs-Strom von Yahoo bleibt stumm, denn echte Kurse passen nicht zu den ausgedachten Scheinen
+OHNE_BOERSE = """(() => {
+  const Echt = window.WebSocket;
+  window.WebSocket = new Proxy(Echt, { construct: (_, [url]) => (String(url).includes("yahoo") ? Object.assign(new EventTarget(), { send() {}, close() {} }) : new Echt(url)) });
+})();
+"""
+
+
 def ausgeben(text: str) -> None:
     """In einem Rutsch: Sonst schreiben zwei Threads gelegentlich in dieselbe Zeile."""
     sys.stdout.write(text + "\n")
@@ -195,7 +203,7 @@ TEXT = "\nKurs 141,71 $ (heute)\n🟢 Long über 142,55 $ · 🔴 Short unter 14
 
 def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorspann: str = "", rechner: str = "", zertifikat: Path | None = None):
     """Baut die Seite und startet Server und System. Rückgabe: (Adresse, Code, Befehl ausführen, ntfy-Nachbau).
-    vorspann: JavaScript, das vor der App läuft (nur im Test, für den Selbstlauf im iPhone-Simulator).
+    vorspann: JavaScript, das vor der App läuft (nur im iPhone-Simulator: OHNE_BOERSE und der Selbstlauf).
     rechner, zertifikat: Die App läuft unter https://<rechner> wie im echten Betrieb (siehe tls_davor.py)."""
     code = "probe-" + secrets.token_urlsafe(18) if echt else CODE
     ordner = Path(tempfile.mkdtemp(prefix="app-test-"))
