@@ -1061,3 +1061,15 @@ def test_quellen_zur_aktie_des_tages_oefter_fragen():
            "live": {"schwerpunkt": {"symbole": ["NVDA"], "bis": "2999-01-01", "nachrichten": {"yahoo_sekunden": 20, "google_sekunden": 120}}}}
     assert {q.name: q.takt for q in quellen_aus_config(cfg)} == {
         "Yahoo NVDA": 20, "Google NVDA de": 120, "Google NVDA en": 120, "Yahoo AAPL": 60, "Google AAPL de": 300, "Google AAPL en": 300}
+
+
+@pytest.mark.parametrize("symbol, titel, klasse", [
+    ("NFLX", "Lawmakers take aim at Netflix's FIFA World Cup deal", "Druck aus der Politik"),
+    ("AAPL", "Trump takes aim at Apple over India production", "Druck aus der Politik"),
+    ("NVDA", "Senators challenge Nvidia over China chip sales", "Druck aus der Politik"),
+    ("NVDA", "Huawei challenges Nvidia as Trump weighs chip curbs", "Konkurrenz"),
+    ("NFLX", "Disney takes on Netflix with new bundle", "Konkurrenz"),
+])
+def test_politiker_sind_keine_konkurrenz(symbol, titel, klasse):
+    e = einordnen(Meldung(titel, "", "Reuters", JETZT), AKTIEN.get(symbol) or {"symbol": "NFLX", "name": "Netflix", "region": "US", "suche": ["Netflix"]})
+    assert (e.klasse, e.wirkung) == (klasse, 1) and e.stimmung < 0, e

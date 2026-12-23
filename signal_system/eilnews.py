@@ -541,10 +541,16 @@ def _verdraengt(titel: str, aktie: dict) -> bool:
     return any(nennt(x[1], aktie) for x in _VERLIERT_BODEN.finditer(titel))
 
 
-def _gegen(titel: str, aktie: dict) -> bool:
-    """„AbbVie takes on Eli Lilly“: Hier greift ein Konkurrent an."""
+# „Lawmakers take aim at Netflix's World Cup deal“ ist keine Konkurrenz
+_POLITIK_VORN = re.compile(r"\b(?:lawmakers?|senat\w*|congress\w*|democrats?|republicans?|gop|politicians?|governors?|trump|white house|abgeordnete\w*|politiker\w*)\b[^,;:]*$", re.IGNORECASE)
+
+
+def _gegen(titel: str, aktie: dict) -> str | None:
+    """„AbbVie takes on Eli Lilly“: Hier greift ein Konkurrent an – oder die Politik."""
     stelle = _KONKURRENZ.search(titel) or _RIVALE.search(titel)
-    return bool(stelle) and not _AUFGABE.search(stelle[0]) and not _BEHOERDE.search(titel) and not _BOERSENWERT.search(titel) and nennt(stelle[1], aktie) and not nennt(titel[:stelle.start(1)], aktie)
+    if not stelle or _AUFGABE.search(stelle[0]) or _BEHOERDE.search(titel) or _BOERSENWERT.search(titel) or not nennt(stelle[1], aktie) or nennt(titel[:stelle.start(1)], aktie):
+        return None
+    return "Druck aus der Politik" if _POLITIK_VORN.search(titel[:stelle.start()]) else "Konkurrenz"
 
 
 # Vor Gericht zählt, wer gewonnen hat: „Court sides with Epic Games in Apple App Store fight“ ist für Apple schlecht, „Judge rules against FTC in Meta case“ für Meta gut
@@ -815,8 +821,8 @@ def _einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     if _verdraengt(m.titel, aktie):
         wirkung = 2 if serioes(m.quelle) else 1
         return Einordnung("Konkurrenz", wirkung, -_STAERKE[wirkung], False)
-    if _gegen(m.titel, aktie):
-        return Einordnung("Konkurrenz", 1, -0.45, False)
+    if gegner := _gegen(m.titel, aktie):
+        return Einordnung(gegner, 1, -0.45, False)
     e = _vor_gericht(m.titel, aktie) or _aus_klassen(m.titel, KLASSEN)
     if e and e.klasse == "Kartell, Klage oder Ermittlung" and (rand := _nur_am_rand(m.titel, aktie)):
         return rand
