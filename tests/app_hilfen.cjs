@@ -112,7 +112,7 @@ async function aufbau(art, bilder, daten = "") {
     console.log(`${pruefungen.filter(Boolean).length} von ${pruefungen.length} Prüfungen bestanden`);
     process.exit(pruefungen.every(Boolean) ? 0 : 1);
   };
-  return { u, browser, seite, bild, pruefe, abbruch, schluss };
+  return { u, browser, seite, bild, pruefe, fehler, abbruch, schluss };
 }
 
 module.exports = { ANDROID, GERAET, attrappen, aufbau, lageZeigen, umgebung };

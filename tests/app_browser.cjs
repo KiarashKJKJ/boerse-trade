@@ -3,7 +3,7 @@
 // Alles davor (Link, Installieren, wenn Mitteilungen nicht angehen) prüft app_einrichten.cjs.
 //
 //   node tests/app_browser.cjs [chromium|webkit] [Ordner für Bilder] [Daten.json]
-const { attrappen, aufbau } = require("./app_hilfen.cjs");
+const { aufbau } = require("./app_hilfen.cjs");
 
 const [art = "chromium", bilder = "", daten = ""] = process.argv.slice(2);
 let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist

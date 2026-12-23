@@ -23,6 +23,10 @@ on:
         description: "Auch im iPhone-Simulator prüfen (dauert etwa 20 Minuten)?"
         type: boolean
         default: false
+      android:
+        description: "Auch auf echtem Android prüfen (Emulator, dauert etwa 10 Minuten)?"
+        type: boolean
+        default: false
       dauer:
         description: "Auch die Dauerprobe: Zwei Handys kaufen und verkaufen 3 Minuten lang immer wieder?"
         type: boolean
@@ -184,6 +188,29 @@ jobs:
           name: bilder-iphone-${{ matrix.teil }}
           path: bilder
           retention-days: 5
+
+  # Echtes Android mit Chrome und Google-Diensten: installieren, die Frage nach den Mitteilungen beantworten, echte Mitteilung bekommen
+  android:
+    name: Echtes Android im Emulator
+    if: inputs.android   # nur auf Wunsch
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: pip install -r requirements.txt
+      - run: bash werkzeuge/android_starten.sh
+      - run: mkdir bilder && node tests/app_android.cjs bilder
+      - name: Bilder ins Protokoll
+        if: always()
+        run: python tests/bilder_protokoll.py bilder
 
   bauen:
     name: App bauen

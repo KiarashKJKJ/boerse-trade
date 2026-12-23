@@ -719,6 +719,7 @@ Eigene Kursdaten (z. B. falls Yahoo nicht erreichbar ist): CSV mit den Spalten
 ```bash
 pip install pytest
 python -m pytest                                 # alles in Python, dazu die App-Module mit Node
+node tests/app_android.cjs bilder/               # auf echtem Android (vorher werkzeuge/android_starten.sh, nur auf GitHub: Actions → App)
 node tests/app_einrichten.cjs chromium bilder/   # Link, Installieren, Mitteilungen einschalten (auch wenn das Handy nie antwortet)
 node tests/app_browser.cjs chromium bilder/      # danach die App im Browser durchspielen, mit Bildschirmfotos
 node tests/app_dauerprobe.cjs chromium 60        # eine Minute lang auf zwei Handys kaufen und verkaufen: findet seltene Fehler
