@@ -13,7 +13,7 @@ echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sud
 sudo udevadm control --reload-rules
 sudo udevadm trigger --name-match=kvm
 
-(yes || true) | sdkmanager --licenses > /dev/null 2>&1 || true
+(yes 2>/dev/null || true) | sdkmanager --licenses > /dev/null 2>&1 || true
 abbild=$(sdkmanager --list 2>/dev/null | grep -o "system-images;android-${1:-[0-9.]*};google_apis_playstore;x86_64" | sort -Vu | tail -1)
 echo "Android: $abbild"
 for versuch in 1 2 3; do
@@ -21,9 +21,16 @@ for versuch in 1 2 3; do
   echo "Versuch $versuch hat nicht geklappt"; tail -3 sdk.txt
 done
 echo no | avdmanager create avd --force --name probe --package "$abbild" --device pixel_7 > /dev/null
-nohup emulator -avd probe -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -change-locale de-DE -memory 5120 -cores 4 > emulator.txt 2>&1 &
-if ! timeout 360 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'; then
+adb start-server   # legt den Schlüssel an. Der Emulator liest ihn beim Start, sonst lehnt Android später jeden Befehl ab.
+echo "Heruntergeladen nach ${SECONDS} s"
+nohup emulator -avd probe -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -memory 5120 -cores 4 > emulator.txt 2>&1 &
+if ! timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'; then
+  adb devices
   tail -30 emulator.txt
   exit 1
 fi
-echo "Läuft nach ${SECONDS} s: Android $(adb shell getprop ro.build.version.release), Sprache $(adb shell getprop persist.sys.locale)"
+adb shell settings put global hide_error_dialogs 1   # auf dem langsamen Rechner sonst öfter „… reagiert nicht“ mitten im Bild
+for app in com.android.chrome com.google.android.permissioncontroller com.android.settings; do   # Deutsch je App, das ganze Handy umstellen dürfte nur root
+  adb shell cmd locale set-app-locales "$app" --user 0 --locales de-DE || true
+done
+echo "Läuft nach ${SECONDS} s: Android $(adb shell getprop ro.build.version.release)"
