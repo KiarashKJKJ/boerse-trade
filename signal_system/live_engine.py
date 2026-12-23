@@ -783,7 +783,7 @@ class LiveEngine(Sofort, Bedienung):
         if lage := self._fokus_lage(sp, jetzt, min(72.0, (jetzt - letzter_us_schluss(jetzt)).total_seconds() / 3600)):
             z += [f"Das Wichtigste zu {self._fokus_name(sp)} seit dem letzten US-Schluss:", *lage]
         else:
-            z += [f"📰 {namen.get(sym, sym)}: {titel}" for sym in sp["symbole"] if (titel := self._schlagzeile(sym, jetzt))]
+            z += [f"📰 {namen.get(sym, sym)}: {titel}" for sym in sp["symbole"] if (titel := self._schlagzeile(sym, jetzt, mit_zeit=True))]
         z.append(f"Um {auf:%H:%M} und danach alle {takt:g} Minuten kommt ein Zwischenstand. Kaufsignale frühestens ab "
                  f"{self._kauf_ab(auf):%H:%M}, wenn der Kurs die Richtung bestätigt.")
         return "\n".join(z)
@@ -1730,16 +1730,16 @@ class LiveEngine(Sofort, Bedienung):
             z.append(f"{wort}: " + " · ".join(f"{n} {_pm_prozent(v)}" for _, n, v in gross[:6]))
         elif bewegt:
             z.append(f"{wort}: alles ruhig (alle {len(bewegt)} Werte unter ±{zahl(grenze * 100, 1)} %)")
-        # Schlagzeilen zu den größten Bewegungen – Werte des Schwerpunkts zählen mit
-        chips_gross = [w for w in chip_werte if abs(w[2]) >= grenze]
+        # Schlagzeilen zu den größten Bewegungen – Werte des Schwerpunkts zählen mit. Was vor dem US-Schluss kam, steckt schon im Schlusskurs
+        chips_gross, seit = [w for w in chip_werte if abs(w[2]) >= grenze], letzter_us_schluss(jetzt) - timedelta(minutes=30)
         ausgeschrieben, merk = set(), self._merkzettel()
-        for sym, n, _ in sorted(chips_gross + gross, key=lambda b: -abs(b[2]))[:3]:
-            titel, genannt = self._schlagzeile(sym, jetzt), merk.setdefault("titel_genannt", [])
+        for sym, n, v in sorted(chips_gross + gross, key=lambda b: -abs(b[2]))[:3]:
+            titel, genannt = self._schlagzeile(sym, jetzt, seit=seit, bewegung=v), merk.setdefault("titel_genannt", [])
             if titel and titel not in genannt:  # nur einmal am Tag, nicht in jedem Update
                 genannt.append(titel)
                 ausgeschrieben.add(sym)
                 z.append(f"📰 {n}: {titel}")
-        z += self._gruende([b for b in chips_gross + gross if b[0] not in ausgeschrieben], jetzt)
+        z += self._gruende([b for b in chips_gross + gross if b[0] not in ausgeschrieben], jetzt, seit=seit)
         if not werte and not bewegt and not chip_werte:
             z.append("Vorbörsliche Kurse gerade nicht abrufbar.")
         z += self._neue_schlagzeilen(jetzt)

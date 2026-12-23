@@ -646,24 +646,27 @@ class Sofort:
             for symbol in [s for s, x in alle.items() if x.get("titel") and eilnews.ist_muell(x["titel"])]:
                 self.log(f"Vergessen ({symbol}): {alle.pop(symbol)['titel'][:120]}")
 
-    def _schlagzeile(self, symbol: str, jetzt: datetime, stunden: float = 18) -> str:
-        """Letzte wichtige Schlagzeile zu einer Aktie (für Marktupdates)."""
+    def _schlagzeile(self, symbol: str, jetzt: datetime, stunden: float = 18, seit: datetime | None = None, bewegung: float = 0.0, mit_zeit: bool = False) -> str:
+        """Letzte wichtige Schlagzeile zu einer Aktie (für Marktupdates). Steht sie neben einer `bewegung` ab dem Zeitpunkt `seit`, muss sie danach
+        gekommen sein und in dieselbe Richtung zeigen: „Warum Micron fällt“ von gestern Abend erklärt kein Plus von heute früh."""
         for topf in ("schlagzeilen", "news_sperre"):
             s = (self.zustand.get(topf) or {}).get(symbol) or {}
-            if s.get("titel") and s.get("zeit") and jetzt - datetime.fromisoformat(s["zeit"]) <= timedelta(hours=stunden):
-                return s["titel"]
+            if s.get("titel") and s.get("zeit") and jetzt - (zeit := datetime.fromisoformat(s["zeit"])) <= timedelta(hours=stunden) \
+                    and (seit is None or zeit >= seit) and (s.get("stimmung") or 0) * bewegung >= 0:
+                wann = zeit.astimezone(BERLIN)
+                return s["titel"] + (f" ({'' if wann.date() == jetzt.astimezone(BERLIN).date() else 'gestern '}{wann:%H:%M})" if mit_zeit else "")
         return ""
 
-    def _gruende(self, bewegt: list[tuple[str, str, float]], jetzt: datetime, grenze: float = 0.02) -> list[str]:
+    def _gruende(self, bewegt: list[tuple[str, str, float]], jetzt: datetime, grenze: float = 0.02, seit: datetime | None = None) -> list[str]:
         """„📰 Warum: Nvidia, AMD – Exportregeln und Verbote“: bekannte Gründe für große Bewegungen, damit jedes Marktupdate für sich
-        verständlich ist. Nur, wenn die Aktie auch in die Richtung läuft, die zur Nachricht passt."""
+        verständlich ist. Nur, wenn die Aktie auch in die Richtung läuft, die zur Nachricht passt, und die Nachricht nicht vor `seit` kam."""
         alle, gruende = self.zustand.get("schlagzeilen") or {}, {}
         for sym, name, v in bewegt:
             s = alle.get(sym) or {}
             if sym in ("AMD", "AVGO", "MU") and not s.get("klasse") and (n := alle.get("NVDA") or {}).get("klasse", "").startswith(("Exportregeln", "Chip-Branche")):
                 s = n
             if abs(v) >= grenze and s.get("klasse") not in (None, "Nachricht", "Kurs bewegt sich") and s["stimmung"] * v > 0 \
-                    and jetzt - datetime.fromisoformat(s["zeit"]) <= timedelta(hours=18):
+                    and jetzt - (zeit := datetime.fromisoformat(s["zeit"])) <= timedelta(hours=18) and (seit is None or zeit >= seit):
                 gruende.setdefault(s["klasse"], []).append(name)
         return ["📰 Warum: " + " · ".join(f"{', '.join(namen[:4])} – {grund}" for grund, namen in list(gruende.items())[:3])] if gruende else []
 
@@ -816,7 +819,7 @@ class Sofort:
                 z.append(f"Für {b['richtung'].title()} {satz}")
         else:
             z.append("Kaufsignale gibt es erst nach den ersten Minuten der US-Börse, wenn der Kurs die Richtung bestätigt.")
-        if s := self._schlagzeile(symbol, jetzt):
+        if s := self._schlagzeile(symbol, jetzt, mit_zeit=True):
             z.append(f"📰 {s}")
         return "\n".join(z)
 

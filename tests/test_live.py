@@ -476,6 +476,27 @@ def test_marktupdate_vor_dem_us_start(umgebung):
     assert not [m for m in e.tick(_um(11, 20)) if m.startswith("📈")], "nur einmal pro Stunde"
 
 
+def test_marktupdate_nennt_nur_gruende_seit_dem_us_schluss(umgebung):
+    """23.12.2026, 9:00: Neben „Micron +0,7 %“ seit US-Schluss stand ein Artikel vom Vorabend, warum die Aktie fällt."""
+    u, e = umgebung, umgebung.engine
+    vortag, vor = tagesbalken(VORTAG, "09:30", 78, [100.0] * 78), tagesbalken(TAG, "04:00", 13, [101.0 + 1.5 * i / 12 for i in range(13)])
+    schreibe_intraday(u.pfad, "NVDA", vortag + vor, vortag=100.0)
+    auf, abend = _um(15, 30), _um(18, 17) - timedelta(days=1)
+
+    def text(titel: str, zeit: datetime, stimmung: float) -> str:
+        e.zustand["schlagzeilen"] = {"NVDA": {"titel": titel, "zeit": zeit.isoformat(), "stimmung": stimmung, "klasse": "Exportregeln gelockert"}}
+        e._merkzettel()["titel_genannt"] = []
+        return e._vorboerse_text(_um(11, 5), auf)
+    assert "Nvidia +2,5 %" in text("Trump allows Nvidia sales to China", _um(7, 0), 0.9)
+    assert "📰 Nvidia: Trump allows Nvidia sales to China" in text("Trump allows Nvidia sales to China", _um(7, 0), 0.9), "nach dem Schluss und in dieselbe Richtung"
+    for titel, zeit, stimmung in (("Trump allows Nvidia sales to China", abend, 0.9), ("House passes chip export bill", _um(7, 0), -0.9), ("Warum die Nvidia-Aktie fällt", abend, -0.9)):
+        assert "📰" not in text(titel, zeit, stimmung), f"{titel} erklärt das Plus seit dem Schluss nicht"
+    assert "📰 Nvidia: Trump is reviewing the bill" in text("Trump is reviewing the bill", _um(7, 0), 0.0), "Richtung offen"
+    e.zustand["schlagzeilen"]["NVDA"]["zeit"] = abend.isoformat()
+    assert e._schlagzeile("NVDA", _um(8, 0), mit_zeit=True) == "Trump is reviewing the bill (gestern 18:17)"
+    assert e._schlagzeile("NVDA", _um(8, 0)) == "Trump is reviewing the bill"
+
+
 def test_umstellung_schliesst_alte_signale_einmal(umgebung):
     from signal_system.papierdepot import PapierTrade
     from signal_system.risk import zock_position
