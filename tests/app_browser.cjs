@@ -347,6 +347,13 @@ function pruefe(was, ok, info = "") {
     pruefe("Bin raus: Das Formular ist wieder da, mit dem letzten Einsatz", !(await gleich({ isin: "", g: "1.100" })) && !(await meinKauf(s, "NVDA")), JSON.stringify(await werte()));
     falsch = await imBild();
     pruefe("Und es steht ganz im Bild, nicht halb unter der Kopfzeile", !falsch, falsch);
+    const leer = await feld("ISIN aus Trade Republic").boundingBox();
+    await s.touchscreen.tap(leer.x + leer.width / 2, leer.y + leer.height / 2); // ein Finger auf diese Stelle: Läge etwas darüber, ginge der Tipp dorthin
+    await s.keyboard.type("de000test025", { delay: 15 });
+    const naechster = await fund.getByText("Nvidia Short von UBS").waitFor().then(() => true, () => false);
+    falsch = await gleich({ isin: "DE000TEST025", g: "1.100", ko: "154,53", e: "151,50", h: "33" });
+    pruefe("Gleich nach dem Verkauf die nächste ISIN eintippen: Alles steht da", naechster && !falsch, falsch);
+    await feld("ISIN aus Trade Republic").fill("");
     await platz("");
     // Der Schein gehört zu einer anderen Aktie: Die App bringt einen hin
     await s.evaluate(() => { navigator.clipboard.readText = async () => "Tesla Long, ISIN: DE000TEST033"; });
