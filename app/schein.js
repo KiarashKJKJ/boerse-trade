@@ -282,7 +282,7 @@ export class Schein {
     const { app, p } = this, voll = Boolean(this.schein) || this.hand;
     this.element.classList.toggle("voll", voll);
     this.titel.textContent = !p ? "Dein Schein" : this.offen ? "Kauf ändern" : "Welchen Schein hast du?";
-    this.einleitung.textContent = !app.laeuft() ? `💤 Das System schläft gerade. Käufe eintragen geht ${app.zeiten}.`
+    this.einleitung.textContent = app.nochUnklar() ? "Einen Moment, die App verbindet sich noch …" : !app.laeuft() ? `💤 Das System schläft gerade. Käufe eintragen geht ${app.zeiten}.`
       : !p ? "Schon gekauft? Tippe ISIN und Einsatz ein. Knock-out, Aktienkurs und Hebel kommen dann von selbst."
         : this.offen ? "Mit einer neuen ISIN kommen Knock-out und Hebel wieder von selbst."
           : "Bis jetzt rechnet die App nur mit dem Plan vom Kaufsignal. Mit deiner ISIN stimmen Knock-out und Hebel genau.";

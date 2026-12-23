@@ -28,7 +28,7 @@
       const jetzt = `${Math.round(scrollY)}/${document.documentElement.scrollHeight}/${innerHeight}`;
       if (jetzt !== alt) spur.push(`${Math.round(performance.now() - t0)}ms:${jetzt}`);
       alt = jetzt;
-      if (performance.now() - t0 < 2400) setTimeout(takt, 5);
+      if (performance.now() - t0 < 15000) setTimeout(takt, 5);
     })();
     return spur;
   }
@@ -73,6 +73,7 @@
     await melde("Geöffnete Meldung beginnt oben", scrollY < 5, `${Math.round(scrollY)} px · ${spur.join(" ")}`);
     spur = verfolge();
     await tippe("button", "Zurück");
+    await bis(() => finde("button.schnell", "Stand jetzt"), "wieder auf der Startseite");
     await warte(2500);
     await melde("Zurück an dieselbe Stelle", Math.abs(scrollY - vorher) < 5, `${Math.round(vorher)} → ${Math.round(scrollY)} px · ${spur.join(" ")}`);
     await tippe("button.schnell", "Stand jetzt");

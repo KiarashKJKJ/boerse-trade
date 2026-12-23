@@ -299,8 +299,12 @@ function pruefe(was, ok, info = "") {
     await s.waitForTimeout(700);
     pruefe("Ein frischer Stand lässt stehen, was gerade getippt wird", (await feld("Einsatz (€)").inputValue()) === "75,50" && await s.evaluate(() => document.activeElement.id === "g-NVDA"));
     await bild(s, "schein_gefunden");
+    await knopf("✅ Ich bin drin").evaluate((e) => { dispatchEvent(new Event("touchstart")); scrollBy(0, e.getBoundingClientRect().top - 150); }); // wie auf dem iPhone, wenn die Tastatur offen ist
     await knopf("✅ Ich bin drin").click();
     await s.locator("#hinweis", { hasText: "Eingetragen" }).waitFor();
+    await s.waitForTimeout(250);
+    const lage1 = await s.evaluate(() => [".mein-kauf", "#kopf", "#leiste"].map((x) => { const r = document.querySelector(x).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; }));
+    pruefe("Der eingetragene Kauf steht ganz im Bild", lage1[0][0] >= lage1[1][1] && lage1[0][1] <= lage1[2][0], JSON.stringify(lage1));
     const k1 = await meinKauf(s, "NVDA"), text1 = await s.locator(".trade").first().innerText();
     pruefe("Eingetragen mit eigenen Zahlen", k1.r === "LONG" && k1.e === 150.4 && k1.ko === 147 && k1.b === 75.5 && Math.round(k1.h) === 44 && /75,50 € · ca\. 44x/.test(text1) && /HSBC · DE000TEST017/.test(text1), JSON.stringify(k1) + text1);
     pruefe("Danach ist das Formular weg", !(await schein.isVisible()));
@@ -594,6 +598,54 @@ function pruefe(was, ok, info = "") {
     await h.goto("about:blank");
     await h.goto(u.adresse + "#aktie=AAPL");
     pruefe("Nach langer Pause holt die Aktien-Seite von selbst frische Kerzen", await h.locator(".ganz .chart svg:visible").first().waitFor().then(() => true, () => false));
+  }
+  if (!daten) { // gleich nach dem Öffnen getippt: Die Leitung steht noch nicht, der gespeicherte Stand ist zehn Minuten alt, und GitHub antwortet nicht
+    const l = await seite("light", { standalone: true, push: false }), knopf = (name) => knopfIn(l, name);
+    await l.goto(u.adresse);
+    await l.getByLabel("Dein Code").fill(u.code);
+    await l.getByRole("button", { name: "Weiter" }).click();
+    await l.getByRole("button", { name: /Später|Los geht/ }).click();
+    await l.locator(".trade").first().waitFor();
+    await l.addInitScript(() => { // der Hintergrund-Teil meldet sich erst nach 1,5 Sekunden, bis dahin hat die App keine Leitung
+      const ready = navigator.serviceWorker?.ready; // auf einer leeren Seite gibt es keinen
+      if (ready) Object.defineProperty(navigator.serviceWorker, "ready", { value: ready.then((r) => new Promise((da) => setTimeout(da, 1500, r))) });
+    });
+    const oeffnen = async () => {
+      await l.evaluate(async () => { const st = await Speicher.wert("stand"); await Speicher.setze("stand", { ...st, t: st.t - 600 }); });
+      await l.goto("about:blank");
+      await l.goto(u.adresse + "#aktie=NVDA");
+    };
+    u.befehl("github trödelt");
+    await oeffnen();
+    await l.getByLabel("ISIN aus Trade Republic", { exact: true }).fill("DE000TEST017");
+    const satz = await l.locator(".schein p").first().innerText(), gefunden = await l.getByText("Nvidia Long von HSBC").waitFor({ timeout: 6000 }).then(() => true, () => false);
+    pruefe("Gleich nach dem Öffnen getippt: Die Suche nach der ISIN wartet auf die Leitung", gefunden && /verbindet sich/.test(satz) && !(await l.getByText("Keine Verbindung").count()), satz);
+    pruefe("Die App ist auch dann schnell verbunden, wenn GitHub trödelt", await l.locator(".zustand", { hasText: "Live" }).waitFor({ timeout: 500 }).then(() => true, () => false));
+    await knopf("✅ Ich bin drin").click();
+    await knopf("❌ Bin raus").waitFor();
+    await oeffnen();
+    await knopf("❌ Bin raus").click({ timeout: 1200 });
+    pruefe("Gleich nach dem Öffnen „Bin raus“: Das wartet auf den frischen Stand", await l.getByRole("heading", { name: "Dein Schein" }).waitFor({ timeout: 6000 }).then(() => true, () => false)
+      && !/Das geht nur/.test(await l.locator("#hinweis").innerText()), await l.locator("#hinweis").innerText());
+    u.befehl("github geht");
+    // Am Wochenende meldet sich niemand: Das muss dann auch da stehen
+    await l.context().route(/\/json\?|\/sse/, (r) => r.abort());
+    await oeffnen();
+    const einleitung = l.locator(".schein p").first();
+    await einleitung.waitFor();
+    pruefe("Meldet sich niemand, steht nach fünf Sekunden da, wann das System läuft", /verbindet sich/.test(await einleitung.innerText()) && await bis(async () => /schläft gerade.*Mo–Fr von 6:30 bis 22:20/.test(await einleitung.innerText()), 9), await einleitung.innerText());
+    await l.context().unroute(/\/json\?|\/sse/);
+    // Der Code wurde geändert: Die App merkt es nebenher und fragt nach dem neuen
+    await l.evaluate(async () => { const k = await Speicher.wert("schluessel"); await Speicher.setze("schluessel", { ...k, pruefwert: "früher" }); await Speicher.setze("konfig", { ...(await Speicher.wert("konfig")), pruefwert: "früher" }); });
+    await l.goto("about:blank");
+    await l.goto(u.adresse + "#start");
+    pruefe("Der Code wurde geändert: Die App fragt nach dem neuen und nimmt ihn an", await l.locator("#hinweis", { hasText: "Der Code wurde geändert" }).waitFor().then(async () => {
+      await l.getByLabel("Dein Code").fill(u.code);
+      await l.getByRole("button", { name: "Weiter" }).click();
+      await l.getByRole("button", { name: /Später|Los geht/ }).click();
+      return l.locator(".zustand", { hasText: "Live" }).waitFor();
+    }).then(() => true, () => false));
+    await l.context().close();
   }
   if (!daten) { // nachts schläft das System: Dann stehen die eigenen Charts vom Feierabend da und nicht der verzögerte von TradingView
     u.befehl("nacht");

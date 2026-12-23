@@ -39,9 +39,11 @@ let abbruch = () => {}; // was bei einem Abbruch noch zu zeigen ist
     await ziel.waitFor({ timeout: 20000 });
   };
   const kaufen = async (s, wer, isin, text) => {
-    await s.goto(u.adresse + (Math.random() < 0.5 ? "#start" : "#aktien"));
+    if (Math.random() < 0.3) await s.reload(); // die App frisch geöffnet, und gleich geht es los
+    const zu = (wohin) => s.evaluate((wohin) => { location.hash = wohin; }, wohin);
+    await zu(Math.random() < 0.5 ? "start" : "aktien");
     await pause(s, 80);
-    await s.goto(u.adresse + "#aktie=NVDA");
+    await zu("aktie=NVDA");
     await s.getByLabel("ISIN aus Trade Republic", { exact: true }).fill(isin);
     await s.getByText(text).waitFor({ timeout: 26000 });
     await pause(s);

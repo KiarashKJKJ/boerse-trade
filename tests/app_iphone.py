@@ -108,11 +108,25 @@ def _test_laufen_lassen(kennung: str, ablage: str, bilder: Path, umgebung: dict[
     return test.returncode, protokoll.read_text(encoding="utf-8", errors="replace")
 
 
+def kurz(text: str) -> str:
+    """Vom Protokoll nur die Schritte und Fehler, dazu (falls etwas fehlt) das, was gerade zu sehen war."""
+    zeilen, gezeigt = [], 0
+    for z in text.splitlines():
+        if "SCHRITT" in z or "error:" in z or "Test Case" in z:
+            zeilen.append(z[:400])
+            gezeigt = 0
+        elif "label:" in z and not re.match(r"\s*t =\s", z) and gezeigt < 90:
+            zeilen.append(re.sub(r", 0x[0-9a-f]+|, Focused", "", z.strip())[:200])
+            gezeigt += 1
+    return "\n".join(zeilen)
+
+
 def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
     """Link mit Code öffnen, zum Home-Bildschirm hinzufügen, von dort starten, Mitteilungen erlauben, einen Kauf eintragen."""
     stelle, zertifikat = zertifikate(RECHNER, Path(ablage))
     simctl("keychain", kennung, "add-root-cert", str(stelle))
-    adresse, code, befehl, _ = aufbauen(rechner=RECHNER, zertifikat=zertifikat, vorspann=OHNE_BOERSE)
+    schreiber = (Path(__file__).parent / "app_fahrtenschreiber.js").read_text(encoding="utf-8")
+    adresse, code, befehl, nachbau = aufbauen(rechner=RECHNER, zertifikat=zertifikat, vorspann=OHNE_BOERSE + schreiber)
     print(f"Testseite: {adresse}", flush=True)
 
     def wach():     # ohne frischen Stand denkt die App nach sieben Minuten, das System schläft
@@ -131,12 +145,12 @@ def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
         if "failed to initialize for UI testing" not in text:
             break
         print("Der Simulator war noch nicht bereit", flush=True)   # kam gar nicht bis zur App: noch ein Versuch
-    # Vom Protokoll nur die Schritte, Fehler und (falls etwas fehlt) das, was gerade zu sehen war
-    zeilen = [z for z in text.splitlines() if not re.match(r"\s*t =\s", z)]
-    print("\n".join(z[:400] for z in zeilen if "SCHRITT" in z or "error:" in z or "label:" in z or "Test Case" in z)[:30000])
+    print(kurz(text)[:60000])
+    print("Fahrtenschreiber (nur die ausgedachte Testseite):")
+    print("\n".join(n["message"] for n in nachbau.nachrichten if n["topic"] == "fahrt")[-60000:])
     if code_ende:
         print("Laufende Apps:\n" + "\n".join(z for z in simctl("spawn", kennung, "launchctl", "list").splitlines() if "UIKitApplication" in z))
-        if not any("SCHRITT" in z for z in zeilen):
+        if "SCHRITT" not in text:
             print(text[-3000:])
     return code_ende == 0
 

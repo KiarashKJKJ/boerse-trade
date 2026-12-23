@@ -25,6 +25,7 @@ class Nachbau:
         self.neu = threading.Condition()
         self.abgerissen = 0  # wie oft alle Leitungen schon abgebrochen sind
         self.anfragen: list[str] = []
+        self.troedelt: set[str] = set()  # diese Pfade antworten erst nach 8 Sekunden
 
     def dazu(self, d: dict) -> dict:
         with self.neu:
@@ -120,6 +121,8 @@ def server(nachbau: Nachbau, port: int = 0) -> ThreadingHTTPServer:
             teile = urlsplit(self.path)
             pfad, frage = teile.path.lstrip("/"), parse_qs(teile.query)
             nachbau.anfragen.append(f"GET /{pfad}?{teile.query}")
+            if pfad in nachbau.troedelt:
+                time.sleep(8)
             if pfad in nachbau.dateien:
                 return self._antwort(nachbau.dateien[pfad], "image/png")
             if m := re.fullmatch(r"([\w,-]+)/sse", pfad):

@@ -105,15 +105,27 @@ final class Installieren: XCTestCase {
     /// Nötigenfalls erst hinwischen: Die Stelle soll nicht unter der Kopfzeile liegen und nicht hinter der Tastatur.
     func insBild(_ suche: () -> CGPoint?) -> CGPoint? {
         let hoehe = UIScreen.main.bounds.height
-        var stelle: CGPoint?
-        for _ in 1...12 {
+        var stelle: CGPoint?, weg: [Int] = []
+        for _ in 1...6 {
             stelle = suche()
             guard let p = stelle else { return nil }
-            if p.y > hoehe * 0.17 && p.y < hoehe * 0.55 { return p }
+            weg.append(Int(p.y))
+            if p.y > hoehe * 0.17 && p.y < hoehe * 0.55 { break }
             wische(hoch: p.y >= hoehe * 0.55)
             warte(2)
         }
+        if weg.count > 1 { print("SCHRITT … hingewischt: \(weg.map(String.init).joined(separator: " → "))") }
         return stelle
+    }
+
+    /// Ist die Tastatur da?
+    func tastatur(in app: XCUIApplication, frist: TimeInterval = 8) -> Bool {
+        let ende = Date().addingTimeInterval(frist)
+        repeat {
+            if let s = try? app.keyboards.firstMatch.snapshot(), s.frame.height > 0 { return true }
+            warte(1)
+        } while Date() < ende
+        return false
     }
 
     func tippeImBild(_ name: String, in app: XCUIApplication, schritt: String) -> Bool {
@@ -130,12 +142,19 @@ final class Installieren: XCTestCase {
 
     /// Ins Feld tippen, mit der Tastatur schreiben und nachsehen, was danach wirklich darin steht.
     func schreibe(_ text: String, inFeld name: String, app: XCUIApplication, erwartet: String) {
-        guard let stelle = insBild({ self.feld(name, in: app).map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } }) else {
-            print("SCHRITT ❌ Feld „\(name)“ nicht gefunden. Zu sehen ist:\n\(app.debugDescription)")
-            return XCTFail(name)
+        for versuch in 1...3 {
+            guard let stelle = insBild({ self.feld(name, in: app).map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } }) else {
+                print("SCHRITT ❌ Feld „\(name)“ nicht gefunden. Zu sehen ist:\n\(app.debugDescription)")
+                return XCTFail(name)
+            }
+            antippen(stelle)
+            if tastatur(in: app) { break }   // Ohne sie bricht typeText den ganzen Test ab
+            print("SCHRITT ❌ \(name): keine Tastatur nach dem \(versuch). Tipp bei \(Int(stelle.x)), \(Int(stelle.y))")
+            XCTFail("\(name): keine Tastatur")
+            foto("keine_tastatur_\(versuch)")
+            if versuch == 3 { return }
         }
-        antippen(stelle)
-        warte(4)
+        warte(2)
         app.typeText(text)
         warte(2)
         erwarte(erwartet, inFeld: name, app: app)

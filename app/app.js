@@ -35,7 +35,7 @@ const z = {
   konfig: null, reg: null, abo: null, schluessel: null, kanal: null, kennung: "", angemeldet: "", aus: [],
   meldungen: [], stand: null, kurse: new Map(), live: new Set(), geaendert: new Set(), fragen: new Map(),
   filter: "alle", anzahl: 25, verbunden: false, gescrollt: {}, neue: 0, schritte: 0, installieren: null, frischSeit: 0, linkPruefen: false, ausLink: null, tippt: "",
-  takt: 5, minuten: new Map(), geoeffnet: Date.now(),
+  takt: 5, minuten: new Map(), geoeffnet: Date.now(), standKam: 0,
   // gehört nur diesem Handy: Aktien im Fokus, der letzte Einsatz, ISIN und Herausgeber zu den eigenen Käufen
   fokus: { dazu: [], weg: {} }, einsatz: 50, scheine: {}, formulare: new Map(), gehoert: new Set(),
 };
@@ -233,13 +233,28 @@ function trade(p) {
 }
 
 // ---------------------------------------------------------------- Fragen an das System
+/** Nachricht an das System. Gleich nach dem Öffnen steht die Leitung noch nicht (siehe los): Wer da schon tippt, dessen Nachricht wartet kurz. */
+const leitung = new Promise((da) => { z.leitungDa = da; });
+async function senden(...nachricht) {
+  await Promise.race([leitung, warte(10000)]);
+  if (!z.kanal) throw new Error("keine Leitung");
+  return z.kanal.senden(...nachricht);
+}
+
+/** Läuft das System? Gleich nach dem Öffnen ist der frische Stand noch unterwegs, erst mit ihm (oder mit dem letzten vor Feierabend) ist das klar. */
+const nochUnklar = () => !systemLaeuft() && Date.now() - z.geoeffnet < 5000 && !(z.stand?.aus && z.standKam >= z.geoeffnet);
+async function systemDa() {
+  while (nochUnklar()) await warte(100);
+  return systemLaeuft();
+}
+
 async function frage(name, arg = "") {
   const vorher = z.fragen.get(name + arg);
   const f = { name, arg, t: Date.now(), zustand: "laeuft", alt: vorher?.zustand === "da" ? vorher : vorher?.alt ?? (name === "aktie" ? gemerkt(arg) : null) };
   z.fragen.set(name + arg, f);
   neuZeichnen("fragen");
   try {
-    await z.kanal.senden("frage/" + z.kennung, { typ: "frage", id: z.kennung, name, arg, offen: name !== "test" });
+    await senden("frage/" + z.kennung, { typ: "frage", id: z.kennung, name, arg, offen: name !== "test" });
   } catch {
     f.zustand = "fehler";
     return neuZeichnen("fragen");
@@ -313,10 +328,10 @@ const selbstGekauft = () => (eigene().length ? el("section", null, el("h3", { cl
  *  etwas verloren: Dann schickt die App dasselbe noch einmal. An t erkennt das System es wieder und bucht es nur einmal. Rückgabe: Ist es unterwegs? */
 const unterwegs = new Map(); // Aktie → der Tipp, auf dessen Quittung die App gerade wartet
 async function buchen(s, inhalt, t, erledigt) {
-  if (!systemLaeuft()) return melde(`Das geht nur, wenn das System läuft: ${ZEITEN}.`);
-  const schicken = () => z.kanal.senden(`kauf/${z.kennung}/${s}`, { typ: "frage", id: z.kennung, offen: true, t, ...inhalt });
-  const dies = Symbol(s), nachhaken = (noch) => setTimeout(() => {
-    if (unterwegs.get(s) !== dies || erledigt(selbstDrin(s)) || Date.now() / 1000 - t > 13) return; // war die App zwischendurch zu, dann lieber nicht mehr
+  if (!(await systemDa())) return melde(`Das geht nur, wenn das System läuft: ${ZEITEN}.`);
+  const schicken = () => senden(`kauf/${z.kennung}/${s}`, { typ: "frage", id: z.kennung, offen: true, t, ...inhalt });
+  const dies = Symbol(s), nachhaken = (noch, seit = Date.now()) => setTimeout(() => {
+    if (unterwegs.get(s) !== dies || erledigt(selbstDrin(s)) || Date.now() - seit > 8000) return; // viel zu spät: Die App war zwischendurch zu, dann lieber nicht mehr
     schicken().catch(() => {});
     if (noch) nachhaken(noch - 1);
   }, 5000);
@@ -351,18 +366,22 @@ function scheinMerken(s, daten) {
 /** Dein Kauf zu dieser Aktie. Steht noch keiner da, gibt es nur das Formular darunter. */
 function selbst(s) {
   const p = selbstDrin(s), ergebnis = () => euro(rendite(p, kursVon(s)?.kurs ?? p.k) * p.b);
-  return p && el("section", null, trade(p), el("div", { class: "knoepfe" },
+  return p && el("section", { class: "mein-kauf" }, trade(p), el("div", { class: "knoepfe" },
     z.scheine[s] && el("button", { type: "button", class: "knopf", onclick: () => { formular(s).aendern(); zumSchein(s); } }, "✏️ Ändern"),
     tippKnopf({ class: "knopf" }, async () => (await austragen(s)) && (scheinMerken(s, null), true), () => `${p.n} beendet: ungefähr ${ergebnis()}.`, "❌ Bin raus")));
 }
 
 // ---------------------------------------------------------------- Dein Schein (das Formular dazu: schein.js)
 const amSchein = {
-  waehrung, name: nameVon, laeuft: () => Boolean(systemLaeuft()), einsatz: () => z.einsatz, gemerkt: (s) => z.scheine[s], merken: scheinMerken, zeiten: ZEITEN,
+  waehrung, name: nameVon, laeuft: () => Boolean(systemLaeuft()), nochUnklar, einsatz: () => z.einsatz, gemerkt: (s) => z.scheine[s], merken: scheinMerken, zeiten: ZEITEN,
   ohneFinger: (tun) => ohneFinger(tun),
-  nachschlagen: (s, isin) => z.kanal.senden("schein/" + z.kennung, { typ: "frage", id: z.kennung, name: "schein", arg: `${s} ${isin}`, offen: true }),
+  nachschlagen: (s, isin) => senden("schein/" + z.kennung, { typ: "frage", id: z.kennung, name: "schein", arg: `${s} ${isin}`, offen: true }),
   eintragen: (s, r, d, t) => { S.setze("einsatz", (z.einsatz = d.g)); return eintragen(s, r, d, t); },
-  eingetragen: (p, geaendert) => melde(geaendert ? "✅ Gespeichert." : "✅ Eingetragen. Alle 5 Minuten kommt der Stand, nur auf dein Handy."),
+  eingetragen: (p, geaendert) => {
+    melde(geaendert ? "✅ Gespeichert." : "✅ Eingetragen. Alle 5 Minuten kommt der Stand, nur auf dein Handy.");
+    const karte = $("inhalt").querySelector(".mein-kauf"); // Er steht jetzt da, wo eben noch das lange Formular anfing
+    if (karte?.getBoundingClientRect().top < $("kopf").offsetHeight) holen(karte);
+  },
   zu: (s, isin, einsatz) => { formular(s).uebernehmen(isin, einsatz); geheZu("schein=" + s); },
 };
 
@@ -803,8 +822,9 @@ function springe(ziel) {
   setTimeout(nachsehen, 50);
 }
 
-/** Das Formular direkt unter die Kopfzeile holen, sonst steht es unter dem Chart und niemand sieht es. */
-const zumSchein = (s) => springe(() => Math.min(scrollY + formular(s).element.getBoundingClientRect().top - $("kopf").offsetHeight - 12, document.documentElement.scrollHeight - innerHeight));
+/** Etwas direkt unter die Kopfzeile holen, sonst steht es darunter oder unter dem Chart und niemand sieht es. */
+const holen = (e) => springe(() => Math.min(scrollY + e.getBoundingClientRect().top - $("kopf").offsetHeight - 12, document.documentElement.scrollHeight - innerHeight));
+const zumSchein = (s) => holen(formular(s).element);
 
 let hier = "";
 function wechsel() {
@@ -901,6 +921,7 @@ function standAnnehmen(stand) {
   if (!Array.isArray(stand.w) || (z.stand && stand.t < z.stand.t)) return;
   const schlief = !systemLaeuft();
   z.stand = { i: [], p: [], e: [], g: [0, 0, 0, 0], ...stand };
+  z.standKam = Date.now();
   const getippt = z.tippt;
   z.tippt = "";
   S.setze("stand", z.stand);
@@ -912,13 +933,14 @@ function standAnnehmen(stand) {
 const stromStarten = () => strom.starten([...new Set([...(z.stand?.w || []).map((w) => w.s), ...(z.stand?.i || []).map((i) => i[2]), ...MAERKTE.map((m) => m[2])])]);
 
 async function sichtbar() {
-  if (!z.schluessel || document.hidden) return;
+  if (!z.kanal || !z.schluessel || document.hidden) return;
   z.geoeffnet = Date.now();
   navigator.clearAppBadge?.().catch(() => {});
   z.frischSeit = jetzt() - 5;
   stromStarten();
   meldungenLaden();
   hallo().catch(() => {}); // klappt es nicht, dann beim nächsten Öffnen
+  setTimeout(() => { if (!systemLaeuft()) neuZeichnen("stand"); }, 5050); // jetzt ist es klar (nochUnklar): Es schläft
   pushNachholen();
   aktieFragen(); // war die App länger zu, fehlen im Chart sonst Kerzen
   try {
@@ -939,6 +961,7 @@ function versteckt() {
 /** Dem System sagen, dass die App offen ist: Es schickt dann sofort einen frischen Stand. Sind Mitteilungen an, ist das
  *  zugleich die Anmeldung. Sie liegt wochenlang bereit, falls das System gerade nicht läuft. */
 async function hallo(neu = false) {
+  await leitung;
   const { fokus } = z;
   if (!z.abo) return z.kanal.senden("hallo/" + z.kennung, { typ: "hallo", id: z.kennung, fokus });
   const j = z.abo.toJSON();
@@ -1013,6 +1036,7 @@ async function artSchalten(art, an) {
 
 // ---------------------------------------------------------------- Einrichten
 async function schluesselPruefen(eingabe) {
+  await z.nachgesehen;
   z.konfig ||= await konfigLaden();
   // auch der ganze Link zum Einrichten oder zum Thema ist recht
   const code = eingabe.match(/#code=([\w-]{1,64})/)?.[1] || eingabe.trim().replace(/^(\w+:\/\/)?(www\.)?ntfy\.sh\//i, "").split(/[/?#\s]/)[0];
@@ -1052,17 +1076,18 @@ async function starten(schluessel, neu = false) {
   z.kanal = z.konfig && new Kanal(z.konfig.server, z.konfig.relays, schluessel, {
     letzte, beiDaten: aufnehmen, beiStand: standAnnehmen, beiVerbindung: (an) => { if (z.verbunden !== an) { z.verbunden = an; neuZeichnen("kopf"); } },
   });
+  z.leitungDa();
   await S.aufraeumen();
   z.meldungen = (await S.alle()).filter((m) => m.h);
   if (neu) geheZu("fertig");
-  else zeichne();
+  else neuZeichnen("tipp"); // liegt schon ein Finger auf dem Bildschirm, wartet das
   sichtbar();
 }
 
 async function abmelden() {
   if (!confirm("App auf diesem Gerät abmelden? Du brauchst dann wieder den Code.")) return;
   if (z.abo) {
-    await z.kanal.senden("abo/" + z.kennung, { typ: "ab", id: z.kennung }, ABO_GUELTIG).catch(() => {});
+    await senden("abo/" + z.kennung, { typ: "ab", id: z.kennung }, ABO_GUELTIG).catch(() => {});
     await z.abo.unsubscribe().catch(() => {});
   }
   versteckt();
@@ -1136,14 +1161,16 @@ async function los() {
   };
   hier = location.hash;
 
-  const [schluessel, stand, aus, kennung, vorher, angemeldet, takt, fokus, einsatz, scheine] = await Promise.all(
-    ["schluessel", "stand", "aus", "kennung", "vorher", "angemeldet", "takt", "fokus", "einsatz", "scheine"].map((n) => S.wert(n).catch(() => null)));
+  const [schluessel, stand, aus, kennung, vorher, angemeldet, takt, fokus, einsatz, scheine, konfig] = await Promise.all(
+    ["schluessel", "stand", "aus", "kennung", "vorher", "angemeldet", "takt", "fokus", "einsatz", "scheine", "konfig"].map((n) => S.wert(n).catch(() => null)));
   Object.assign(z, { stand: stand || null, aus: aus || [], kennung: kennung || "", vorher: vorher || "", angemeldet: angemeldet || "", takt: takt || 5,
-    fokus: fokus || z.fokus, einsatz: einsatz || z.einsatz, scheine: scheine || {} });
+    fokus: fokus || z.fokus, einsatz: einsatz || z.einsatz, scheine: scheine || {}, konfig });
   if (schluessel) z.schluessel = schluessel; // sofort den letzten Stand zeigen
   else z.linkPruefen = Boolean(LINKCODE) && (!HANDY || INSTALLIERT);
   z.meldungen = schluessel ? (await S.alle()).filter((m) => m.h) : [];
   zeichne();
+  // Die Leitung steht sofort, mit den zuletzt geladenen Adressen. Ob sich daran etwas geändert hat, sieht die App nebenher nach (auch wenn GitHub trödelt)
+  z.nachgesehen = konfigLaden().then((k) => { z.konfig = k; }, () => {}); // offline: mit dem gespeicherten Schlüssel weiter
   if (z.linkPruefen) ausLink(); // rechnet schon, während der Rest lädt
 
   if ("serviceWorker" in navigator) {
@@ -1153,17 +1180,20 @@ async function los() {
     z.reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 5000))]);
     navigator.serviceWorker.ready.then((r) => { z.reg = r; });
   }
-  try { z.konfig = await konfigLaden(); } catch { /* offline: mit dem gespeicherten Schlüssel weiter */ }
+  if (!z.konfig || LINKCODE) await z.nachgesehen;
   await aboMerken((await z.reg?.pushManager?.getSubscription().catch(() => null)) || null);
-  const veraltet = schluessel && z.konfig && z.konfig.pruefwert !== schluessel.pruefwert;
-  if (LINKCODE && (!z.schluessel || veraltet) && (await linkUebernehmen(veraltet))) return;
+  const veraltet = () => Boolean(schluessel && z.konfig && z.konfig.pruefwert !== schluessel.pruefwert);
+  if (LINKCODE && (!z.schluessel || veraltet()) && (await linkUebernehmen(veraltet()))) return;
   if (!schluessel) return;
-  if (veraltet) { // der Code wurde geändert
+  if (!veraltet()) await starten(schluessel);
+  await z.nachgesehen;
+  if (veraltet()) { // der Code wurde geändert
+    versteckt();
     z.schluessel = null;
     zeichne();
     return melde("Der Code wurde geändert. Bitte gib den neuen ein.");
   }
-  await starten(schluessel);
+  if (z.kanal && z.konfig) z.kanal.relays = z.konfig.relays;
 }
 
 los();
