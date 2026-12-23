@@ -94,16 +94,18 @@ async function bis(tun, sekunden, pause = 100) {
   await s.goto(adresse + "#start");
   const t1 = Date.now();
   await s.getByRole("button", { name: "Stand jetzt" }).click();
-  await s.getByText("Stand jetzt 17:05").first().waitFor().catch(() => {});
-  pruefe("Antwort auf eine Frage über den echten Server", (await s.getByText("Stand jetzt 17:05").count()) > 0, `${((Date.now() - t1) / 1000).toFixed(1)} s`);
+  const antwortDa = await s.locator("#blatt").getByRole("heading", { name: "Stand jetzt" }).waitFor().then(() => true, () => false);
+  pruefe("Antwort auf eine Frage über den echten Server", antwortDa, `${((Date.now() - t1) / 1000).toFixed(1)} s`);
   const weg = await bis(async () => (await s.evaluate(async () => (await Speicher.wert("stand"))?.weg)) === "relay", 20, 300);
   pruefe("Startseite kommt über die Relays, ntfy bleibt für die Meldungen frei", Boolean(weg));
+  await bild("stand");
+  await s.locator("#blatt").getByRole("button", { name: "Schließen" }).click();
   await bild("start");
 
   // Aktien-Seite: Der eigene Kerzen-Chart läuft mit den echten Kursen weiter
   await s.goto(adresse + "#aktie=NVDA");
   const zeile = s.locator(".ganz .chart-zeile").first();
-  const laeuft = await bis(async () => (await zeile.innerText()).startsWith("● Live"), 45, 300);
+  const laeuft = await bis(async () => (await zeile.innerText()).startsWith("Live"), 45, 300);
   pruefe("Eigener Kerzen-Chart läuft mit echten Kursen live mit", Boolean(laeuft), (await zeile.innerText().catch(() => "kein Chart")).replace(/\s+/g, " "));
   await bild("aktie");
 
@@ -115,19 +117,19 @@ async function bis(tun, sekunden, pause = 100) {
     await feld("ISIN aus Trade Republic").fill(isin);
     antwort = await s.locator(".schein .fund .text").waitFor({ timeout: 30000 }).then(() => s.locator(".schein .fund .text").innerText(), () => "");
     dauer = `${((Date.now() - t2) / 1000).toFixed(1)} s`;
-    if (antwort.startsWith("✅")) break;
+    if (/ (Long|Short) von /.test(antwort)) break;
   }
-  pruefe("Zu einer echten ISIN kommt eine Antwort", Boolean(antwort) && !/⏳|📡/.test(antwort), `${dauer}, ${antwort.split("\n")[0] || "keine"}`);
-  if (antwort.startsWith("✅")) {
+  pruefe("Zu einer echten ISIN kommt eine Antwort", Boolean(antwort) && !/antwortet gerade nicht|Keine Verbindung/.test(antwort), `${dauer}, ${antwort.split("\n")[0] || "keine"}`);
+  if (/ (Long|Short) von /.test(antwort)) {
     const zahl = async (name) => Number((await feld(name).inputValue()).replace(/\./g, "").replace(",", "."));
     const [ko, kurs, hebel] = [await zahl("Knock-out ($)"), await zahl("Aktienkurs beim Kauf ($)"), await zahl("Hebel (ungefähr)")];
     pruefe("Knock-out, Kurs und Hebel stehen von selbst im Formular", ko > 0 && kurs > ko && Math.abs(hebel * (kurs - ko) / kurs - 1) < 0.1, `${ko} · ${kurs} · ${hebel}x`);
     await feld("Einsatz (€)").fill("20");
-    await knopf("✅ Ich bin drin").click();
-    const drin = await knopf("❌ Bin raus").waitFor().then(() => s.locator("#inhalt").innerText(), () => "");
-    pruefe("Eigener Kauf mit dem echten Schein eingetragen", drin.includes("20 €") && drin.includes(isin));
+    await knopf("Ich bin drin").click();
+    const drin = await knopf("Bin raus").waitFor().then(() => s.locator("#inhalt").innerText(), () => "");
+    pruefe("Eigener Kauf mit dem echten Schein eingetragen", /20\s€/.test(drin) && drin.includes(isin));
     await bild("schein");
-    await knopf("❌ Bin raus").click().catch(() => {});
+    await knopf("Bin raus").click().catch(() => {});
     pruefe("… und wieder ausgetragen", await s.getByRole("heading", { name: "Dein Schein" }).waitFor().then(() => true, () => false));
   }
 

@@ -73,15 +73,16 @@ async function bis(tun, sekunden) {
   } else {
     pruefe("Stand vom laufenden System", true, `${seit(t)}, über ${await s.evaluate(async () => (await Speicher.wert("stand")).weg)}`);
     t = Date.now();
-    await s.locator(".schnell", { hasText: "Stand jetzt" }).click();
-    const da = await bis(async () => (await s.locator(".meldung").filter({ hasText: /Stand jetzt \d\d:\d\d/ }).count()) > 0 && (await s.locator(".karte.warten").count()) === 0, 25);
+    await s.getByRole("button", { name: "Stand jetzt" }).click();
+    const blatt = s.locator("#blatt"), da = await bis(async () => (await blatt.locator("h2").filter({ hasText: "Stand jetzt" }).count()) > 0 && (await blatt.locator(".dreher").count()) === 0, 25);
     pruefe("Das System beantwortet eine Frage aus der App", da, seit(t));
+    await blatt.getByRole("button", { name: "Schließen" }).click();
     await oeffne("mehr");
     pruefe("Live-Kurse von Yahoo", await bis(async () => (await s.locator("dd").allInnerTexts()).some((x) => x.includes("verbunden")), 40), seit(t));
     const aktien = await s.evaluate(async () => { const x = await Speicher.wert("stand"); return { aktien: x.w.map((w) => w.s), handys: x.d.length }; });
     console.log("Angemeldete Handys: " + aktien.handys);
     await oeffne("aktie=" + aktien.aktien[0]);
-    const lebt = () => bis(async () => (await s.locator(".chartkarte .chart:visible .chart-zeile").first().innerText()).startsWith("● Live"), 45);
+    const lebt = () => bis(async () => (await s.locator(".chartkarte .chart:visible .chart-zeile").first().innerText()).startsWith("Live"), 45);
     pruefe("Eigener Kerzen-Chart läuft live mit", await lebt(), aktien.aktien[0]);
     if (!(await s.locator(".takte").count())) console.log("Das laufende System schickt noch keine anderen Kerzenlängen (das kann erst der nächste Lauf)");
     else for (const [name, wort] of [["1 Min", "1-Minuten"], ["15 Min", "15-Minuten"], ["1 Std", "Stunden"], ["1 Tag", "Tages"]]) {

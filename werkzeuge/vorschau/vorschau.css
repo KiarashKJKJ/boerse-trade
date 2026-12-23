@@ -1,12 +1,12 @@
 /* Nur in der Vorschau: Hinweisstreifen, nachgestellte Mitteilung, und was ohne Internet nicht geht, bleibt weg. */
-#vorschau { position: sticky; top: 0; z-index: 7; height: 2rem; line-height: 2rem; text-align: center; font-size: min(.8rem, 3.4vw); font-weight: 650; background: #ffd98a; color: #3d2900; white-space: nowrap; overflow: hidden; }
+#vorschau { position: sticky; top: 0; z-index: 7; height: 2rem; line-height: 2rem; text-align: center; font-size: min(.8rem, 3.4vw); font-weight: 650; background: #ffd394; color: #2b1c00; white-space: nowrap; overflow: hidden; }
 #kopf { top: 2rem; }
-.einladen, [data-ort="mehr"] > div > .knopf.leise { display: none; }
+.einladen, .karte.tipp:is(button), .karte:has(> button.tipp), [data-ort="mehr"] > div > .knopf.leise { display: none; }
 #mitteilung { position: fixed; z-index: 20; top: .6rem; left: .6rem; right: .6rem; max-width: 26rem; margin: 0 auto; display: flex; gap: .75rem; align-items: center; padding: .75rem .9rem; border-radius: 1.4rem;
-  background: rgb(236 238 244 / .97); color: #10162a; box-shadow: 0 12px 40px rgb(0 0 0 / .45); animation: herein .45s cubic-bezier(.2, .9, .3, 1.1); }
+  background: rgb(40 52 57 / .97); color: #f4f8f7; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12), 0 12px 40px rgb(0 0 0 / .6); animation: herein .45s cubic-bezier(.2, .9, .3, 1.1); }
 #mitteilung img { width: 2.5rem; height: 2.5rem; border-radius: .6rem; flex: none; }
 #mitteilung div { min-width: 0; }
-#mitteilung small { display: block; font-size: .72rem; color: #5f6a86; }
+#mitteilung small { display: block; font-size: .72rem; color: rgb(232 243 241 / .66); }
 #mitteilung b { display: block; font-size: .95rem; line-height: 1.25; }
-#mitteilung p { font-size: .88rem; line-height: 1.3; color: #2c3550; }
+#mitteilung p { font-size: .88rem; line-height: 1.3; color: rgb(232 243 241 / .85); }
 @keyframes herein { from { transform: translateY(-140%); } }

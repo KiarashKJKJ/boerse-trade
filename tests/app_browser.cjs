@@ -22,6 +22,8 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     window.kursStrom.onmessage({ data: JSON.stringify({ type: "pricing", message: btoa(String.fromCharCode(...b)) }) });
   }, [symbol, preis, spaeter]);
 
+  const bis = async (tun, sekunden = 6) => { for (const ende = Date.now() + sekunden * 1000; Date.now() < ende; await new Promise((r) => setTimeout(r, 60))) { const x = await tun(); if (x) return x; } return null; };
+
   // 1. Installiert: Code, Mitteilungen
   const s = await seite("dark", { standalone: true, push: true });
   if (process.env.LAUT) s.on("console", (m) => console.log("  [Seite]", m.text()));
@@ -53,7 +55,19 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
   pruefe("Inhalt und Charts sind sofort da", sofort[0] > 0 && sofort[0] === sofort[1] && sofort[2] === "1", sofort.join(" / "));
   await s.waitForTimeout(400);
   pruefe("Meldungen im Verlauf", (await s.locator(".meldung").count()) >= 4);
-  pruefe("Kerzen-Chart gezeichnet", (await s.locator(".meldung svg .kerze-hoch").count()) >= 2);
+  pruefe("Kerzen-Chart im Kaufsignal, Licht unter den Kursen", (await s.locator(".meldung.kauf svg .kerze-hoch").count()) >= 1 && await s.evaluate(() => [".licht canvas", ".fokus canvas", ".meldung canvas"].every((x) => document.querySelector(x)?.width > 100)));
+  const obenSteht = (seite) => seite.locator("h1.satz").innerText().then((t) => t.replace(/\s+/g, " ").trim()), licht = (seite) => seite.evaluate(() => document.body.dataset.licht);
+  if (!daten) {
+    const falsch = [];
+    let nr = 0;
+    for (const [preis, soll] of [[349, /^Broadcom Short läuft gut\. Mit 50 € wären es \+20,6\d €, bis zum Ziel fehlen 0,34 \$\. \[hoch\]$/], [352.5, /^Broadcom Short läuft schlecht\. Mit 50 € wären es −16,7\d €, bis zum Stop sind es 0,84 \$\. \[runter\]$/],
+      [348.5, /ist am Ziel\. .*\[hoch\]$/], [353.5, /ist über dem Stop\. .*\[runter\]$/], [356, /ist ausgeknockt\. Der Schein ist damit wertlos\. \[runter\]$/], [349, /läuft gut\. .*\[hoch\]$/]]) {
+      await kurs(s, "AVGO", preis, 1000 * (++nr));
+      const da = async () => `${await obenSteht(s)} [${await licht(s)}]`;
+      if (!(await bis(async () => soll.test(await da()), 4))) falsch.push(`${preis}: ${await da()}`);
+    }
+    pruefe("Der Satz oben sagt, wie es steht, und das Licht hat die Farbe dazu (Short: fallender Kurs ist gut)", !falsch.length, falsch.join("\n   "));
+  }
   pruefe("Live-Kurse abonniert", await s.evaluate(() => window.kursAbos.includes("NVDA") && window.kursAbos.includes("^IXIC") && window.kursAbos.includes("QQQ")));
   await bild(s, "start");
   const trade = s.locator(".trade").first(), alt = await trade.locator(".ergebnis").innerText();
@@ -96,12 +110,31 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
 
   // 5. Frage stellen (vorher nach oben wischen: Sonst scrollt die App nach „Zurück“ noch an die alte Stelle, während der Test schon tippt)
   await rolle(s, 0);
+  const blatt = s.locator("#blatt"), wahl = (name) => blatt.getByRole("button", { name, exact: true });
   await s.getByRole("button", { name: "Stand jetzt" }).click();
   const t0 = Date.now();
-  await s.getByText("Stand jetzt 17:05").first().waitFor();
-  pruefe(`Antwort auf eine Frage nach ${((Date.now() - t0) / 1000).toFixed(1)} s`, Date.now() - t0 < 5000);
+  await blatt.getByRole("heading", { name: "Stand jetzt" }).waitFor();
+  pruefe(`Antwort auf eine Frage nach ${((Date.now() - t0) / 1000).toFixed(1)} s`, Date.now() - t0 < 5000 && await blatt.locator(".kachel").count() >= 8);
   await s.waitForTimeout(300);
   await bild(s, "antwort");
+  if (!daten) { // darin auch die News und die Bilanz, und man kommt auf jedem Weg wieder heraus
+    const gesehen = [], zu = () => s.waitForFunction(() => !document.getElementById("blatt").open, null, { timeout: 2000 }).then(() => true, () => false), auf = () => s.getByRole("button", { name: "Stand jetzt" }).click();
+    for (const [name, titel] of [["News", "Wichtigste Nachrichten"], ["Bilanz", "Bilanz (Papierdepot)"], ["Stand", "Stand jetzt"]]) {
+      await wahl(name).click();
+      gesehen.push(await blatt.getByRole("heading", { name: titel }).waitFor().then(() => wahl(name).getAttribute("aria-pressed"), () => "fehlt"));
+    }
+    const stelle = await s.evaluate(() => scrollY);
+    await wahl("Schließen").click();
+    gesehen.push(await zu());
+    await auf();
+    gesehen.push(await blatt.getByRole("heading", { name: "Stand jetzt" }).isVisible()); // die letzte Antwort steht sofort da
+    await s.touchscreen.tap(200, 120); // daneben getippt
+    gesehen.push(await zu());
+    await auf();
+    await s.keyboard.press("Escape");
+    gesehen.push(await zu(), (await s.evaluate(() => scrollY)) === stelle && await s.evaluate(async () => (await Speicher.alle()).filter((m) => ["jetzt", "news", "bilanz"].includes(m.fr)).every((m) => m.gelesen)));
+    pruefe("Der Knopf „Stand“ zeigt auch News und Bilanz und lässt sich überall schließen", gesehen.join() === "true,true,true,true,true,true,true,true", gesehen.join());
+  } else await wahl("Schließen").click();
 
   // 6. Aktien und Detailseite
   await s.locator("#leiste a", { hasText: "Aktien" }).click();
@@ -114,7 +147,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
   await nvda.click();
   await s.locator(".ganz .preis.gross").waitFor();
   const platz = await s.locator(".chartkarte.warten").evaluate((e) => e.offsetHeight, null, { timeout: 1500 }).catch(() => 0);
-  await s.getByText("🔎").or(s.getByText("NVDA +0,4 %")).first().waitFor();
+  await s.locator(".ganz .karte h2").getByText(/^(NVDA|Nvidia) [+−±]\d/).first().waitFor();
   await s.waitForTimeout(500);
   pruefe("Aktien-Seite fragt das System von selbst", (await s.locator(".ganz .chart svg").count()) >= 1);
   await bild(s, "aktie");
@@ -148,13 +181,12 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     u.befehl("stand");
     await s.waitForTimeout(900);
     const spaeter = await s.locator(".ganz .chart-zeile").first().innerText();
-    pruefe("Eigener Chart läuft live mit", mit.startsWith("151,25") && /● Live.*Hoch 151,25/s.test(mit) && /Eröffnung 149,50.*Hoch 149,50/s.test(danach) && anzahl === vorher && spaeter === danach,
+    pruefe("Eigener Chart läuft live mit", mit.startsWith("151,25") && /Live.*Hoch\s+151,25/s.test(mit) && /Eröffnung\s+149,50.*Hoch\s+149,50/s.test(danach) && anzahl === vorher && spaeter === danach,
       `${mit} | ${danach} | ${vorher} → ${anzahl} Kerzen | ${spaeter}`.replace(/\n/g, " "));
     await bild(s, "aktie_live");
   }
   const knopfIn = (seite, name) => seite.locator("#inhalt").getByRole("button", { name, exact: true });
   const meinKauf = (seite, aktie) => seite.evaluate(async (aktie) => (await Speicher.wert("stand")).dr.find((d) => d.s === aktie), aktie);
-  const bis = async (tun, sekunden = 6) => { for (const ende = Date.now() + sekunden * 1000; Date.now() < ende; await new Promise((r) => setTimeout(r, 60))) { const x = await tun(); if (x) return x; } return null; };
   if (!daten) { // Dein Schein: ISIN und Einsatz eintippen, der Rest kommt vom System
     const knopf = (name) => knopfIn(s, name), feld = (name) => s.getByLabel(name, { exact: true }), schein = s.locator(".schein"), fund = schein.locator(".fund");
     const werte = async () => Object.fromEntries(await schein.locator("input").evaluateAll((l) => l.map((x) => [x.id.split("-")[0], x.value])));
@@ -162,7 +194,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     let zeit = 6 * 60000; // Kurse kommen im Test nur der Reihe nach an
     const steht = async (aktie, preis) => { u.befehl(`kurs ${aktie} ${preis}`); await kurs(s, aktie, preis, zeit += 1000); await s.waitForTimeout(500); };
     await steht("NVDA", 150);
-    pruefe("Formular auf der Aktien-Seite: ISIN und Einsatz, sonst noch nichts", await feld("ISIN aus Trade Republic").isVisible() && (await feld("Einsatz (€)").inputValue()) === "50" && !(await feld("Knock-out ($)").isVisible()) && !(await knopf("✅ Ich bin drin").isVisible()));
+    pruefe("Formular auf der Aktien-Seite: ISIN und Einsatz, sonst noch nichts", await feld("ISIN aus Trade Republic").isVisible() && (await feld("Einsatz (€)").inputValue()) === "50" && !(await feld("Knock-out ($)").isVisible()) && !(await knopf("Ich bin drin").isVisible()));
     await s.locator(".schein").scrollIntoViewIfNeeded();
     await bild(s, "schein_leer");
     await feld("ISIN aus Trade Republic").pressSequentially("de000test018", { delay: 15 });
@@ -172,7 +204,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await feld("ISIN aus Trade Republic").pressSequentially("de000test017", { delay: 15 });
     await fund.getByText("Nvidia Long von HSBC").waitFor();
     let falsch = await gleich({ isin: "DE000TEST017", g: "50", ko: "147,00", e: "150,00", h: "50" });
-    pruefe("ISIN eingetippt: Knock-out, Kurs und Hebel stehen von selbst da", !falsch && (await schein.locator("header .marke").innerText()) === "LONG", falsch);
+    pruefe("ISIN eingetippt: Knock-out, Kurs und Hebel stehen von selbst da", !falsch && (await schein.locator("header .marke").innerText()) === "Long", falsch);
     await steht("NVDA", 150.4);
     falsch = await gleich({ ko: "147,00", e: "150,40", h: "44" });
     pruefe("Der Aktienkurs läuft mit, der Hebel auch", !falsch, falsch);
@@ -199,14 +231,14 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await s.waitForTimeout(700);
     pruefe("Ein frischer Stand lässt stehen, was gerade getippt wird", (await feld("Einsatz (€)").inputValue()) === "75,50" && await s.evaluate(() => document.activeElement.id === "g-NVDA"));
     await bild(s, "schein_gefunden");
-    await knopf("✅ Ich bin drin").evaluate((e) => { dispatchEvent(new Event("touchstart")); scrollBy(0, e.getBoundingClientRect().top - 150); }); // wie auf dem iPhone, wenn die Tastatur offen ist
-    await knopf("✅ Ich bin drin").click();
+    await knopf("Ich bin drin").evaluate((e) => { dispatchEvent(new Event("touchstart")); scrollBy(0, e.getBoundingClientRect().top - 150); }); // wie auf dem iPhone, wenn die Tastatur offen ist
+    await knopf("Ich bin drin").click();
     await s.locator("#hinweis", { hasText: "Eingetragen" }).waitFor();
     await s.waitForTimeout(250);
     const lage1 = await s.evaluate(() => [".mein-kauf", "#kopf", "#leiste"].map((x) => { const r = document.querySelector(x).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; }));
     pruefe("Der eingetragene Kauf steht ganz im Bild", lage1[0][0] >= lage1[1][1] && lage1[0][1] <= lage1[2][0], JSON.stringify(lage1));
     const k1 = await meinKauf(s, "NVDA"), text1 = await s.locator(".trade").first().innerText();
-    pruefe("Eingetragen mit eigenen Zahlen", k1.r === "LONG" && k1.e === 150.4 && k1.ko === 147 && k1.b === 75.5 && Math.round(k1.h) === 44 && /75,50 € · ca\. 44x/.test(text1) && /HSBC · DE000TEST017/.test(text1), JSON.stringify(k1) + text1);
+    pruefe("Eingetragen mit eigenen Zahlen", k1.r === "LONG" && k1.e === 150.4 && k1.ko === 147 && k1.b === 75.5 && Math.round(k1.h) === 44 && /Long, ca\. 44x[^]*Selbst gekauft um \d\d:\d\d für 75,50\s€[^]*HSBC, DE000TEST017/.test(text1), JSON.stringify(k1) + text1);
     pruefe("Danach ist das Formular weg", !(await schein.isVisible()));
     pruefe("Einstieg, Ziel, Stop und Knock-out stehen sofort im Chart", /Einstieg .*Ziel .*Stop .*KO /.test(await sichtbar(s).first().getAttribute("aria-label")), await sichtbar(s).first().getAttribute("aria-label"));
     await rolle(s, 0);
@@ -214,7 +246,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     if (bilder) { await rolle(s, 420); await bild(s, "schein_eingetragen_unten"); }
     await rolle(s, 0);
     const imBild = async () => { await s.waitForTimeout(250); const [oben, kopf, leiste] = await s.evaluate(() => ["#inhalt .schein", "#kopf", "#leiste"].map((x) => document.querySelector(x).getBoundingClientRect()[x === "#kopf" ? "bottom" : "top"])); return oben >= kopf && oben < leiste - 350 ? "" : `${oben} (Kopf bis ${kopf}, Leiste ab ${leiste})`; };
-    await knopf("✏️ Ändern").click();
+    await knopf("Ändern").click();
     falsch = await gleich({ isin: "DE000TEST017", g: "75,50", ko: "147,00", e: "150,40", h: "44" });
     pruefe("Ändern: Alles steht so da, wie es eingetragen ist", !falsch, falsch);
     falsch = await imBild();
@@ -228,8 +260,10 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     pruefe("Hebel und Einsatz geändert, der Rest bleibt", k2.h === 40 && k2.b === 1100 && k2.e === 150.4 && k2.t === k1.t, JSON.stringify(k2));
     await steht("NVDA", 151.5);
     await s.locator("#leiste a", { hasText: "Signale" }).click();
-    await s.getByRole("heading", { name: "Selbst gekauft" }).waitFor();
-    pruefe("Startseite zeigt Fokus und eigenen Kauf", /Nvidia/.test(await s.locator(".fokus").innerText()) && (await s.locator(".trade").count()) === 2);
+    await s.getByText("Selbst gekauft um").waitFor();
+    const mein = await obenSteht(s);
+    pruefe("Startseite zeigt Fokus und eigenen Kauf, der Satz spricht davon", /Nvidia/.test(await s.locator(".fokus").innerText()) && (await s.locator(".trade").count()) === 2 && /^Nvidia\s/.test(await s.locator(".trade").first().innerText())
+      && /^Nvidia läuft gut\. Du liegst \d+,\d\d € im Plus, bis zum Ziel fehlen \d,\d\d \$\.$/.test(mein) && (await s.locator("#leiste .zahl:visible").innerText()) === "2", `${mein} | ${await s.locator(".trade").first().innerText()} | ${await s.locator("#leiste .zahl:visible").allInnerTexts()}`);
     await rolle(s, 0);
     await bild(s, "start_eigen");
     await s.locator("#leiste a", { hasText: "Aktien" }).click();
@@ -237,10 +271,10 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await s.locator(".zeile .zu").first().click();
     const platz = (px) => s.evaluate((h) => { document.getElementById("inhalt").style.paddingBottom = h; }, px); // sonst stehen darunter noch Meldungen
     await platz("900px");
-    await knopf("❌ Bin raus").waitFor();
+    await knopf("Bin raus").waitFor();
     await s.waitForTimeout(500); // solange die Seite hereingleitet, verschiebt Playwright sie beim Klicken von sich aus
-    await knopf("❌ Bin raus").evaluate((e) => { dispatchEvent(new Event("touchstart")); scrollBy(0, e.getBoundingClientRect().top - 190); }); // oben ist die Karte schon verdeckt
-    await knopf("❌ Bin raus").click();
+    await knopf("Bin raus").evaluate((e) => { dispatchEvent(new Event("touchstart")); scrollBy(0, e.getBoundingClientRect().top - 190); }); // oben ist die Karte schon verdeckt
+    await knopf("Bin raus").click();
     await s.locator("#hinweis", { hasText: "Nvidia beendet: ungefähr +" }).waitFor();
     await schein.waitFor();
     pruefe("Bin raus: Das Formular ist wieder da, mit dem letzten Einsatz", !(await gleich({ isin: "", g: "1.100" })) && !(await meinKauf(s, "NVDA")), JSON.stringify(await werte()));
@@ -261,7 +295,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await fund.getByText("Er gehört zu Tesla, nicht zu Nvidia.").waitFor();
     await bild(s, "schein_andere_aktie");
     await knopf("Bei Tesla eintragen").click();
-    await s.getByRole("heading", { name: "Tesla", exact: true }).waitFor();
+    await s.locator(".aktie h1", { hasText: "Tesla" }).waitFor();
     await fund.getByText("Tesla Long von Société Générale").waitFor();
     falsch = await gleich({ isin: "DE000TEST033", g: "60" }) || await imBild();
     pruefe("Schein einer anderen Aktie: ein Tipp, und alles ist dort eingetragen", !falsch, falsch);
@@ -273,35 +307,35 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await feld("ISIN aus Trade Republic").fill("");
     await steht("TSLA", 400);
     await feld("Knock-out ($)").fill("4000");
-    await knopf("✅ Ich bin drin").click();
+    await knopf("Ich bin drin").click();
     await schein.getByRole("alert").getByText("Das passt nicht zu Tesla").waitFor();
     pruefe("Unmögliche Zahl: Das System sagt, was nicht stimmt", !(await meinKauf(s, "TSLA")));
     await feld("Knock-out ($)").fill("408");
-    pruefe("Ohne ISIN: Aus dem Knock-out ergeben sich Richtung und Hebel", (await feld("Hebel (ungefähr)").inputValue()) === "50" && (await knopf("🔴 Short").getAttribute("aria-pressed")) === "true");
+    pruefe("Ohne ISIN: Aus dem Knock-out ergeben sich Richtung und Hebel", (await feld("Hebel (ungefähr)").inputValue()) === "50" && (await knopf("Short").getAttribute("aria-pressed")) === "true");
     await bild(s, "schein_ohne_isin");
-    await knopf("🟢 Long").click();
+    await knopf("Long").click();
     pruefe("Falsche Seite: Die App erklärt es sofort", /unter dem Aktienkurs/.test(await schein.getByRole("alert").innerText()));
-    await knopf("✅ Ich bin drin").click();
+    await knopf("Ich bin drin").click();
     await s.locator(".trade").first().waitFor();
     const k3 = await meinKauf(s, "TSLA");
     pruefe("Auch ohne ISIN eingetragen", k3.r === "SHORT" && k3.ko === 408 && Math.round(k3.h) === 50 && k3.b === 60, JSON.stringify(k3));
-    await knopf("❌ Bin raus").click();
+    await knopf("Bin raus").click();
     await schein.waitFor();
     // Direkt am Kaufsignal: ein Tipp, die ISIN geht danach
     await s.locator("#leiste a", { hasText: "Signale" }).click();
     await rolle(s, 0);
     await s.locator(".meldung.runter").first().click();
-    await knopf("✅ Bin drin").click();
+    await knopf("Bin drin").click();
     await s.locator("#hinweis a").click();
     const offenSeit = Date.now();
     await s.getByRole("heading", { name: "Welchen Schein hast du?" }).waitFor();
     falsch = await imBild();
     pruefe("Der Hinweis führt direkt zum Formular", !falsch, falsch);
     const k4 = await meinKauf(s, "AVGO");
-    pruefe("„Bin drin“ unter dem Kaufsignal nimmt dessen Plan und den letzten Einsatz", /Broadcom[^]*SHORT/.test(await s.locator(".trade").first().innerText()) && k4.ko === 355.68 && k4.st === 353.34 && k4.b === 60, JSON.stringify(k4));
+    pruefe("„Bin drin“ unter dem Kaufsignal nimmt dessen Plan und den letzten Einsatz", /Broadcom[^]*Short/.test(await s.locator(".trade").first().innerText()) && k4.ko === 355.68 && k4.st === 353.34 && k4.b === 60, JSON.stringify(k4));
     await bild(s, "schein_nach_signal");
     // Kommt ein frischer Stand, während der Finger auf dem Knopf liegt, darf der Tipp nicht verloren gehen
-    const raus = knopf("❌ Bin raus"), standZeit = async () => (await s.evaluate(() => Speicher.wert("stand"))).t;
+    const raus = knopf("Bin raus"), standZeit = async () => (await s.evaluate(() => Speicher.wert("stand"))).t;
     await raus.evaluate((e) => { dispatchEvent(new Event("touchstart")); e.scrollIntoView({ block: "center" }); }); // selbst gescrollt: nicht unter die Kopfzeile
     const kiste = await bis(() => raus.boundingBox()), vorher = await standZeit(); // gerade neu gezeichnet: noch einmal nachsehen
     await s.mouse.move(kiste.x + kiste.width / 2, kiste.y + kiste.height / 2);
@@ -319,10 +353,10 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     u.befehl("verlieren AVGO");
     await knopf("Ohne ISIN: Knock-out selbst eintippen").click();
     await feld("Knock-out ($)").fill("355,68");
-    await knopf("✅ Ich bin drin").click();
-    const nachgehakt = await knopf("❌ Bin raus").waitFor().then(() => true, () => false), k5 = await meinKauf(s, "AVGO"), lage = await u.lage();
+    await knopf("Ich bin drin").click();
+    const nachgehakt = await knopf("Bin raus").waitFor().then(() => true, () => false), k5 = await meinKauf(s, "AVGO"), lage = await u.lage();
     pruefe("Quittung verloren: Die App schickt den Kauf noch einmal, gebucht wird er nur einmal", nachgehakt && k5.ko === 355.68 && /unterwegs verloren/.test(lage) && (lage.match(/ kauf AVGO SHORT/g) || []).length >= 2, lage);
-    await knopf("❌ Bin raus").click();
+    await knopf("Bin raus").click();
     await s.getByRole("heading", { name: "Dein Schein" }).waitFor();
     const davor = await standZeit();
     u.befehl("abreissen");
@@ -366,7 +400,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await knopf("Nvidia im Fokus").click();
     pruefe("Auch die voreingestellte Aktie lässt sich abwählen", !(await an("Nvidia")) && await kenntSystem("META,AAPL"), JSON.stringify(u.fokus.jetzt));
     await s.locator(".zeile .zu").first().click();
-    await s.locator(".merker[aria-pressed=true]", { hasText: "★ Im Fokus" }).waitFor();
+    await s.locator(".merker[aria-pressed=true]", { hasText: "Im Fokus" }).waitFor();
     await bild(s, "aktie_im_fokus");
   }
   if (bilder) { await rolle(s, 720); await s.waitForTimeout(300); await bild(s, "aktie_unten"); }
@@ -381,7 +415,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
   await s.getByRole("heading", { name: "Mitteilungen" }).waitFor();
   await bild(s, "mehr");
   if (art === "chromium") {
-    pruefe("Anmeldung vom System bestätigt", await s.getByText("✅ Eingeschaltet auf diesem Gerät").count() === 1);
+    pruefe("Anmeldung vom System bestätigt", await s.getByText("Eingeschaltet. Das bekommst du:").count() === 1);
     await s.getByRole("switch", { name: "Marktupdates" }).click();
     await s.waitForTimeout(400);
     pruefe("Kategorie abgeschaltet und gemerkt", (await s.evaluate(() => Speicher.wert("aus"))).includes("markt"));
@@ -394,11 +428,11 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await new Promise((r) => setTimeout(r, 300));
     return zu && window.kursStrom !== alt;
   });
-  pruefe("Live-Kurse verbunden, nach einem Netzwechsel über eine neue Leitung", neueLeitung && (await s.locator("dd").allInnerTexts()).some((t) => t.includes("🟢 verbunden")));
+  pruefe("Live-Kurse verbunden, nach einem Netzwechsel über eine neue Leitung", neueLeitung && (await s.locator("dd").allInnerTexts()).some((t) => t.includes("verbunden")));
 
   // 8. Neue Meldung, während die App offen ist
   await s.locator("#leiste a", { hasText: "Signale" }).click();
-  await s.locator(".schnellreihe").waitFor();
+  await s.locator("h1.satz").waitFor();
   await s.waitForTimeout(100);
   await rolle(s, 900);
   await s.waitForTimeout(200);
@@ -438,7 +472,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
   await s.context().setOffline(false);
   await s.context().close();
 
-  // 11. Helles Design
+  // 11. Ein Handy, das auf „hell“ steht: Die App bleibt dunkel
   const h = await seite("light", { standalone: true, push: true });
   await h.goto(u.adresse);
   await h.getByLabel("Dein Code").fill(u.code);
@@ -447,6 +481,28 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
   await h.locator(".trade").first().waitFor();
   await h.waitForTimeout(500);
   await bild(h, "start_hell");
+  const farben = await h.evaluate(() => [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.body).color, getComputedStyle(document.documentElement).colorScheme, document.querySelector("meta[name=theme-color]").content]);
+  pruefe("Immer dunkel, auch wenn das Handy auf hell steht", farben.join() === "rgb(5, 7, 8),rgb(244, 248, 247),dark,#050708", farben.join(" | "));
+  await h.evaluate(() => document.fonts.ready);
+  pruefe("Die eigene Schrift ist da", await h.evaluate(() => [...document.fonts].some((f) => f.family.includes("Inter Tight") && f.status === "loaded")));
+  const emojis = [];
+  for (const ziel of ["start", "aktien", "aktie=NVDA", "trades", "mehr", "m=" + await h.evaluate(async () => (await Speicher.alle()).find((m) => m.a === "kauf").i)]) { // Mitteilungen auf dem Sperrbildschirm behalten ihre
+    await h.goto(u.adresse + "#" + ziel);
+    await h.waitForTimeout(ziel.startsWith("aktie=") ? 1500 : 350);
+    const funde = (await h.locator("body").innerText()).match(/(?![©®™])\p{Extended_Pictographic}/gu);
+    if (funde) emojis.push(`${ziel}: ${funde.join("")}`);
+  }
+  pruefe("Keine bunten Emojis mehr in der App", !emojis.length, emojis.join(" | "));
+  const version = () => h.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--version").trim()).catch(() => ""), neu = [];
+  await h.goto(u.adresse + "#start");
+  u.befehl("version neu2");
+  await h.reload();
+  neu.push(await bis(async () => (await version()) === "neu2", 9));
+  await h.waitForTimeout(2500); // kurz nach dem Laden sucht Chrome auch selbst, das soll nicht helfen
+  u.befehl("version neu3"); // jetzt war die App nur im Hintergrund, zwei Stunden lang
+  await h.evaluate(() => { const echt = Date.now; Date.now = () => echt() + 7200e3; document.dispatchEvent(new Event("visibilitychange")); });
+  neu.push(await bis(async () => (await version()) === "neu3", 9), await h.locator(".trade").first().waitFor().then(() => true, () => false));
+  pruefe("Eine neue Version zeigt sich von selbst: beim Öffnen und wenn die App lange im Hintergrund war", neu.every(Boolean), neu.join());
   if (bilder) {
     await rolle(h, 800); await h.waitForTimeout(200); await bild(h, "start_hell_unten");
     await h.goto(u.adresse + "#aktien"); await h.waitForTimeout(400); await bild(h, "aktien_hell");
@@ -458,7 +514,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
   await kurs(h, "QQQ", 598.2);
   await h.waitForTimeout(700);
   const nachErstemKurs = await h.locator("#strom").innerText();
-  pruefe("Kommt der erste Live-Kurs, steht das gleich auf der Seite „Mehr“", vorErstemKurs === "gerade keine" && nachErstemKurs === "🟢 verbunden", `${vorErstemKurs} → ${nachErstemKurs}`);
+  pruefe("Kommt der erste Live-Kurs, steht das gleich auf der Seite „Mehr“", vorErstemKurs === "gerade keine" && nachErstemKurs === "verbunden", `${vorErstemKurs} → ${nachErstemKurs}`);
   // Freunde einladen: ein Link, in dem der Code schon steckt. Er kommt verschlüsselt mit der Seite, niemand muss ihn noch einmal eintippen
   await h.evaluate(() => { navigator.share = async (was) => { window.geteilt = { ...was, erlaubt: navigator.userActivation?.isActive !== false }; }; });
   await h.getByRole("button", { name: "Link zur App teilen" }).click();
@@ -485,19 +541,20 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await feld(freund, "ISIN aus Trade Republic").fill("DE000TEST025");
     await freund.getByText("Nvidia Short von UBS").waitFor();
     await feld(freund, "Einsatz (€)").fill("20");
-    await knopf(freund, "✅ Ich bin drin").click();
-    await knopf(freund, "❌ Bin raus").waitFor();
+    await knopf(freund, "Ich bin drin").click();
+    await knopf(freund, "Bin raus").waitFor();
     await h.goto(u.adresse + "#start"); // sein Stand kommt bei allen an
     const angekommen = await kaeufe(h, 1);
     pruefe("Der Kauf eines Freundes bleibt auf seinem Handy", angekommen && (await h.getByText("Selbst gekauft").count()) === 0);
     await h.goto(u.adresse + "#aktie=NVDA");
     await feld(h, "ISIN aus Trade Republic").fill("DE000TEST017");
     await h.getByText("Nvidia Long von HSBC").waitFor();
-    await knopf(h, "✅ Ich bin drin").click();
-    await knopf(h, "❌ Bin raus").waitFor();
+    await knopf(h, "Ich bin drin").click();
+    await knopf(h, "Bin raus").waitFor();
     await kaeufe(freund, 2);
+    await h.locator(".trade").getByText("HSBC").waitFor();
     const karten = [await h.locator(".trade").first().innerText(), await freund.locator(".trade").first().innerText()];
-    pruefe("Beide haben gleichzeitig ihren eigenen Schein auf dieselbe Aktie", /50 €[^]*LONG[^]*HSBC/.test(karten[0]) && /20 €[^]*SHORT[^]*UBS/.test(karten[1]) && (await h.locator(".trade").count()) === 1 && (await freund.locator(".trade").count()) === 1, karten.join(" | "));
+    pruefe("Beide haben gleichzeitig ihren eigenen Schein auf dieselbe Aktie", /Long, ca[^]*für 50\s€[^]*HSBC/.test(karten[0]) && /Short, ca[^]*für 20\s€[^]*UBS/.test(karten[1]) && (await h.locator(".trade").count()) === 1 && (await freund.locator(".trade").count()) === 1, karten.join(" | "));
     if (bilder) { await h.waitForTimeout(3600); await bild(h, "eigener_schein_hell"); await h.goto(u.adresse + "#trades"); await h.locator(".trade").first().waitFor(); await bild(h, "trades_hell"); await h.goto(u.adresse + "#aktie=NVDA"); }
     u.befehl("getrennt"); // Marktupdate: Wer einen eigenen Fokus hat, bekommt seine eigene Fassung und die gemeinsame nicht
     const texte = (seite) => bis(async () => { const l = await seite.evaluate(async () => (await Speicher.alle()).filter((m) => m.h?.includes("Marktupdate 18:00")).map((m) => m.x)); return l.length ? l : null; });
@@ -505,9 +562,9 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await h.waitForTimeout(500);
     const [meine, seine] = [await texte(h), await texte(freund)];
     pruefe("Marktupdate: jeder die Fassung zu seinem Fokus, keiner beide", meine?.join() === "Für alle" && seine?.join() === "⭐ Mit deinem Fokus", `${meine} | ${seine}`);
-    await knopf(h, "❌ Bin raus").click();
+    await knopf(h, "Bin raus").click();
     await h.getByRole("heading", { name: "Dein Schein" }).waitFor();
-    pruefe("Verkauft wird nur auf dem eigenen Handy", await kaeufe(freund, 1) && await knopf(freund, "❌ Bin raus").isVisible());
+    pruefe("Verkauft wird nur auf dem eigenen Handy", await kaeufe(freund, 1) && await knopf(freund, "Bin raus").isVisible());
     await sichtbar(h).first().waitFor();
     await takt(h, "1 Std").click();
     await h.waitForTimeout(250);
@@ -516,7 +573,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await sichtbar(h).first().waitFor();
     pruefe("Die App merkt sich die Kerzenlänge", /Stunden-Kerzen/.test(await sichtbar(h).first().getAttribute("aria-label")), await sichtbar(h).first().getAttribute("aria-label"));
     if (bilder) { await h.waitForTimeout(400); await bild(h, "aktie_hell"); }
-    await knopf(freund, "❌ Bin raus").click();
+    await knopf(freund, "Bin raus").click();
     await freund.getByRole("heading", { name: "Dein Schein" }).waitFor();
     await freund.context().close();
   }
@@ -548,12 +605,13 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     const satz = await l.locator(".schein p").first().innerText(), gefunden = await l.getByText("Nvidia Long von HSBC").waitFor({ timeout: 6000 }).then(() => true, () => false);
     pruefe("Gleich nach dem Öffnen getippt: Die Suche nach der ISIN wartet auf die Leitung", gefunden && /verbindet sich/.test(satz) && !(await l.getByText("Keine Verbindung").count()), satz);
     pruefe("Die App ist auch dann schnell verbunden, wenn GitHub trödelt", await l.locator(".zustand", { hasText: "Live" }).waitFor({ timeout: 500 }).then(() => true, () => false));
-    await knopf("✅ Ich bin drin").click();
-    await knopf("❌ Bin raus").waitFor();
+    await knopf("Ich bin drin").click();
+    await knopf("Bin raus").waitFor();
     await oeffnen();
-    await knopf("❌ Bin raus").click({ timeout: 1200 });
-    pruefe("Gleich nach dem Öffnen „Bin raus“: Das wartet auf den frischen Stand", await l.getByRole("heading", { name: "Dein Schein" }).waitFor({ timeout: 6000 }).then(() => true, () => false)
-      && !/Das geht nur/.test(await l.locator("#hinweis").innerText()), await l.locator("#hinweis").innerText());
+    await knopf("Bin raus").click({ timeout: 1200 });
+    const handy = (await l.evaluate(() => Speicher.wert("kennung"))).slice(0, 6), verkauft = await bis(async () => !JSON.parse(await u.lage()).kaeufe[handy]?.length, 9); // beim System, nicht nur auf dem Bildschirm
+    pruefe("Gleich nach dem Öffnen „Bin raus“: Das wartet auf den frischen Stand", verkauft && await l.getByRole("heading", { name: "Dein Schein" }).waitFor({ timeout: 6000 }).then(() => true, () => false)
+      && !/Das geht nur/.test(await l.locator("#hinweis").innerText()), `${verkauft} · ${await l.locator("#hinweis").innerText()}`);
     u.befehl("github geht");
     // Am Wochenende meldet sich niemand: Das muss dann auch da stehen
     u.befehl("niemand da");
@@ -596,15 +654,15 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     const wach = await n.locator(".chartkarte > p.leise").waitFor({ state: "hidden" }).then(() => true, () => false);
     await n.waitForTimeout(600);
     await kurs(n, "META", 641.5);
-    const lebt = await sichtbar(n).locator(".chart-zeile").filter({ hasText: "● Live" }).waitFor().then(() => true, () => false);
+    const lebt = await sichtbar(n).locator(".chart-zeile").filter({ hasText: "Live" }).waitFor().then(() => true, () => false);
     pruefe("Morgens läuft er von selbst wieder live", wach && lebt);
     // Ein eigener Kauf bleibt über Nacht stehen
     await n.evaluate(() => { location.hash = "aktie=NVDA"; });
     await n.getByLabel("ISIN aus Trade Republic").fill("DE000TEST017");
     await n.getByText("Nvidia Long von HSBC").waitFor();
-    await knopfIn(n, "✅ Ich bin drin").click();
-    await knopfIn(n, "❌ Bin raus").waitFor();
-    const knockout = n.locator(".mein-kauf p", { hasText: "Knock-out bei" });
+    await knopfIn(n, "Ich bin drin").click();
+    await knopfIn(n, "Bin raus").waitFor();
+    const knockout = n.locator(".mein-kauf p", { hasText: "Knock-out" });
     await kurs(n, "NVDA", 120);
     pruefe("Knock-out während der Börsenzeit: wertlos", await bis(async () => /erreicht, der Schein ist damit wertlos/.test(await knockout.innerText())), await knockout.innerText());
     u.befehl("feierabend");
@@ -613,21 +671,21 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await n.evaluate(async () => { const st = await Speicher.wert("stand"); await Speicher.setze("stand", { ...st, t: st.t - 10800 }); });
     await n.goto("about:blank");
     await n.goto(u.adresse + "#start");
-    const oben = await n.getByText("Selbst gekauft").waitFor().then(() => n.locator(".trade").first().innerText(), () => "");
+    const oben = await n.getByText("Selbst gekauft").waitFor().then(() => n.locator(".trade").first().innerText(), () => ""), nachts = await obenSteht(n);
     await n.goto(u.adresse + "#aktie=NVDA");
-    const nochDa = await knopfIn(n, "❌ Bin raus").waitFor().then(() => true, () => false);
-    pruefe("Nachts bleibt der eigene Kauf stehen", nochDa && /Nvidia[^]*50 € · ca\. 34x/.test(oben) && !(await n.locator(".schein").isVisible()), oben);
+    const nochDa = await knopfIn(n, "Bin raus").waitFor().then(() => true, () => false);
+    pruefe("Nachts bleibt der eigene Kauf stehen", nochDa && /Nvidia[^]*Long, ca\. 34x[^]*50\s€/.test(oben) && !(await n.locator(".schein").isVisible()) && /^Die US-Börse ist zu\. Mit Nvidia liegst du \d+,\d\d € im (Plus|Minus)\.$/.test(nachts), `${oben} | ${nachts}`);
     await kurs(n, "NVDA", 120);
-    pruefe("Außerhalb der Börsenzeit heißt es nicht gleich wertlos", await bis(async () => /der Kurs steht gerade darunter\. Meist zählt/.test(await knockout.innerText())), await knockout.innerText());
+    pruefe("Außerhalb der Börsenzeit heißt es nicht gleich wertlos", await bis(async () => /Der Kurs steht gerade darunter\. Meist zählt/.test(await knockout.innerText())), await knockout.innerText());
     await bild(n, "eigener_kauf_nachts");
-    await knopfIn(n, "❌ Bin raus").click();
+    await knopfIn(n, "Bin raus").click();
     pruefe("„Bin raus“ in der Nacht: Die App sagt, wann es geht", await n.locator("#hinweis", { hasText: "Das geht nur, wenn das System läuft" }).waitFor().then(() => true, () => false));
     u.befehl("wieder da");
     u.befehl("stand");
     await n.goto("about:blank");
     await n.goto(u.adresse + "#aktie=NVDA");
     await n.locator(".zustand", { hasText: "Live" }).waitFor();
-    await knopfIn(n, "❌ Bin raus").click();
+    await knopfIn(n, "Bin raus").click();
     await n.getByRole("heading", { name: "Dein Schein" }).waitFor();
     await n.evaluate(() => { location.hash = "aktie=META"; });
     await sichtbar(n).first().waitFor();
@@ -649,7 +707,8 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     u.befehl("stand");
     const frisch = await bis(async () => (await standZeit()) > vorher), weg = await w.evaluate(async () => (await Speicher.wert("stand")).weg);
     await w.getByRole("button", { name: "Stand jetzt" }).click();
-    const geantwortet = await w.getByText("Stand jetzt 17:05").first().waitFor().then(() => true, () => false);
+    const geantwortet = await w.locator("#blatt").getByRole("heading", { name: "Stand jetzt" }).waitFor().then(() => true, () => false);
+    await w.locator("#blatt").getByRole("button", { name: "Schließen" }).click();
     pruefe("Tageslimit bei ntfy verbraucht: Startseite und Antworten kommen trotzdem an", frisch && weg === "relay" && geantwortet, `${frisch} · ${weg} · ${geantwortet}`);
     u.befehl("ntfy geht");
     const { ntfy, extra } = JSON.parse(await u.lage());

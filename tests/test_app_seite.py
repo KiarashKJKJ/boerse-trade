@@ -202,6 +202,71 @@ def test_getippte_zahlen():
 
 
 @node
+def test_der_satz_oben_sagt_wie_es_steht():
+    """Der Satz auf der Startseite: für jede Lage der richtige Text und das richtige Licht (hoch = grünlich, runter = rötlich)."""
+    alphabet = dict(s="GOOGL", n="Alphabet", r="LONG", e=288.6, st=286.68, z=290.52, ko=284.75, h=75, k=289.44, p=0, w="$", b=50, t=1)
+    broadcom = dict(s="AVGO", n="Broadcom", r="SHORT", e=351, st=353.34, z=348.66, ko=355.68, h=75, k=349.1, p=0, w="$", b=50, t=2)
+    stand = dict(t=1, ph="offen", l="US-Börse offen bis 22:00", w=[{"s": "NVDA"}], e=[], p=[])
+    morgen, do, mo = ({**stand, "aus": 1, "l": x} for x in ("US-Börse öffnet um 15:30", "US-Börse öffnet am Do um 15:30", "US-Börse öffnet am Mo um 15:30"))
+    meins, signal = {"eigene": [alphabet]}, {"signale": [broadcom]}
+    faelle = [  # Lage, Kurs der Position, soll
+        (meins, 289.44, "hoch|Alphabet läuft gut.|Du liegst *10,91 €* im Plus,|bis zum Ziel fehlen *1,08 $*."),
+        (meins, 287.4, "runter|Alphabet läuft gegen dich.|Du liegst *15,59 €* im Minus,|bis zum Stop sind es *0,72 $*."),
+        (meins, 288.65, "hoch|Alphabet bewegt sich kaum.|Du liegst *0,65 €* im Plus,|bis zum Ziel fehlen *1,87 $*."),
+        (meins, 290.6, "hoch|Alphabet ist am Ziel.|Du liegst *25,99 €* im Plus."),
+        (meins, 286, "runter|Alphabet ist unter dem Stop.|Du liegst *33,78 €* im Minus."),
+        (meins, 284, "runter|Alphabet ist ausgeknockt.|Der Schein ist damit wertlos."),
+        ({**meins, "phase": "nach"}, 284, "runter|Alphabet ist unter dem Stop.|Du liegst *50,00 €* im Minus."),  # nach Börsenschluss knockt der US-Kurs nicht mehr aus
+        ({**meins, "phase": "zu"}, 289.44, "hoch|Die US-Börse ist zu.|Mit Alphabet liegst du|*10,91 €* im Plus."),
+        ({**meins, "phase": "stumm"}, 289.44, "hoch|Letzter Stand *17:05*:|Mit Alphabet liegst du|*10,91 €* im Plus."),
+        (signal, 349.1, "hoch|Broadcom Short läuft gut.|Mit 50 € wären es *+20,30 €*,|bis zum Ziel fehlen *0,44 $*."),
+        (signal, 352.5, "runter|Broadcom Short läuft schlecht.|Mit 50 € wären es *−16,03 €*,|bis zum Stop sind es *0,84 $*."),
+        (signal, 354, "runter|Broadcom Short ist über dem Stop.|Mit 50 € wären es *−32,05 €*."),
+        ({**meins, **signal}, 289.44, "hoch|Alphabet läuft gut.|Du liegst *10,91 €* im Plus,|bis zum Ziel fehlen *1,08 $*."),  # der eigene Kauf geht vor
+        ({"eigene": [alphabet, {**broadcom, "b": 20}]}, None, "hoch|Du hast *2 Käufe* offen.|Zusammen *19,03 €* im Plus."),
+        ({"signale": [broadcom, alphabet]}, None, "hoch|Es laufen *2 Signale*.|Mit je 50 € wären es *+31,21 €*."),
+        ({}, None, "hoch|Gerade kein Kaufsignal.|Nvidia steht *+1,4 %*,|der Nasdaq *−0,8 %*."),
+        ({"stand": {**stand, "w": [{"nur": "-"}]}}, None, "hoch|Heute kommt kein Signal mehr.|Nvidia steht *+1,4 %*,|der Nasdaq *−0,8 %*."),
+        ({"phase": "vor", "stand": morgen}, None, "hoch|Die US-Börse öffnet|heute um *15:30*.|Nvidia steht *+1,4 %*."),
+        ({"phase": "nach", "stand": {**do, "e": [["x", "LONG", 22.3, "ziel"], ["y", "SHORT", -50.1, "ko"]]}}, None, "runter|Für heute ist Schluss.|Mit je 50 € pro Signal|wären es *−28 €*."),
+        ({"phase": "nach", "stand": do}, None, "hoch|Für heute ist Schluss.|Heute gab es kein Signal."),
+        ({"phase": "zu", "stand": do, "heute": "Do", "vonHeute": False}, None, "hoch|Die US-Börse öffnet|heute um *15:30*."),
+        ({"phase": "zu", "stand": mo, "heute": "Sa", "vonHeute": False}, None, "hoch|Die US-Börse ist zu.|Sie öffnet am Montag|um *15:30*."),
+        ({"phase": "zu", "stand": {**stand, "l": "Feiertag: Weihnachten · US-Börse öffnet am Mo um 15:30"}, "heute": "Fr"}, None, "hoch|Feiertag in den USA.|Die Börse öffnet am|*Montag um 15:30*."),
+        ({"phase": "stumm"}, None, "|Das System meldet sich|gerade nicht.|Letzter Stand *17:05*."),
+        ({"phase": "verbinden"}, None, "|Einen Moment,|die App verbindet sich."),
+        ({"phase": "stumm", "stand": None}, None, "|Warte auf das System.|Es läuft Mo–Fr von 6:30 bis 22:20 Uhr."),
+    ]
+    ist = js("""
+        import { satz } from "./satz.js";
+        const v = { NVDA: 0.0142, "^IXIC": -0.0079 };
+        const rendite = (p, kurs) => Math.max(-1, (p.h * (p.r === "SHORT" ? -1 : 1) * (kurs - p.e)) / p.e);
+        gib(d.faelle.map(([lage, preis]) => {
+          const s = satz({ phase: "offen", stand: d.stand, eigene: [], signale: [], aktie: "NVDA", name: () => "Nvidia", rendite, heute: "Mi", vonHeute: true,
+            wann: () => "17:05", zeiten: "Mo–Fr von 6:30 bis 22:20 Uhr", kurs: (k) => (v[k] ? { kurs: 100, v: v[k] } : preis ? { kurs: preis } : null), ...lage });
+          return [s.ton, ...s.zeilen.map((z) => z.map((x) => (typeof x === "string" ? x : `*${x.dick}*`)).join(""))].join("|").replaceAll("\u00a0", " ");
+        }));
+    """, faelle=[f[:2] for f in faelle], stand=stand)
+    for (lage, preis, soll), text in zip(faelle, ist):
+        assert text == soll, (lage, preis)
+
+
+@node
+def test_welche_lage_gilt():
+    """„stumm“ heißt es nur, wenn das System laufen müsste. Nachts, am Wochenende und in den Sekunden nach dem Öffnen ist Ruhe normal."""
+    offen, aus = {"ph": "offen", "l": "US-Börse offen bis 22:00"}, {"ph": "zu", "aus": 1, "l": "US-Börse öffnet am Do um 15:30"}
+    faelle = [({"stand": None, "wartet": True}, "verbinden"), ({"stand": None}, "stumm"), ({"stand": offen, "laeuft": True, "alter": 20}, "offen"),
+              ({"stand": offen, "wartet": True, "alter": 100}, "offen"), ({"stand": offen, "wartet": True, "alter": 9000}, "verbinden"), ({"stand": offen, "alter": 900}, "stumm"),
+              ({"stand": aus, "alter": 20000, "heute": "Do", "betrieb": False}, "zu"),  # nachts
+              ({"stand": aus, "alter": 40000, "heute": "Do", "betrieb": True}, "stumm"),  # Donnerstagvormittag, aber nichts kommt
+              ({"stand": aus, "alter": 40000, "heute": "Do", "betrieb": True, "wartet": True}, "zu"),
+              ({"stand": aus, "alter": 40000, "heute": "Mi", "betrieb": True}, "zu"),  # Feiertag: erst am Do geht es weiter
+              ({"stand": aus, "alter": 6 * 86400, "heute": "Mi", "betrieb": False}, "stumm")]
+    ist = js("""import { phaseVon } from "./satz.js"; gib(d.lagen.map(phaseVon));""", lagen=[x for x, _ in faelle])
+    assert ist == [soll for _, soll in faelle]
+
+
+@node
 def test_dateien_ohne_tippfehler():
     for datei in APP.glob("*.js"):
         r = subprocess.run(["node", "--check", str(datei)], capture_output=True, text=True, timeout=30)

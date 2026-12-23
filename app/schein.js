@@ -1,6 +1,6 @@
 // „Dein Schein“ auf der Seite einer Aktie: ISIN und Einsatz eintippen, Knock-out, Kurs und Hebel sucht das System heraus.
 // Das Formular ist je Aktie immer dasselbe Element. Sonst wäre mit jedem frischen Stand weg, was gerade getippt wird.
-import { el, textbild } from "./ansicht.js";
+import { el, symbol, textbild } from "./ansicht.js";
 import { zahl } from "./chart.js";
 
 const GEDULD = 25000; // ms: So lange dauert das Nachschlagen höchstens, meist sind es ein paar Sekunden
@@ -75,8 +75,8 @@ export class Schein {
     this.marke = el("span", { class: "marke" });
     this.einleitung = el("p", { class: "leise" });
     this.antwortfeld = el("div", { class: "fund", role: "status" });
-    this.wahl = el("div", { class: "takte zwei", role: "group", "aria-label": "Richtung" }, [["LONG", "🟢 Long"], ["SHORT", "🔴 Short"]].map(([r, wort]) =>
-      el("button", { type: "button", daten: { r }, onclick: () => { this.r = r; this.rechnen(); this.sagen(this.richtung === r ? "" : this.falscheSeite()); } }, wort)));
+    this.wahl = el("div", { class: "takte zwei", role: "group", "aria-label": "Richtung" }, [["LONG", "hoch", "Long"], ["SHORT", "runter", "Short"]].map(([r, bild, wort]) =>
+      el("button", { type: "button", daten: { r }, onclick: () => { this.r = r; this.rechnen(); this.sagen(this.richtung === r ? "" : this.falscheSeite()); } }, symbol(bild), wort)));
     this.fehler = el("p", { class: "fehler", role: "alert" });
     this.fertig = el("button", { type: "submit", class: "knopf haupt" });
     this.ohne = knopf("breit leise", () => { this.hand = true; this.zeichnen(); this.ko.focus(); }, "Ohne ISIN: Knock-out selbst eintippen");
@@ -136,7 +136,7 @@ export class Schein {
     const r = this.richtung;
     this.marke.hidden = !r;
     this.marke.className = "marke " + (r === "SHORT" ? "runter" : "hoch");
-    this.marke.textContent = r;
+    this.marke.textContent = r === "SHORT" ? "Short" : r ? "Long" : "";
     for (const k of this.wahl.children) k.setAttribute("aria-pressed", String(k.dataset.r === r));
   }
 
@@ -217,7 +217,7 @@ export class Schein {
   }
 
   // ------------------------------------------------------------ Eintragen
-  /** „✏️ Ändern“: alles vom eingetragenen Kauf, so wie es gerade gilt. */
+  /** „Ändern“: alles vom eingetragenen Kauf, so wie es gerade gilt. */
   aendern() {
     const p = this.p, alt = this.app.gemerkt(this.s);
     this.leeren();
@@ -283,7 +283,7 @@ export class Schein {
     const { app, p } = this, voll = Boolean(this.schein) || this.hand;
     this.element.classList.toggle("voll", voll);
     this.titel.textContent = !p ? "Dein Schein" : this.offen ? "Kauf ändern" : "Welchen Schein hast du?";
-    this.einleitung.textContent = app.nochUnklar() ? "Einen Moment, die App verbindet sich noch …" : !app.laeuft() ? `💤 Das System schläft gerade. Käufe eintragen geht ${app.zeiten}.`
+    this.einleitung.textContent = app.nochUnklar() ? "Einen Moment, die App verbindet sich noch …" : !app.laeuft() ? `Das System schläft gerade. Käufe eintragen geht ${app.zeiten}.`
       : !p ? "Schon gekauft? Tippe ISIN und Einsatz ein. Knock-out, Aktienkurs und Hebel kommen dann von selbst."
         : this.offen ? "Mit einer neuen ISIN kommen Knock-out und Hebel wieder von selbst."
           : "Bis jetzt rechnet die App nur mit dem Plan vom Kaufsignal. Mit deiner ISIN stimmen Knock-out und Hebel genau.";
@@ -291,7 +291,7 @@ export class Schein {
     this.wahl.hidden = !voll || Boolean(this.schein);
     this.fertig.hidden = !voll;
     this.fertig.disabled = Boolean(this.sendet || (this.sucht && !this.langsam));
-    const wort = this.sendet ? "Einen Moment …" : p ? "Speichern" : "✅ Ich bin drin";
+    const wort = this.sendet ? "Einen Moment …" : p ? "Speichern" : "Ich bin drin";
     if (this.fertig.textContent !== wort) this.fertig.replaceChildren(...(this.sendet ? [el("span", { class: "dreher" })] : []), wort); // sonst verschluckt Safari den Klick, der gerade läuft
     this.fuss.textContent = "Zeigt Trade Republic etwas anderes, tippe es einfach über." + (p ? "" : " Der Aktienkurs läuft mit, bis du ihn änderst.");
     this.ohne.hidden = voll || Boolean(this.sucht);

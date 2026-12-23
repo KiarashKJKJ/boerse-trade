@@ -7,7 +7,8 @@
   <title>Börsen-Signale</title>
   <meta name="description" content="Signale, Alarme und Nachrichten zu deinen Aktien – mit Kerzen-Charts direkt aufs Handy.">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#0b1020">
+  <meta name="theme-color" content="#050708">
+  <meta name="color-scheme" content="dark">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Signale">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,6 +16,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="preload" href="schrift/inter-tight.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="stil.css">
   <script src="speicher.js" defer></script>
   <script type="module" src="app.js"></script>
@@ -25,6 +27,7 @@
   <main id="inhalt"></main>
   <nav id="leiste" aria-label="Bereiche"></nav>
   <div id="hinweis" role="status" aria-live="polite" hidden></div>
+  <dialog id="blatt" class="blatt" aria-label="Stand, News und Bilanz"></dialog>
   <noscript><p>Diese App braucht JavaScript.</p></noscript>
 </body>
 </html>

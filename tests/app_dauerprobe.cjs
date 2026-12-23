@@ -47,13 +47,13 @@ let abbruch = () => {}; // was bei einem Abbruch noch zu zeigen ist
     await s.getByLabel("ISIN aus Trade Republic", { exact: true }).fill(isin);
     await s.getByText(text).waitFor({ timeout: 26000 });
     await pause(s);
-    await tippe(knopf(s, "✅ Ich bin drin"));
-    await kommt(`${wer}: Kauf`, knopf(s, "❌ Bin raus"));
+    await tippe(knopf(s, "Ich bin drin"));
+    await kommt(`${wer}: Kauf`, knopf(s, "Bin raus"));
     gekauft += 1;
   };
   const verkaufen = async (s, wer) => {
     await pause(s);
-    await tippe(knopf(s, "❌ Bin raus"));
+    await tippe(knopf(s, "Bin raus"));
     await kommt(`${wer}: Verkauf`, s.getByRole("heading", { name: "Dein Schein" }));
   };
   const [ich, freund] = [await handy("light"), await handy("dark")];

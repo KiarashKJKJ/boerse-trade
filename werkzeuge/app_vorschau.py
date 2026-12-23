@@ -62,13 +62,16 @@ def zeiten(anzahl: int, minuten: int) -> pd.DatetimeIndex:
     return alle[(uhr >= 570) & (uhr < 960) & (alle.dayofweek < 5)][-anzahl:]
 
 
-def kerzen(kurs: float, tag: float, saat: int, anzahl: int = 72, schub: float = 0.0, minuten: int = 5) -> pd.DataFrame:
-    """Ausgedachte Kerzen, die beim angegebenen Kurs enden. schub: Bewegung in den letzten Kerzen."""
+def kerzen(kurs: float, tag: float, saat: int, anzahl: int = 72, schub: float = 0.0, minuten: int = 5, durch: dict | None = None) -> pd.DataFrame:
+    """Ausgedachte Kerzen, die beim angegebenen Kurs enden. schub: Bewegung in den letzten Kerzen. durch: {vor so vielen Kerzen: Kurs}"""
     zufall = np.random.default_rng(saat)
     weg = np.linspace(-tag, 0, anzahl) + np.r_[np.zeros(anzahl - 6), np.linspace(-schub, 0, 6)]
     wild = {1: 0.5, 5: 1.0, 15: 1.7, 60: 3.2, 1440: 9.0}[minuten]  # längere Kerzen schwanken stärker
     zappeln = np.cumsum(zufall.normal(0, 0.0011 * wild, anzahl))
     schluss = kurs * np.exp(weg + (zappeln - np.linspace(zappeln[0], zappeln[-1], anzahl)) * 1.2)
+    if durch:  # so verschieben, dass der Verlauf durch diese Kurse geht
+        orte = {0: 1.0, **{anzahl - 1 - vor: ziel / schluss[anzahl - 1 - vor] for vor, ziel in durch.items()}, anzahl - 1: 1.0}
+        schluss = schluss * np.interp(np.arange(anzahl), sorted(orte), [orte[i] for i in sorted(orte)])
     auf = np.r_[schluss[0] * (1 - tag / anzahl), schluss[:-1]]
     weit = np.abs(zufall.normal(0, 0.0007 * wild, (2, anzahl)))
     menge = zufall.integers(1500, 7000, anzahl).astype(float)
@@ -77,9 +80,9 @@ def kerzen(kurs: float, tag: float, saat: int, anzahl: int = 72, schub: float = 
                          "volume": menge}, index=zeiten(anzahl, minuten))
 
 
-def rahmen(s: str, kurs: float, minuten: int, tag: float, saat: int) -> dict:
+def rahmen(s: str, kurs: float, minuten: int, tag: float, saat: int, durch: dict | None = None) -> dict:
     """Derselbe Kurs mit anders langen Kerzen, für den großen Chart."""
-    return Chart(kerzen(kurs, tag, saat, 100, minuten=minuten), s, NAME[s], minuten=minuten).kompakt(100)
+    return Chart(kerzen(kurs, tag, saat, 100, minuten=minuten, durch=durch), s, NAME[s], minuten=minuten).kompakt(100)
 
 
 def chart(s: str, kurs: float | None = None, tag: float = 0.01, saat: int = 1, schub: float = 0.0, linien=(), marken=()) -> Chart:
@@ -110,7 +113,7 @@ def daten() -> dict:
     for i, (s, n, k, v, r, f, schlagzeile) in enumerate(AKTIEN):
         c = chart(s, k, v, 40 + i, linien=[Linie(k * 1.005, "Long", "long"), Linie(k * 0.992, "Short", "short")])
         aktien.append({"s": s, "n": n, "k": k, "v": v, "m": [round(float(x), 2) for x in c.kerzen["close"].iloc[-60::3]], "l": round(k * 1.005, 2), "h": round(k * 0.992, 2),
-                       "x": HEBEL[s], "c": c.kompakt(), "c1": rahmen(s, k, 1, v / 6, 60 + i), "schlagzeile": schlagzeile,
+                       "x": HEBEL[s], "c": c.kompakt(), "c1": rahmen(s, k, 1, v / 6, 60 + i, {17: offen["e"], 27: offen["e"] * 0.9985} if s == offen["s"] else None), "schlagzeile": schlagzeile,
                        "cc": [rahmen(s, k, m, t, 70 + i * 3 + j) for j, (m, t) in enumerate(((15, v * 2), (60, v * 3), (1440, 0.06 + v)))], **({"r": r, "f": f, "z": f.count(";") + 1} if f else {})})
     alle = [(n, v) for _, n, _, v, *_ in AKTIEN]
     kacheln = lambda titel: (titel, "19:00 Uhr", sorted(alle, key=lambda x: -x[1]), [(i[0], i[1]) for i in INDIZES])  # noqa: E731

@@ -1,10 +1,12 @@
 // Börsen-Signale: die App. Zeigt Meldungen, Kerzen-Charts, Live-Kurse und offene Trades,
 // nimmt Push-Mitteilungen an und stellt dem System Fragen.
-import { el, mitEmoji, sicherer, symbol, textbild } from "./ansicht.js";
+import { el, schlicht, sicherer, symbol, textbild, ueberschrift, zeichenBild } from "./ansicht.js";
 import { anteil, chartsZeichnen, entpacke, kerzenChart, kerzenTabelle, kurslinie, prozent, zahl } from "./chart.js";
 import { Kanal } from "./kanal.js";
 import { auspacken, b64, kennungAus, schluesselAusCode, unb64 } from "./krypto.js";
 import { LiveKurse } from "./kurse.js";
+import { kleinesLicht, Licht, lichterMalen } from "./licht.js";
+import { phaseVon, satz } from "./satz.js";
 import { quittiert, Schein } from "./schein.js";
 
 const $ = (id) => document.getElementById(id);
@@ -17,7 +19,7 @@ const SPAM_TIPP = "Steht bei einer Mitteilung „Möglicherweise Spam“? Das is
 // Der Link ging in einem Messenger auf (dort lässt sich nichts installieren) oder auf dem iPhone in Chrome (das gibt der neuen App den Code nicht mit)
 const FREMD = APPLE ? !/Safari/.test(navigator.userAgent) || /(?:Cr|Fx|Edgi)OS/i.test(navigator.userAgent) : /; wv\)/.test(navigator.userAgent);
 const NYSE = new Set(["ORCL", "LLY", "JPM", "DIS"]);
-const MAERKTE = [["Nasdaq 100", null, "QQQ"], ["S&P 500", null, "SPY"]]; // ETFs auf die Indizes: kommen auch vor der Börse live
+const MAERKTE = [["S&P", null, "SPY"], ["Nasdaq", null, "QQQ"]]; // ETFs auf die Indizes: kommen auch vor der Börse live
 const ZEITEN = "Mo–Fr von 6:30 bis 22:20 Uhr";
 const TAKTE = [[1, "1 Min"], [5, "5 Min"], [15, "15 Min"], [60, "1 Std"], [1440, "1 Tag"]]; // so lang ist eine Kerze im großen Chart
 const TRADINGVIEW = true;
@@ -33,13 +35,15 @@ const ARTEN = {
   kauf: "Kaufsignale", verkauf: "Verkaufen", alarm: "Sofort-Alarme", news: "Nachrichten", bald: "Gleich interessant", start: "US-Start und Fokus",
   markt: "Marktupdates", bericht: "Tagesbericht und Bilanz", info: "Hinweise", antwort: "Antwort",
 };
+const EINZELN = { kauf: "Kaufsignal", verkauf: "Verkaufen", alarm: "Alarm", news: "Nachricht", bald: "Gleich interessant", start: "US-Start", markt: "Marktupdate", bericht: "Bericht", info: "Hinweis", antwort: "Antwort" };
+const FRAGEN = { jetzt: "Stand", news: "News", bilanz: "Bilanz" }; // was der runde Knopf unten rechts beantwortet
 
 // ---------------------------------------------------------------- Zustand
 const z = {
   konfig: null, reg: null, abo: null, schluessel: null, kanal: null, kennung: "", angemeldet: "", aus: [],
   meldungen: [], stand: null, kurse: new Map(), live: new Set(), geaendert: new Set(), fragen: new Map(),
   filter: "alle", anzahl: 25, verbunden: false, gescrollt: {}, neue: 0, schritte: 0, installieren: null, frischSeit: 0, linkPruefen: false, ausLink: null, tippt: "",
-  takt: 5, minuten: new Map(), geoeffnet: Date.now(), standKam: 0,
+  takt: 5, minuten: new Map(), spur: new Map(), geoeffnet: Date.now(), standKam: 0, blatt: "",
   // Mitteilungen einschalten: der laufende Versuch (still = ohne Antippen), woran der letzte hing („stumm“, „weg“, „aus“, „dienst“) und was das Handy geantwortet hat
   fragt: null, still: false, hakt: "", protokoll: [],
   // gehört nur diesem Handy: Aktien im Fokus, der letzte Einsatz, ISIN und Herausgeber zu den eigenen Käufen
@@ -49,7 +53,7 @@ const z = {
 // ---------------------------------------------------------------- Zeit und Kurse
 const berlin = (o) => new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", ...o });
 const uhr = berlin({ hour: "2-digit", minute: "2-digit" }), tagName = berlin({ weekday: "long", day: "2-digit", month: "2-digit" });
-const tagSchluessel = berlin({ year: "numeric", month: "2-digit", day: "2-digit" });
+const tagSchluessel = berlin({ year: "numeric", month: "2-digit", day: "2-digit" }), wochentag = berlin({ weekday: "short" });
 const tag = (t) => tagSchluessel.format(t * 1000);
 const jetzt = () => Date.now() / 1000;
 
@@ -57,9 +61,10 @@ function tagWort(t) {
   return tag(t) === tag(jetzt()) ? "Heute" : tag(t) === tag(jetzt() - 86400) ? "Gestern" : tagName.format(t * 1000);
 }
 const wann = (t) => (tag(t) === tag(jetzt()) ? "" : tagWort(t) + ", ") + uhr.format(t * 1000);
+/** „um 19:22“, „gestern um 19:22“, „am Montag, 21.12. um 19:22“ */
+const umWann = (t) => ({ Heute: "", Gestern: "gestern " }[tagWort(t)] ?? `am ${tagWort(t)} `) + `um ${uhr.format(t * 1000)}`;
 const standFrisch = () => z.stand && jetzt() - z.stand.t < 20 * 60;
 const systemLaeuft = () => z.stand && !z.stand.aus && jetzt() - z.stand.t < 7 * 60; // aus: der letzte Stand vor Feierabend
-const pfeil = (v) => (Math.abs(v) < 0.0005 ? "" : v > 0 ? "▲ " : "▼ ");
 const richtung = (v) => (Math.abs(v) < 0.0005 ? "null" : v > 0 ? "hoch" : "runter");
 const waehrung = (s) => (/\.DE$/.test(s) ? "€" : "$");
 
@@ -90,14 +95,25 @@ function kurseZeigen() {
   stromZeigen();
 }
 
+/** Der Verlauf, seit die App offen ist: alle 15 Sekunden ein Punkt, der letzte ist immer der neueste Kurs. */
+function spurMerken({ symbol: s, kurs, zeit }) {
+  if (!z.spur.has(s)) z.spur.set(s, []);
+  const spur = z.spur.get(s);
+  if (spur.length && zeit < spur.at(-1)[0]) return;
+  if (spur.length > 1 && zeit - spur.at(-2)[0] < 15000) spur.pop();
+  spur.push([zeit, kurs]);
+  if (spur.length > 600) spur.shift();
+}
+
 const strom = new LiveKurse((k) => {
   z.kurse.set(k.symbol, k);
+  spurMerken(k);
   z.geaendert.add(k.symbol);
   z.wecker ??= setTimeout(kurseZeigen, 350);
 });
 
 /** Kommen gerade Live-Kurse an? Die Zeile auf „Mehr“ geht mit, auch wenn dort sonst nichts neu gezeichnet wird. */
-const stromWort = () => (strom.live ? "🟢 verbunden" : "gerade keine");
+const stromWort = () => (strom.live ? "verbunden" : "gerade keine");
 function stromZeigen() {
   const e = $("strom");
   if (e) e.textContent = stromWort();
@@ -105,7 +121,7 @@ function stromZeigen() {
 
 const pille = (s, klasse = "") => live(el("span"), s, (e, k) => {
   e.className = `pille ${k ? richtung(k.v) : "null"} ${klasse}`;
-  e.textContent = k ? pfeil(k.v) + prozent(k.v) : "–";
+  e.textContent = k ? prozent(k.v) : "–";
 });
 
 const preis = (s, klasse = "preis") => live(el("span", { class: klasse }), s, (e, k) => {
@@ -134,14 +150,37 @@ function ausgangskurs(m) {
   return (m.c.l || []).find(([art]) => art === "kauf")?.[2] ?? entpacke(m.c).at(-1).zu;
 }
 
+/** Gibt es zu dieser Meldung etwas, das seitdem passiert ist? */
+const laeuftNach = (m) => m.c && m.s && !["antwort", "verkauf"].includes(m.a) && jetzt() - m.t < 26 * 3600;
+const seither = (m, k, basis) => (!k || (!k.live && z.stand.t < m.t) ? null : k.kurs / basis - 1);
+
 function seitdem(m) {
-  if (!m.c || !m.s || ["antwort", "verkauf"].includes(m.a) || jetzt() - m.t > 26 * 3600) return null;
+  if (!laeuftNach(m)) return null;
   const basis = ausgangskurs(m);
   return live(el("p", { class: "seitdem" }), m.s, (e, k) => {
-    if (!k || (!k.live && z.stand.t < m.t)) { e.replaceChildren(); return; }
-    const v = k.kurs / basis - 1;
-    e.replaceChildren("Jetzt ", el("b", null, `${zahl(k.kurs)} ${m.c.w}`), " · ", el("span", { class: "vor " + richtung(v) }, pfeil(v)),
-      `${prozent(v)} seit ${m.a === "kauf" ? "dem Signal" : "der Meldung"}`);
+    const v = seither(m, k, basis);
+    e.replaceChildren(...(v === null ? [] : ["Jetzt ", el("b", null, `${zahl(k.kurs)} ${m.c.w}`), ", ", el("span", { class: richtung(v) }, prozent(v)), ` seit ${m.a === "kauf" ? "dem Signal" : "der Meldung"}`]));
+  });
+}
+
+/** Das Zeichen vor der Zeile unter der Überschrift: bei Nachrichten, ob sie eher gut oder schlecht sind, sonst die Art. */
+function artBild(m, emoji, urteil) {
+  if (urteil) return urteil === "gut" ? symbol("hoch", "symbol hoch") : symbol("runter", "symbol runter");
+  const zahlen = m.a === "alarm" && /([+−])\d/.exec(m.h)?.[1];
+  return zahlen ? symbol("blitz", `symbol ${zahlen === "+" ? "hoch" : "runter"}`) : (emoji && zeichenBild(emoji)) || symbol("glocke");
+}
+
+/** „Eher gut, Kurs seit 19:36 +0,4 %“ */
+function unterzeile(m, emoji, urteil) {
+  const um = uhr.format(m.t * 1000), vorne = urteil ? `Eher ${urteil}, ` : "", e = el("p", { class: "unter" }, artBild(m, emoji, urteil)), text = el("span");
+  e.append(text);
+  const nurZeit = () => text.replaceChildren(vorne, el("time", null, `${vorne ? "um" : "Um"} ${um}`));
+  if (!laeuftNach(m)) return nurZeit(), e;
+  const basis = ausgangskurs(m);
+  return live(e, m.s, (_, k) => {
+    const v = seither(m, k, basis);
+    if (v === null) nurZeit();
+    else text.replaceChildren(vorne, "Kurs seit ", el("time", null, um), " ", el("span", { class: richtung(v) }, prozent(v)));
   });
 }
 
@@ -149,7 +188,7 @@ function seitdem(m) {
 function kacheln(b) {
   const stufe = (v) => (Math.abs(v) < 0.001 ? 0 : Math.min(4, 1 + Math.floor(Math.abs(v) / 0.0075)));
   const kachel = ([name, v], art) => el("div", { class: `kachel ${art} ${richtung(v)} s${stufe(v)}` }, el("span", null, name), el("b", null, prozent(v)));
-  return el("div", { class: "kacheln" }, (b.o || []).map((x) => kachel(x, "index")), (b.w || []).map((x) => kachel(x, "")));
+  return el("div", { class: "kacheln" }, el("div", null, (b.o || []).map((x) => kachel(x, "index")), (b.w || []).map((x) => kachel(x, ""))));
 }
 
 function foto(m) {
@@ -160,14 +199,14 @@ function foto(m) {
   return bild;
 }
 
-const farbeVon = (m) => (m.a === "kauf" ? (m.h.startsWith("🔴") ? "runter" : "hoch") : ["alarm", "verkauf"].includes(m.a) ? m.a : "");
+const farbeVon = (m) => (m.a === "kauf" ? (m.h.startsWith("🔴") ? "runter" : "hoch") : "");
 
-/** Eckdaten eines Kaufsignals („50 € · Short · ca. 75x …“) als kleine Schilder. */
+/** Eckdaten eines Kaufsignals: „50 € · Short · ca. 75x“ als Zeile, Knock-out, Stop und Ziel als kleine Tabelle. */
 function eckdaten(m) {
-  if (m.a !== "kauf") return [null, m.x];
-  const [oben, ...rest] = m.x.split("\n\n");
-  const teile = oben.split("\n").flatMap((zeile) => zeile.split(" · "));
-  return [el("div", { class: "schilder" }, teile.map((t) => el("span", null, t))), rest.join("\n\n")];
+  if (m.a !== "kauf") return [[], m.x];
+  const [oben, ...rest] = m.x.split("\n\n"), teile = oben.split("\n").flatMap((zeile) => zeile.split(" · ")).map((t) => schlicht(t).join("").trim());
+  const werte = teile.map((t) => /^(\D+?)\s+([\d.,]+\s*[$€])$/.exec(t)), worte = teile.filter((_, i) => !werte[i]);
+  return [[worte.length ? el("p", { class: "leise" }, worte.join(", ")) : null, el("div", { class: "daten" }, werte.filter(Boolean).map(([, name, wert]) => el("span", null, name, el("b", null, wert))))], rest.join("\n\n")];
 }
 
 /** Eine unlesbare Meldung zeigt nur ihren Text, statt die ganze Seite mitzureißen. */
@@ -181,26 +220,26 @@ function karte(m) {
 }
 
 function karteBauen(m) {
-  const [zeichen, titel] = mitEmoji(m.h);
-  let [schilder, text] = eckdaten(m);
+  const { emoji, titel, urteil } = ueberschrift(m.h), farbe = farbeVon(m);
+  let [daten, text] = eckdaten(m);
   if (m.b?.w?.length) text = text.split("\n").filter((t) => !/^(Stark: |Schwach: |S&P 500 |Nasdaq )/.test(t)).join("\n"); // steht in den Kacheln
-  const grafik = m.c ? kerzenChart(m.c, { hoehe: 170 }) : m.b?.w?.length ? kacheln(m.b) : foto(m);
-  return el("a", { class: `karte meldung ${farbeVon(m)} ${m.gelesen ? "" : "neu"}`, href: "#m=" + m.i },
-    el("header", null, el("span", { class: "zeichen", "aria-hidden": "true" }, zeichen || "🔔"),
-      el("div", null, el("h2", null, titel), el("time", null, uhr.format(m.t * 1000), m.gelesen ? null : el("span", { class: "punkt-neu" }, "neu")))),
-    schilder, text && textbild(text, { zeilen: m.a === "kauf" ? 0 : grafik ? 4 : 7 }), grafik, seitdem(m));
+  if (laeuftNach(m)) text = text.split("\n").filter((t) => !/^Kurs [\d.]+,\d+ /.test(t)).join("\n"); // der Kurs steht schon unter der Überschrift
+  const grafik = farbe && m.c ? kerzenChart(m.c, { hoehe: 170 }) : m.b?.w?.length ? kacheln(m.b) : null;
+  const licht = !grafik && m.c ? kleinesLicht("m" + m.i, entpacke(m.c).map((k) => k.zu), (m.c.v ?? 0) >= 0) : null;
+  return el("a", { class: `karte meldung ${farbe && `kauf ${farbe}`} ${licht ? "mit-licht" : ""} ${m.gelesen ? "" : "neu"}`, href: "#m=" + m.i },
+    el("header", null, el("div", null, el("h2", null, titel), unterzeile(m, emoji, urteil)), m.gelesen ? null : el("span", { class: "punkt-neu" }, el("span", { class: "vorlesen" }, "neu"))),
+    daten, text && !farbe && textbild(text, { zeilen: grafik || licht ? 2 : 5 }), grafik, !grafik && !licht && foto(m), licht);
 }
 
 function ansichtMeldung(kennung) {
   const m = z.meldungen.find((x) => x.i === kennung);
   if (!m) return el("div", { class: "leer" }, el("p", null, "Diese Meldung ist noch unterwegs …"), el("p", { class: "leise" }, "Sie erscheint hier, sobald sie da ist."));
   if (!m.gelesen) { S.gelesen([m.i]); m.gelesen = 1; }
-  const [zeichen, titel] = mitEmoji(m.h), [schilder, text] = eckdaten(m), link = sicherer(m.l);
+  const { emoji, titel, urteil } = ueberschrift(m.h), [daten, text] = eckdaten(m), link = sicherer(m.l);
   const englisch = m.a === "news" && /„([^“]{12,})“/.exec(m.x)?.[1];
-  return el("article", { class: "ganz " + farbeVon(m) },
-    el("header", null, el("span", { class: "zeichen gross", "aria-hidden": "true" }, zeichen || "🔔"),
-      el("div", null, el("h1", null, titel), el("p", { class: "leise" }, `${ARTEN[m.a] || "Meldung"} · ${wann(m.t)} Uhr`))),
-    schilder, seitdem(m),
+  return el("article", { class: "ganz" },
+    el("header", { class: "kopf" }, el("h1", null, titel), el("p", { class: "unter" }, artBild(m, emoji, urteil), `${urteil ? `Eher ${urteil} · ` : ""}${EINZELN[m.a] || "Meldung"} · ${wann(m.t)} Uhr`)),
+    seitdem(m), daten.length > 0 && el("div", { class: "karte" }, daten),
     m.c && el("div", { class: "karte" }, laufend(kerzenChart(m.c, { hoehe: 300, fassbar: true }), m.c.s)),
     m.b?.w?.length && el("div", { class: "karte" }, el("p", { class: "leise" }, m.b.u), kacheln(m.b)),
     text && el("div", { class: "karte" }, textbild(text)),
@@ -209,11 +248,11 @@ function ansichtMeldung(kennung) {
     el("div", { class: "knoepfe" },
       m.a === "kauf" && !selbstDrin(m.s) && standFrisch() && z.stand.p.some((p) => p.s === m.s)
         && tippKnopf({ class: "knopf hoch" }, () => scheinMerken(m.s, null) || eintragen(m.s, farbeVon(m) === "runter" ? "SHORT" : "LONG", { g: z.einsatz }),
-          "✅ Notiert. Tippe hier und trage noch die ISIN ein.", "✅ Bin drin", "#schein=" + m.s),
+          "✅ Notiert. Tippe hier und trage noch die ISIN ein.", [symbol("haken"), "Bin drin"], "#schein=" + m.s),
       link && el("a", { class: "knopf", href: link, target: "_blank", rel: "noopener noreferrer" }, symbol("link"), "Artikel lesen"),
       englisch && el("a", { class: "knopf", target: "_blank", rel: "noopener noreferrer",
         href: `https://translate.google.com/?sl=auto&tl=de&op=translate&text=${encodeURIComponent(englisch)}` }, symbol("sprache"), "Auf Deutsch"),
-      m.s && el("a", { class: "knopf", href: "#aktie=" + m.s }, symbol("chart"), "Live-Chart")),
+      m.s && el("a", { class: "knopf", href: "#aktie=" + m.s }, symbol("start"), "Live-Chart")),
     m.c && el("details", { class: "karte" }, el("summary", null, "Kerzen als Tabelle"), kerzenTabelle(m.c)));
 }
 
@@ -226,26 +265,32 @@ function rendite(p, kurs) {
 const euro = (x) => `${x < 0 ? "−" : "+"}${zahl(Math.abs(x))} €`;
 
 function trade(p) {
-  const schein = p.an ? z.scheine[p.s] : null, was = p.an ? `${zahl(p.b, p.b % 1 ? 2 : 0)} € · ca. ${Math.round(p.h)}x · seit ${wann(p.t)}` : `seit ${wann(p.t)} · ${Math.round(p.h)}x`;
-  const kopf = el("header", null, el("div", null, el("h2", null, p.n), el("p", { class: "leise" }, was)),
-    el("span", { class: `marke ${p.r === "SHORT" ? "runter" : "hoch"}` }, p.r === "SHORT" ? "SHORT" : "LONG"));
-  const ergebnis = live(el("p", { class: "ergebnis" }), p.s, (e, k) => {
-    const r = rendite(p, k?.kurs ?? p.k);
-    e.replaceChildren(el("b", { class: richtung(r) }, euro(r * (p.b || 50))), el("span", { class: "leise" }, ` ${prozent(r, 0)} · Kurs ${zahl(k?.kurs ?? p.k)}\u00a0${p.w}`));
+  const schein = p.an ? z.scheine[p.s] : null, short = p.r === "SHORT", ergebnis = el("b", { class: "ergebnis" }), preis = el("span"), anteilig = el("span"), weit = p.ko ? el("p", { class: "leise" }) : null;
+  const fuellung = el("i"), kauf = el("u"), punkt = el("b"), bahn = el("div", { class: "bahn" }, fuellung, kauf, punkt), ab = 100 * anteil(p.e, p.st, p.z);
+  kauf.style.left = `${ab}%`;
+  const karte = el("a", { class: "karte trade", href: "#aktie=" + p.s },
+    el("header", null, el("h2", null, el("b", null, p.n), " ", el("span", null, `${short ? "Short" : "Long"}, ${p.an ? "ca. " : ""}${Math.round(p.h)}x`)), ergebnis),
+    el("p", { class: "neben" }, preis, anteilig), bahn,
+    el("div", { class: "bahn-text" }, el("span", null, "Stop ", el("b", null, zahl(p.st))), el("span", null, "Kauf ", el("b", null, zahl(p.e))), el("span", null, "Ziel ", el("b", null, zahl(p.z)))),
+    weit, el("p", { class: "leise" }, p.an ? `Selbst gekauft ${umWann(p.t)} für ${zahl(p.b, p.b % 1 ? 2 : 0)} €, Ergebnis ungefähr` : `Signal ${tagWort(p.t) === "Heute" ? `von ${uhr.format(p.t * 1000)}` : umWann(p.t)}, gerechnet mit ${zahl(p.b || 50, 0)} €`),
+    schein?.i && el("p", { class: "leise" }, `Dein Schein: ${[schein.hs, schein.i].filter(Boolean).join(", ")}`));
+  return live(karte, p.s, (_, k) => {
+    const kurs = k?.kurs ?? p.k, r = rendite(p, kurs), art = r < 0 ? "runter" : "hoch", hier = 100 * anteil(kurs, p.st, p.z);
+    ergebnis.className = `ergebnis ${art}`;
+    ergebnis.textContent = euro(r * (p.b || 50));
+    preis.textContent = `Kurs ${zahl(kurs)}\u00a0${p.w}`;
+    anteilig.className = art;
+    anteilig.textContent = prozent(r, 0);
+    bahn.classList.toggle("runter", hier < ab);
+    punkt.style.left = `${hier}%`;
+    fuellung.style.left = `${Math.min(ab, hier)}%`;
+    fuellung.style.right = `${100 - Math.max(ab, hier)}%`;
+    if (!weit) return;
+    const weg = kurs / p.ko - 1, durch = short ? weg >= 0 : weg <= 0;
+    weit.textContent = `Knock-out ${zahl(p.ko)}\u00a0${p.w}` + (!durch ? `, noch ${zahl(Math.abs(weg) * 100, 1)} % entfernt`
+      : systemLaeuft() && z.stand.ph === "offen" ? " erreicht, der Schein ist damit wertlos"
+        : `: Der Kurs steht gerade ${short ? "darüber" : "darunter"}. Meist zählt dafür nur die Zeit, in der die Börse offen hat.`);
   });
-  const zeiger = live(el("i"), p.s, (e, k) => { e.style.left = `${100 * anteil(k?.kurs ?? p.k, p.st, p.z)}%`; });
-  const kauf = el("em");
-  kauf.style.left = `${100 * anteil(p.e, p.st, p.z)}%`;
-  return el("a", { class: "karte trade", href: "#aktie=" + p.s }, kopf, ergebnis,
-    el("div", { class: "skala" }, kauf, zeiger),
-    el("div", { class: "skala-text" }, el("span", null, "Stop ", el("b", null, zahl(p.st))), el("span", null, "Kauf ", el("b", null, zahl(p.e))), el("span", null, "Ziel ", el("b", null, zahl(p.z)))),
-    p.ko ? live(el("p", { class: "leise" }), p.s, (e, k) => {
-      const weg = (k?.kurs ?? p.k) / p.ko - 1, durch = p.r === "SHORT" ? weg >= 0 : weg <= 0;
-      e.textContent = `Knock-out bei ${zahl(p.ko)} ${p.w} – ` + (!durch ? `noch ${zahl(Math.abs(weg) * 100, 1)} % entfernt`
-        : systemLaeuft() && z.stand.ph === "offen" ? "erreicht, der Schein ist damit wertlos"
-          : `der Kurs steht gerade ${p.r === "SHORT" ? "darüber" : "darunter"}. Meist zählt dafür nur die Zeit, in der die Börse offen hat.`);
-    }) : null,
-    schein?.i && el("p", { class: "leise" }, `Dein Schein: ${[schein.hs, schein.i].filter(Boolean).join(" · ")}`));
 }
 
 // ---------------------------------------------------------------- Fragen an das System
@@ -265,17 +310,17 @@ async function systemDa() {
 }
 
 async function frage(name, arg = "") {
-  const vorher = z.fragen.get(name + arg);
+  const vorher = z.fragen.get(name + arg), anlass = name === "kerzen" ? "kerzen" : "fragen";
   const f = { name, arg, t: Date.now(), zustand: "laeuft", alt: vorher?.zustand === "da" ? vorher : vorher?.alt ?? (name === "aktie" ? gemerkt(arg) : null) };
   z.fragen.set(name + arg, f);
-  neuZeichnen("fragen");
+  neuZeichnen(anlass);
   try {
     await senden("frage/" + z.kennung, { typ: "frage", id: z.kennung, name, arg, offen: name !== "test" });
   } catch {
     f.zustand = "fehler";
-    return neuZeichnen("fragen");
+    return neuZeichnen(anlass);
   }
-  setTimeout(() => { if (f.zustand === "laeuft") { f.zustand = "stumm"; neuZeichnen("fragen"); } }, 25000);
+  setTimeout(() => { if (f.zustand === "laeuft") { f.zustand = "stumm"; neuZeichnen(anlass); } }, 25000);
 }
 
 /** Die letzte Antwort zu einer Aktie (nach einem Neustart der App). Zum Feierabend legt das System zu jeder eine in den Verlauf:
@@ -285,20 +330,61 @@ function gemerkt(s) {
   return m ? { name: "aktie", arg: s, t: m.t * 1000, zustand: "da", id: m.i } : null;
 }
 
-function antwort(f, { gross = false, laedt = false } = {}) {
+/** Antwort zu einer Aktie. Der Chart dazu steht groß darüber. Die letzte bleibt stehen, bis die neue da ist. */
+function antwort(f, laedt = false) {
   if (!f) return null;
-  if (gross && f.alt && f.zustand !== "da") return antwort(f.alt, { gross, laedt: f.zustand === "laeuft" }); // die letzte Antwort bleibt stehen, bis die neue da ist
-  if (f.zustand === "laeuft") return el("div", { class: "karte warten", role: "status" }, el("span", { class: "dreher" }), "Einen Moment, das System schaut nach …");
-  if (f.zustand === "fehler") return el("div", { class: "karte warten" }, "Keine Verbindung. Bist du online?");
-  if (f.zustand === "stumm") {
-    return el("div", { class: "karte warten" }, el("span", null, systemLaeuft() ? "Das dauert gerade länger. Die Antwort erscheint hier, sobald sie da ist."
-      : `Das System antwortet gerade nicht. Es läuft ${ZEITEN}.`));
-  }
+  if (f.alt && f.zustand !== "da") return antwort(f.alt, f.zustand === "laeuft");
+  if (f.zustand !== "da") return el("div", { class: "karte warten", role: "status" }, nochNichts(f));
   const m = z.meldungen.find((x) => x.i === f.id);
-  if (!m) return null;
-  if (!gross) return karte(m);
-  const [, titel] = mitEmoji(m.h); // der Chart dazu steht groß darüber
-  return el("div", { class: "karte" }, el("header", null, el("h2", null, titel), laedt ? el("span", { class: "dreher" }) : el("time", null, wann(m.t))), textbild(m.x));
+  return m ? el("div", { class: "karte" }, el("header", null, el("h2", null, ueberschrift(m.h).titel), laedt ? el("span", { class: "dreher" }) : el("time", null, wann(m.t))), textbild(m.x)) : null;
+}
+
+/** Was dasteht, solange es zu einer Frage keine Antwort gibt. */
+function nochNichts(f) {
+  if (f.zustand === "laeuft") return [el("span", { class: "dreher" }), "Einen Moment, das System schaut nach …"];
+  if (f.zustand === "fehler") return ["Keine Verbindung. Bist du online?"];
+  return [systemLaeuft() ? "Das dauert gerade länger. Die Antwort erscheint hier, sobald sie da ist." : `Das System antwortet gerade nicht. Es läuft ${ZEITEN}.`];
+}
+
+// ---------------------------------------------------------------- Der Knopf „Stand“: wie es gerade steht, die wichtigsten News und die Bilanz
+/** Die letzte Antwort auf diese Frage, auch von vorhin. */
+function letzteAntwort(name) {
+  const f = z.fragen.get(name), id = f?.zustand === "da" ? f.id : f?.alt?.id;
+  return z.meldungen.find((m) => m.i === id) || z.meldungen.find((m) => m.fr === name && jetzt() - m.t < 5 * 86400);
+}
+
+const blattWahl = Object.entries(FRAGEN).map(([name, wort]) => el("button", { type: "button", onclick: () => blattZeigen(name) }, wort)), blattInhalt = el("div", { class: "blattinhalt" });
+
+function blattOeffnen() {
+  const b = $("blatt");
+  if (!b.firstChild) {
+    b.append(el("div", { class: "blattkopf" }, el("div", { class: "takte", role: "group", "aria-label": "Was möchtest du wissen?" }, blattWahl),
+      el("button", { type: "button", class: "schliessen", "aria-label": "Schließen", onclick: () => b.close() }, symbol("zu"))), blattInhalt);
+    b.addEventListener("click", (e) => { if (e.target === b && e.clientY < b.getBoundingClientRect().top) b.close(); }); // daneben getippt
+    b.addEventListener("close", () => { z.blatt = ""; neuZeichnen("fragen"); });
+  }
+  if (!b.open) b.showModal();
+  blattZeigen("jetzt");
+}
+
+function blattZeigen(name) {
+  z.blatt = name;
+  $("blatt").scrollTop = 0;
+  const f = z.fragen.get(name), frisch = f && Date.now() - f.t < (f.zustand === "da" || f.zustand === "laeuft" ? 20000 : 0);
+  if (!frisch && (systemLaeuft() || nochUnklar())) frage(name); // schläft es, bleibt die letzte Antwort stehen
+  blattZeichnen();
+}
+
+function blattZeichnen() {
+  if (!z.blatt) return;
+  const name = z.blatt, f = z.fragen.get(name), m = letzteAntwort(name), laedt = f?.zustand === "laeuft", wach = systemLaeuft() || nochUnklar();
+  blattWahl.forEach((k, i) => k.setAttribute("aria-pressed", String(Object.keys(FRAGEN)[i] === name)));
+  if (m && !m.gelesen) { S.gelesen([m.i]); m.gelesen = 1; }
+  const hinweis = !wach ? ["Das System schläft gerade. Es läuft " + ZEITEN + "." + (m ? " Das ist die letzte Antwort:" : "")] : f && f.zustand !== "da" && (!m || !laedt) ? nochNichts(f) : null;
+  blattInhalt.replaceChildren(...[
+    hinweis && el("p", { class: "warten", role: "status" }, hinweis),
+    m && el("header", null, el("h2", null, ueberschrift(m.h).titel), laedt && !hinweis ? el("span", { class: "dreher" }) : el("time", null, wann(m.t))),
+    m?.b?.w?.length && kacheln(m.b), m && textbild(m.x)].filter(Boolean));
 }
 
 // ---------------------------------------------------------------- Dein Fokus (steht nur auf diesem Handy, das System bekommt ihn mit jeder Anmeldung)
@@ -318,7 +404,7 @@ function fokusSetzen(s) {
   if (!an && sp.includes(s)) weg[s] = spb;
   const zuViel = fokusListe().length > Math.max(3, sp.length + 1) ? z.fokus.dazu.shift() : "";
   S.setze("fokus", z.fokus);
-  melde(!an ? `${nameVon(s)} ist nicht mehr in deinem Fokus.` : zuViel ? `⭐ ${nameVon(s)} ist jetzt in deinem Fokus, dafür ${nameVon(zuViel)} nicht mehr.` : `⭐ ${nameVon(s)} ist jetzt in deinem Fokus, nur auf diesem Handy.`);
+  melde(!an ? `${nameVon(s)} ist nicht mehr in deinem Fokus.` : zuViel ? `${nameVon(s)} ist jetzt in deinem Fokus, dafür ${nameVon(zuViel)} nicht mehr.` : `${nameVon(s)} ist jetzt in deinem Fokus, nur auf diesem Handy.`);
   neuZeichnen("tipp");
   clearTimeout(fokusWecker);
   fokusWecker = setTimeout(() => hallo().catch(() => melde("Keine Verbindung – ich merke es mir und sage es dem System später.")), 500);
@@ -327,19 +413,21 @@ function fokusSetzen(s) {
 const fokusKnopf = (s, klasse, ...inhalt) =>
   el("button", { type: "button", class: klasse, "aria-pressed": String(imFokus(s)), "aria-label": `${nameVon(s)} im Fokus`, onclick: () => fokusSetzen(s) }, ...inhalt);
 
-/** Die Aktien im Fokus, oben auf der Startseite. */
+/** Die Aktien im Fokus als Kacheln auf der Startseite. */
 function fokusReihe() {
   if (!z.stand) return null;
-  const aktien = fokusListe().filter((s) => z.stand.w.some((w) => w.s === s));
-  return el("div", { class: "filter fokus" }, aktien.map((s) => el("a", { href: "#aktie=" + s }, `⭐ ${nameVon(s)} `, pille(s))),
-    aktien.length < 3 && el("a", { href: "#aktien" }, aktien.length ? "☆ noch eine" : "☆ Fokus wählen"));
+  const aktien = fokusListe().map((s) => z.stand.w.find((w) => w.s === s)).filter(Boolean);
+  const kachel = (w) => el("a", { class: `karte ${w.m?.[0] > w.k ? "faellt" : ""}`, href: "#aktie=" + w.s }, el("h2", null, w.n), pille(w.s), preis(w.s), w.m?.length ? kleinesLicht("f" + w.s, [...w.m, w.k], w.v >= 0) : null);
+  return el("div", { class: "fokus" }, aktien.map(kachel), aktien.length < 2 && el("a", { class: "karte waehlen", href: "#aktien" }, symbol("stern"), aktien.length ? "Noch eine Aktie in den Fokus" : "Aktien für deinen Fokus wählen"));
 }
 
 // ---------------------------------------------------------------- Eigene Käufe (der Stand enthält die von allen Handys, „an“ sagt, zu welchem sie gehören)
 // Auch aus einem alten Stand: Schläft das System, bist du ja trotzdem noch drin
 const eigene = () => (z.stand?.dr || []).filter((x) => x.an && x.an === z.kennung.slice(0, 6));
 const selbstDrin = (s) => eigene().find((x) => x.s === s) || null;
-const selbstGekauft = () => (eigene().length ? el("section", null, el("h3", { class: "tag" }, "Selbst gekauft"), eigene().map(trade)) : null);
+const neueste = (liste) => [...liste].sort((a, b) => b.t - a.t);
+/** Was gerade offen ist: zuerst deine eigenen Käufe, dann die Signale. */
+const offene = () => [...neueste(eigene()), ...(standFrisch() ? neueste(z.stand.p) : [])];
 
 /** Kauf oder Verkauf an das System, je Aktie zählt nur das Neueste. Gleich danach kommt ein frischer Stand. Bleibt er aus, ging unterwegs
  *  etwas verloren: Dann schickt die App dasselbe noch einmal. An t erkennt das System es wieder und bucht es nur einmal. Rückgabe: Ist es unterwegs? */
@@ -371,7 +459,7 @@ const tippKnopf = (attribute, tun, danke, wort, ziel = "") => el("button", { typ
   if (!(await tun())) return fertig();
   melde(typeof danke === "string" ? danke : danke(), ziel);
   setTimeout(fertig, 12000);
-} }, wort);
+} }, ...[wort].flat());
 
 /** ISIN und Herausgeber stehen nur auf dem Handy. daten = null: vergessen. */
 function scheinMerken(s, daten) {
@@ -384,8 +472,8 @@ function scheinMerken(s, daten) {
 function selbst(s) {
   const p = selbstDrin(s), ergebnis = () => euro(rendite(p, kursVon(s)?.kurs ?? p.k) * p.b);
   return p && el("section", { class: "mein-kauf" }, trade(p), el("div", { class: "knoepfe" },
-    z.scheine[s] && el("button", { type: "button", class: "knopf", onclick: () => { formular(s).aendern(); zumSchein(s); } }, "✏️ Ändern"),
-    tippKnopf({ class: "knopf" }, async () => (await austragen(s)) && (scheinMerken(s, null), true), () => `${p.n} beendet: ungefähr ${ergebnis()}.`, "❌ Bin raus")));
+    z.scheine[s] && el("button", { type: "button", class: "knopf", onclick: () => { formular(s).aendern(); zumSchein(s); } }, symbol("stift"), "Ändern"),
+    tippKnopf({ class: "knopf" }, async () => (await austragen(s)) && (scheinMerken(s, null), true), () => `${p.n} beendet: ungefähr ${ergebnis()}.`, [symbol("raus"), "Bin raus"])));
 }
 
 // ---------------------------------------------------------------- Dein Schein (das Formular dazu: schein.js)
@@ -441,23 +529,83 @@ function hinweisMitteilungen() {
           : z.hakt ? "Dein Handy hat nicht gefragt? Tippe hier, dann zeige ich dir den Weg." : "Damit Signale und Alarme sofort auf deinem Handy erscheinen.")));
 }
 
+/** Der Satz oben auf der Startseite und das Licht darunter. Beides bleibt stehen, wenn sich die Seite auffrischt, und geht mit jedem Kurs mit. */
+const oben = { satz: el("h1", { class: "satz" }), licht: new Licht(), text: "", form: "" };
+
+/** Passt eine Zeile nicht ganz, wird die Schrift etwas kleiner, statt umzubrechen: Sonst spränge die Seite, sobald ein Betrag eine Stelle mehr hat. */
+function satzEinpassen() {
+  const e = oben.satz;
+  if (!e.clientWidth) return;
+  e.style.fontSize = "";
+  e.classList.remove("umbruch");
+  const platz = e.clientWidth - parseFloat(getComputedStyle(e).paddingLeft), mass = platz / Math.max(1, ...[...e.children].map((zeile) => zeile.scrollWidth));
+  if (mass < 0.78) e.classList.add("umbruch");
+  else if (mass < 1) e.style.fontSize = `${Math.floor(parseFloat(getComputedStyle(e).fontSize) * mass * 10) / 10}px`;
+}
+let satzBreite = 0;
+new ResizeObserver(() => { if (oben.satz.clientWidth !== satzBreite) { satzBreite = oben.satz.clientWidth; satzEinpassen(); } }).observe(oben.satz);
+document.fonts?.ready.then(satzEinpassen);
+
+/** Worum es da geht: dein neuester Kauf, sonst das neueste Signal, sonst die erste Aktie in deinem Fokus. */
+function hauptsache() {
+  const p = offene()[0] || null, da = (s) => z.stand?.w.some((w) => w.s === s);
+  return { p, aktie: p?.s || fokusListe().find(da) || z.stand?.w[0]?.s || "" };
+}
+
+/** Der Kursverlauf zu einer Aktie: 1-Minuten-Kerzen, wenn sie da sind, sonst die groben Werte vom System, dahinter alles, was seitdem live kam. */
+function verlaufVon(s, kaufzeit) {
+  const w = z.stand?.w.find((x) => x.s === s), k = kursVon(s), m = z.minuten.get(s), alter = kaufzeit ? jetzt() - kaufzeit : 0;
+  const genau = m?.c && alter < 110 * 60 ? entpacke(m.c).map((x) => [Math.min(x.zeit + 60000, m.t * 1000), x.zu]) : [];
+  const werte = w?.m || [], schritt = werte.length > 10 ? 15 : werte.length > 5 ? 30 : 60; // Minuten, siehe stand_daten in signal_system/sofort.py
+  let reihe = genau.length > 10 ? genau : werte.map((x, i) => [(z.stand.t - 600 - (werte.length - 1 - i) * schritt * 60) * 1000, x]);
+  if (genau.length > 10 && alter) reihe = reihe.filter(([t]) => t > Date.now() - Math.max(45 * 60, alter * 1.35) * 1000);
+  const dazu = (punkt) => { if (!reihe.length || punkt[0] > reihe.at(-1)[0]) reihe.push(punkt); };
+  (z.spur.get(s) || []).forEach(dazu);
+  if (k && reihe.length) dazu([Math.max(k.live || z.stand.t * 1000, reihe.at(-1)[0] + 1), k.kurs]);
+  return reihe;
+}
+
+/** Wo auf der Linie gekauft wurde. Passt der Kaufkurs nicht zum Verlauf, fehlt die Markierung lieber. */
+function kaufpunkt(p, reihe) {
+  const zeit = p.t * 1000, i = reihe.findIndex(([t]) => t >= zeit);
+  if (i < 1) return null;
+  const [[t0, k0], [t1, k1]] = [reihe[i - 1], reihe[i]], dort = k0 + ((k1 - k0) * (zeit - t0)) / (t1 - t0 || 1);
+  const kurse = reihe.map(([, k]) => k), hoehe = Math.max(...kurse) - Math.min(...kurse);
+  return Math.abs(p.e - dort) < Math.max(hoehe * 0.2, p.e * 0.0003) ? { zeit, kurs: p.e, wort: `${p.an ? "Kauf" : "Signal"} ${uhr.format(zeit)}` } : null;
+}
+
+function obenZeigen() {
+  const { p, aktie } = hauptsache(), { stand } = z, heute = wochentag.format(Date.now()).slice(0, 2), um = uhr.format(Date.now());
+  const phase = phaseVon({ stand, laeuft: systemLaeuft(), wartet: nochUnklar(), alter: stand ? jetzt() - stand.t : 0, heute, betrieb: !/S[ao]/.test(heute) && um > "06:40" && um < "22:20" });
+  const { zeilen } = satz({ phase, stand, eigene: neueste(eigene()), signale: offene().filter((x) => !x.an), aktie, name: nameVon, kurs: kursVon, rendite, heute, vonHeute: stand && tag(stand.t) === tag(jetzt()), wann, zeiten: ZEITEN });
+  const text = JSON.stringify(zeilen), k = aktie && kursVon(aktie);
+  if (text !== oben.text) {
+    oben.text = text;
+    oben.satz.replaceChildren(...zeilen.map((zeile) => el("span", null, zeile.map((x) => (x.dick ? el("b", null, x.dick) : x)), " ")));
+    const form = text.replace(/\d/g, "0"); // alle Ziffern sind gleich breit
+    if (form !== oben.form) satzEinpassen();
+    oben.form = form;
+  }
+  const reihe = k ? verlaufVon(aktie, p?.t) : [], gut = p ? rendite(p, k?.kurs ?? p.k) >= 0 : (k?.v ?? 0) >= 0, da = reihe.length > 2;
+  const kurs = da && `${zahl(k.kurs)} ${waehrung(aktie)}`;
+  oben.licht.zeigen(da ? { reihe, gut, wort: text.includes(nameVon(aktie)) ? kurs : `${nameVon(aktie)} ${kurs}`, kauf: p && kaufpunkt(p, reihe) } : null);
+  document.body.dataset.licht = !da ? "" : gut ? "hoch" : "runter";
+  const gefragt = z.fragen.get(`kerzen${aktie} 1`);
+  if (aktie && systemLaeuft() && !z.minuten.has(aktie) && Date.now() - (gefragt?.t || 0) > 60000) minutenHolen(aktie, true);
+}
+
 function ansichtStart() {
   const [, ...arten] = FILTER[z.filter];
   const liste = z.meldungen.filter((m) => (arten.length ? arten.includes(m.a) : m.fr !== "aktie")); // die stehen auf der Seite der Aktie
-  const frage1 = [...z.fragen.values()].filter((f) => !["aktie", "kerzen", "test"].includes(f.name) && Date.now() - f.t < 600000).at(-1);
   const strecke = el("div", { class: "strecke" });
   let letzter = "";
-  for (const m of liste.filter((x) => !(frage1?.id === x.i)).slice(0, z.anzahl)) {
+  for (const m of liste.slice(0, z.anzahl)) {
     if (tagWort(m.t) !== letzter) strecke.append(el("h3", { class: "tag" }, (letzter = tagWort(m.t))));
     strecke.append(karte(m));
   }
-  const knopf = (name, zeichen, text) => el("button", { class: "schnell", onclick: () => frage(name) }, symbol(zeichen), text);
-  return el("div", null, hinweisMitteilungen(),
-    z.stand?.pa && el("p", { class: "karte warnung" }, "⏸ Signale sind gerade pausiert."),
-    fokusReihe(), selbstGekauft(),
-    standFrisch() && z.stand.p.length ? el("section", null, el("h3", { class: "tag" }, "Offene Signale"), z.stand.p.map(trade)) : null,
-    el("div", { class: "schnellreihe" }, knopf("jetzt", "lupe", "Stand jetzt"), knopf("news", "zeitung", "News"), knopf("bilanz", "bilanz", "Bilanz")),
-    antwort(frage1),
+  return el("div", null, oben.satz, oben.licht.element, hinweisMitteilungen(),
+    z.stand?.pa && el("p", { class: "karte warnung" }, symbol("pause"), "Signale sind gerade pausiert."),
+    offene().map(trade), fokusReihe(),
     el("div", { class: "filter", role: "group", "aria-label": "Meldungen filtern" }, Object.entries(FILTER).map(([k, [name]]) =>
       el("button", { "aria-pressed": String(k === z.filter), onclick: () => { z.filter = k; z.anzahl = 25; zeichne(); } }, name))),
     strecke,
@@ -465,34 +613,40 @@ function ansichtStart() {
     liste.length > z.anzahl && el("button", { class: "knopf breit", onclick: () => { z.anzahl += 40; zeichne(); } }, "Ältere anzeigen"));
 }
 
+/** „Für Long fehlt noch: Ausbruch über 142,40 $“ oder „Short: gesperrt, heute Quartalszahlen“ */
+const wasFehlt = ({ r, f }) => (/^fehlt noch: /.test(f) ? `Für ${r === "SHORT" ? "Short" : "Long"} ${f}` : `${r === "SHORT" ? "Short" : "Long"}: ${f}`);
+
 /** Eine Zeile zum Stand einer Aktie: offen, fast so weit, oder ab welchem Kurs es losgeht. */
 function lage(w) {
-  const p = z.stand.p.find((x) => x.s === w.s), d = selbstDrin(w.s);
-  if (d) return el("span", null, `✅ Selbst gekauft: ${d.r === "SHORT" ? "Short" : "Long"}`);
-  if (p) return el("span", null, `💼 ${p.r === "SHORT" ? "Short" : "Long"} offen`);
+  const p = z.stand.p.find((x) => x.s === w.s), d = selbstDrin(w.s), wort = (r) => (r === "SHORT" ? "Short" : "Long"), tupfen = (r) => el("i", { class: `tupfen ${r === "SHORT" ? "runter" : "hoch"}` });
+  if (d) return el("span", null, tupfen(d.r), `Selbst gekauft: ${wort(d.r)}`);
+  if (p) return el("span", null, tupfen(p.r), `${wort(p.r)} offen`);
   if (z.stand.ph !== "offen" || !w.l) return null;
   if (w.nur === "-") return el("span", null, "Heute kein Signal mehr");
-  if (w.f) return el("span", null, `${w.r === "SHORT" ? "🔴" : "🟢"} ${w.r === "SHORT" ? "Short" : "Long"} – ${w.f}`);
+  if (w.f) return el("span", null, wasFehlt(w));
   return el("span", { class: "paar" }, w.nur !== "SHORT" && el("span", null, `Long ab ${zahl(w.l)}`), " ", w.nur !== "LONG" && el("span", null, `Short ab ${zahl(w.h)}`));
 }
 
+const sternBild = () => symbol("stern", "symbol stern-bild");
+
+const titel = (wort) => el("h1", { class: "seite" }, wort);
+
 function ansichtAktien() {
-  if (!z.stand) return leererStand();
+  if (!z.stand) return leererStand("Aktien");
   const werte = [...z.stand.w];
   if (z.sortierung === "bewegung") werte.sort((a, b) => (kursVon(b.s)?.v ?? 0) - (kursVon(a.s)?.v ?? 0));
   else werte.sort((a, b) => imFokus(b.s) - imFokus(a.s));
   const wahl = (k, name) => el("button", { "aria-pressed": String((z.sortierung || "liste") === k), onclick: () => { z.sortierung = k; zeichne(); } }, name);
-  return el("div", null, el("div", { class: "filter", role: "group", "aria-label": "Sortieren" }, wahl("liste", "Meine Liste"), wahl("bewegung", "Nach Bewegung")),
-    el("div", { class: "karte liste" }, werte.map((w) => el("div", { class: "zeile" }, fokusKnopf(w.s, "stern", imFokus(w.s) ? "★" : "☆"),
+  return el("div", null, titel("Aktien"), el("div", { class: "filter", role: "group", "aria-label": "Sortieren" }, wahl("liste", "Meine Liste"), wahl("bewegung", "Nach Bewegung")),
+    el("div", { class: "karte liste" }, werte.map((w) => el("div", { class: "zeile" }, fokusKnopf(w.s, "stern", sternBild()),
       el("a", { class: "zu", href: "#aktie=" + w.s }, el("div", { class: "wer" }, el("b", null, w.n), el("small", null, lage(w) || w.s)),
         kurslinie(w.m, w.v >= 0), el("div", { class: "was" }, preis(w.s), pille(w.s)))))),
     el("p", { class: "leise mitte" }, `Kurse ${z.kurse.size ? "live von Yahoo" : "vom System, " + wann(z.stand.t)}. Aktie antippen: Chart und dein eigener Schein. Stern antippen: dein Fokus, höchstens drei Aktien und nur auf deinem Handy.`));
 }
 
 function tradingview(s) {
-  const dunkel = matchMedia("(prefers-color-scheme: dark)").matches;
   const wahl = new URLSearchParams({
-    symbol: /\.DE$/.test(s) ? "XETR:" + s.slice(0, -3) : (NYSE.has(s) ? "NYSE:" : "NASDAQ:") + s, interval: "5", theme: dunkel ? "dark" : "light",
+    symbol: /\.DE$/.test(s) ? "XETR:" + s.slice(0, -3) : (NYSE.has(s) ? "NYSE:" : "NASDAQ:") + s, interval: "5", theme: "dark",
     style: "1", locale: "de_DE", timezone: "Europe/Berlin", hidesidetoolbar: "1", symboledit: "0", saveimage: "0", withdateranges: "1", extended_hours: "1",
   });
   return el("iframe", { class: "tv", src: "https://s.tradingview.com/widgetembed/?" + wahl, title: `Live-Chart ${s} von TradingView`, loading: "eager",
@@ -566,29 +720,30 @@ function pruefung(s) {
   if (w.nur === "-") return el("div", { class: "karte" }, el("h2", null, "Kaufsignal"), el("p", { class: "leise" }, "Heute kommt hier kein Kaufsignal mehr."));
   return el("div", { class: "karte" }, el("h2", null, "Ab wann es ein Signal gibt"),
     el("div", { class: "grenzen" }, w.nur !== "SHORT" && feld("hoch", w.l, "Long über"), w.nur !== "LONG" && feld("runter", w.h, "Short unter")),
-    w.f && (!w.nur || w.nur === w.r) && el("p", null, `${w.r === "SHORT" ? "🔴 Short" : "🟢 Long"}: ${w.f}`),
+    w.f && (!w.nur || w.nur === w.r) && el("p", null, wasFehlt(w)),
     w.x && el("p", { class: "leise" }, `Passender Hebel heute: ca. ${w.x}x`));
 }
 
 function ansichtAktie(s) {
-  const titel = el("h1"), stern = fokusKnopf(s, "merker"), rechts = el("div", { class: "was" });
-  const kopf = el("header", { class: "aktie" }, el("div", null, titel, el("div", { class: "unter" }, el("span", { class: "leise" }, s), stern)), rechts);
+  const wort = el("h1"), stern = fokusKnopf(s, "merker"), werte = el("div", { class: "was" });
+  const kopf = el("header", { class: "aktie" }, el("div", null, wort, stern), werte);
   const chart = el("div"), kauf = el("div"), schein = el("div"), check = el("div"), antworten = el("div"), mehr = TRADINGVIEW ? tvAufWunsch(s) : el("div");
   const sonst = { warten: el("div", { class: "karte chartkarte warten", role: "status" }, el("span", { class: "dreher" }), "Der Live-Chart kommt …") };
   const diese = z.aktieAuffrischen = () => { // direkt geöffnet kommen Name und Kurs erst mit dem Stand
     const alt = !systemLaeuft() && !z.fragen.has("aktie" + s) && gemerkt(s);
     if (alt) z.fragen.set("aktie" + s, alt);
     const bekannt = Boolean(z.stand?.w.some((x) => x.s === s)), name = bekannt ? nameVon(s) : z.meldungen.find((m) => m.s === s)?.c?.n || s;
-    titel.textContent = name;
-    rechts.replaceChildren(preis(s, "preis gross"), pille(s));
+    wort.replaceChildren(name, name === s ? "" : el("span", { class: "leise" }, ` ${s}`));
+    werte.replaceChildren(preis(s, "preis gross"), pille(s));
     stern.hidden = !bekannt;
     stern.setAttribute("aria-pressed", String(imFokus(s)));
     stern.setAttribute("aria-label", `${name} im Fokus`);
-    stern.textContent = imFokus(s) ? "★ Im Fokus" : "☆ In den Fokus";
-    const oben = chartKarte(s, sonst);
-    if (chart.firstChild !== oben) chart.replaceChildren(oben || ""); // sonst reißt ein frischer Stand den Finger vom Chart
+    const knopfwort = imFokus(s) ? "Im Fokus" : "In den Fokus";
+    if (stern.textContent !== knopfwort) stern.replaceChildren(sternBild(), knopfwort);
+    const karteOben = chartKarte(s, sonst);
+    if (chart.firstChild !== karteOben) chart.replaceChildren(karteOben || ""); // sonst reißt ein frischer Stand den Finger vom Chart
     chartsZeichnen(chart);
-    mehr.hidden = !oben || oben === sonst.tv;
+    mehr.hidden = !karteOben || karteOben === sonst.tv;
     if (bekannt) { // Das Formular bleibt stehen, sonst wäre weg, was gerade getippt wird
       const f = formular(s);
       kauf.replaceChildren(selbst(s) || "");
@@ -598,7 +753,7 @@ function ansichtAktie(s) {
     }
     check.replaceChildren(pruefung(s) || "");
     const f = z.fragen.get("aktie" + s);
-    antworten.replaceChildren(...[oben !== sonst.warten && antwort(f, { gross: true }), (!f || f.zustand !== "laeuft") && el("button", { class: "knopf breit", onclick: () => frage("aktie", s) }, symbol("lupe"), f ? "Noch einmal prüfen" : `Was sagt das System zu ${name}?`)].filter(Boolean));
+    antworten.replaceChildren(...[karteOben !== sonst.warten && antwort(f), (!f || f.zustand !== "laeuft") && el("button", { class: "knopf breit", onclick: () => frage("aktie", s) }, symbol("lupe"), f ? "Noch einmal prüfen" : `Was sagt das System zu ${name}?`)].filter(Boolean));
   };
   z.aktieAuffrischen();
   setTimeout(() => { if (z.aktieAuffrischen === diese) neuZeichnen("tipp"); }, 5100); // meldet sich das System nicht, dann doch TradingView
@@ -608,21 +763,21 @@ function ansichtAktie(s) {
     dazu.length ? el("section", null, el("h3", { class: "tag" }, "Meldungen dazu"), dazu.map(karte)) : null, mehr);
 }
 
-const leererStand = () => el("div", { class: "leer" }, el("p", null, z.verbunden ? "Warte auf das System …" : "Verbinde …"), el("p", { class: "leise" }, `Es läuft ${ZEITEN}. Danach siehst du hier den letzten Stand.`));
+const leererStand = (wort) => el("div", null, titel(wort), el("div", { class: "leer" }, el("p", null, z.verbunden ? "Warte auf das System …" : "Verbinde …"), el("p", { class: "leise" }, `Es läuft ${ZEITEN}. Danach siehst du hier den letzten Stand.`)));
 
 const GRUND = { ziel: "Ziel erreicht", stop: "Stop", knockout: "Knock-out", zeit: "Zeit um", schluss: "Börsenschluss", signal: "Signal gedreht" };
 function ansichtTrades() {
-  if (!z.stand) return leererStand();
+  if (!z.stand) return leererStand("Trades");
   const [anzahl, quote, summe, ko] = z.stand.g, vz = (x) => `${x < 0 ? "−" : x > 0 ? "+" : "±"}${zahl(Math.abs(x), 0)} €`;
   const feld = (name, wert) => el("div", null, el("b", null, wert), el("span", null, name));
-  return el("div", null, selbstGekauft(),
+  return el("div", null, titel("Trades"), neueste(eigene()).map(trade),
     el("a", { class: "karte tipp", href: "#aktien" }, symbol("dazu"), el("div", null, el("b", null, "Eigenen Kauf eintragen"), el("p", null, "Aktie antippen, dann ISIN und Einsatz eingeben."))),
     el("h3", { class: "tag" }, "Offene Signale"),
-    z.stand.p.length ? z.stand.p.map(trade) : el("p", { class: "karte leise" }, "Kein offenes Signal."),
+    z.stand.p.length ? neueste(z.stand.p).map(trade) : el("p", { class: "karte leise" }, "Kein offenes Signal."),
     el("h3", { class: "tag" }, `Abgeschlossen am ${berlin({ day: "2-digit", month: "2-digit" }).format(z.stand.t * 1000)}`),
     z.stand.e.length ? el("div", { class: "karte liste" }, z.stand.e.map(([name, r, euro, grund]) => el("div", { class: "zeile" },
-      el("div", { class: "wer" }, el("b", null, name), el("small", null, `${r === "SHORT" ? "Short" : "Long"} · ${GRUND[grund] || grund}`)),
-      el("span", { class: "pille " + richtung(euro) }, (euro ? pfeil(euro) : "") + vz(euro))))) : el("p", { class: "karte leise" }, "Noch nichts."),
+      el("div", { class: "wer" }, el("b", null, name), el("small", null, `${r === "SHORT" ? "Short" : "Long"}, ${GRUND[grund] || grund}`)),
+      el("span", { class: "pille " + richtung(euro) }, vz(euro))))) : el("p", { class: "karte leise" }, "Noch nichts."),
     el("h3", { class: "tag" }, "Alle Signale bisher"),
     el("div", { class: "karte" }, el("div", { class: "felder" }, feld("Trades", String(anzahl)), feld("Treffer", `${Math.round(quote * 100)} %`), feld("Ergebnis", vz(summe)), feld("Knock-outs", String(ko))),
       el("p", { class: "leise" }, "Das ist das Papierdepot: So wäre es mit je 50 € pro Signal gelaufen. Kein echtes Geld, und kein Versprechen für die Zukunft.")),
@@ -643,9 +798,10 @@ function ansichtMehr() {
   const mitteilungen = el("div", { class: "karte" }, el("h2", null, "Mitteilungen"));
   if (mitteilungenAn()) {
     const bestaetigt = z.stand?.d?.includes(z.kennung.slice(0, 6));
-    mitteilungen.append(el("p", null, bestaetigt ? "✅ Eingeschaltet auf diesem Gerät. Das bekommst du:"
-      : z.angemeldet === z.kennung ? `⏳ Angemeldet. Das System übernimmt es, sobald es läuft (${ZEITEN}). Das bekommst du dann:`
-      : "⚠️ Erlaubt, aber das System weiß es noch nicht. Öffne die App noch einmal, wenn du online bist."),
+    const zeile = (bild, ton, text) => el("p", { class: "mit-symbol" }, symbol(bild, `symbol ${ton}`), el("span", null, text));
+    mitteilungen.append(bestaetigt ? zeile("gut", "hoch", "Eingeschaltet. Das bekommst du:")
+      : z.angemeldet === z.kennung ? zeile("uhr", "", `Angemeldet. Das System übernimmt es, sobald es läuft (${ZEITEN}). Das bekommst du dann:`)
+      : zeile("warnung", "warm", "Erlaubt, aber das System weiß es noch nicht. Öffne die App noch einmal, wenn du online bist."),
       el("div", { class: "schalter" }, Object.entries(ARTEN).filter(([k]) => !["info", "antwort"].includes(k)).map(([k, name]) => el("label", null, el("span", null, name),
         el("input", { type: "checkbox", role: "switch", checked: !z.aus.includes(k), onchange: (e) => artSchalten(k, e.target.checked) })))),
       el("p", { class: "leise" }, "Zu Aktien in deinem Fokus und zu deinen eigenen Käufen kommt mehr. Beides stellst du bei der Aktie ein."),
@@ -654,9 +810,9 @@ function ansichtMehr() {
   } else {
     mitteilungen.append(...[hinweisMitteilungen() || el("p", { class: "leise" }, "Dieser Browser kann keine Mitteilungen empfangen.")]);
   }
-  return el("div", null, mitteilungen,
+  return el("div", null, titel("Mehr"), mitteilungen,
     el("div", { class: "karte" }, el("h2", null, "System"),
-      el("dl", null, el("dt", null, "Zustand"), el("dd", null, systemLaeuft() ? "🟢 läuft" : "💤 schläft gerade"),
+      el("dl", null, el("dt", null, "Zustand"), el("dd", null, systemLaeuft() ? [el("i", { class: "tupfen hoch" }), "läuft"] : "schläft gerade"),
         el("dt", null, "Letzter Stand"), el("dd", null, z.stand ? wann(z.stand.t) + " Uhr" : "–"),
         el("dt", null, "Live-Kurse"), el("dd", { id: "strom" }, stromWort()),
         el("dt", null, "Läuft"), el("dd", null, ZEITEN))),
@@ -828,23 +984,38 @@ function geheZu(name) {
   else location.hash = name;
 }
 
+const kurz = { "S&P 500": "S&P" };
+/** „Feiertag: Weihnachten · US-Börse öffnet am Mo um 15:30“ -> „US-Börse ab Mo 15:30“: So passt es in eine Zeile, den Rest sagt der Satz darunter. */
+const boersenzeile = (l) => l.replace(/^.*US-Börse öffnet am (\S+) um (\d\d:\d\d)$/, "US-Börse ab $1 $2");
 function kopfZeichnen() {
-  const [name] = ort(), innen = z.schluessel && !["installieren", "code", "fertig", "mitteilungen"].includes(name);
+  const [name] = ort(), innen = z.schluessel && !["installieren", "code", "fertig", "mitteilungen"].includes(name), wach = Boolean(z.verbunden && systemLaeuft());
   document.body.dataset.ort = innen ? "innen" : "einrichten";
+  document.body.dataset.system = systemLaeuft() ? "laeuft" : "schlaeft";
   if (!innen) return;
-  const offenerStand = z.stand && jetzt() - z.stand.t < 40 * 60, werte = offenerStand && z.stand.i.length ? z.stand.i : MAERKTE;
-  $("kopf").replaceChildren(el("div", { class: "kopfzeile" },
-    TABS[name] ? el("h1", null, TABS[name][0]) : el("button", { class: "zurueck", onclick: zurueck }, symbol("zurueck"), "Zurück"),
-    el("span", { class: "zustand " + (z.verbunden ? "an" : "") }, z.verbunden ? (systemLaeuft() ? "Live" : "Verbunden") : "Offline")),
-    TABS[name] ? el("div", { class: "marktzeile" }, el("p", null, offenerStand ? z.stand.l : z.stand ? `Letzter Stand: ${wann(z.stand.t)} Uhr` : "Einen Moment …"),
-      el("div", { class: "werte" }, werte.map(([wort, , s]) => el("span", null, wort, " ", pille(s, "klein"))))) : "");
+  const neuerStand = z.stand && jetzt() - z.stand.t < 40 * 60, werte = neuerStand && z.stand.i.length ? z.stand.i : MAERKTE;
+  const offline = !z.verbunden && Date.now() - z.geoeffnet > 4000, letzter = z.stand && `${wann(z.stand.t)} Uhr`; // direkt nach dem Öffnen verbindet sie sich noch
+  const zustand = (klasse) => el("span", { class: `zustand ${z.verbunden ? "an" : ""} ${klasse}` }, z.verbunden ? (wach ? "Live" : "Verbunden") : offline ? "Offline" : "Verbinde …");
+  $("kopf").replaceChildren(el("div", { class: "kopfzeile" }, ...(TABS[name] ? [
+    el("p", { class: `boerse ${wach ? "an" : ""}` }, offline ? (letzter ? `Offline, Stand von ${letzter}` : "Offline") : neuerStand ? boersenzeile(z.stand.l) : letzter ? `Letzter Stand: ${letzter}` : "Einen Moment …"), zustand("vorlesen"),
+    el("div", { class: "werte" }, werte.map(([wort, , s]) => el("span", null, kurz[wort] || wort, " ", pille(s))))]
+    : [el("button", { class: "zurueck", onclick: zurueck }, symbol("zurueck"), "Zurück"), zustand("")])));
 }
 
+/** Die Leiste unten bleibt immer dieselbe. Neu gebaut ginge ein Tipp verloren, der gerade läuft. */
+const reiter = Object.entries(TABS).map(([k, [wort, bild]]) =>
+  el("a", { href: "#" + k, onclick: () => { if (k === ort()[0]) scrollTo({ top: 0, behavior: "smooth" }); } }, symbol(bild), el("span", null, wort), el("i", { class: "zahl", hidden: true })));
 function leisteZeichnen() {
-  const [name] = ort(), aktiv = name === "aktie" ? "aktien" : name === "m" ? "start" : name;
-  $("leiste").replaceChildren(...Object.entries(TABS).map(([k, [wort, zeichen]]) =>
-    el("a", { href: "#" + k, "aria-current": k === aktiv ? "page" : null, onclick: () => { if (k === name) scrollTo({ top: 0, behavior: "smooth" }); } }, symbol(zeichen), el("span", null, wort),
-      k === "trades" && standFrisch() && z.stand.p.length ? el("i", { class: "zahl" }, String(z.stand.p.length)) : null)));
+  if (!$("leiste").firstChild) {
+    $("leiste").append(el("div", { class: "reiter" }, reiter), el("button", { type: "button", class: "standknopf", "aria-label": "Stand jetzt", onclick: blattOeffnen }, symbol("stand"), el("span", null, "Stand")));
+  }
+  const [name] = ort(), aktiv = name === "aktie" ? "aktien" : name === "m" ? "start" : name, offen = offene().length;
+  Object.keys(TABS).forEach((k, i) => {
+    if (k === aktiv) reiter[i].setAttribute("aria-current", "page");
+    else reiter[i].removeAttribute("aria-current");
+    if (k !== "trades") return;
+    reiter[i].lastChild.hidden = !offen;
+    reiter[i].lastChild.textContent = String(offen);
+  });
 }
 
 function zeichne() {
@@ -856,10 +1027,15 @@ function zeichne() {
   $("inhalt").replaceChildren((TABS[name]?.[2] || EXTRA[name])(wert));
   $("inhalt").dataset.ort = name;
   chartsZeichnen($("inhalt"));
+  lichterMalen($("inhalt"));
+  if (name !== "start") { document.body.dataset.licht = ""; return; }
+  obenZeigen();
+  for (const l of z.live) if (l.e === oben.satz) z.live.delete(l);
+  for (const s of new Set(["^IXIC", hauptsache().aktie, ...offene().map((p) => p.s)])) z.live.add({ e: oben.satz, s, tun: obenZeigen });
 }
 
 /** Nach neuen Daten auffrischen. Liegt gerade ein Finger auf dem Bildschirm, wartet das einen Moment: Würde genau dann der Knopf darunter
- *  ersetzt, ginge der Tipp verloren. anlass: "tipp" = immer, "stand", "meldungen", "kopf" = nur die Kopfzeile. */
+ *  ersetzt, ginge der Tipp verloren. anlass: "tipp" = immer, "stand", "meldungen", "kopf" = nur die Kopfzeile, "kerzen" = 1-Minuten-Kerzen. */
 const finger = { bis: 0, wecker: 0 }, faellig = new Set();
 const ohneFinger = (tun) => (Date.now() < finger.bis ? setTimeout(ohneFinger, 100, tun) : tun());
 function neuZeichnen(anlass) {
@@ -877,8 +1053,10 @@ function neuZeichnen(anlass) {
 /** Zeigt die neuen Daten, ohne den Leser zu stören. */
 function auffrischen(anlass) {
   const [name] = ort();
+  blattZeichnen();
   if (!z.schluessel || ["installieren", "code", "fertig"].includes(name) || (name === "mitteilungen" && anlass !== "abo")) return;
   if (anlass === "kopf") return kopfZeichnen();
+  if (anlass === "kerzen" && name !== "aktie") return name === "start" ? obenZeigen() : undefined;
   if (name === "aktie") {
     kopfZeichnen();
     return z.aktieAuffrischen?.();
@@ -886,7 +1064,7 @@ function auffrischen(anlass) {
   if (name === "m" && anlass !== "tipp" && !(anlass === "meldungen" && $("inhalt").querySelector(".leer"))) return;
   if (name === "start" && anlass === "meldungen" && scrollY > 250) {
     kopfZeichnen();
-    $("neues").textContent = "↑ " + (z.neue === 1 ? "1 neue Meldung" : `${z.neue} neue Meldungen`);
+    $("neues").replaceChildren(symbol("zurueck", "symbol auf"), z.neue === 1 ? "1 neue Meldung" : `${z.neue} neue Meldungen`);
     $("neues").hidden = !z.neue;
     return;
   }
@@ -924,6 +1102,7 @@ function wechsel() {
   const [name, s] = ort();
   z.schritte += 1;
   hier = location.hash;
+  if ($("blatt").open) $("blatt").close();
   if (name !== "aktie") z.aktieAuffrischen = null;
   zeichne();
   if (hier.startsWith("#schein=")) zumSchein(s);
@@ -937,15 +1116,17 @@ function wechsel() {
 /** Aktien-Seite: von selbst nachfragen, wenn es noch keine Antwort gibt oder die letzte zu alt ist. */
 function aktieFragen() {
   const [name, s] = ort(), f = z.fragen.get("aktie" + s);
-  if (name !== "aktie" || !systemLaeuft()) return;
+  if (!systemLaeuft()) return;
+  if (name === "start" && hauptsache().aktie) minutenHolen(hauptsache().aktie, true); // für das Licht unter dem Satz
+  if (name !== "aktie") return;
   if (!f || Date.now() - f.t > 90000) frage("aktie", s);
   minutenHolen(s);
 }
 
 /** 1-Minuten-Kerzen lädt das System erst, wenn sie jemand sehen will. */
-function minutenHolen(s) {
+function minutenHolen(s, immer = false) {
   const f = z.fragen.get(`kerzen${s} 1`);
-  if (z.takt === 1 && systemLaeuft() && (!f || ["stumm", "fehler"].includes(f.zustand) || Date.now() - f.t > 60000)) frage("kerzen", s + " 1");
+  if ((immer || z.takt === 1) && systemLaeuft() && (!f || ["stumm", "fehler"].includes(f.zustand) || Date.now() - f.t > 60000)) frage("kerzen", s + " 1");
 }
 
 function zurueck() {
@@ -956,7 +1137,8 @@ function zurueck() {
 let wegMit = 0;
 function melde(text, ziel = "") {
   const h = $("hinweis");
-  h.replaceChildren(ziel ? el("a", { href: ziel, onclick: () => { h.hidden = true; } }, text) : el("span", null, text));
+  const { emoji, titel: wort } = ueberschrift(text), inhalt = [emoji && zeichenBild(emoji), el("span", null, wort)];
+  h.replaceChildren(ziel ? el("a", { href: ziel, onclick: () => { h.hidden = true; } }, inhalt) : el("div", null, inhalt));
   h.hidden = false;
   clearTimeout(wegMit);
   wegMit = setTimeout(() => { h.hidden = true; }, ziel ? 6000 : 3500);
@@ -972,7 +1154,7 @@ async function aufnehmen(liste, kennung) {
       const f = z.fragen.get(`kerzen${m.s} 1`);
       if (f) f.zustand = m.c ? "da" : "stumm";
       if (m.c && jetzt() - m.t < 120) z.minuten.set(m.s, m);
-      neuZeichnen("fragen");
+      neuZeichnen("kerzen");
       continue;
     }
     if (["schein", "kauf", "tipp"].includes(m.fr)) { // gehört ins Formular. Nach einem Neuverbinden kommt dasselbe noch einmal
@@ -1032,9 +1214,13 @@ async function sichtbar() {
   stromStarten();
   meldungenLaden();
   hallo().catch(() => {}); // klappt es nicht, dann beim nächsten Öffnen
-  setTimeout(() => { if (!systemLaeuft()) neuZeichnen("stand"); }, 5050); // jetzt ist es klar (nochUnklar): Es schläft
+  setTimeout(() => neuZeichnen(systemLaeuft() ? "kopf" : "stand"), 5050); // jetzt ist es klar (nochUnklar): Es schläft, oder es fehlt das Netz
   pushNachholen();
   aktieFragen(); // war die App länger zu, fehlen im Chart sonst Kerzen
+  if (Date.now() - z.versionGesucht > 3600e3) { // lange im Hintergrund: Gibt es inzwischen eine neue Version?
+    z.versionGesucht = Date.now();
+    z.reg?.update?.().catch(() => {});
+  }
   try {
     await z.kanal.verbinden();
   } catch {
@@ -1344,7 +1530,7 @@ async function los() {
   document.addEventListener("visibilitychange", () => (document.hidden ? versteckt() : sichtbar()));
   addEventListener("online", () => { strom.beenden(); sichtbar(); }); // anderes Netz: Die alte Leitung merkt oft lange nicht, dass sie tot ist
   $("neues").addEventListener("click", () => { scrollTo({ top: 0 }); zeichne(); });
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (ort()[0] !== "code") zeichne(); });
+  addEventListener("scroll", () => $("kopf").classList.toggle("fest", scrollY > 6), { passive: true });
   setInterval(() => {
     if (!z.schluessel || document.hidden) return;
     neuZeichnen("kopf");
@@ -1373,8 +1559,12 @@ async function los() {
   if (z.linkPruefen) ausLink(); // rechnet schon, während der Rest lädt
 
   if ("serviceWorker" in navigator) {
-    const schonDa = Boolean(navigator.serviceWorker.controller), beginn = Date.now();
-    navigator.serviceWorker.addEventListener("controllerchange", () => { if (schonDa && Date.now() - beginn < 20000) location.reload(); });
+    let schonDa = Boolean(navigator.serviceWorker.controller);
+    z.versionGesucht = Date.now();
+    navigator.serviceWorker.addEventListener("controllerchange", () => { // eine neue Version hat übernommen: gleich zeigen, außer es wird gerade getippt
+      if (schonDa && Date.now() - z.versionGesucht < 20000 && !document.activeElement?.matches("input")) location.reload();
+      schonDa = true;
+    });
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(() => {});
     z.reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 5000))]);
     navigator.serviceWorker.ready.then((r) => { z.reg = r; });

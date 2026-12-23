@@ -60,26 +60,29 @@
     await tippe("button.leise");
     await bis(() => document.querySelectorAll(".meldung").length >= 4, "Verlauf");
     await melde("Verlauf entschlüsselt und gezeigt");
-    await melde("Kerzen-Chart gezeichnet", document.querySelectorAll(".meldung svg .kerze-hoch").length >= 2);
+    await melde("Kerzen-Chart gezeichnet", document.querySelectorAll(".meldung.kauf svg .kerze-hoch").length >= 1);
+    await melde("Licht unter dem Kurs gemalt", [".licht canvas", ".fokus canvas"].every((x) => document.querySelector(x)?.width > 100), document.querySelector(".satz")?.textContent);
     await bis(() => finde(".trade"), "offener Trade");
     await foto("start");
     scrollTo(0, 640);
     await foto("start_unten");
     const vorher = scrollY;
     let spur = verfolge();
-    await tippe(".meldung", "KAUFEN");
+    await tippe(".meldung", "kaufen:");
     await bis(() => document.querySelector(".ganz .chart svg"), "großer Chart");
     await foto("signal");
     await melde("Geöffnete Meldung beginnt oben", scrollY < 5, `${Math.round(scrollY)} px · ${spur.join(" ")}`);
     spur = verfolge();
     await tippe("button", "Zurück");
-    await bis(() => finde("button.schnell", "Stand jetzt"), "wieder auf der Startseite");
+    await bis(() => finde("h1.satz"), "wieder auf der Startseite");
     await warte(2500);
     await melde("Zurück an dieselbe Stelle", Math.abs(scrollY - vorher) < 5, `${Math.round(vorher)} → ${Math.round(scrollY)} px · ${spur.join(" ")}`);
-    await tippe("button.schnell", "Stand jetzt");
+    await tippe("button.standknopf", "Stand");
     const t1 = performance.now();
-    await bis(() => finde(".karte", "Stand jetzt 17:05"), "Antwort", 60);   // der Simulator hat manchmal Aussetzer
+    await bis(() => finde("#blatt h2", "Stand jetzt"), "Antwort", 60);   // der Simulator hat manchmal Aussetzer
     await melde("Antwort auf eine Frage", true, `${((performance.now() - t1) / 1000).toFixed(1)} s`);
+    await foto("stand");
+    await tippe("#blatt .schliessen");
     await tippe("#leiste a", "Aktien");
     await bis(() => finde(".zeile"), "Aktien-Liste");
     await foto("aktien");

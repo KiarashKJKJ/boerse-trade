@@ -334,10 +334,12 @@ Trade Republic.**
 
 ### Die eigene App
 
-Eine Web-App für den Home-Bildschirm, ohne App Store. Sie zeigt alle Meldungen mit Kerzen-Charts zum
-Antippen, offene Trades mit laufendem Gewinn und Verlust, Live-Kurse und zu jeder Aktie, ab welchem Kurs es
-ein Signal gibt. Du kannst dem System Fragen stellen („Stand jetzt“, „News“, „Bilanz“ oder eine einzelne Aktie).
-Mitteilungen kommen direkt von Apple bzw. Google, etwa eine Sekunde nach dem Absenden.
+Eine Web-App für den Home-Bildschirm, ohne App Store. Ganz oben steht in einem Satz, wie du gerade stehst, darunter der
+Kurs dazu: Im Plus leuchtet er grünlich, im Minus rötlich. Dann kommen offene Trades mit laufendem Gewinn und Verlust und
+alle Meldungen mit Kerzen-Charts zum Antippen. Unter „Aktien“ stehen Live-Kurse und, ab welchem Kurs es ein Signal gibt.
+Der runde Knopf **Stand** unten rechts zeigt den Stand jetzt, die wichtigsten News und die Bilanz.
+Mitteilungen kommen direkt von Apple bzw. Google, etwa eine Sekunde nach dem Absenden. Neue Versionen holt sich die App
+beim Öffnen von selbst.
 
 **Einmal online stellen** (nur mit Variante B aus Abschnitt 11): im Repository **Settings → Pages → Source:
 „GitHub Actions“** wählen. Den Rest erledigt der Workflow `app.yml`: Er testet die App und veröffentlicht sie
@@ -366,8 +368,8 @@ Steht bei einer Mitteilung **„Möglicherweise Spam“**, ist das der Filter vo
 
 - *Eigenen Kauf eintragen:* Aktie antippen, unter dem Chart bei „Dein Schein“ die **ISIN aus Trade Republic** und deinen
   **Einsatz** eingeben. Knock-out, Aktienkurs und Hebel kommen von selbst und lassen sich überschreiben. Danach meldet das
-  System alle 5 Minuten deinen ungefähren Gewinn und warnt vor dem Knock-out, bis du „❌ Bin raus“ tippst. Unter einem
-  Kaufsignal genügt „✅ Bin drin“, die ISIN kannst du dort nachtragen. Ohne ISIN geht es auch: Knock-out selbst eintippen.
+  System alle 5 Minuten deinen ungefähren Gewinn und warnt vor dem Knock-out, bis du „Bin raus“ tippst. Unter einem
+  Kaufsignal genügt „Bin drin“, die ISIN kannst du dort nachtragen. Ohne ISIN geht es auch: Knock-out selbst eintippen.
   Geht unterwegs etwas verloren, schickt die App den Kauf von selbst noch einmal. Gebucht wird er nur einmal.
   Über Nacht bleibt er stehen, und am nächsten Handelstag fragt das System, ob du noch drin bist.
 - *Woher die Zahlen kommen:* aus dem öffentlichen Informationsblatt des Herausgebers (HSBC, Société Générale, UBS, Vontobel;
@@ -394,6 +396,8 @@ Steht bei einer Mitteilung **„Möglicherweise Spam“**, ist das der Filter vo
   und Antworten zurück, denn ntfy.sh nimmt nur 250 Nachrichten am Tag an, und die bleiben so für die Meldungen. Fallen
   Relays aus, genügen zwei andere; reicht das nicht, springt ntfy ein.
   `node werkzeuge/relays_messen.mjs --alle` zeigt, welche gerade taugen.
+- *Aussehen:* immer dunkel, auch wenn das Handy auf hell steht. Schrift ([Inter Tight](https://github.com/rsms/inter-tight)) und Symbole
+  ([Lucide](https://lucide.dev)) liegen in der App, sie lädt dafür nichts von fremden Servern.
 - *Charts:* Der große Kerzen-Chart auf der Aktien-Seite läuft live mit, mit Kerzen von 1 Minute bis 1 Tag. Darunter
   lässt sich der Chart von TradingView aufklappen, zum Zoomen und Zeichnen. Er hinkt 15 Minuten hinterher, denn für
   Live-Kurse in eingebauten Charts verlangen die Börsen Geld von jeder einzelnen Website. Zum Feierabend legt das System

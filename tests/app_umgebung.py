@@ -8,7 +8,7 @@ und ein System, das Meldungen schickt und Fragen beantwortet. Die Kurse sind aus
 Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "alle" (jede Art Meldung einmal), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
 passend zum Fokus jedes Handys), "nacht", "feierabend", "lage" (was zuletzt angekommen und verschickt ist), "verlieren NVDA" (der nächste
 Stand mit diesem Kauf geht verloren), "abreissen" (alle Leitungen), "github trödelt" und "github geht",
-"niemand da" (vom System kommt nichts mehr) und "wieder da", "ende".
+"niemand da" (vom System kommt nichts mehr) und "wieder da", "version neu2" (die App neu veröffentlichen), "ende".
 Ausgabe: "BEREIT <Adresse> <Code>", danach für jede Push-Mitteilung "PUSH <Inhalt>" und "FOKUS <Handy: Aktien>", sobald sich etwas ändert.
 """
 from __future__ import annotations
@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import secrets
 import sys
 import tempfile
@@ -350,6 +351,10 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             nachbau.still = relay.still = wort == "niemand da"
         elif wort == "verstummen":  # wie „abreissen“, nur dass die App davon nichts merkt
             relay.verstummen()
+        elif wort.startswith("version "):  # als wäre die App neu veröffentlicht: dieselbe App unter anderer Nummer, mit einem Merkmal zum Nachsehen
+            nummer, teil, blatt = wort.split()[1], seite / "sw.js", seite / "stil.css"
+            blatt.write_text(blatt.read_text(encoding="utf-8") + f"\n:root {{ --version: {nummer}; }}\n", encoding="utf-8")
+            teil.write_text(re.sub(r'(VERSION = )"[^"]*"', rf'\1"{nummer}"', teil.read_text(encoding="utf-8")), encoding="utf-8")
         elif wort in ("ntfy voll", "ntfy geht"):  # wie am 23.12.2026: Das Tageslimit ist verbraucht
             nachbau.voll = wort == "ntfy voll"
             app_kanal.notify.KONTINGENT.leer = False

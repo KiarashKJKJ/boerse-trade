@@ -83,12 +83,13 @@ export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
   const zeigeWerte = (k) => {
     if (!fassbar) return;
     zeile.replaceChildren();
-    const teile = [["", laeuft && k === letzte ? "● Live" : zeitpunkt(k.zeit, c.m)], ["Eröffnung", zahl(k.auf)], ["Hoch", zahl(k.hoch)], ["Tief", zahl(k.tief)], ["Schluss", zahl(k.zu)]];
-    for (const [name, wert] of teile) {
-      const t = document.createElement("span"), b = document.createElement("b");
-      if (name) t.append(name + " ");
+    const live = laeuft && k === letzte, tag = tagKurz.format(k.zeit), [wochentag, datum] = tag.split(", "), tage = c.m >= 1440;
+    for (const [name, wert] of [[live ? "Live" : tage ? wochentag : tag, tage ? datum : uhr.format(k.zeit)], ["Eröffnung", zahl(k.auf)], ["Hoch", zahl(k.hoch)], ["Tief", zahl(k.tief)], ["Schluss", zahl(k.zu)]]) {
+      const t = document.createElement("div"), kopf = document.createElement("small"), b = document.createElement("b");
+      if (name === "Live") kopf.className = "live";
+      kopf.textContent = name;
       b.textContent = wert;
-      t.append(b);
+      t.append(kopf, b);
       zeile.append(t);
     }
   };
@@ -204,7 +205,7 @@ export function kerzenChart(c, { hoehe = 190, fassbar = false } = {}) {
 
     // Schilder zeichnen (zuletzt, damit sie obenauf liegen)
     for (const q of schilder) {
-      bild.append(s("rect", { x: rechts + 2, y: q.y - 8, width: axe - 3, height: 16, rx: 4, class: `schild s-${q.art}` }), wort(beschriftung(q.name, q.p), rechts + 2 + (axe - 3) / 2, q.y + 3.8, `schild-text t-${q.art}`, "middle"));
+      bild.append(s("rect", { x: rechts + 2, y: q.y - 8, width: axe - 3, height: 16, rx: 8, class: `schild s-${q.art}` }), wort(beschriftung(q.name, q.p), rechts + 2 + (axe - 3) / 2, q.y + 3.8, `schild-text t-${q.art}`, "middle"));
     }
 
     // Zeitachse
