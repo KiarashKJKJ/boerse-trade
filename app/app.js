@@ -227,7 +227,9 @@ function trade(p) {
     el("div", { class: "skala-text" }, el("span", null, "Stop ", el("b", null, zahl(p.st))), el("span", null, "Kauf ", el("b", null, zahl(p.e))), el("span", null, "Ziel ", el("b", null, zahl(p.z)))),
     p.ko ? live(el("p", { class: "leise" }), p.s, (e, k) => {
       const weg = (k?.kurs ?? p.k) / p.ko - 1, durch = p.r === "SHORT" ? weg >= 0 : weg <= 0;
-      e.textContent = `Knock-out bei ${zahl(p.ko)} ${p.w} – ` + (durch ? "erreicht, der Schein ist damit wertlos" : `noch ${zahl(Math.abs(weg) * 100, 1)} % entfernt`);
+      e.textContent = `Knock-out bei ${zahl(p.ko)} ${p.w} – ` + (!durch ? `noch ${zahl(Math.abs(weg) * 100, 1)} % entfernt`
+        : systemLaeuft() && z.stand.ph === "offen" ? "erreicht, der Schein ist damit wertlos"
+          : `der Kurs steht gerade ${p.r === "SHORT" ? "darüber" : "darunter"}. Meist zählt dafür nur die Zeit, in der die Börse offen hat.`);
     }) : null,
     schein?.i && el("p", { class: "leise" }, `Dein Schein: ${[schein.hs, schein.i].filter(Boolean).join(" · ")}`));
 }
@@ -320,7 +322,8 @@ function fokusReihe() {
 }
 
 // ---------------------------------------------------------------- Eigene Käufe (der Stand enthält die von allen Handys, „an“ sagt, zu welchem sie gehören)
-const eigene = () => (standFrisch() ? (z.stand.dr || []).filter((x) => x.an && x.an === z.kennung.slice(0, 6)) : []);
+// Auch aus einem alten Stand: Schläft das System, bist du ja trotzdem noch drin
+const eigene = () => (z.stand?.dr || []).filter((x) => x.an && x.an === z.kennung.slice(0, 6));
 const selbstDrin = (s) => eigene().find((x) => x.s === s) || null;
 const selbstGekauft = () => (eigene().length ? el("section", null, el("h3", { class: "tag" }, "Selbst gekauft"), eigene().map(trade)) : null);
 

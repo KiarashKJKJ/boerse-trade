@@ -358,6 +358,7 @@ kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die A
   System alle 5 Minuten deinen ungefähren Gewinn und warnt vor dem Knock-out, bis du „❌ Bin raus“ tippst. Unter einem
   Kaufsignal genügt „✅ Bin drin“, die ISIN kannst du dort nachtragen. Ohne ISIN geht es auch: Knock-out selbst eintippen.
   Geht unterwegs etwas verloren, schickt die App den Kauf von selbst noch einmal. Gebucht wird er nur einmal.
+  Über Nacht bleibt er stehen, und am nächsten Handelstag fragt das System, ob du noch drin bist.
 - *Woher die Zahlen kommen:* aus dem öffentlichen Informationsblatt des Herausgebers (HSBC, Société Générale, UBS, Vontobel;
   andere Knock-outs hat Trade Republic nicht) und, wenn das Blatt älter ist, aus dem Wertpapierregister der EU
   ([ESMA](https://registers.esma.europa.eu/publication/)). Das dauert ein paar Sekunden. Der Hebel ist gerechnet und
@@ -712,7 +713,7 @@ node tests/app_dauerprobe.cjs chromium 60        # eine Minute lang auf zwei Han
 node tests/app_dauerprobe.cjs chromium 60 ausfaelle   # dasselbe, aber unterwegs geht ständig etwas verloren
 ```
 
-Rund 900 Tests, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,
+Rund 1.260 Tests, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,
 Verschlüsselung (auch gegen das Beispiel aus dem Web-Push-Standard), ntfy (es geht nie eine echte Nachricht
 raus) und ein komplett simulierter Handelstag. Bei jeder Änderung prüft der Workflow `app.yml` das alles auf
 GitHub, dazu die App in Chromium, im Kern von Safari und im iPhone-Simulator sowie einen echten Push.
