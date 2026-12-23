@@ -1,6 +1,7 @@
 // Echtes Android (werkzeuge/android_starten.sh): den Link mit Code in Chrome öffnen, die App installieren, vom Startbildschirm starten,
-// Mitteilungen erlauben und eine echte Mitteilung bekommen. Danach der Umweg über die Einstellungen, den die App bei Problemen empfiehlt.
-// Tippt wie ein Finger auf das, was zu lesen ist, auch in den Fenstern von Android, und schreibt deren Wortlaut ins Protokoll.
+// die Frage nach den Mitteilungen wegwischen, erlauben und ablehnen, eine echte Mitteilung bekommen und den Weg über die Einstellungen gehen,
+// den die App bei Problemen empfiehlt. Tippt wie ein Finger auf das, was zu lesen ist, auch in den Fenstern von Android, und schreibt deren
+// Wortlaut ins Protokoll.
 //
 //   node tests/app_android.cjs <Ordner für Bilder>
 const { execFileSync, spawn } = require("node:child_process");
@@ -10,10 +11,12 @@ const readline = require("node:readline");
 
 const [bilder = ""] = process.argv.slice(2);
 const CHROME = "com.android.chrome", TOR = 9333, beginn = Date.now();
+const JA = /^(Zulassen|Allow)$/i, NEIN = /^(Nicht zulassen|Don.t allow)$/i;
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const adb = (...a) => execFileSync("adb", a.map(String), { encoding: "utf8", maxBuffer: 1e8, timeout: 45000, stdio: ["ignore", "pipe", "pipe"] });
 const versuche = (tun, sonst = "") => { try { return tun(); } catch { return sonst; } };
 const sage = (text) => console.log(`${((Date.now() - beginn) / 1000).toFixed(0).padStart(4)} s  ${text}`);
+const seitWann = (t) => `${((Date.now() - t) / 1000).toFixed(1)} s`;
 const pruefungen = [];
 function pruefe(was, ok, info = "") {
   pruefungen.push(Boolean(ok));
@@ -34,17 +37,18 @@ function bild(name) {
 }
 const klartext = (t) => t.replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(n)).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim();
 function lesen() {
-  versuche(() => adb("shell", "uiautomator", "dump", "/sdcard/sicht.xml"));
-  return [...versuche(() => adb("exec-out", "cat", "/sdcard/sicht.xml")).matchAll(/<node [^>]*>/g)].map(([k]) => {
+  const roh = versuche(() => adb("exec-out", "rm -f /sdcard/sicht.xml; uiautomator dump /sdcard/sicht.xml > /dev/null 2>&1; cat /sdcard/sicht.xml"));
+  return [...roh.matchAll(/<node [^>]*>/g)].map(([k]) => {
     const was = (name) => (k.match(new RegExp(` ${name}="([^"]*)"`)) || [])[1] || "", [x1, y1, x2, y2] = (was("bounds").match(/\d+/g) || [0, 0, 0, 0]).map(Number);
     return { text: klartext(was("text") || was("content-desc")), wer: was("package"), an: was("checked") === "true", schalter: was("checkable") === "true", x: (x1 + x2) >> 1, y: (y1 + y2) >> 1 };
   });
 }
-const worte = (liste, wer) => liste.filter((k) => k.text && (!wer || wer.test(k.wer))).map((k) => k.text).join(" | ").slice(0, 900);
+const worte = (liste, wer) => liste.filter((k) => k.text && (!wer || wer.test(k.wer))).map((k) => k.text).join(" | ").slice(0, 700);
 const antippen = (k) => adb("shell", "input", "tap", k.x, k.y);
+const taste = (name) => adb("shell", "input", "keyevent", name);
 /** Wartet, bis etwas davon auf dem Bildschirm steht, und tippt darauf. */
-async function tippe(muster, sekunden = 20, wer = null) {
-  const k = await bis(() => lesen().find((x) => muster.test(x.text) && (!wer || wer.test(x.wer))), sekunden);
+async function tippe(muster, sekunden = 15) {
+  const k = await bis(() => lesen().find((x) => muster.test(x.text)), sekunden);
   if (k) antippen(k);
   return k;
 }
@@ -54,20 +58,22 @@ class Seite {
   constructor(ws) { this.ws = ws; this.nr = 0; this.offen = new Map(); ws.onmessage = (e) => { const m = JSON.parse(e.data); this.offen.get(m.id)?.(m); this.offen.delete(m.id); }; }
   static async an(ziel) {
     const ws = new WebSocket(ziel.webSocketDebuggerUrl.replace(/ws:\/\/[^/]*/, `ws://127.0.0.1:${TOR}`));
-    await new Promise((ja, nein) => { ws.onopen = ja; ws.onerror = () => nein(new Error("keine Verbindung zur Seite")); });
+    await Promise.race([new Promise((ja, nein) => { ws.onopen = ja; ws.onerror = () => nein(new Error("keine Verbindung zur Seite")); }), warte(3000).then(() => { throw new Error("keine Verbindung zur Seite"); })]);
     return new Seite(ws);
   }
-  rufe(methode, daten = {}) {
+  rufe(methode, daten = {}, geduld = 8000) {
     const id = ++this.nr;
     this.ws.send(JSON.stringify({ id, method: methode, params: daten }));
-    return Promise.race([new Promise((r) => this.offen.set(id, r)), warte(20000).then(() => ({ error: { message: methode + ": keine Antwort" } }))]).then((m) => { if (m.error) throw new Error(m.error.message); return m.result; });
+    return Promise.race([new Promise((r) => this.offen.set(id, r)), warte(geduld).then(() => ({ error: { message: methode + ": keine Antwort" } }))]).then((m) => { if (m.error) throw new Error(m.error.message); return m.result; });
   }
-  async wert(ausdruck) {
-    const r = await this.rufe("Runtime.evaluate", { expression: ausdruck, awaitPromise: true, returnByValue: true });
+  async wert(ausdruck, geduld) {
+    const r = await this.rufe("Runtime.evaluate", { expression: ausdruck, awaitPromise: true, returnByValue: true }, geduld);
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
     return r.result.value;
   }
-  text() { return this.wert("document.body.innerText.replace(/\\s*\\n+\\s*/g, ' | ')"); }
+  text() { return this.wert("document.body.innerText.replace(/\\s*\\n+\\s*/g, ' | ')").catch((e) => `(${e.message})`); }
+  erlaubnis() { return this.wert("Notification.permission").catch((e) => `(${e.message})`); }
+  angemeldet() { return this.wert("navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then((x) => x && x.endpoint.split('/')[2])"); }
   /** Mit dem Finger auf einen Knopf der Seite. */
   async tippe(wort) {
     const p = await this.wert(`(() => { const k = [...document.querySelectorAll("button, a, summary")].find((x) => x.innerText.includes(${JSON.stringify(wort)})); if (!k) return null; k.scrollIntoView({ block: "center" }); const r = k.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
@@ -76,22 +82,51 @@ class Seite {
     await this.rufe("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     return true;
   }
+  /** Was die App selbst aufgeschrieben hat: ihr Prüfbericht ohne Code. */
+  async bericht() {
+    await this.wert('location.hash = "#mitteilungen"');
+    return (await bis(() => this.wert('document.querySelector(".bericht")?.textContent'), 5)) || this.text();
+  }
   zu() { this.ws.close(); }
 }
 async function seite(adresse, installiert, sekunden = 40) {
   return bis(async () => {
-    const ziele = await (await fetch(`http://127.0.0.1:${TOR}/json`)).json();
+    const ziele = await (await fetch(`http://127.0.0.1:${TOR}/json`, { signal: AbortSignal.timeout(4000) })).json();
     for (const ziel of ziele.filter((x) => x.type === "page" && x.url.startsWith(adresse))) {
-      const s = await Seite.an(ziel);
-      if ((await s.wert('matchMedia("(display-mode: standalone)").matches')) === installiert && (await s.wert("document.visibilityState")) === "visible") return s;
-      s.zu();
+      const s = await Seite.an(ziel).catch(() => null);
+      if (s && await s.wert(`matchMedia("(display-mode: standalone)").matches === ${installiert} && document.visibilityState === "visible"`, 2500).catch(() => false)) return s;
+      s?.zu();
     }
     return null;
   }, sekunden);
 }
 const pakete = () => versuche(() => adb("shell", "pm", "list", "packages")).split("\n").map((z) => z.replace("package:", "").trim());
-const starten = (paket) => adb("shell", "monkey", "-p", paket, "-c", "android.intent.category.LAUNCHER", "1");
 const mitteilungen = () => versuche(() => adb("shell", "dumpsys", "notification", "--noredact")).split("\n").filter((z) => /android\.title=/.test(z)).map((z) => z.replace(/.*android\.title=\w* ?\(?/, "").replace(/\)$/, "").trim());
+
+/** Das Symbol „Signale“ auf dem Startbildschirm, notfalls auf einer weiteren Seite oder in der Liste aller Apps. */
+async function symbol() {
+  taste("HOME");
+  await warte(1500);
+  for (const wohin of ["Startbildschirm", "nächste Seite", "Liste aller Apps"]) {
+    const k = lesen().find((x) => x.text === "Signale");
+    if (k) return { ...k, wo: wohin };
+    if (wohin === "Startbildschirm") adb("shell", "input", "swipe", 900, 1100, 150, 1100, 200);
+    else { taste("HOME"); await warte(800); adb("shell", "input", "swipe", 540, 1900, 540, 500, 200); }
+    await warte(1500);
+  }
+  return null;
+}
+async function oeffnen(adresse) {
+  const k = await symbol();
+  if (!k) return null;
+  antippen(k);
+  return seite(adresse, true, 40);
+}
+/** Auf die Frage von Android warten: was dort steht und wie lange es gedauert hat. */
+async function frage(sekunden = 15) {
+  const seit = Date.now(), liste = await bis(() => { const l = lesen(); return l.some((x) => JA.test(x.text)) && l; }, sekunden, 200);
+  return liste && { ja: liste.find((x) => JA.test(x.text)), nein: liste.find((x) => NEIN.test(x.text)), text: `${seitWann(seit)} · ${worte(liste)}` };
+}
 
 (async () => {
   const kind = spawn("python3", [path.join(__dirname, "app_umgebung.py"), "0", "--echt"], { stdio: ["pipe", "pipe", "inherit"] });
@@ -111,87 +146,109 @@ const mitteilungen = () => versuche(() => adb("shell", "dumpsys", "notification"
   if (!s) { bild("keine_seite"); sage("Zu sehen: " + worte(lesen())); throw new Error("Chrome zeigt die Seite nicht"); }
   pruefe("Link in Chrome: Die App lädt zum Installieren ein", await bis(async () => (await s.text()).includes("Hol dir die App"), 20));
   await bis(() => s.wert('Speicher.wert("schluessel").then(Boolean)'), 20);
-  bild("link");
   const knopf = await bis(async () => (await s.text()).includes("App installieren"), 15);
   sage(`Knopf „App installieren“: ${knopf ? "da" : "fehlt"} · ${(await s.text()).slice(0, 300)}`);
-  sage("Fenster beim Öffnen: " + worte(lesen(), /android|chrome/));
 
-  // 2. Installieren
+  // 2. Installieren. Ein frisches Chrome will vorher für sich selbst Benachrichtigungen: „Nein, danke“, denn das darf unserer App nicht schaden.
   const vorher = pakete();
   if (knopf) await s.tippe("App installieren");
   else { await tippe(/^(Google Chrome anpassen|Weitere Optionen|Customi[sz]e|More options)/i, 10); await tippe(/Startbildschirm|App installieren|Home screen|Install app/i, 10); }
-  await warte(1500);
-  sage("Frage beim Installieren: " + worte(lesen(), /android|chrome/));
-  bild("installieren");
-  await tippe(/^(Installieren|Hinzufügen|Install|Add)$/i, 15);
-  const neu = await bis(() => pakete().find((p) => !vorher.includes(p)), 90);
-  sage("Neue App auf dem Handy: " + (neu || "keine, nur eine Verknüpfung") + " · zu sehen: " + worte(lesen(), /android|chrome/));
+  const getippt = await bis(() => {
+    const l = lesen(), eigene = l.find((x) => /^(Nein, danke|No thanks)$/i.test(x.text)), ja = l.find((x) => /^(Installieren|Hinzufügen|Install|Add)$/i.test(x.text));
+    if (eigene || ja) { sage("Fenster beim Installieren: " + worte(l)); bild(eigene ? "chrome_fragt" : "installieren"); antippen(eigene || ja); }
+    return ja;
+  }, 45, 1000);
+  if (!getippt) { bild("kein_installieren"); sage("Zu sehen: " + worte(lesen())); }
+  const los = Date.now(), neu = await bis(() => pakete().find((p) => !vorher.includes(p)), 90, 1500);
+  sage(neu ? `Als richtige App installiert nach ${seitWann(los)}: ${neu}` : "Keine richtige App, höchstens eine Verknüpfung · zu sehen: " + worte(lesen()));
   bild("installiert");
+  await tippe(/^(Automatisch hinzufügen|Zum Startbildschirm hinzufügen|Add automatically|Add to home screen)$/i, neu ? 1 : 5);
 
   // 3. Vom Startbildschirm öffnen
-  adb("shell", "input", "keyevent", "HOME");
-  await warte(1500);
-  if (neu) starten(neu);
-  else { await tippe(/^Signale$/, 15); }
-  const a = await seite(adresse, true, 60);
+  const icon = await symbol();
+  bild("startbildschirm");
+  if (!pruefe("Das Symbol „Signale“ ist auf dem Handy", icon, icon ? icon.wo : worte(lesen()))) throw new Error("Kein Symbol");
+  antippen(icon);
+  let a = await seite(adresse, true, 60);
+  if (!pruefe("Vom Symbol aus geöffnet, ohne Leiste vom Browser", a)) { sage("Zu sehen: " + worte(lesen())); throw new Error("Die installierte App geht nicht auf"); }
+  pruefe("Beim ersten Öffnen fehlt nur noch „Mitteilungen erlauben“", await bis(async () => (await a.text()).includes("Mitteilungen erlauben"), 25), `${await a.erlaubnis()} · ${(await a.text()).slice(0, 160)}`);
   bild("geoeffnet");
-  if (!pruefe("Vom Startbildschirm geöffnet, ohne Leiste vom Browser", a)) { sage("Zu sehen: " + worte(lesen())); throw new Error("Die installierte App geht nicht auf"); }
-  pruefe("Beim ersten Öffnen fehlt nur noch „Mitteilungen erlauben“", await bis(async () => (await a.text()).includes("Mitteilungen erlauben"), 25), (await a.text()).slice(0, 160));
-  sage("Erlaubnis vorher: " + (await a.wert("Notification.permission")));
 
-  // 4. Die Frage von Android
-  await a.wert("window.angemeldet = 0; navigator.serviceWorker.ready.then((r) => { const t = Date.now(); const n = setInterval(async () => { if (await r.pushManager.getSubscription()) { window.angemeldet = Date.now() - t; clearInterval(n); } }, 200); }); 1");
-  const los = Date.now();
+  // 4. Die Frage von Android wegwischen: Das darf nicht endlos laden
   await a.tippe("Mitteilungen erlauben");
-  const frage = await bis(() => { const k = lesen(); return k.some((x) => /^(Zulassen|Allow)$/i.test(x.text)) && k; }, 25, 200);
-  pruefe("Android fragt nach den Mitteilungen", frage, frage ? `${((Date.now() - los) / 1000).toFixed(1)} s · ${worte(frage)}` : `Zu sehen: ${worte(lesen())}`);
+  let f = await frage();
+  pruefe("Android fragt nach den Mitteilungen", f, f ? f.text : `Zu sehen: ${worte(lesen())}`);
   bild("frage");
-  if (frage) antippen(frage.find((x) => /^(Zulassen|Allow)$/i.test(x.text)));
-  const getippt = Date.now();
-  const erlaubt = await bis(async () => (await a.wert("Notification.permission")) === "granted", 15, 200);
-  pruefe("Erlaubt", erlaubt, `${((Date.now() - getippt) / 1000).toFixed(1)} s nach „Zulassen“`);
-  const abo = await bis(() => a.wert("navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then((x) => x && x.endpoint.split('/')[2])"), 60);
-  pruefe("Google hat das Handy angemeldet", abo, abo ? `${((Date.now() - getippt) / 1000).toFixed(1)} s, über ${abo}` : (await a.text()).slice(0, 300));
+  if (f) {
+    taste("BACK");
+    const t = Date.now(), ruhig = await bis(async () => !(await a.wert('document.querySelector(".dreher")?.checkVisibility()')), 25);
+    await warte(1000);
+    pruefe("Frage weggewischt: Es dreht sich nichts mehr", ruhig, `${seitWann(t)} · ${await a.erlaubnis()} · ${(await a.text()).slice(0, 260)}`);
+    bild("weggewischt");
+    sage("Prüfbericht: " + (await a.bericht()).replace(/\n/g, " | "));
+    await warte(500);
+    bild("hilfe");
+
+    // 5. Noch einmal, jetzt erlauben
+    sage("Knöpfe: " + await a.wert('[...document.querySelectorAll("button")].map((x) => x.innerText.trim()).join(" | ")'));
+    await a.tippe("Mitteilungen erlauben") || await a.tippe("Noch einmal versuchen");
+    f = await frage();
+    pruefe("Zweiter Versuch: Android fragt wieder", f, f ? f.text : `Zu sehen: ${worte(lesen())}`);
+  }
+  if (f) antippen(f.ja);
+  const erlaubt = Date.now(), abo = await bis(() => a.angemeldet(), 60);
+  pruefe("Google hat das Handy angemeldet", abo, abo ? `${seitWann(erlaubt)} nach „Zulassen“, über ${abo}` : `${await a.erlaubnis()} · ${(await a.text()).slice(0, 300)}`);
   const da = await bis(() => mitteilungen().find((t) => t.includes("Verbunden!")), 60);
-  pruefe("Echte Mitteilung ist angekommen", da, da ? `${((Date.now() - getippt) / 1000).toFixed(1)} s nach „Zulassen“` : `Auf dem Handy: ${mitteilungen().join(" | ") || "keine"}`);
-  await warte(1500);
-  sage("Seite danach: " + (await a.text()).slice(0, 200));
-  bild("danach");
+  pruefe("Echte Mitteilung ist angekommen", da, da ? `${seitWann(erlaubt)} nach „Zulassen“` : `Auf dem Handy: ${mitteilungen().join(" | ") || "keine"}`);
+  sage("Prüfbericht: " + (await a.bericht()).replace(/\n/g, " | "));
   adb("shell", "cmd", "statusbar", "expand-notifications");
-  await warte(1500);
+  await warte(2000);
   bild("mitteilung");
   adb("shell", "cmd", "statusbar", "collapse");
 
-  // 5. Der Weg über die Einstellungen: Erlaubnis weg, von Hand wieder einschalten, App neu öffnen
+  // 6. Ablehnen und dann den Weg gehen, den die App zeigt: Symbol gedrückt halten → App-Info → Benachrichtigungen → neu öffnen
   if (neu && abo) {
     a.zu();
+    taste("HOME");
     adb("shell", "am", "force-stop", CHROME);
     versuche(() => adb("shell", "pm", "revoke", neu, "android.permission.POST_NOTIFICATIONS"));
     versuche(() => adb("shell", "pm", "clear-permission-flags", neu, "android.permission.POST_NOTIFICATIONS", "user-set", "user-fixed"));
-    starten(neu);
-    const b = await seite(adresse, true, 60);
-    await warte(6000);
-    sage(`Ohne Erlaubnis geöffnet: ${await b.wert("Notification.permission")} · ${(await b.text()).slice(0, 220)}`);
-    b.zu();
-    adb("shell", "am", "start", "-a", "android.settings.APPLICATION_DETAILS_SETTINGS", "-d", `package:${neu}`);
+    a = await oeffnen(adresse);
+    await warte(5000);
+    sage(`Ohne Erlaubnis geöffnet: ${await a.erlaubnis()} · ${(await a.text()).slice(0, 260)}`);
+    await a.wert('location.hash = "#mitteilungen"');
+    await warte(800);
+    await a.tippe("Mitteilungen erlauben") || await a.tippe("Noch einmal versuchen");
+    f = await frage(12);
+    sage(f ? "Frage: " + f.text : "Keine Frage · zu sehen: " + worte(lesen()));
+    if (f) antippen(f.nein);
     await warte(2500);
-    sage("App-Info: " + worte(lesen(), /settings/));
+    const hilfe = await a.text();
+    pruefe("Abgelehnt: Die App zeigt den Weg über die Einstellungen", /App-Info/.test(hilfe) && /ausgeschaltet/.test(hilfe), `${await a.erlaubnis()} · ${hilfe.slice(0, 400)}`);
+    bild("abgelehnt");
+    a.zu();
+    const k = await symbol();
+    adb("shell", "input", "swipe", k.x, k.y, k.x, k.y, 1200);
+    await warte(1500);
+    sage("Symbol gedrückt halten: " + worte(lesen()));
+    bild("gedrueckt");
+    const info = await tippe(/^(App-Info|App info)$/i, 6);
+    await warte(2500);
+    sage("App-Info: " + worte(lesen()));
     bild("app_info");
-    const zeile = await tippe(/^(Benachrichtigungen|Notifications)$/, 10);
+    const zeile = await tippe(/^(Benachrichtigungen|Notifications)$/, 8);
     await warte(2500);
     const liste = lesen(), schalter = liste.find((x) => x.schalter);
-    sage("Benachrichtigungen: " + worte(liste, /settings/));
+    sage("Benachrichtigungen: " + worte(liste));
     bild("einstellungen");
-    pruefe("Einstellungen: „App-Info“ → „Benachrichtigungen“ hat einen Schalter", zeile && schalter && !schalter.an);
+    pruefe("Wie beschrieben: gedrückt halten → „App-Info“ → „Benachrichtigungen“ → Schalter", info && zeile && schalter && !schalter.an);
     if (schalter) antippen(schalter);
     await warte(1500);
     bild("eingeschaltet");
-    adb("shell", "input", "keyevent", "HOME");
-    adb("shell", "am", "force-stop", CHROME);
-    starten(neu);
-    const c = await seite(adresse, true, 60), auf = Date.now();
-    const wieder = c && await bis(() => c.wert("navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then(Boolean)"), 40);
-    pruefe("Neu geöffnet: Die App meldet sich von selbst an", wieder, `${((Date.now() - auf) / 1000).toFixed(1)} s · ${c ? (await c.text()).slice(0, 160) : "geht nicht auf"}`);
+    const b = await oeffnen(adresse), auf = Date.now();
+    const wieder = b && await bis(() => b.angemeldet(), 45);
+    pruefe("Neu geöffnet: Die App meldet sich von selbst an", wieder, `${seitWann(auf)} · ${b ? `${await b.erlaubnis()} · ${(await b.text()).slice(0, 200)}` : "geht nicht auf"}`);
+    if (b) sage("Prüfbericht: " + (await b.bericht()).replace(/\n/g, " | "));
     bild("wieder_da");
   }
   kind.stdin.write("ende\n");

@@ -30,7 +30,7 @@ if ! timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_complete
   exit 1
 fi
 adb shell settings put global hide_error_dialogs 1   # auf dem langsamen Rechner sonst öfter „… reagiert nicht“ mitten im Bild
-for app in com.android.chrome com.google.android.permissioncontroller com.android.settings; do   # Deutsch je App, das ganze Handy umstellen dürfte nur root
+for app in com.android.{chrome,settings,systemui,vending} com.google.android.{permissioncontroller,apps.nexuslauncher}; do   # Deutsch je App, das ganze Handy umstellen dürfte nur root
   adb shell cmd locale set-app-locales "$app" --user 0 --locales de-DE || true
 done
 echo "Läuft nach ${SECONDS} s: Android $(adb shell getprop ro.build.version.release)"
