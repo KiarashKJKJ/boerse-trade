@@ -12,7 +12,8 @@ name: Börsen-Signale
 
 on:
   schedule:
-    - cron: "35 4 * * 1-5"     # Mo–Fr früh: wartet bis 6:30 Uhr und startet dann pünktlich
+    - cron: "35 2,3,4 * * 1-5" # Mo–Fr früh: wartet bis 6:30 Uhr und startet dann pünktlich. Mehrmals und so zeitig,
+                               # weil GitHub oft über eine Stunde zu spät dran ist oder einen Start ganz auslässt
     - cron: "5 5-20 * * 1-5"   # Mo–Fr stündlich: startet den Dauerlauf, falls gerade keiner läuft
     - cron: "17 9 * * 0"       # Sonntag: Backtest auffrischen (Kennzahlen je Aktie)
   workflow_dispatch:

@@ -74,9 +74,9 @@ def handelszeit(jetzt: datetime) -> bool:
 
 
 def zu_frueh(jetzt: datetime) -> float:
-    """Sekunden bis zum Beginn um 6:30 Uhr, wenn er nah ist (höchstens 90 Minuten), sonst 0."""
+    """Sekunden bis zum Beginn um 6:30 Uhr, wenn er nah ist (höchstens drei Stunden), sonst 0."""
     rest = (jetzt.replace(hour=6, minute=30, second=0, microsecond=0) - jetzt).total_seconds()
-    return rest if jetzt.weekday() < 5 and 0 < rest <= 5400 else 0
+    return rest if jetzt.weekday() < 5 and 0 < rest <= 10800 else 0
 
 
 def uebergabe_moeglich(jetzt: datetime) -> bool:
@@ -219,6 +219,8 @@ def main(argv: list[str] | None = None) -> int:
         engine.speichern()
     intervall = max(0.5, float(cfg["live"]["intervall_minuten"])) * 60
     takt = max(1.0, float(cfg["live"].get("takt_sekunden", 4)))
+    while args.dauer_minuten and zu_frueh(datetime.now(BERLIN)) > 900:  # die Quellen erst eine Viertelstunde vorher abfragen
+        time.sleep(60)
     live_dienste(cfg, engine)
     if args.dauer_minuten:
         return dauerlauf(cfg, engine, args.dauer_minuten, intervall, sofort=args.jetzt, takt=takt)

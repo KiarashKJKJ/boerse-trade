@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1166,11 +1167,54 @@ def test_dauerlauf_wartet_morgens_auf_den_beginn(tmp_path, monkeypatch):
 
     laufen()
     assert ticks[0] == "06:30:00" and len(ticks) == 30
+    ticks.clear()
+    zeit[0] = datetime(2026, 12, 10, 3, 35, tzinfo=BERLIN)
+    laufen()
+    assert ticks[0] == "06:30:00" and len(ticks) == 30
     for zu_weit_weg in (datetime(2026, 12, 10, 3, 0, tzinfo=BERLIN), datetime(2026, 12, 12, 6, 0, tzinfo=BERLIN)):  # nachts, Samstag
         ticks.clear()
         zeit[0] = zu_weit_weg
         laufen()
         assert ticks == [] and zeit[0] == zu_weit_weg
+
+
+def test_zeitplan_startet_jeden_morgen_rechtzeitig():
+    """GitHub ist morgens 65 bis 85 Minuten zu spät dran. Trotzdem muss im Winter und im Sommer um 6:30 Uhr jemand bereitstehen,
+    und kein Lauf darf durch das Warten an die Zeitgrenze des Workflows stoßen."""
+    import live
+    plan = yaml.safe_load((Path(__file__).parents[1] / ".github/workflows/signale.yml").read_text(encoding="utf-8"))
+    zeiten = [e["cron"].split() for e in plan[True]["schedule"]]  # YAML liest „on“ als True
+    starts = [(int(h), int(m)) for m, h, *_, tage in zeiten if tage == "1-5" and "-" not in h for h in h.split(",")]
+    grenze = plan["jobs"]["lauf"]["timeout-minutes"]
+    for tag in (datetime(2026, 12, 10, tzinfo=timezone.utc), datetime(2026, 7, 9, tzinfo=timezone.utc)):
+        for spaet in (0, 65, 85):
+            da = [(tag + timedelta(hours=h, minutes=m + spaet)).astimezone(BERLIN) for h, m in starts]
+            assert any(live.zu_frueh(t) for t in da), f"{tag:%B}, {spaet} Minuten Verspätung: niemand wartet auf 6:30 Uhr"
+            for t in da:
+                assert live.zu_frueh(t) or live.handelszeit(t), f"{t:%d.%m. %H:%M} wäre umsonst gestartet"
+                assert live.zu_frueh(t) / 60 + 115 < grenze - 20
+
+
+def test_dauerlauf_fragt_die_quellen_erst_kurz_vor_beginn_ab(monkeypatch):
+    """Wer schon um 3:35 Uhr dran ist, wartet still und startet Kurse, Nachrichten und App-Verbindung um 6:15 Uhr."""
+    import live
+    zeit, gestartet = [datetime(2026, 12, 10, 3, 35, tzinfo=BERLIN)], []
+
+    class Uhr(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return zeit[0]
+
+    monkeypatch.setattr(live, "datetime", Uhr)
+    monkeypatch.setattr(live.time, "sleep", lambda s: zeit.__setitem__(0, zeit[0] + timedelta(seconds=s)))
+    monkeypatch.setattr(live, "lade_config", lambda pfad: {"live": {"intervall_minuten": 1}})
+    monkeypatch.setattr(live, "LiveEngine", lambda cfg: SimpleNamespace(ki=SimpleNamespace(hinweis="")))
+    monkeypatch.setattr(live, "status_zeile", lambda cfg, engine: "")
+    monkeypatch.setattr(live, "live_dienste", lambda cfg, engine: gestartet.append(f"{zeit[0]:%H:%M}"))
+    monkeypatch.setattr(live, "dauerlauf", lambda *a, **k: 0)
+    assert live.main(["--dauer-minuten", "115"]) == 0 and gestartet == ["06:15"]
+    zeit[0] = datetime(2026, 12, 10, 14, 0, tzinfo=BERLIN)
+    assert live.main(["--dauer-minuten", "115"]) == 0 and gestartet == ["06:15", "14:00"]
 
 
 def test_dauerlauf_wechselt_nicht_rund_um_den_us_start(tmp_path, monkeypatch):
