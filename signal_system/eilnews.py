@@ -24,7 +24,7 @@ from urllib.parse import quote_plus
 
 import requests
 
-from . import amtlich, firmenzahlen, konjunktur, marktnews
+from . import amtlich, chefs, firmenzahlen, konjunktur, marktnews
 from .config import FOKUS_VORGABE, schwerpunkt
 from .data import USER_AGENT
 from .news import Meldung, _passt, ist_feed, parse_rss, suchbegriff
@@ -110,7 +110,7 @@ class Klasse:
     name: str       # so steht es in der Meldung
     wirkung: int    # 3 = bewegt den Kurs fast sicher, 2 = oft, 1 = nur, wenn der Kurs auch reagiert
     richtung: int   # +1 eher gut, −1 eher schlecht, 0 offen
-    muster: re.Pattern
+    muster: re.Pattern | chefs.Muster
 
 
 def _k(name: str, wirkung: int, richtung: int, muster: str) -> Klasse:
@@ -216,13 +216,17 @@ KLASSEN = (
                                          r"\bdelisting (?:notice|warning|risk)\b|\bnon-?compliance (?:notice|letter)\b|\bbilanz(?:fälsch|skandal|problem|betrug|korrektur|unregelmäßig)\w*|"
                                          r"\bverschiebt\b.{0,30}\b(?:quartalsbericht|jahresbericht|geschäftsbericht|quartalszahlen|bilanz)\b"),
     _k("Vorläufige Zahlen", 3, 0, r"\bpreliminary\b.{0,40}\b(?:results|revenues?|earnings|sales)\b|\bpre-?announc\w+\b|\bvorläufige\w*\b.{0,30}\b(?:zahlen|ergebnisse|umsatz)\b"),
-    _k("Chef kehrt zurück", 2, 1, rf"\b(?:reinstat|rehir)\w*\b.{{0,50}}\b{_CHEF}\b|\b{_CHEF}\b.{{0,40}}\b(?:reinstated|returns?|is back|kehrt zurück)\b|\b(?:returns?|back) as {_CHEF}\b|\bbrings? back\b.{{0,40}}\b{_CHEF}\b"),
+    Klasse(chefs.AUSFALL, 3, -1, chefs.Muster(chefs.AUSFALL)),
+    Klasse(chefs.ZURUECK, 2, 1, chefs.Muster(chefs.ZURUECK)),
     _k("Neue Führung", 2, 0, rf"\b(?:names?|appoints?|taps|hires?|picks?|ernennt|beruft)\b.{{0,50}}\b(?:as |to be |zum |zur )?(?:new |interim |next |neuen? )?{_CHEF}\b"),
     _k("Nachfolge an der Spitze", 1, 0, r"\b(?:interim|back-?up|emergency|contingency|stand-?in|caretaker)\b(?: (?:chief|operating|leadership|management|executive|takeover|ceo|succession)){0,3} team\b|"
                                         r"\btakeover team\b|(?<!\bin )\bsuccession\b(?! of\b)|\bnachfolge(?:plan|regelung|frage|lösung)\w*|\bersatz-?(?:team|führung)\b|"
                                         r"\b(?:in case|if)\b.{0,40}\b(?:can['’]t|cannot|can no longer|is unable to)\b.{0,12}\b(?:lead|serve|run)\b|"
                                         rf"\bsuccessor (?:to|for|as)\b.{{0,25}}\b{_CHEF}\b"),
-    _k("Wechsel an der Spitze", 2, -1, r"\b(?:ceo|cfo|chief executive|chief financial|chairman|finanzchef\w*|konzernchef\w*|vorstandschef\w*|(?<=-)chef(?:in)?)\b.{0,60}\b(?:steps? down|stepping down|resign\w*|quits?|to leave|leaves?|leaving|ousted|fired|depart\w*|retir\w+|tritt zurück|verlässt|rücktritt|abgelöst)\b"),
+    Klasse(chefs.GEHT, 2, -1, chefs.Muster(chefs.GEHT)),
+    Klasse(chefs.SOLL, 2, -1, chefs.Muster(chefs.SOLL)),
+    Klasse(chefs.KOENNTE, 2, -1, chefs.Muster(chefs.KOENNTE)),
+    Klasse(chefs.BLEIBT, 1, 0, chefs.Muster(chefs.BLEIBT)),
     _k("Aktienverkauf oder Kapitalerhöhung", 2, -1, r"\b(?:share|stock|secondary|equity) (?:sale|offering)\b|kapitalerhöhung|\bconvertible (?:notes?|bonds?)\b|"
                                                    r"\b(?:sells?|sold|dumps?|offloads?|exits?)\b.{0,15}(?:\b(?:entire|whole|its)\b|\$[\d.,]+ ?(?:billion|bn)\b).{0,25}\b(?:stake|shares|holding|position)\b"),
     _k("Wette auf fallende Kurse", 2, -1, r"\bshort[- ]sellers?\b|\bshort (?:report|bet|position)\b|\b(?:re)?opens?\s+(?:[\w'’.&-]+\s+){0,4}short\b|\bgoes short\b|\bbet(?:s|ting)? against\b|\bleerverkäufer\w*|\bwette[nt]? (?:auf fallende|gegen)\b"),
@@ -243,7 +247,7 @@ KLASSEN = (
                                                           r"\b(?:halts?|halted|stops?|stopped|paus(?:es|ed)|suspend(?:s|ed))\s+(?:[\w.-]+\s+){0,3}(?:production|output|shipments?|deliver(?:y|ies))\b|"
                                                           r"\b(?:weak|slowing|sluggish|falling|softer|poor) (?:demand|sales|orders)\b|\b(?:drosselt|kürzt|streicht)\b.{0,30}\b(?:produktion|aufträge|bestellungen)\b|\bschwache nachfrage\b|"
                                                           r"\b(?:stoppt|pausiert|unterbricht)\b.{0,40}\b(?:produktion|fertigung|bänder|werk|model [3sxy]|cybertruck)\b"),
-    _k("Abgang im Management", 1, -1, r"\b(?:chief|head of|president|co-?founder|executive|top engineer|manager)\b.{0,60}\b(?:steps? down|step down|stepping down|resign\w*|quits?|to leave|leaves?|leaving|depart\w*|retir\w+)\b"),
+    _k("Abgang im Management", 1, -1, chefs.MANAGER),
     _k("Stellenabbau", 1, 0, r"\blayoffs?\b|\blay(?:s|ing)? off\b|\bjob cuts?\b|\b(?:cut|shrink|slash|reduc|trim)\w*\b.{0,30}\b(?:jobs|workforce|staff|employees|headcount)\b|stellenabbau|streicht .{0,20}(?:stellen|jobs)|" + _ABFINDUNG),
     _k("Kurs bewegt sich", 1, 1, r"\b(?:stock|shares?|aktie)\b.{0,30}\b(?:surg\w+|soar\w*|jump\w*|rall(?:y|ies)|climb\w*|spring\w*|zieh\w* an|steig\w*|record high|rekordhoch|allzeithoch)\b|(?<!prices )(?<!price )\b(?:surges?|soars?|jumps?|rallies)\b"),
     _k("Kurs bewegt sich", 1, -1, r"\b(?:stock|shares?|aktie)\b.{0,30}\b(?:plung\w+|plummet\w*|tumbl\w+|slump\w*|sink\w*|slid\w*|slip\w*|drop\w*|fall(?:s|en|ing)?|wavers?|bricht ein|rutscht|sackt|fällt|verliert)\b|\b(?:plunges?|plummets?|tumbles?|slumps?)\b"),
@@ -271,9 +275,10 @@ class Einordnung:
 _STAERKE = {0: 0.0, 1: 0.45, 2: 0.7, 3: 0.9}
 _OFFEN = {k.name for k in KLASSEN if k.richtung == 0}
 # „USA lockern Exportregeln“ enthält auch die Wörter der strengeren Meldung – die genauere gewinnt
-_GENAUER = {"Exportregeln und Verbote": "Exportregeln gelockert", "Probleme mit der Bilanz": "Bilanzprobleme gelöst", "Wechsel an der Spitze": "Chef kehrt zurück"}
+_GENAUER = {"Exportregeln und Verbote": "Exportregeln gelockert", "Probleme mit der Bilanz": "Bilanzprobleme gelöst"}
 # Prüft die Behörde einen Kauf oder ist eine Klage erledigt, zählt das – nicht der Kauf oder die Klage an sich
-_ZUERST = (("Klage oder Ermittlung vom Tisch", ("Kartell, Klage oder Ermittlung",)),
+_ZUERST = (*((lage, ("Kartell, Klage oder Ermittlung", "Exportregeln und Verbote")) for lage in (chefs.AUSFALL, chefs.GEHT, chefs.SOLL, chefs.KOENNTE)),  # „Nvidia fires CFO amid chip probe“
+           ("Klage oder Ermittlung vom Tisch", ("Kartell, Klage oder Ermittlung",)),
            ("Kartell, Klage oder Ermittlung", ("Übernahme oder Beteiligung", "Auftrag oder Partnerschaft")),
            ("Investitionsplan geändert", ("Prognose erhöht", "Gewinnwarnung")))  # „hebt Ausgaben-Prognose“ ist keine bessere Geschäftsprognose
 _VERKLAGT = re.compile(r"\b(?:sue[sd]?|lawsuit|fine[sd]?|charge[sd]?|antitrust|verklagt|klage)\b", re.IGNORECASE)
@@ -406,18 +411,18 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
     if k.name.startswith("Exportregeln") and _AUFFORDERUNG.search(titel):
         wirkung = 1  # „Senator urges Trump to sign chip bill“
     # „hebt Prognose, verfehlt aber Erwartungen“ oder „bestreitet Rückruf“: Richtung nicht raten
-    unklar = any(x.wirkung == wirkung and x.richtung * richtung < 0 for x in treffer) or bool(_VERNEINT.search(titel)) \
+    unklar = any(x.wirkung == wirkung and x.richtung * richtung < 0 for x in treffer) or (bool(_VERNEINT.search(titel)) and k.name not in chefs.NAMEN) \
         or (k.name == "Exportregeln und Verbote" and any(x.search(titel) for x in (_GEGEN_REGEL, _NOCH_OFFEN, _PRAESIDENT_SPRICHT, _AUFFORDERUNG, _FIRMA_SPRICHT)))
     if richtung == 0 or unklar:
         wort = bewerte_titel(titel).stimmung
-        stimmung = 0.0 if unklar or abs(wort) < 0.3 else max(-0.5, min(0.5, wort))
+        stimmung = 0.0 if unklar or abs(wort) < 0.3 or k.name == chefs.BLEIBT else max(-0.5, min(0.5, wort))
     else:
         stimmung = richtung * _STAERKE[wirkung]
     return Einordnung(k.name, wirkung, round(stimmung, 2), kritisch)
 
 
 # „Nvidia-Chips“, „Tesla-Rückruf“: gehört zur Firma. „Apple-Zulieferer“ oder „Meta-Analyse“ nicht.
-_ANHAENGSEL = r"-(?:chips?|aktien?|chefs?|chefin|konzern|gründer|rückrufe?|verkäufe?|verkauf|absatz|produktion|gewinn|umsatz|zahlen|werke?|exporte?|autos?|fahrzeuge?|bonität|(?:kredit|bonitäts)?ratings?)\b"
+_ANHAENGSEL = r"-(?:chips?|aktien?|(?:finanz|konzern|vorstands)?chef(?:s|in)?|konzern|gründer|rückrufe?|verkäufe?|verkauf|absatz|produktion|gewinn|umsatz|zahlen|werke?|exporte?|autos?|fahrzeuge?|bonität|(?:kredit|bonitäts)?ratings?)\b"
 
 
 # Obst, Regenwald, Krypto-Orakel, Flughafen Belgrad: klingt wie die Firma, ist sie aber nicht
@@ -617,9 +622,9 @@ def _handelt(titel: str, aktie: dict, klasse: str) -> bool:
 _TEILER = re.compile(r"[\s,]+(?:even\s+)?(?:as|while|whereas|after|following|amid|despite|because|but|während|nach|nachdem|weil|obwohl|trotz|aber)\s+", re.IGNORECASE)
 # Hier handelt die Firma selbst („cuts outlook“) …
 _SELBST = {"Gewinnwarnung", "Prognose erhöht", "Ausblick besser als erwartet", "Ausblick schlechter als erwartet", "Zahlen schlechter als erwartet", "Zahlen besser als erwartet", "Zulassung", "Studie oder Zulassung gescheitert",
-           "Panne, Rückruf oder Hackerangriff", "Wechsel an der Spitze", "Aktienverkauf oder Kapitalerhöhung", "Neue Schulden", "Aktienrückkauf, Split oder Dividende",
-           "Genehmigung", "Probleme mit der Bilanz", "Bilanzprobleme gelöst", "Vorläufige Zahlen", "Chef kehrt zurück", "Neue Führung", "Nachfolge an der Spitze", "Preissenkung", "Preiserhöhung", "Mehr Absatz", "Weniger Aufträge, Absatz oder Produktion", "Investitionsplan geändert", "Abgang im Management", "Stellenabbau",
-           "Neues Produkt", "Kurs bewegt sich"}
+           "Panne, Rückruf oder Hackerangriff", "Aktienverkauf oder Kapitalerhöhung", "Neue Schulden", "Aktienrückkauf, Split oder Dividende",
+           "Genehmigung", "Probleme mit der Bilanz", "Bilanzprobleme gelöst", "Vorläufige Zahlen", "Neue Führung", "Nachfolge an der Spitze", "Preissenkung", "Preiserhöhung", "Mehr Absatz", "Weniger Aufträge, Absatz oder Produktion", "Investitionsplan geändert", "Abgang im Management", "Stellenabbau",
+           "Neues Produkt", "Kurs bewegt sich"} | chefs.NAMEN
 # … hier urteilt jemand über die Firma, die im selben Satzteil steht („upgrades AMD, cautious on Nvidia“) …
 _URTEIL = {"Hochgestuft", "Herabgestuft", "Kursziel erhöht", "Kursziel gesenkt", "Wette auf fallende Kurse", "Großanleger steigt aus"}
 _URTEIL_ANDERE = re.compile(r"^[^:]{2,40}:\s|(?i:target|rating|kursziel|\bpt)\b.{0,12}\b(?i:on|for|of|für|von)\s+(?!\$|\d)[A-ZÄÖÜ]")  # „Vistra Energy: BMO hebt Kursziel“, „price target on Vistra“
@@ -918,6 +923,7 @@ _KEINE_ANTWORT = re.compile(rf"\b(?:daring|dares?|could|may|might|fears?|risks?|
 
 def _schritte(titel: str, klasse: str) -> set[str]:
     zahlen = re.findall(r"\d+(?:\.\d+)? ?%", titel) if klasse.startswith("Zölle") else []  # „erhöht Zölle auf 50 %“ ist nach „25 %“ neu
+    chef = {x} if (x := chefs.lage(titel)) else set()  # erst „Trump demands Nvidia CEO resign“, dann „Nvidia CEO resigns“
     titel = _NEBENSATZ.sub(" ", _FRAGE_OB.sub(" ", _AUFFORDERUNG.sub(" ", titel)))
     schritte = {name for name, muster in _SCHRITTE if muster.search(titel)}
     if _KEINE_ANTWORT.search(titel):
@@ -926,7 +932,7 @@ def _schritte(titel: str, klasse: str) -> set[str]:
         schritte.discard("abgelehnt")  # „considers vetoing“ ist noch kein Veto
     if len(schritte) > 1:
         schritte.discard("Trump spricht")  # „Trump says he'll veto“ ist dasselbe wie „Trump vows to veto“
-    return schritte | {z.replace(" ", "") for z in zahlen}
+    return schritte | chef | {z.replace(" ", "") for z in zahlen}
 
 
 def wiederholt(titel: str, klasse: str, andere: str) -> bool:
