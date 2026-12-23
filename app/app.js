@@ -595,7 +595,7 @@ function ansichtMehr() {
     el("div", { class: "karte" }, el("h2", null, "System"),
       el("dl", null, el("dt", null, "Zustand"), el("dd", null, systemLaeuft() ? "🟢 läuft" : "💤 schläft gerade"),
         el("dt", null, "Letzter Stand"), el("dd", null, z.stand ? wann(z.stand.t) + " Uhr" : "–"),
-        el("dt", null, "Live-Kurse"), el("dd", null, z.kurse.size ? "🟢 verbunden" : "gerade keine"),
+        el("dt", null, "Live-Kurse"), el("dd", null, strom.live ? "🟢 verbunden" : "gerade keine"),
         el("dt", null, "Läuft"), el("dd", null, ZEITEN))),
     el("div", { class: "karte einladen" }, el("h2", null, "Freunde einladen"), el("p", null, "Schick ihnen den Link zur App. Beim ersten Start brauchen sie denselben Code wie du."),
       el("p", { class: "leise" }, "Jeder hat seinen eigenen Bereich: Fokus, eigene Käufe und Mitteilungen gelten nur auf dem eigenen Handy. Niemand kann bei den anderen etwas ändern. Nur die Kaufsignale sind für alle gleich."),
@@ -1107,7 +1107,7 @@ async function los() {
     if (ort()[0] === "installieren") zeichne(); // sonst verschwindet der Code, der gerade getippt wird
   });
   document.addEventListener("visibilitychange", () => (document.hidden ? versteckt() : sichtbar()));
-  addEventListener("online", sichtbar);
+  addEventListener("online", () => { strom.beenden(); sichtbar(); }); // anderes Netz: Die alte Leitung merkt oft lange nicht, dass sie tot ist
   $("neues").addEventListener("click", () => { scrollTo({ top: 0 }); zeichne(); });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (ort()[0] !== "code") zeichne(); });
   setInterval(() => {

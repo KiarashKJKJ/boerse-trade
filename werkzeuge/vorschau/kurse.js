@@ -12,6 +12,8 @@ function bewegen(s) {
 export class LiveKurse {
   constructor(beiKurs) { this.beiKurs = beiKurs; }
 
+  get live() { return Boolean(this.takt); }
+
   starten() {
     this.takt ??= setInterval(() => {
       for (const s of KURSE.keys()) {

@@ -1,5 +1,6 @@
 """Die App (JavaScript) und das System (Python) müssen sich verstehen: gleiche Schlüssel, gleiches Chart-Format,
 gleiche Kurs-Nachrichten. Dazu ein paar Prüfungen, ob alle Dateien der App zusammenpassen."""
+import base64
 import importlib.metadata
 import importlib.util
 import json
@@ -84,16 +85,83 @@ def test_kerzen_kommen_genau_an():
         assert [k[name] for k in e] == pytest.approx(list(d[spalte]), abs=0.001)
 
 
-@node
-def test_live_kurse_werden_richtig_gelesen():
+def _kursmeldung(**felder) -> bytes:
+    """Eine Kursmeldung, wie Yahoo sie schickt."""
     # yfinance selbst ist in den Tests durch eine Attrappe ersetzt, die Beschreibung des Formats kommt direkt aus der Datei
     datei = next(f for f in importlib.metadata.files("yfinance") if f.name == "pricing_pb2.py")
     spec = importlib.util.spec_from_file_location("pricing_pb2", datei.locate())
     pb = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pb)
-    p = pb.PricingData(id="NVDA", price=141.75, time=1766422800123, market_hours=1, change_percent=-1.25, day_volume=123456789, change=-1.8)
-    e = js('import { lies } from "./kurse.js";\ngib(lies(Uint8Array.from(d.roh)));', roh=list(p.SerializeToString()))
+    return pb.PricingData(**felder).SerializeToString()
+
+
+@node
+def test_live_kurse_werden_richtig_gelesen():
+    roh = _kursmeldung(id="NVDA", price=141.75, time=1766422800123, market_hours=1, change_percent=-1.25, day_volume=123456789, change=-1.8)
+    e = js('import { lies } from "./kurse.js";\ngib(lies(Uint8Array.from(d.roh)));', roh=list(roh))
     assert e["symbol"] == "NVDA" and e["kurs"] == 141.75 and e["zeit"] == 1766422800123 and e["phase"] == 1 and e["prozent"] == -1.25
+
+
+@node
+def test_live_kurse_halten_die_leitung():
+    """Hängt die Verbindung zu Yahoo oder verstummt sie, kommt von selbst eine neue. Nachts gibt es keine Kurse, dann immer seltener."""
+    e = js("""
+        let uhr = 1e12, nr = 0;
+        const wecker = new Map(), leitungen = [], kurse = [], neu = () => leitungen.at(-1);
+        const stellen = (f, ms, alle) => { wecker.set(++nr, { f, um: uhr + ms, alle }); return nr; };
+        Date.now = () => uhr;
+        globalThis.setTimeout = (f, ms) => stellen(f, ms);
+        globalThis.setInterval = (f, ms) => stellen(f, ms, ms);
+        globalThis.clearTimeout = globalThis.clearInterval = (n) => wecker.delete(n);
+        const vor = (sekunden, dabei = () => {}) => {
+          for (const ziel = uhr + sekunden * 1000; ;) {
+            const [n, w] = [...wecker].sort((a, b) => a[1].um - b[1].um)[0] || [];
+            if (!w || w.um > ziel) { uhr = ziel; return; }
+            uhr = w.um;
+            if (w.alle) w.um += w.alle; else wecker.delete(n);
+            w.f();
+            dabei();
+          }
+        };
+        globalThis.WebSocket = class { constructor() { this.abos = []; leitungen.push(this); } send(t) { this.abos.push(JSON.parse(t).subscribe.join()); } close() { this.zu = true; } };
+        const { LiveKurse } = await import("./kurse.js");
+        const k = new LiveKurse((x) => kurse.push(x.symbol)), erg = {}, kommt = (l) => l.onmessage({ data: d.kurs });
+
+        k.starten(["NVDA"]);
+        vor(9);                                     // die erste hängt beim Verbinden
+        erg.haengt = [leitungen.length, leitungen[0].zu];
+        neu().onopen();
+        vor(20);
+        k.starten(["NVDA", "TSLA"]);
+        k.starten(["NVDA", "TSLA"]);
+        erg.abos = [...neu().abos];
+        kommt(neu());
+        erg.kurs = [kurse.length, k.live];
+        for (let i = 0; i < 20; i++) { vor(30); kommt(neu()); }
+        erg.stabil = leitungen.length;          // zehn Minuten mit Kursen: dieselbe Leitung
+        const stumm = neu();
+        vor(62);                                    // Netzwechsel: Es kommt nichts mehr, auch kein Ende
+        erg.stumm = [leitungen.length, stumm.zu, k.live];
+        kommt(stumm);
+        erg.alt = kurse.length;                 // die abgehängte Leitung hat nichts mehr zu sagen
+        neu().onopen();
+        kommt(neu());
+        neu().onclose();                            // richtig abgerissen
+        vor(1);
+        erg.riss = leitungen.length;
+        const bisher = leitungen.length;
+        neu().onopen();
+        vor(6 * 3600, () => { if (neu().onopen && !neu().abos.length) neu().onopen(); });
+        erg.nacht = leitungen.length - bisher;
+        k.beenden();
+        erg.ende = [wecker.size, neu().zu];
+        k.starten(["NVDA"]);
+        erg.wieder = leitungen.length - bisher - erg.nacht;
+        gib(erg);
+    """, kurs=base64.b64encode(_kursmeldung(id="NVDA", price=141.7)).decode())
+    assert e["haengt"] == [2, True] and e["abos"] == ["NVDA", "NVDA", "NVDA,TSLA"] and e["kurs"] == [1, True]
+    assert e["stabil"] == 2 and e["stumm"] == [3, True, False] and e["alt"] == 21 and e["riss"] == 4
+    assert 30 < e["nacht"] < 45 and e["ende"] == [0, True] and e["wieder"] == 1
 
 
 @node

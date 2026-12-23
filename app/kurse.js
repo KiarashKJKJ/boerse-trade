@@ -1,6 +1,7 @@
 // Live-Kurse direkt von Yahoo (derselbe Strom wie im System). Klappt das nicht, bleiben die Kurse aus dem
 // letzten Stand des Systems stehen – die App funktioniert dann trotzdem.
 const ADRESSE = "wss://streamer.finance.yahoo.com/?version=2";
+const OEFFNEN = 8000, ERNEUERN = 15_000, STILLE = 45_000; // ms: So lange darf das Verbinden dauern · so oft das Abo erneuern · so lange darf nichts kommen
 
 /** Kleiner Leser für das Datenformat „protobuf“: nur die Felder, die wir brauchen. */
 export function lies(bytes) {
@@ -36,48 +37,73 @@ export class LiveKurse {
   constructor(beiKurs) {
     this.beiKurs = beiKurs;
     this.symbole = [];
-    this.pause = 2000;
+    this.zuletzt = 0; // wann der letzte Kurs kam
+    this._vonVorn();
   }
+
+  /** Kam in der letzten Minute ein Kurs? */
+  get live() { return Date.now() - this.zuletzt < 60_000; }
 
   starten(symbole) {
-    const dazu = symbole.filter((s) => !this.symbole.includes(s));
+    const dazu = symbole.some((s) => !this.symbole.includes(s));
     this.symbole = symbole;
-    this.an = true;
     if (!this.ws) this._verbinden();
-    else if (this.offen && dazu.length) this.ws.send(JSON.stringify({ subscribe: dazu }));
+    else if (this.offen && dazu) this._abonnieren();
   }
+
+  _vonVorn() { Object.assign(this, { pause: 1000, geduld: STILLE }); }
+
+  _abonnieren() { this.ws.send(JSON.stringify({ subscribe: this.symbole })); }
 
   _verbinden() {
-    clearTimeout(this.wecker);
-    this.offen = false;
-    let ws;
+    this._trennen();
+    let ws, gehoert;
     try { ws = this.ws = new WebSocket(ADRESSE); } catch { return; }
-    ws.onopen = () => {
-      if (this.ws !== ws) return;
-      this.pause = 2000;
+    const gilt = (tun) => (e) => { if (this.ws === ws) tun(e); };
+    this.wecker = setTimeout(() => this._nochmal(), OEFFNEN);
+    ws.onopen = gilt(() => {
+      clearTimeout(this.wecker);
+      gehoert = Date.now();
       this.offen = true;
-      ws.send(JSON.stringify({ subscribe: this.symbole }));
-    };
-    ws.onmessage = (e) => {
+      this._abonnieren();
+      this.puls = setInterval(() => {
+        if (Date.now() - gehoert < this.geduld) return this._abonnieren(); // Yahoo erwartet das Abo regelmäßig
+        this.geduld = Math.min(600_000, this.geduld * 2); // nachts und am Wochenende kommt stundenlang kein Kurs
+        this._nochmal();
+      }, ERNEUERN);
+    });
+    ws.onmessage = gilt((e) => {
+      let k = {};
       try {
         const roh = e.data[0] === "{" ? JSON.parse(e.data).message : e.data;
-        const k = lies(Uint8Array.from(atob(roh), (z) => z.charCodeAt(0)));
-        if (k.symbol && k.kurs > 0) this.beiKurs(k);
+        k = lies(Uint8Array.from(atob(roh), (z) => z.charCodeAt(0)));
       } catch { /* andere Nachricht des Servers */ }
-    };
-    ws.onclose = () => {
-      if (this.ws !== ws) return;
-      this.ws = null;
-      this.offen = false;
-      if (this.an) this.wecker = setTimeout(() => this._verbinden(), this.pause = Math.min(60_000, this.pause * 2));
-    };
+      if (!k.symbol || !(k.kurs > 0)) return;
+      this.zuletzt = gehoert = Date.now();
+      this._vonVorn();
+      this.beiKurs(k);
+    });
+    ws.onclose = gilt(() => this._nochmal());
   }
 
-  beenden() {
-    this.an = false;
+  /** Abgerissen, hängt beim Verbinden oder verstummt (Netzwechsel): gleich eine neue Verbindung, mit immer längeren Pausen. */
+  _nochmal() {
+    this._trennen();
+    this.wecker = setTimeout(() => this._verbinden(), this.pause);
+    this.pause = Math.min(60_000, this.pause * 2);
+  }
+
+  _trennen() {
     clearTimeout(this.wecker);
+    clearInterval(this.puls);
+    this.offen = false;
     const ws = this.ws;
     this.ws = null;
     ws?.close();
+  }
+
+  beenden() {
+    this._trennen();
+    this._vonVorn();
   }
 }

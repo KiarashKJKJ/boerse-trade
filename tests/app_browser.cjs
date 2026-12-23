@@ -467,6 +467,7 @@ function attrappen({ standalone, push }) {
   await s.getByText("Papierdepot").first().waitFor();
   await s.getByText("716 Handelstagen").waitFor();
   await bild(s, "trades");
+  await kurs(s, "QQQ", 598.2);
   await s.locator("#leiste a", { hasText: "Mehr" }).click();
   await s.getByRole("heading", { name: "Mitteilungen" }).waitFor();
   await bild(s, "mehr");
@@ -476,6 +477,15 @@ function attrappen({ standalone, push }) {
     await s.waitForTimeout(400);
     pruefe("Kategorie abgeschaltet und gemerkt", (await s.evaluate(() => Speicher.wert("aus"))).includes("markt"));
   }
+  const neueLeitung = await s.evaluate(async () => {
+    const alt = window.kursStrom;
+    let zu = false;
+    alt.close = () => { zu = true; };
+    dispatchEvent(new Event("online"));
+    await new Promise((r) => setTimeout(r, 300));
+    return zu && window.kursStrom !== alt;
+  });
+  pruefe("Live-Kurse verbunden, nach einem Netzwechsel über eine neue Leitung", neueLeitung && (await s.locator("dd").allInnerTexts()).some((t) => t.includes("🟢 verbunden")));
 
   // 8. Neue Meldung, während die App offen ist
   await s.locator("#leiste a", { hasText: "Signale" }).click();
