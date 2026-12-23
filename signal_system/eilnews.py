@@ -305,6 +305,13 @@ _UNTERSCHREIBT_NICHT = re.compile(rf"(?:{_NICHT}|\b(?:unlikely|unwilling|relucta
                                   r"\bnicht unterschreiben\b|\bunterschreibt\b.{0,60}\bnicht\b", re.IGNORECASE)
 _WIRD_GESETZ = re.compile(r"\bbec(?:omes?|ame|oming) law\b|\bwithout (?:his |a |trump['’]s |(?:the )?president['’]s )?signature\b|\bohne (?:trumps )?unterschrift\b", re.IGNORECASE)
 _BEDINGT = re.compile(r"\b(?:could|would|may|might|if|unless|until|before|könnte|wenn|falls)\b", re.IGNORECASE)
+_UNTERSCHRIEBEN = re.compile(r"\b(?:signs|(?<!be )signed|enacts|enacted|unterschreibt|unterschrieben|unterzeichnet)\b", re.IGNORECASE)
+_FRAGE_OB = re.compile(r"\b(?:if|whether)\s+(?:he|trump|(?:the )?president)(?:['’]ll|\s+(?:will|would|plans? to|intends? to))\s+(?:\w+\s+)?sign\b", re.IGNORECASE)
+_LAESST_OFFEN = re.compile(rf"\bwe(?:['’]ll| will) see\b|\b(?:wir werden|mal) sehen\b|\bnon-?committal\b|\bundecided\b|\bon the fence\b|\bunentschlossen\b|\b(?:has|have|is)(?: not|n['’]t) (?:yet )?(?:decided|made up|committed)\b|"
+                           rf"n['’]t (?:commit|say)\b|\b(?:declin|refus)\w+ to (?:say|commit)\b|{_FRAGE_OB.pattern}", re.IGNORECASE)
+_TRUMP_ZWEIFELT = re.compile(r"\b(?:trump\w*|president|white house)\b.{0,40}\b(?:s[kc]eptic\w*|skeptisch|skepsis|zweifel\w*|doubts?|doubtful|reservations|misgivings|unhappy|dislikes?|balks?|wary|opposes|opposed|"
+                             r"not (?:a )?(?:fan|happy|thrilled|sure)|(?:does|do)(?:n['’]t| not) (?:like|love|want))\b.{0,40}\b(?:bills?|acts?|laws?|legislation|curbs?|controls?|\w*gesetz\w*|\w*regeln)\b", re.IGNORECASE)
+_DOCH_NICHT = re.compile(r"\b(?:dismiss\w*|brush\w* off|no doubts?|shrugs? off|overcomes?)\b|\b(?:china|beijing)['’]s\s+(?:\w+\s+){0,3}(?:curbs?|controls?)\b", re.IGNORECASE)
 
 
 def _gesetzeslage(titel: str) -> tuple[str, int] | None:
@@ -320,7 +327,13 @@ def _gesetzeslage(titel: str) -> tuple[str, int] | None:
         return ("Exportregeln gelockert" if _VETO_FEST.search(titel) else "Exportregeln wackeln"), 1
     if _WIRD_GESETZ.search(titel):
         return "Exportregeln und Verbote", 0 if _BEDINGT.search(titel) else -1
-    return ("Exportregeln wackeln", 1) if _UNTERSCHREIBT_NICHT.search(titel) else None
+    if _UNTERSCHREIBT_NICHT.search(titel):
+        return "Exportregeln wackeln", 1
+    if _UNTERSCHRIEBEN.search(titel):
+        return None
+    if _TRUMP_ZWEIFELT.search(titel) and not _DOCH_NICHT.search(titel):
+        return "Exportregeln wackeln", 1
+    return ("Exportregeln und Verbote", 0) if _LAESST_OFFEN.search(titel) else None  # „We'll see“: Er lässt es offen
 
 
 def ist_muell(titel: str, anbieter: str = "") -> bool:
@@ -377,7 +390,8 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
         return None
     kritisch = any(w in titel.lower() for w in KRITISCH)
     if any(k.name.startswith("Exportregeln") for k in treffer) and (gesetz := _gesetzeslage(titel)):
-        wirkung = 1 if _AUFFORDERUNG.search(titel) else 3  # „Huang urges Trump to veto chip bill“ ist nur ein Wunsch
+        # „Huang urges Trump to veto chip bill“ ist nur ein Wunsch. Lässt Trump es offen, zählt es erst, wenn der Kurs reagiert (im Fokus sofort)
+        wirkung = 1 if _AUFFORDERUNG.search(titel) else 3 if gesetz[1] else 2
         return Einordnung(gesetz[0], wirkung, round(gesetz[1] * _STAERKE[wirkung], 2), kritisch)
     if not _WIDERSTAND.search(titel):
         namen = {k.name for k in treffer}
@@ -886,7 +900,8 @@ _SCHRITTE = tuple((name, re.compile(muster, re.IGNORECASE)) for name, muster in 
     ("unterschreibt nicht", _UNTERSCHREIBT_NICHT.pattern),
     ("wird Gesetz", _WIRD_GESETZ.pattern),
     ("abgelehnt", r"\b(?:vetoe[sd]|vetoing|reject\w*|blocks?|blocked|fails?|failed|strikes? down|ablehn\w*|abgelehnt|lehnt)\b"),
-    ("Trump spricht", r"\b(?:trump|white house)\b:?\s+(?:\w+\s+)?(?:says?|tells?|calls?|signals?|considers?|weighs?|reviews?|slams?|blasts?|praises?|criticiz\w*|questions?|likes?|dislikes?|hints?|meets?|declines?|undecided|looking|reviewing|i|we)\b"),
+    ("Trump spricht", r"\b(?:trump|white house)\b:?\s+(?:\w+\s+)?(?:says?|tells?|calls?|signals?|considers?|weighs?|reviews?|slams?|blasts?|praises?|criticiz\w*|questions?|likes?|dislikes?|hints?|meets?|declines?|undecided|"
+                      r"non-?committal|s[kc]eptical|casts?|expresses|voices|asked|won['’]t|not|looking|reviewing|i|i['’]m|we|sagt|skeptisch)\b"),
     ("China handelt", r"\b(?:china|beijing|peking)\b.{0,50}\b(?:bans?|banned|blocks?|blocked|imposes?|imposed|restricts?|launch(?:es|ed)|opens?|orders?|verbietet|verhängt)\b"),
     ("gestoppt", r"\b(?:halts?|halted|stops?|stopped|suspend\w*|paus(?:es|ed)|stoppt|gestoppt|ausgesetzt)\b"),
     ("geeinigt", r"\b(?:agrees?|agreed|reach(?:es|ed)|settl\w*|complet\w*|clos(?:es|ed) deal|einig\w*)\b"),
@@ -896,12 +911,14 @@ _SCHRITTE = tuple((name, re.compile(muster, re.IGNORECASE)) for name, muster in 
 ))
 
 
+# „… bill that Congress passed“ und „asked if he will sign“ erzählen nur, worum es geht
+_NEBENSATZ = re.compile(r"\b(?:that|which)\s+(?:the\s+)?(?:u\.?s\.?\s+)?(?:congress|house|senate|lawmakers)\s+(?:\w+\s+)?(?:pass|approv|clear)\w*", re.IGNORECASE)
 _KEINE_ANTWORT = re.compile(rf"\b(?:daring|dares?|could|may|might|fears?|risks?|whether|könnte\w*)\b.{{0,30}}\b{_GEGENMASSNAHME}", re.IGNORECASE)
 
 
 def _schritte(titel: str, klasse: str) -> set[str]:
     zahlen = re.findall(r"\d+(?:\.\d+)? ?%", titel) if klasse.startswith("Zölle") else []  # „erhöht Zölle auf 50 %“ ist nach „25 %“ neu
-    titel = _AUFFORDERUNG.sub(" ", titel)
+    titel = _NEBENSATZ.sub(" ", _FRAGE_OB.sub(" ", _AUFFORDERUNG.sub(" ", titel)))
     schritte = {name for name, muster in _SCHRITTE if muster.search(titel)}
     if _KEINE_ANTWORT.search(titel):
         schritte.discard("Antwort")  # „curbs daring China to hit back“

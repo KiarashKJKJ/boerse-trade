@@ -81,7 +81,7 @@ def test_wichtige_schlagzeilen_richtig_eingeordnet(symbol, titel, klasse, vorzei
     (1, "NVDA", "US to lift ban on Nvidia chip sales to China"),
     (1, "NVDA", "USA lockern Exportregeln für Nvidia-Chips"),
     (1, "NVDA", "USA erlauben Nvidia Verkauf von H200-Chips nach China"),
-    (0, "NVDA", "Trump opposes AI chip export bill, Nvidia rises"), (0, "NVDA", "Senate blocks AI chip export control bill aimed at Nvidia"),
+    (1, "NVDA", "Trump opposes AI chip export bill, Nvidia rises"), (0, "NVDA", "Senate blocks AI chip export control bill aimed at Nvidia"),
     # Klagen und Prüfungen
     (-1, "NVDA", "Nvidia's $12.9B startup deal faces EU review"), (-1, "NVDA", "Senators urge DOJ to review Nvidia acquisition of AI startup"),
     (-1, "MSFT", "FTC sues to block Microsoft acquisition of game maker"), (-1, "NVDA", "Nvidia drops after DOJ probe widens"),
@@ -1011,7 +1011,39 @@ def test_chipgesetz_jeder_schritt_zaehlt_einmal():
 ])
 def test_was_ein_veto_fuer_chip_aktien_heisst(richtung, titel):
     e = next(e for a, e in einordnungen(m(titel, "Reuters"), list(AKTIEN.values())) if a and a["symbol"] == "NVDA")
-    assert e.klasse.startswith("Exportregeln") and e.wirkung == 3 and (e.stimmung > 0.15) - (e.stimmung < -0.15) == richtung, e
+    assert e.klasse.startswith("Exportregeln") and e.wirkung == (3 if richtung else 2) and (e.stimmung > 0.15) - (e.stimmung < -0.15) == richtung, e
+
+
+@pytest.mark.parametrize("richtung, titel", [
+    # echt, 23.12.2026 kurz nach Mitternacht: Er lässt es offen. Vorher stand da „eher schlecht“
+    (0, "Trump says, ’We’ll see’ when asked if he will sign AI chips export control bill"),
+    (0, "'We'll see': Trump noncommittal on signing chip export control bill that Congress passed unanimously"),
+    (0, "Trump won't commit to signing chip export bill"), (0, "Trump declines to say whether he will sign chip export bill"), (0, "Trump sagt „Wir werden sehen“ zum Chip-Exportgesetz"),
+    # Er zweifelt: gut für Chip-Aktien (die erste ist echt)
+    (1, "Trump signals skepticism on chip export bill in WSJ interview"), (1, "Nvidia shares rebound after Trump signals skepticism on chip export bill"),
+    (1, "Trump casts doubt on chip export bill"), (1, "TRUMP: NOT A FAN OF CHIP EXPORT BILL"), (1, "Trump: I'm not sure I like the chip export bill"), (1, "Trump skeptisch beim Chip-Exportgesetz"),
+    # Er unterschreibt doch
+    (-1, "'We'll see what China does,' Trump says as he signs chip export bill"), (-1, "Trump leaning toward signing chip export bill, sources say"),
+    (-1, "Trump dismisses doubts, plans to sign chip export bill"),
+])
+def test_trump_laesst_es_offen_oder_zweifelt(richtung, titel):
+    e = next(e for a, e in einordnungen(m(titel, "Reuters"), list(AKTIEN.values())) if a and a["symbol"] == "NVDA")
+    assert e.klasse.startswith("Exportregeln") and (e.stimmung > 0.15) - (e.stimmung < -0.15) == richtung and (richtung or e.wirkung == 2), e
+
+
+def test_dieselbe_aussage_aus_zwei_quellen_kommt_einmal():
+    """Am 23.12.2026 kam „We'll see“ zweimal in zwei Minuten: „bill that Congress passed“ und „asked if he will sign“ galten als neuer Schritt."""
+    g, zeit, gesendet = NewsGedaechtnis([]), JETZT, []
+    for minuten, titel in ((0, "Congress passes AI chip export controls amid fallout from Nvidia scandal"), (400, "Trump signals skepticism on chip export bill in WSJ interview"),
+                           (410, "Trump says, ’We’ll see’ when asked if he will sign AI chips export control bill"),
+                           (412, "'We'll see': Trump noncommittal on signing chip export control bill that Congress passed unanimously"),
+                           (430, "Trump won't commit to signing chip export bill"), (440, "Trump says he will sign chip export bill")):
+        zeit = JETZT + timedelta(minutes=minuten)
+        (_, e), = [x for x in einordnungen(Meldung(titel, "", "Reuters", zeit), list(AKTIEN.values())) if x[0] and x[0]["symbol"] == "NVDA"]
+        if not g.bekannt(titel, "NVDA", e.klasse, zeit, e.wirkung):
+            gesendet.append(minuten)
+            g.merken(titel, "NVDA", e.klasse, zeit)
+    assert gesendet == [0, 400, 410, 440]
 
 
 def test_ueberblick_zeigt_jeden_schritt_einer_geschichte():
@@ -1021,7 +1053,7 @@ def test_ueberblick_zeigt_jeden_schritt_einer_geschichte():
         (150, "Reuters", "China threatens to retaliate against tighter U.S. chip export restrictions"),
         (700, "CNBC", "House passes AI export control bills, sending them to Trump amid Nvidia scandal fallout"))]
     lage = aktuelle_lage([Quelle("q", 60, lambda: liste)], list(AKTIEN.values()), 18, 4, jetzt=JETZT)
-    assert [m.titel.split()[0] for s, m, _ in lage if s == "NVDA"] == ["White", "China", "House"]
+    assert [m.titel.split()[0] for s, m, _ in lage if s == "NVDA"] == ["China", "House", "White"]
 
 
 def test_quellen_zur_aktie_des_tages_oefter_fragen():

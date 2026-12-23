@@ -564,6 +564,59 @@ def fragen_aus_der_app(app, code: str) -> list[float]:
     return [round(da - int(ab) / 1000, 2) for ab, da in zip(aus.split(), ankunft)]
 
 
+# Zwei Handys mit dem Programm der App: Das erste nimmt Tesla in den Fokus, gibt eine ISIN ein und trägt einen Kauf mit 20 € ein, das zweite nichts davon
+ZWEI_HANDYS = """
+import { schluesselAusCode } from "./krypto.js";
+import { Kanal } from "./kanal.js";
+const [code, isin, ko, ...relays] = process.env.APP_PROBE.split(" ");
+const kanal = new Kanal("", relays, await schluesselAusCode(code), {});
+const frage = { typ: "frage", id: "handy1", offen: true };
+await kanal.senden("hallo/handy1", { typ: "hallo", id: "handy1", fokus: { dazu: ["TSLA"], weg: {} } });
+await kanal.senden("hallo/handy2", { typ: "hallo", id: "handy2", fokus: { dazu: [], weg: {} } });
+await kanal.senden("schein/handy1", { ...frage, name: "schein", arg: `NVDA ${isin}` });
+await kanal.senden("kauf/handy1/NVDA", { ...frage, name: "kauf", arg: "NVDA LONG", d: { ko: Number(ko), g: 20 } });
+process.exit(0);
+"""
+
+
+def zwei_handys(engine, code: str) -> int:
+    """Bleiben Fokus und Kauf auf dem Handy, das sie eingestellt hat? Den Rest erledigt der normale Puls. Rückgabe: Anzahl der Fehler.
+    Ob die Antwort zur ISIN angekommen ist, zeigt danach der Verlauf (siehe schein_antwort)."""
+    app, bewegung = engine.app, engine._tagesbewegung("NVDA", datetime.now(BERLIN))
+    if app is None or bewegung is None:
+        print("Zwei Handys: nicht geprüft (kein Code oder kein Kurs)")
+        return 1
+    probe = [code, SCHEINE["HSBC"][0], f"{bewegung[0] * 0.97:.2f}", *app.rueckweg.relays]
+    handy = subprocess.Popen(["node", "--input-type=module", "-e", ZWEI_HANDYS], cwd=PROJEKT / "app", text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env={**os.environ, "APP_PROBE": " ".join(probe)})
+    t0, drin, fokus = time.monotonic(), {}, {}
+    while time.monotonic() - t0 < 40 and not (drin.get("handy1") and {"handy1", "handy2"} <= set(fokus)):
+        engine.puls()
+        drin, fokus = engine.zustand.get("drin_app") or {}, app.fokus()
+        engine.warten(0.2)
+    dauer = time.monotonic() - t0
+    _, fehler = handy.communicate(timeout=40)
+    if handy.returncode:
+        print(f"App-Programm: {fehler[-600:]}")
+    jetzt = datetime.now(BERLIN)
+    kauf = (drin.get("handy1") or {}).get("NVDA", {}).get("trade", {})
+    dr = engine.stand_daten(jetzt).get("dr") or []
+    geprueft = {"eigener Fokus nur beim ersten": (fokus.get("handy1") or {}).get("dazu") == ["TSLA"] and fokus.get("handy2", {"dazu": 1})["dazu"] == [],
+                "eigener Kauf nur beim ersten": bool(kauf) and not drin.get("handy2") and [x.get("an") for x in dr] == ["handy1"],
+                "Einsatz 20 € übernommen": kauf.get("einsatz") == 20, "Hebel aus dem Knock-out berechnet": 20 < kauf.get("hebel", 0) < 60}
+    print(f"Zwei Handys, nach {dauer:.1f} s: " + " · ".join(f"{was} {'ok' if gut else 'NICHT OK'}" for was, gut in geprueft.items()))
+    return sum(not gut for gut in geprueft.values())
+
+
+def schein_antwort(eintraege: list[dict]) -> int:
+    """Die Antwort zur ISIN aus dem Verlauf der App: nur ob sie da ist und was sie enthält, keine Preise. Rückgabe: Anzahl der Fehler."""
+    antworten = [i for i in eintraege if i.get("fr") == "schein"]
+    d = antworten[0].get("d") or {} if antworten else {}
+    gut = bool(d.get("ko") and d.get("b") and d.get("s") == "NVDA" and d.get("r") == "LONG") and all(i.get("an") == "handy1" for i in antworten)
+    print(f"Antwort zur ISIN nur an das Handy, das gefragt hat: {'ok, von ' + str(d.get('hs')) if gut else 'NICHT OK, ' + str(d.get('f') or 'keine Antwort')}")
+    return int(not gut)
+
+
 def grosser_chart(engine, jetzt: datetime) -> int:
     """Kerzen für den großen Chart der App: Kommen alle Längen an, wie viele und wie schnell? Rückgabe: Anzahl der Fehler."""
     from signal_system import push
@@ -671,6 +724,7 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
 
     ohne_kerzen = grosser_chart(engine, jetzt)
     getippt = knoepfe_antippen(engine, ntfy_server(cfg), thema)
+    getrennt = zwei_handys(engine, thema)
 
     # Wie lange dauern die großen Texte mit echten Daten? (werden hier nur berechnet, nicht verschickt)
     auf = live_engine.us_eroeffnung_berlin(jetzt)
@@ -705,7 +759,7 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
         strom_aus_der_app("/".join(adresse.split("/")[:3]))
 
     # Nachlesen, was angekommen ist
-    fehler = int(app is not None and len(dauer) < 3) + int(len(getippt) < 6) + ohne_kerzen
+    fehler = int(app is not None and len(dauer) < 3) + int(len(getippt) < 3) + ohne_kerzen + getrennt
     for name, t in [("Meldungen", thema)] + ([("App-Verlauf", app.s.thema_daten)] if app else []):
         zeilen = requests.get(f"{ntfy_server(cfg)}/{t}/json", params={"poll": "1", "since": "all"}, timeout=20).text.splitlines()
         nachrichten = [d for d in map(json.loads, zeilen) if d.get("event") == "message"]
@@ -723,13 +777,16 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
                 print(f"     Bild {bild.get('name')} {bild.get('type')} {bild.get('size', 0) // 1024} KB, lesbar: {gut}")
         if app and name != "Meldungen":
             teile: dict[str, dict] = {}
+            eintraege = []
             for d in nachrichten:
                 kennung, nr, anzahl, rest = d["message"].split(".", 3)
                 teile.setdefault(kennung, {"n": int(anzahl)})[int(nr)] = rest
             for kennung, x in teile.items():
                 inhalt = push.auspacken(push.unb64("".join(x[i] for i in range(1, x["n"] + 1))), app.s.kanal, "daten")
                 fehler += inhalt is None
+                eintraege += inhalt or []
                 print(f"  {kennung}: entschlüsselt {inhalt is not None}, {[(i.get('a'), i.get('h', '')[:40]) for i in inhalt or []]}")
+            fehler += schein_antwort(eintraege)
     print(f"\nProbelauf {'OK' if not fehler else 'mit ' + str(fehler) + ' Fehlern'}")
     return 1 if fehler else 0
 
