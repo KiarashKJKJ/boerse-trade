@@ -46,9 +46,16 @@ export class Schein {
     const feld = (name, wahl) => (this[name] = el("input", { type: "text", id: `${name}-${s}`, autocomplete: "off", autocorrect: "off", spellcheck: "false", ...wahl }));
     const zahlfeld = (name, wort) => {
       const f = feld(name, { inputmode: "decimal", enterkeyhint: "done" });
-      f.addEventListener("input", () => this.getippt(name));
-      f.addEventListener("focus", () => f.select());
-      f.addEventListener("blur", () => { if (!f.value.trim()) this.selbst.delete(name); this.rechnen(); });
+      // Antippen leert das Feld, der alte Wert steht grau dahinter. Nur markieren reicht nicht: Das iPhone setzt danach oft noch die
+      // Schreibmarke, und aus 50 würde 5020.
+      f.addEventListener("focus", () => { f.placeholder = f.value; f.value = ""; });
+      f.addEventListener("input", () => { f.placeholder = ""; this.getippt(name); });
+      f.addEventListener("blur", () => {
+        if (f.placeholder) f.value = f.placeholder; // nur angetippt, nichts geschrieben
+        else if (!f.value.trim()) this.selbst.delete(name);
+        f.placeholder = "";
+        this.rechnen();
+      });
       return el("div", { class: "feld" + (name === "g" ? "" : " mehr") }, el("label", { for: f.id }, wort), f);
     };
     feld("isin", { autocapitalize: "characters", enterkeyhint: "search", placeholder: "DE000…" });
@@ -91,7 +98,7 @@ export class Schein {
   // ------------------------------------------------------------ Was in den Feldern steht
   /** Der Wert eines Feldes: selbst getippt, vom eingetragenen Kauf, sonst von allein (Kurs live, Knock-out aus dem Schein, Hebel gerechnet). */
   wert(name) {
-    if (this.selbst.has(name)) return zahlAus(this[name].value, name === "ko" || name === "e" ? this.kurs : null);
+    if (this.selbst.has(name)) return zahlAus(this[name].value || this[name].placeholder, name === "ko" || name === "e" ? this.kurs : null);
     if (this.fest[name]) return this.fest[name];
     if (name === "g") return this.app.einsatz();
     if (name === "e") return this.kurs;
