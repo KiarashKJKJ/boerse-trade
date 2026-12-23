@@ -358,7 +358,9 @@ kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die A
 **der geheime Name deines ntfy-Themas** (Secret `NTFY_THEMA`).
 
 **Auf Android:** den Link in **Chrome** öffnen → **App installieren** (oder die drei Punkte → **Zum Startbildschirm hinzufügen** →
-**Installieren**). Dann das neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Der Code ist schon da.
+**Installieren**). Dann das neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Der Code ist schon da. Fragt das Handy nicht
+nach der Erlaubnis: Symbol „Signale“ gedrückt halten → **App-Info** → **Benachrichtigungen** einschalten, dann die App ganz
+schließen und neu öffnen. Die App zeigt das nach ein paar Sekunden auch selbst, dazu einen Prüfbericht zum Weiterschicken.
 
 - *Eigenen Kauf eintragen:* Aktie antippen, unter dem Chart bei „Dein Schein“ die **ISIN aus Trade Republic** und deinen
   **Einsatz** eingeben. Knock-out, Aktienkurs und Hebel kommen von selbst und lassen sich überschreiben. Danach meldet das
@@ -717,7 +719,8 @@ Eigene Kursdaten (z. B. falls Yahoo nicht erreichbar ist): CSV mit den Spalten
 ```bash
 pip install pytest
 python -m pytest                                 # alles in Python, dazu die App-Module mit Node
-node tests/app_browser.cjs chromium bilder/      # die App im Browser durchspielen, mit Bildschirmfotos
+node tests/app_einrichten.cjs chromium bilder/   # Link, Installieren, Mitteilungen einschalten (auch wenn das Handy nie antwortet)
+node tests/app_browser.cjs chromium bilder/      # danach die App im Browser durchspielen, mit Bildschirmfotos
 node tests/app_dauerprobe.cjs chromium 60        # eine Minute lang auf zwei Handys kaufen und verkaufen: findet seltene Fehler
 node tests/app_dauerprobe.cjs chromium 60 ausfaelle   # dasselbe, aber unterwegs geht ständig etwas verloren
 ```

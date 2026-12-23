@@ -1,40 +1,20 @@
 // Probiert die App im Browser durch wie ein Mensch: Code eingeben, Mitteilungen erlauben, Meldung öffnen,
 // Frage stellen, neue Meldung live, Push bei geschlossener App. Ohne Internet (tests/app_umgebung.py).
+// Alles davor (Link, Installieren, wenn Mitteilungen nicht angehen) prüft app_einrichten.cjs.
 //
 //   node tests/app_browser.cjs [chromium|webkit] [Ordner für Bilder] [Daten.json]
-const path = require("node:path");
-const playwright = require("playwright");
-const { ANDROID, GERAET, attrappen, lageZeigen, umgebung } = require("./app_hilfen.cjs");
+const { attrappen, aufbau } = require("./app_hilfen.cjs");
 
 const [art = "chromium", bilder = "", daten = ""] = process.argv.slice(2);
 let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
 
-const pruefungen = [];
 /** Scrollen wie mit dem Finger: Die App weiß dann, dass der Nutzer selbst scrollt. */
 const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart")); scrollTo(0, y); }, y);
-function pruefe(was, ok, info = "") {
-  pruefungen.push(ok);
-  console.log(`${ok ? "✅" : "❌"} ${was}${ok ? "" : "  " + info}`);
-}
 
 (async () => {
-  const u = await umgebung(daten);
-  // „channel“: der vollständige Browser – die abgespeckte Variante kennt keine Mitteilungen
-  const browser = await playwright[art].launch(art === "chromium" ? { channel: "chromium", args: ["--no-proxy-server"] } : {});
-  const fehler = [];
-  abbruch = () => { fehler.forEach((f) => console.log("   Fehler: " + f)); return lageZeigen(browser, u); };
-  const seite = async (farbe, wahl) => {
-    const k = await browser.newContext({ ...(wahl.android ? ANDROID : GERAET), ...(wahl.browser && { userAgent: wahl.browser }), colorScheme: farbe, ...(art === "chromium" ? { permissions: ["notifications"] } : {}) });
-    await k.addInitScript(attrappen, wahl);
-    await k.route(/tradingview\.com/, (r) => r.fulfill({ contentType: "text/html", body: "<body style='margin:0;background:#888'>TradingView (im Test nicht geladen)" }));
-    const s = await k.newPage();
-    s.setDefaultTimeout(9000);
-    s.on("pageerror", (e) => fehler.push(String(e)));
-    s.on("console", (m) => { if (m.type() === "error" && !m.text().includes("incognito mode")) fehler.push(m.text()); }); // Testfenster sind „inkognito“, dort gibt es kein Push
-    return s;
-  };
-  let nr = 0;
-  const bild = async (s, name) => { if (bilder) await s.waitForTimeout(260), await s.screenshot({ path: path.join(bilder, `${String(++nr).padStart(2, "0")}_${name}.png`) }); };
+  const probe = await aufbau(art, bilder, daten);
+  const { u, seite, bild, pruefe, fehler } = probe;
+  abbruch = probe.abbruch;
   const kurs = (s, symbol, preis, spaeter = 0) => s.evaluate(async ([sym, p, spaeter]) => { // protobuf wie bei Yahoo
     for (let i = 0; i < 100 && !window.kursStrom?.onmessage; i++) await new Promise((r) => setTimeout(r, 50)); // die App ist gerade erst aufgegangen
     const zeit = BigInt(Date.now() + spaeter) * 2n, b = [10, sym.length, ...new TextEncoder().encode(sym), 21, ...new Uint8Array(new Float32Array([p]).buffer), 24];
@@ -42,129 +22,7 @@ function pruefe(was, ok, info = "") {
     window.kursStrom.onmessage({ data: JSON.stringify({ type: "pricing", message: btoa(String.fromCharCode(...b)) }) });
   }, [symbol, preis, spaeter]);
 
-  // 1. Im Browser geöffnet: Anleitung zum Installieren
-  const s0 = await seite("light", { standalone: false, push: false });
-  await s0.goto(u.adresse);
-  await s0.getByRole("heading", { name: "Hol dir die App" }).waitFor();
-  pruefe("Anleitung für den Home-Bildschirm", (await s0.locator(".schritte li").count()) === 4);
-  await bild(s0, "installieren_hell");
-  // … über den Link mit Code: Das Symbol auf dem Home-Bildschirm nimmt ihn mit
-  await s0.goto("about:blank");
-  await s0.goto(u.adresse + "#code=" + u.code);
-  await s0.getByRole("heading", { name: "Hol dir die App" }).waitFor();
-  const cookies = await s0.context().cookies(u.adresse);
-  pruefe("Der Code aus dem Link kommt mit aufs Handy", cookies.length === 1 && cookies[0].value === u.code && cookies[0].expires < Date.now() / 1000 + 86500, JSON.stringify(cookies));
-  await bild(s0, "installieren_mit_code");
-  await s0.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.kopiert = t; }; });
-  await s0.getByRole("button", { name: /Code kopieren/ }).click();
-  await s0.getByText("Kopiert.").waitFor();
-  pruefe("Code lässt sich zur Sicherheit kopieren", (await s0.evaluate(() => window.kopiert)) === u.code);
-  await s0.getByRole("button", { name: "Erst mal nur hier ansehen" }).click();
-  await s0.getByRole("heading", { name: "Passt!" }).waitFor();
-  await s0.context().close();
-
-  // Neue App vom Home-Bildschirm: Safari gibt ihr nur die Cookies mit. Niemand muss tippen, auch beim zweiten Start nicht
-  const sl = await seite("dark", { standalone: true, push: false });
-  await sl.context().addCookies(cookies);
-  await sl.goto(u.adresse);
-  await sl.getByRole("heading", { name: "Passt!" }).waitFor();
-  await sl.getByRole("button", { name: /Später|Los geht/ }).click();
-  await sl.locator(".meldung").first().waitFor();
-  await sl.goto("about:blank");
-  await sl.goto(u.adresse);
-  await sl.locator(".meldung").first().waitFor();
-  pruefe("Neue App kennt den Code schon", (await sl.context().cookies(u.adresse)).length === 0 && (await sl.getByRole("heading", { name: "Passt!" }).count()) === 0, sl.url());
-  await sl.evaluate(() => { location.hash = "code=falsch"; });
-  await sl.waitForTimeout(1500);
-  pruefe("Alter Link stört die eingerichtete App nicht", (await sl.locator(".meldung").count()) > 0 && !sl.url().includes("code="), sl.url());
-  await sl.context().close();
-  const sf = await seite("dark", { standalone: true, push: false });
-  await sf.goto(u.adresse + "#code=gibtesnicht");
-  await sf.getByRole("heading", { name: "Willkommen!" }).waitFor();
-  pruefe("Falscher Code im Link: Die App fragt nach dem richtigen", (await sf.getByLabel("Dein Code").inputValue()) === "");
-  await sf.evaluate((t) => { navigator.clipboard.readText = async () => t; }, `Hier ist er: ${u.adresse}#code=${u.code} `); // die ganze Nachricht kopiert
-  await sf.getByRole("button", { name: "Kopierten Code einfügen" }).click();
-  await sf.getByRole("heading", { name: "Passt!" }).waitFor();
-  pruefe("Kopierter Link: ein Tipp genügt", true);
-  await sf.context().close();
-
-  // Android: derselbe Link. Chrome installiert die App auf Knopfdruck, und sie hat denselben Speicher wie Chrome
-  const sa = await seite("light", { standalone: false, push: false, android: true });
-  await sa.goto(u.adresse + "#code=" + u.code);
-  await sa.getByRole("heading", { name: "Hol dir die App" }).waitFor();
-  await sa.waitForFunction(() => Speicher.wert("schluessel"));
-  pruefe("Android: drei Schritte, und der Code steht nicht mehr in der Adresse", (await sa.locator(".schritte li").count()) === 3 && !sa.url().includes("code="), sa.url());
-  await bild(sa, "android_schritte");
-  await sa.evaluate(() => dispatchEvent(Object.assign(new Event("beforeinstallprompt"), { prompt: () => { window.gefragt = true; } })));
-  await sa.getByRole("button", { name: "App installieren" }).click();
-  pruefe("Android: „App installieren“ ist nur ein Tipp", await sa.evaluate(() => window.gefragt === true));
-  await bild(sa, "android_knopf");
-  const eigene = await sa.context().newPage(); // vom Startbildschirm geöffnet
-  eigene.setDefaultTimeout(9000);
-  await eigene.addInitScript(attrappen, { standalone: true, push: true });
-  if (art === "chromium") await eigene.addInitScript(() => Object.defineProperty(Notification, "permission", { get: () => (window.schonGefragt ? "granted" : "default") }));
-  await eigene.goto(u.adresse);
-  if (art === "chromium") { // Safari unter Linux kennt keine Mitteilungen
-    await eigene.getByRole("heading", { name: "Passt!" }).waitFor();
-    const vorher = u.pushes.length;
-    await eigene.getByRole("button", { name: "Mitteilungen erlauben" }).click();
-    await eigene.evaluate(() => { window.schonGefragt = true; });
-    await u.naechsterPush(vorher).catch(() => {});
-    pruefe("Android: Beim ersten Öffnen fehlt nur noch „Mitteilungen erlauben“", u.pushes.length > vorher && (await eigene.locator("button.karte.tipp").count()) === 0, `${vorher} → ${u.pushes.length}`);
-    await eigene.reload(); // die Frage kommt nur einmal
-  }
-  await eigene.locator(".meldung").first().waitFor();
-  pruefe("Android: Die App kennt den Code nach dem Installieren schon", (await eigene.getByLabel("Dein Code").count()) === 0 && (await eigene.getByRole("heading", { name: "Passt!" }).count()) === 0 && (await eigene.locator("#leiste a").count()) === 4, eigene.url());
-  await sa.context().close();
-
-  // Der Link ging in einem Messenger auf statt im richtigen Browser: Die Seite sagt es, und der Code bleibt in der Adresse, damit er mitkommt
-  for (const [wo, wahl] of [["Safari", { browser: GERAET.userAgent.replace(/ Version.*? Mobile/, " Mobile").replace(/ Safari.*/, "") }],
-    ["Chrome", { android: true, browser: ANDROID.userAgent.replace("K)", "SM-S931B Build/AP3A; wv)") }]]) {
-    const sm = await seite("light", { standalone: false, push: false, ...wahl });
-    await sm.goto(u.adresse + "#code=" + u.code);
-    await sm.getByRole("heading", { name: "Hol dir die App" }).waitFor();
-    const hinweis = sm.getByText(`Öffne diese Seite zuerst in ${wo}`);
-    pruefe(`Link in einem Messenger geöffnet: Es geht in ${wo} weiter`, (await hinweis.count()) === 1 && (await hinweis.boundingBox()).y < (await sm.locator(".schritte").boundingBox()).y && sm.url().endsWith("#code=" + u.code), sm.url());
-    if (wo === "Chrome") await bild(sm, "messenger");
-    await sm.context().close();
-  }
-
-  // Das iPhone meldet „denied“, solange seine Frage noch auf dem Bildschirm steht (gesehen im Simulator, iOS 26.2)
-  if (art === "chromium") { // Safari unter Linux kennt keine Mitteilungen
-    const sw = await seite("dark", { standalone: true, push: true });
-    await sw.addInitScript(() => {
-      window.lage = "default";
-      Object.defineProperty(Notification, "permission", { get: () => window.lage });
-      PushManager.prototype.subscribe = () => { window.lage = "denied"; return new Promise((_, nein) => { window.ablehnen = () => nein(new DOMException("nein", "NotAllowedError")); }); };
-    });
-    await sw.clock.install();
-    await sw.goto(u.adresse + "#code=" + u.code);
-    await sw.getByRole("button", { name: "Mitteilungen erlauben" }).click();
-    await sw.clock.runFor(60000);
-    pruefe("Die App wartet, solange das Handy noch fragt", await sw.getByRole("heading", { name: "Passt!" }).isVisible());
-    await sw.evaluate(() => { window.lage = "granted"; });
-    await sw.clock.runFor(14000);
-    const tipp = sw.locator("button.karte.tipp");
-    pruefe("Erlaubt, aber Apple braucht lange: Es geht schon mal weiter", (await tipp.innerText()).includes("Einen Moment"), await tipp.innerText());
-    await sw.clock.runFor(45000);
-    pruefe("Keine Antwort von Apple: Die App sagt es und lässt noch einmal antippen", (await tipp.innerText()).includes("nur die Anmeldung bei Apple fehlt noch"), await tipp.innerText());
-    await tipp.click();
-    await sw.evaluate(() => window.ablehnen());
-    await sw.clock.runFor(1000);
-    pruefe("Abgelehnt: Die App sagt, wo man es wieder einschaltet", (await tipp.innerText()).includes("Einstellungen deines Handys"), await tipp.innerText());
-    // Später doch erlaubt, in den Einstellungen des iPhones: Beim nächsten Öffnen meldet sich die App von selbst an
-    await sw.clock.resume();
-    await sw.context().addInitScript(() => { window.schonErlaubt = true; });
-    const wieder = await sw.context().newPage(), vorher = u.pushes.length;
-    wieder.setDefaultTimeout(9000);
-    await wieder.goto(u.adresse);
-    await wieder.locator(".meldung").first().waitFor();
-    await u.naechsterPush(vorher).catch(() => {});
-    pruefe("Erst in den Einstellungen erlaubt: Die App meldet sich beim Öffnen selbst an", u.pushes.length > vorher && (await wieder.locator("button.karte.tipp").count()) === 0, `${vorher} → ${u.pushes.length}`);
-    await sw.context().close();
-  }
-
-  // 2. Installiert: Code, Mitteilungen
+  // 1. Installiert: Code, Mitteilungen
   const s = await seite("dark", { standalone: true, push: true });
   if (process.env.LAUT) s.on("console", (m) => console.log("  [Seite]", m.text()));
   await s.goto(u.adresse);
@@ -783,14 +641,5 @@ function pruefe(was, ok, info = "") {
   }
   const breite = await h.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   pruefe("Nichts ragt seitlich heraus", breite <= 0, `${breite} px`);
-  await browser.close();
-  u.befehl("ende");
-  // Für Bildschirmfotos schiebt Playwright in WebKit selbst einen <style> in die Seite. Den lehnt unsere Seite zu Recht ab.
-  // „access control checks“: So meldet WebKit alles, was beim Neuladen der Seite noch lief (hier ist alles derselbe Server,
-  // eine echte Sperre kann es also nicht sein)
-  const echte = fehler.filter((f) => !/ERR_INTERNET_DISCONNECTED|Failed to load resource|offline|network connection was lost|TypeError: (Load failed|Failed to fetch)|cannot load .*localhost:\d+\/.*access control checks/i.test(f)
-    && !(art === "webkit" && f.startsWith("Refused to apply a stylesheet")));
-  pruefe("Keine Fehler im Browser", !echte.length, echte.join("\n   "));
-  console.log(`${pruefungen.filter(Boolean).length} von ${pruefungen.length} Prüfungen bestanden`);
-  process.exit(pruefungen.every(Boolean) ? 0 : 1);
+  await probe.schluss();
 })().catch(async (e) => { console.error("ABBRUCH", e); await abbruch(); process.exit(2); });

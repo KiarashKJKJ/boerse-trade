@@ -38,6 +38,8 @@ const z = {
   meldungen: [], stand: null, kurse: new Map(), live: new Set(), geaendert: new Set(), fragen: new Map(),
   filter: "alle", anzahl: 25, verbunden: false, gescrollt: {}, neue: 0, schritte: 0, installieren: null, frischSeit: 0, linkPruefen: false, ausLink: null, tippt: "",
   takt: 5, minuten: new Map(), geoeffnet: Date.now(), standKam: 0,
+  // Mitteilungen einschalten: der laufende Versuch (still = ohne Antippen), woran der letzte hing („stumm“, „weg“, „aus“, „dienst“) und was das Handy geantwortet hat
+  fragt: null, still: false, hakt: "", protokoll: [],
   // gehört nur diesem Handy: Aktien im Fokus, der letzte Einsatz, ISIN und Herausgeber zu den eigenen Käufen
   fokus: { dazu: [], weg: {} }, einsatz: 50, scheine: {}, formulare: new Map(), gehoert: new Set(),
 };
@@ -423,11 +425,18 @@ function hinweisMitteilungen() {
   if (!("PushManager" in window)) {
     return HANDY && !INSTALLIERT ? el("a", { class: "karte tipp", href: "#installieren" }, symbol("dazu"), el("div", null, el("b", null, "Als App aufs Handy holen"), el("p", null, "Erst dann kommen die Mitteilungen direkt aufs Handy."))) : null;
   }
-  const fast = !z.fragt && Notification.permission === "granted"; // erlaubt, aber Apple oder Google hat die Anmeldung noch nicht bestätigt
-  return el("button", { class: "karte tipp", onclick: () => pushEinschalten() }, symbol("glocke"),
-    el("div", null, el("b", null, fast ? "Fast geschafft" : "Mitteilungen einschalten"), el("p", null, z.fragt ? "Einen Moment …"
-      : fast ? `Erlaubt sind die Mitteilungen schon, nur die Anmeldung bei ${APPLE ? "Apple" : "Google"} fehlt noch. Tippe hier.`
-        : Notification.permission === "denied" ? "Sie sind in den Einstellungen deines Handys ausgeschaltet." : "Damit Signale und Alarme sofort auf deinem Handy erscheinen.")));
+  const lage = Notification.permission, laeuft = z.fragt && !z.still, fast = !laeuft && lage === "granted"; // erlaubt, aber Apple oder Google hat die Anmeldung noch nicht bestätigt
+  const tippen = () => {
+    if (laeuft) return;
+    const hilfe = lage === "denied" || z.hakt; // beim ersten Mal ging es nicht: Diese Seite zeigt den Weg
+    if (!hilfe || fast) pushEinschalten();
+    if (hilfe) geheZu("mitteilungen");
+  };
+  return el("button", { class: "karte tipp", onclick: tippen }, symbol("glocke"),
+    el("div", null, el("b", null, fast ? "Fast geschafft" : "Mitteilungen einschalten"), el("p", null, laeuft ? (lage === "granted" ? "Einen Moment …" : FRAGE_KOMMT)
+      : fast ? `Erlaubt sind die Mitteilungen schon, nur die Anmeldung bei ${DIENST} fehlt noch. Tippe hier.`
+        : lage === "denied" ? "Sie sind in den Einstellungen deines Handys ausgeschaltet. Tippe hier, dann zeige ich dir den Weg."
+          : z.hakt ? "Dein Handy hat nicht gefragt? Tippe hier, dann zeige ich dir den Weg." : "Damit Signale und Alarme sofort auf deinem Handy erscheinen.")));
 }
 
 function ansichtStart() {
@@ -655,7 +664,9 @@ function ansichtMehr() {
       z.konfig?.einladung && el("p", { class: "leise" }, "Wer den Link hat, kann alle Signale mitlesen. Schick ihn also nur Leuten, die das dürfen."),
       el("button", { class: "knopf breit", onclick: () => teilen(link) }, symbol("teilen"), "Link zur App teilen")),
     el("div", { class: "karte" }, el("h2", null, "Hilfe"),
-      el("details", null, el("summary", null, "Es kommen keine Mitteilungen"), el("p", null, "iPhone: Einstellungen → Mitteilungen → „Signale“ → „Mitteilungen erlauben“ einschalten. Android: Einstellungen → Apps → „Signale“ → Benachrichtigungen erlauben, dasselbe bei „Chrome“. Prüfe auch, ob ein Fokus wie „Nicht stören“ an ist. Danach hier eine Testmitteilung schicken.")),
+      el("details", null, el("summary", null, "Es kommen keine Mitteilungen"), el("p", null, "iPhone: Einstellungen → Mitteilungen → „Signale“ → „Mitteilungen erlauben“ einschalten. Android: Einstellungen → Apps → „Signale“ → Benachrichtigungen erlauben, dasselbe bei „Chrome“. Prüfe auch, ob ein Fokus wie „Nicht stören“ an ist. Danach hier eine Testmitteilung schicken."),
+        !HANDY || APPLE ? null : el("p", null, "Kommen sie zu spät: Einstellungen → Apps → „Chrome“ → Akku → „Nicht eingeschränkt“."),
+        !z.abo && el("button", { class: "knopf breit", onclick: () => geheZu("mitteilungen") }, "Schritt für Schritt einschalten")),
       el("details", null, el("summary", null, "Ich bekomme alles doppelt"), el("p", null, "Dann meldet sich auch noch die ntfy-App. Wenn hier alles klappt, schalte ihre Mitteilungen aus. iPhone: Einstellungen → Mitteilungen → „ntfy“. Android: das Thema in der ntfy-App stummschalten.")),
       el("details", null, el("summary", null, "Woher kommen die Kurse?"), el("p", null, "Direkt live von Yahoo, auch der große Chart. Nur der Chart von TradingView hinkt 15 Minuten hinterher: Für Live-Kurse müsste jede Website einzeln die Börsen bezahlen. Vor einem Kauf immer den Kurs in Trade Republic prüfen.")),
       el("details", null, el("summary", null, "Wie riskant ist das?"), el("p", null, "Sehr. Bei 30- bis 150-fachem Hebel sind die 50 € oft in Minuten weg. Setz nur Geld ein, das du ganz verlieren kannst."))),
@@ -724,23 +735,76 @@ function ansichtCode() {
 const ansichtMoment = () => el("div", { class: "einrichten" }, logo(), el("p", { class: "warten", role: "status" }, el("span", { class: "dreher" }), "Einen Moment …"));
 
 function ansichtFertig() {
-  const kann = "PushManager" in window;
+  const kann = "PushManager" in window, dazu = el("p", { class: "leise", role: "status" });
   return el("div", { class: "einrichten" }, logo(), el("h1", null, "Passt!"),
     el("p", null, kann ? "Noch ein Schritt: Erlaube Mitteilungen, damit Signale sofort auf deinem Handy erscheinen – auch wenn die App zu ist." : "Du kannst jetzt alles lesen. Mitteilungen gehen nur, wenn du die App auf dem Handy installierst."),
     kann && el("button", { class: "knopf haupt", onclick: async (e) => {
       e.currentTarget.replaceChildren(el("span", { class: "dreher" }), "Einen Moment …");
       e.currentTarget.disabled = true;
+      dazu.textContent = FRAGE_KOMMT;
+      if (APPLE) warte(20000).then(() => { if (z.fragt) dazu.textContent = "Keine Frage zu sehen? Schließ die App ganz und öffne sie neu."; });
       // Solange das Handy noch fragt, bleibt diese Seite stehen. Dauert danach die Anmeldung bei Apple oder Google zu lange,
-      // geht es schon mal weiter. Sie läuft im Hintergrund zu Ende.
-      await Promise.race([pushEinschalten(), erlaubt().then(() => warte(12000))]);
-      if (ort()[0] === "fertig") geheZu("start");
+      // geht es schon mal weiter. Sie läuft im Hintergrund zu Ende. Kam gar keine Frage, zeigt die nächste Seite den Weg.
+      await Promise.race([pushEinschalten(), erlaubt().then(() => z.hakt || warte(12000))]);
+      if (ort()[0] === "fertig") geheZu(z.hakt && z.hakt !== "dienst" ? "mitteilungen" : "start");
     } }, symbol("glocke"), "Mitteilungen erlauben"),
-    el("button", { class: "knopf breit leise", onclick: () => geheZu("start") }, kann ? "Später" : "Los geht’s"));
+    el("button", { class: "knopf breit leise", onclick: () => geheZu("start") }, kann ? "Später" : "Los geht’s"), dazu);
+}
+
+/** Mitteilungen gehen nicht an: was los ist, was hilft, ein neuer Versuch und ein Prüfbericht zum Weiterschicken. */
+function ansichtMitteilungen() {
+  const seite = (titel, text, ...rest) => el("div", { class: "einrichten" }, logo(), el("h1", null, titel), el("p", null, text), ...rest);
+  const zurApp = (wort, art = "breit leise") => el("button", { class: "knopf " + art, onclick: () => geheZu("start") }, wort);
+  if (z.abo) return seite("Geschafft!", "Mitteilungen sind an. Signale, Alarme und News kommen jetzt direkt auf dein Handy.", zurApp("Los geht’s", "haupt"));
+  if (!("PushManager" in window)) {
+    return seite("Mitteilungen", HANDY && !INSTALLIERT ? "Sie gehen nur, wenn du die App auf dem Startbildschirm hast." : "Dieser Browser kann keine Mitteilungen empfangen.",
+      HANDY && !INSTALLIERT && el("button", { class: "knopf haupt", onclick: () => geheZu("installieren") }, "Zeig mir, wie"), zurApp("Zur App"));
+  }
+  const laeuft = z.fragt && !z.still, da = Notification.permission === "granted", aus = Notification.permission === "denied" && !laeuft; // das iPhone meldet auch „denied“, solange seine Frage noch dasteht
+  const gleich = laeuft && da && z.hakt !== "dienst"; // eben erst erlaubt, das dauert nur einen Moment
+  const text = gleich ? `Erlaubt. ${DIENST} meldet dein Handy gerade an.`
+    : da ? `Erlaubt sind sie schon. Nur ${DIENST} hat dein Handy noch nicht angemeldet. Das hilft meistens:`
+    : aus ? "Sie sind für diese App ausgeschaltet. So schaltest du sie ein:"
+      : z.hakt === "stumm" ? "Dein Handy hat dich nicht gefragt. Das kommt vor. So schaltest du sie selbst ein:" : "Dein Handy fragt dich einmal. Kommt keine Frage, schaltest du sie so ein:";
+  const neu = ["haken", "Schließ die App ganz und öffne sie neu. Sie meldet sich dann selbst an."];
+  const schritte = gleich ? [] : da ? [
+    navigator.brave && ["glocke", "Du benutzt Brave: Such in den Brave-Einstellungen nach „Push“ und erlaube dort die Google-Dienste."],
+    ["schild", "Benutzt du ein VPN, einen Werbeblocker oder „Privates DNS“? Schalte das kurz aus."],
+    !APPLE && ["dazu", "Lade im Play Store das Update für „Chrome“ (oder für den Browser, mit dem du die App geholt hast)."],
+    ["haken", "Starte dein Handy einmal neu und öffne die App wieder."],
+  ] : APPLE ? [["punkte", "Öffne die iPhone-Einstellungen und tippe auf „Mitteilungen“."], ["glocke", "Wähle „Signale“ und schalte „Mitteilungen erlauben“ ein."], neu]
+    : !HANDY ? [["glocke", "Klick links neben der Adresse auf das Symbol und erlaube „Benachrichtigungen“. Lade die Seite danach neu."]]
+      : INSTALLIERT ? [["punkte", "Halte das Symbol „Signale“ auf deinem Startbildschirm gedrückt. Tippe dann auf „App-Info“ oder das ⓘ."], ["glocke", "Tippe auf „Benachrichtigungen“ und schalte sie ein."], neu]
+        : [["dazu", "Öffne die App über das Symbol „Signale“ auf deinem Startbildschirm, nicht hier im Browser."], ["glocke", "Kommt auch dort keine Frage: Handy-Einstellungen → Apps → „Signale“ → Benachrichtigungen einschalten. Dasselbe bei „Chrome“."], neu];
+  const bericht = pruefbericht(), zettel = el("pre", { class: "bericht" });
+  bericht.then((t) => { zettel.textContent = t; });
+  return seite("Mitteilungen einschalten", text, el("ol", { class: "schritte" }, schritte.filter(Boolean).map(([zeichen, wort]) => el("li", null, el("span", { class: "zeichen" }, symbol(zeichen)), el("p", null, wort)))),
+    aus ? null : laeuft ? el("button", { class: "knopf haupt", disabled: true }, el("span", { class: "dreher" }), "Einen Moment …")
+      : el("button", { class: "knopf haupt", onclick: () => pushEinschalten() }, symbol("glocke"), z.hakt || da ? "Noch einmal versuchen" : "Mitteilungen erlauben"),
+    zurApp("Zur App"), el("p", { class: "leise" }, "Bis es klappt, lass die ntfy-App an: Dort kommen alle Meldungen weiter an."),
+    el("details", { class: "karte" }, el("summary", null, "Es klappt trotzdem nicht"),
+      el("p", null, "Schick diesen Prüfbericht an den Freund, der dich eingeladen hat. Darin steht, welches Handy und welchen Browser du hast und was beim Einschalten passiert ist. Dein Code steht nicht darin."), zettel,
+      el("button", { class: "knopf breit", onclick: async () => {
+        const inhalt = await bericht;
+        try {
+          if (navigator.share) return await navigator.share({ text: inhalt });
+          await navigator.clipboard.writeText(inhalt);
+          melde("Prüfbericht kopiert.");
+        } catch { /* abgebrochen */ }
+      } }, symbol("teilen"), "Prüfbericht teilen")));
+}
+
+/** Was das Handy geantwortet hat, ohne Code und ohne Käufe. */
+async function pruefbericht() {
+  const g = await navigator.userAgentData?.getHighEntropyValues(["platformVersion", "model", "fullVersionList"]).catch(() => null);
+  const browser = (g?.fullVersionList || []).filter((b) => !/not.*brand/i.test(b.brand)).map((b) => `${b.brand} ${b.version}`).join(", ");
+  return ["Prüfbericht Signale-App", `Version: ${z.konfig?.version || "?"}`, `Handy: ${g ? [g.platform, g.platformVersion, g.model].filter(Boolean).join(" ") : navigator.userAgent}`, browser && `Browser: ${browser}`,
+    `Installiert: ${INSTALLIERT ? "ja" : "nein"}`, `Erlaubnis: ${Notification.permission}`, `Hintergrund-Teil: ${z.reg?.active ? "läuft" : "fehlt"}`, `Angemeldet: ${z.abo ? "ja" : "nein"}`, ...z.protokoll].filter(Boolean).join("\n");
 }
 
 // ---------------------------------------------------------------- Zeichnen und Navigation
 const TABS = { start: ["Signale", "start", ansichtStart], aktien: ["Aktien", "aktien", ansichtAktien], trades: ["Trades", "trades", ansichtTrades], mehr: ["Mehr", "mehr", ansichtMehr] };
-const EXTRA = { m: ansichtMeldung, aktie: ansichtAktie, installieren: ansichtInstallieren, code: ansichtCode, moment: ansichtMoment, fertig: ansichtFertig };
+const EXTRA = { m: ansichtMeldung, aktie: ansichtAktie, installieren: ansichtInstallieren, code: ansichtCode, moment: ansichtMoment, fertig: ansichtFertig, mitteilungen: ansichtMitteilungen };
 
 function ort() {
   let hash = location.hash.slice(1);
@@ -759,7 +823,7 @@ function geheZu(name) {
 }
 
 function kopfZeichnen() {
-  const [name] = ort(), innen = z.schluessel && !["installieren", "code", "fertig"].includes(name);
+  const [name] = ort(), innen = z.schluessel && !["installieren", "code", "fertig", "mitteilungen"].includes(name);
   document.body.dataset.ort = innen ? "innen" : "einrichten";
   if (!innen) return;
   const offenerStand = z.stand && jetzt() - z.stand.t < 40 * 60, werte = offenerStand && z.stand.i.length ? z.stand.i : MAERKTE;
@@ -807,7 +871,7 @@ function neuZeichnen(anlass) {
 /** Zeigt die neuen Daten, ohne den Leser zu stören. */
 function auffrischen(anlass) {
   const [name] = ort();
-  if (!z.schluessel || ["installieren", "code", "fertig"].includes(name)) return;
+  if (!z.schluessel || ["installieren", "code", "fertig"].includes(name) || (name === "mitteilungen" && anlass !== "abo")) return;
   if (anlass === "kopf") return kopfZeichnen();
   if (name === "aktie") {
     kopfZeichnen();
@@ -997,7 +1061,9 @@ async function hallo(neu = false) {
 // ---------------------------------------------------------------- Mitteilungen
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Wartet, bis die Frage des Handys beantwortet ist. */
+const DIENST = APPLE ? "Apple" : "Google", FRAGE_KOMMT = `Dein Handy fragt gleich nach. Tippe dann auf „${APPLE ? "Erlauben" : "Zulassen"}“.`;
+
+/** Wartet, bis die Frage des Handys beantwortet ist oder feststeht, dass keine Antwort kommt. */
 async function erlaubt() {
   while (z.fragt && Notification.permission !== "granted") await warte(300);
 }
@@ -1010,33 +1076,108 @@ async function pushNachholen() {
   await pushEinschalten(true);
 }
 
-// Wichtig: subscribe() muss ohne Umweg direkt aus dem Antippen heraus aufgerufen werden, sonst lehnt das iPhone ab.
+/** Für den Prüfbericht: Wer hat was geantwortet, und nach welcher Zeit? */
+function notiere(was, antwort, seit) {
+  z.protokoll.push(`${uhr.format(Date.now())} ${was}: ${antwort} (${zahl((Date.now() - seit) / 1000, 1)} s)`);
+  z.protokoll.splice(0, z.protokoll.length - 12);
+}
+
+// Wichtig: Beim iPhone fragt genau dieser Aufruf nach der Erlaubnis. Er muss ohne Umweg direkt aus dem Antippen heraus kommen, sonst lehnt es ab.
+const anmelden = () => z.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64(z.konfig.vapid) });
+
+/** Android und Computer: erst die Frage, dann die Anmeldung bei Google. Getrennt, damit klar ist, was von beidem hängt. */
+async function fragenUndAnmelden() {
+  let seit = Date.now();
+  if (Notification.permission !== "granted") {
+    const wort = await Notification.requestPermission();
+    notiere("Frage", wort, seit);
+    if (wort !== "granted") throw new DOMException(wort, "NotAllowedError");
+    seit = Date.now();
+  }
+  z.reg ||= await navigator.serviceWorker.ready;
+  if (!z.konfig) await z.nachgesehen;
+  for (let nr = 1; ; nr += 1) {
+    try {
+      const abo = await anmelden();
+      notiere("Anmeldung", "klappt", seit);
+      return abo;
+    } catch (e) {
+      notiere("Anmeldung", `${e.name}, ${e.message}`, seit);
+      if (nr === 3) throw e;
+      if (e.name === "InvalidStateError") await (await z.reg.pushManager.getSubscription())?.unsubscribe(); // alte Anmeldung mit anderem Schlüssel
+      else await warte(nr * 1500); // bei Google hakt es oft nur kurz
+    }
+  }
+}
+
+/** Kein Versuch dreht sich ewig. Auf Android gibt Chrome die Frage an die installierte App weiter, und wenn die sich nicht meldet, erfährt diese
+ *  Seite es nie. Auch Apple und Google antworten manchmal nicht. Dann sagt die App, was hilft, und ein neuer Versuch ist möglich. Kommt die Antwort
+ *  doch noch, gilt sie trotzdem. */
+async function aufpassen(versuch) {
+  const seit = Date.now();
+  let stumm = 0;
+  while (z.fragt === versuch && Notification.permission !== "granted") {
+    await warte(300);
+    if (document.hasFocus()) stumm += 300; // sonst steht die Frage gerade davor
+    if (!APPLE && (stumm > 8000 || Date.now() - seit > 60000)) return aufgeben(versuch, "stumm", seit);
+  }
+  await warte(APPLE ? 45000 : 20000);
+  aufgeben(versuch, "dienst", seit);
+}
+
+function aufgeben(versuch, grund, seit) {
+  if (z.fragt !== versuch) return;
+  notiere(grund === "stumm" ? "Frage" : "Anmeldung", "keine Antwort", seit);
+  z.hakt = grund;
+  z.fragt = null;
+  neuZeichnen("abo");
+}
+
 function pushEinschalten(still = false) {
-  if (z.fragt) return z.fragt; // die Frage steht noch auf dem Bildschirm (das iPhone meldet so lange schon „denied“)
+  if (z.fragt) { // die Frage steht noch auf dem Bildschirm (das iPhone meldet so lange schon „denied“)
+    if (z.still && !still) {
+      z.still = false; // jetzt hat jemand getippt und will sehen, was herauskommt
+      neuZeichnen("abo");
+    }
+    return z.fragt;
+  }
   if (Notification.permission === "denied") {
-    melde(APPLE ? "iPhone-Einstellungen → Mitteilungen → „Signale“ → erlauben" : "Erlaube Mitteilungen in den Einstellungen deines Browsers.");
+    if (!still) geheZu("mitteilungen"); // hier hilft nur noch der Weg über die Einstellungen
     return Promise.resolve();
   }
-  if (!z.reg || !z.konfig) {
+  if (APPLE && (!z.reg || !z.konfig)) {
     melde("Einen Moment noch – gleich noch einmal tippen.");
     return Promise.resolve();
   }
-  const fertig = () => { if (z.fragt === frage) { z.fragt = null; neuZeichnen("abo"); } };
-  const frage = z.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64(z.konfig.vapid) }).then(async (abo) => {
+  const seit = Date.now();
+  const fehlschlag = (e) => { notiere("Anmeldung", `${e.name}, ${e.message}`, seit); throw e; };
+  const frage = (APPLE ? anmelden().catch(fehlschlag) : fragenUndAnmelden()).then(async (abo) => {
+    z.hakt = "";
+    if (z.abo?.endpoint === abo.endpoint) return; // ein früherer Versuch hat es doch noch geschafft
     await aboMerken(abo);
-    if (!still) melde("✅ Mitteilungen sind an.");
-    if (!still) z.reg.showNotification("✅ Mitteilungen sind an", { body: "Ab jetzt kommen Signale, Alarme und News direkt hier an.", icon: "icons/icon-192.png", tag: "einrichtung", data: { url: "./#start" } }).catch(() => {});
+    const laut = !still || !z.still;
+    if (laut) melde("✅ Mitteilungen sind an.");
+    if (laut) z.reg.showNotification("✅ Mitteilungen sind an", { body: "Ab jetzt kommen Signale, Alarme und News direkt hier an.", icon: "icons/icon-192.png", tag: "einrichtung", data: { url: "./#start" } }).catch(() => {});
     neuZeichnen("abo");
     await hallo(!still || !z.angemeldet).catch(() => melde("Mitteilungen sind erlaubt. Die Anmeldung schicke ich ab, sobald du wieder online bist."));
   }).catch(async (e) => {
-    if (still) return; // der Hinweis zum Antippen steht noch da
+    if (z.still || z.fragt !== frage) return; // der Hinweis zum Antippen steht noch da
     if (e.name === "InvalidStateError") { // alte Anmeldung mit anderem Schlüssel
       await (await z.reg.pushManager.getSubscription())?.unsubscribe();
       melde("Bitte noch einmal tippen.");
-    } else melde(e.name === "NotAllowedError" ? "Mitteilungen wurden nicht erlaubt." : `Das hat nicht geklappt (${e.name}). Bist du online?`);
-  }).finally(fertig);
+    } else if (e.name === "NotAllowedError") {
+      const lage = Notification.permission;
+      z.hakt = APPLE ? "" : lage === "default" ? "weg" : lage === "denied" && Date.now() - seit < 1000 ? "aus" : ""; // so schnell tippt niemand: Das Handy hat gar nicht gefragt
+      melde("Mitteilungen wurden nicht erlaubt.");
+    } else {
+      z.hakt = "dienst";
+      melde(`${DIENST} konnte dein Handy nicht anmelden. Bist du online?`);
+    }
+  }).finally(() => { if (z.fragt === frage) { z.fragt = null; neuZeichnen("abo"); } });
   z.fragt = frage;
-  erlaubt().then(() => warte(45000)).then(fertig); // keine Antwort von Apple oder Google: Dann geht es mit neuem Antippen weiter
+  z.still = still;
+  aufpassen(frage);
+  neuZeichnen("abo");
   return frage;
 }
 
@@ -1188,7 +1329,10 @@ async function los() {
     neuZeichnen("kopf");
     stromZeigen();
     z.kanal?.pruefen();
+    if (!z.hakt && !z.nachgeholt) pushNachholen(); // gerade erst in den Einstellungen erlaubt
   }, 30000);
+  // In den Einstellungen des Handys erlaubt: Android merkt das erst ein paar Sekunden nach dem Öffnen
+  navigator.permissions?.query({ name: "notifications" }).then((p) => p.addEventListener("change", () => { neuZeichnen("abo"); pushNachholen(); }), () => {});
   new BroadcastChannel("signale").onmessage = (e) => {
     if (e.data?.typ === "neu") meldungenLaden(1);
     if (e.data?.typ === "oeffnen") location.hash = new URL(e.data.url, location.href).hash || "#start";

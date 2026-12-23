@@ -299,5 +299,7 @@ body[data-ort="einrichten"] #inhalt { padding-bottom: calc(env(safe-area-inset-b
 .schritte { list-style: none; margin: 1.2rem 0 1rem; padding: 0; text-align: left; }
 .schritte li { display: flex; gap: .85rem; align-items: center; background: var(--karte); border-radius: 1.1rem; padding: .85rem; margin-bottom: .6rem; box-shadow: var(--schatten); }
 .schritte .zeichen { color: var(--akzent); background: var(--akzent-zart); width: 2.8rem; height: 2.8rem; }
+.einrichten > details { align-self: stretch; text-align: left; margin-top: .8rem; }
+.bericht { margin: 0 0 .8rem; padding: .7rem .8rem; border-radius: .8rem; background: var(--grund); color: var(--text2); font: .8rem/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 @media (max-width: 22rem) { .linie { display: none; } .kacheln { grid-template-columns: repeat(3, 1fr); } }

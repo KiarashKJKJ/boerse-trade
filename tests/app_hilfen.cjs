@@ -3,6 +3,7 @@
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const readline = require("node:readline");
+const playwright = require("playwright");
 
 const GERAET = { viewport: { width: 440, height: 956 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "de-DE", timezoneId: "Europe/Berlin",
   userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1" };
@@ -77,4 +78,41 @@ async function lageZeigen(browser, u) {
   }
 }
 
-module.exports = { ANDROID, GERAET, attrappen, lageZeigen, umgebung };
+/** System und Browser starten. seite: ein Handy mit eigenem Speicher, bild: ein Bildschirmfoto, schluss: Ergebnis und Ende. */
+async function aufbau(art, bilder, daten = "") {
+  const u = await umgebung(daten), pruefungen = [], fehler = [];
+  // „channel“: der vollständige Browser – die abgespeckte Variante kennt keine Mitteilungen
+  const browser = await playwright[art].launch(art === "chromium" ? { channel: "chromium", args: ["--no-proxy-server"] } : {});
+  const pruefe = (was, ok, info = "") => {
+    pruefungen.push(ok);
+    console.log(`${ok ? "✅" : "❌"} ${was}${ok ? "" : "  " + info}`);
+  };
+  const seite = async (farbe, wahl) => {
+    const k = await browser.newContext({ ...(wahl.android ? ANDROID : GERAET), ...(wahl.browser && { userAgent: wahl.browser }), colorScheme: farbe, ...(art === "chromium" ? { permissions: ["notifications"] } : {}) });
+    await k.addInitScript(attrappen, wahl);
+    await k.route(/tradingview\.com/, (r) => r.fulfill({ contentType: "text/html", body: "<body style='margin:0;background:#888'>TradingView (im Test nicht geladen)" }));
+    const s = await k.newPage();
+    s.setDefaultTimeout(9000);
+    s.on("pageerror", (e) => fehler.push(String(e)));
+    s.on("console", (m) => { if (m.type() === "error" && !m.text().includes("incognito mode")) fehler.push(m.text()); }); // Testfenster sind „inkognito“, dort gibt es kein Push
+    return s;
+  };
+  let nr = 0;
+  const bild = async (s, name) => { if (bilder) await s.waitForTimeout(260), await s.screenshot({ path: path.join(bilder, `${String(++nr).padStart(2, "0")}_${name}.png`) }); };
+  const abbruch = () => { fehler.forEach((f) => console.log("   Fehler: " + f)); return lageZeigen(browser, u); };
+  const schluss = async () => {
+    await browser.close();
+    u.befehl("ende");
+    // Für Bildschirmfotos schiebt Playwright in WebKit selbst einen <style> in die Seite. Den lehnt unsere Seite zu Recht ab.
+    // „access control checks“: So meldet WebKit alles, was beim Neuladen der Seite noch lief (hier ist alles derselbe Server,
+    // eine echte Sperre kann es also nicht sein)
+    const echte = fehler.filter((f) => !/ERR_INTERNET_DISCONNECTED|Failed to load resource|offline|network connection was lost|TypeError: (Load failed|Failed to fetch)|cannot load .*localhost:\d+\/.*access control checks/i.test(f)
+      && !(art === "webkit" && f.startsWith("Refused to apply a stylesheet")));
+    pruefe("Keine Fehler im Browser", !echte.length, echte.join("\n   "));
+    console.log(`${pruefungen.filter(Boolean).length} von ${pruefungen.length} Prüfungen bestanden`);
+    process.exit(pruefungen.every(Boolean) ? 0 : 1);
+  };
+  return { u, browser, seite, bild, pruefe, abbruch, schluss };
+}
+
+module.exports = { ANDROID, GERAET, attrappen, aufbau, lageZeigen, umgebung };
