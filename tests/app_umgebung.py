@@ -345,13 +345,15 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             nachbau.troedelt = {"konfig.json"} if wort == "github trödelt" else set()
         elif wort in ("niemand da", "wieder da"):  # wie am Wochenende: Vom System kommt nichts
             nachbau.still = relay.still = wort == "niemand da"
+        elif wort == "verstummen":  # wie „abreissen“, nur dass die App davon nichts merkt
+            relay.verstummen()
         elif wort in ("ntfy voll", "ntfy geht"):  # wie am 23.12.2026: Das Tageslimit ist verbraucht
             nachbau.voll = wort == "ntfy voll"
             app_kanal.notify.KONTINGENT.leer = False
         elif wort == "lage":  # was ist beim System angekommen, was hat es geschickt?
             zuletzt = sorted((e["created_at"] % 1000, e["tags"][0][1][:12]) for e in list(relay.eintraege.values()))[-6:] if relay else []
             ueber_ntfy = [n["topic"] == kanal.s.thema_stand for n in nachbau.nachrichten if n["topic"] in (kanal.s.thema_stand, kanal.s.thema_daten)]
-            ausgeben("LAGE " + json.dumps({"jetzt": round(time.time() % 1000, 2), "ntfy": {"stand": sum(ueber_ntfy), "daten": len(ueber_ntfy) - sum(ueber_ntfy)}, "gefragt": list(gefragt), "staende": list(verschickt), "relay": zuletzt,
+            ausgeben("LAGE " + json.dumps({"jetzt": round(time.time() % 1000, 2), "extra": relay.extra if relay else 0, "ntfy": {"stand": sum(ueber_ntfy), "daten": len(ueber_ntfy) - sum(ueber_ntfy)}, "gefragt": list(gefragt), "staende": list(verschickt), "relay": zuletzt,
                                            "abgelehnt": relay.abgelehnt[-3:] if relay else [], "kaeufe": {h[:6]: list(x) for h, x in system.zustand.get("drin_app", {}).items()}}, ensure_ascii=False))
         elif wort.startswith("kurs "):  # derselbe Kurs, den die Seite im Test von „Yahoo“ bekommt
             system.kurse[wort.split()[1]] = float(wort.split()[2])

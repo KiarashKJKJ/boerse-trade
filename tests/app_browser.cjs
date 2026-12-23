@@ -652,8 +652,18 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     const geantwortet = await w.getByText("Stand jetzt 17:05").first().waitFor().then(() => true, () => false);
     pruefe("Tageslimit bei ntfy verbraucht: Startseite und Antworten kommen trotzdem an", frisch && weg === "relay" && geantwortet, `${frisch} · ${weg} · ${geantwortet}`);
     u.befehl("ntfy geht");
-    const { ntfy } = JSON.parse(await u.lage());
+    const { ntfy, extra } = JSON.parse(await u.lage());
     pruefe("Über ntfy gehen nur noch die Meldungen selbst, der erste Stand und der vor jedem Feierabend", ntfy.stand <= 4 && ntfy.daten < 40, JSON.stringify(ntfy));
+    const aktie = async (name) => {
+      const t = Date.now();
+      await w.evaluate((x) => { location.hash = "aktie=" + x; }, name);
+      return bis(async () => JSON.parse(await u.lage()).gefragt.some((f) => f.includes(name)) && (await sichtbar(w).first().isVisible())).then((da) => (da ? Date.now() - t : 0));
+    };
+    const direkt = await aktie("AVGO"), danach = JSON.parse(await u.lage()).extra;
+    pruefe("Fragen gehen über die Leitung, die schon steht", direkt && danach === extra, `${direkt} ms, eigens aufgebaut: ${danach - extra}`);
+    u.befehl("verstummen");
+    const umweg = await aktie("MSFT"), lage = await u.lage();
+    pruefe("Ist sie nach einem Netzwechsel tot, kommen Frage und Antwort über eine neue", umweg >= 1400 && JSON.parse(lage).extra > danach, `${umweg} ms\n   ${lage}`);
     await w.context().close();
   }
   const breite = await h.evaluate(() => document.documentElement.scrollWidth - innerWidth);

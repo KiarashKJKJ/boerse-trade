@@ -4,28 +4,28 @@ import { auspacken, b64, einpacken, unb64 } from "./krypto.js";
 
 const FAECHER = 12; // so viele Antworten liegen auf den Relays nebeneinander (wie in app_kanal.py)
 
-/** Liest bei einem Relay mit, was das System dort ablegt, und verbindet sich von selbst neu. */
+/** Eine Leitung zu einem Relay: liest mit, was das System dort ablegt, bringt Fragen hin und verbindet sich von selbst neu. */
 class Leitung {
   constructor(adresse, frage, beiEintrag, beiZustand) {
-    Object.assign(this, { adresse, frage, beiEintrag, beiZustand, da: false, pause: 3000 });
+    Object.assign(this, { adresse, frage, beiEintrag, beiZustand, da: false, pause: 1000, wartet: new Map() });
     this.auf();
   }
 
   auf() {
     let ws;
     try { ws = this.ws = new WebSocket(this.adresse); } catch { return; }
-    let seit = Infinity;
-    ws.onopen = () => { seit = Date.now(); ws.send(this.frage()); this._ist(true); };
+    ws.onopen = () => { ws.send(this.frage()); this._ist(true); };
     ws.onmessage = ({ data }) => {
       let m = [];
       try { m = JSON.parse(data); } catch { /* fremde Zeile */ }
       if (m[0] === "EVENT" && m[2]) this.beiEintrag(m[2]);
+      else if (m[0] === "OK") this.wartet.get(m[1])?.(m[2]);
+      else if (m[0] === "EOSE") this.pause = 1000; // es nimmt uns an. Wer das nicht tut, wird immer seltener gefragt
       else if (m[0] === "CLOSED") ws.close();
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this._ist(false);
-      if (Date.now() - seit > 30_000) this.pause = 3000; // sonst lehnt es uns wohl ab: immer seltener fragen
       this.wecker = setTimeout(() => this.auf(), this.pause);
       this.pause = Math.min(120_000, this.pause * 2);
     };
@@ -33,13 +33,36 @@ class Leitung {
 
   _ist(da) {
     this.da = da;
+    if (!da) this._aufgeben();
     this.beiZustand();
+  }
+
+  _aufgeben() {
+    for (const ende of [...this.wartet.values()]) ende(false);
+  }
+
+  /** Etwas ablegen und die Bestätigung abwarten. Kommt keine, ist die Leitung still abgerissen: gleich neu aufbauen, sonst fehlt auch die Antwort. */
+  ablegen(e, frist = 1500) {
+    return new Promise((ok, fehler) => {
+      const wecker = setTimeout(() => { this.zu(); this.auf(); }, frist);
+      const ende = (angenommen) => {
+        clearTimeout(wecker);
+        this.wartet.delete(e.id);
+        if (angenommen) ok(this.adresse);
+        else fehler(new Error(`${this.adresse}: nicht angenommen`));
+      };
+      if (!this.da) return ende(false);
+      this.wartet.set(e.id, ende);
+      this.ws.send(JSON.stringify(["EVENT", e]));
+    });
   }
 
   zu() {
     clearTimeout(this.wecker);
     const ws = this.ws;
     this.ws = null;
+    this.da = false;
+    this._aufgeben();
     ws?.close();
   }
 }
@@ -175,6 +198,7 @@ export class Kanal {
   async senden(fach, daten, gueltig = 600) {
     const { ablegen } = await import("./rueckweg.js"); // wird erst hier gebraucht: Die App startet dadurch schneller
     const inhalt = b64(await einpacken({ t: Date.now() / 1000, ...daten }, this.s.kanal, "eingang")); // auch zwei in derselben Sekunde haben eine Reihenfolge
-    await ablegen(this.relays, this.s.rueckweg, fach, inhalt, gueltig);
+    const offen = async (relay, e) => this.leitungen.find((l) => l.adresse === relay).ablegen(e); // ohne Leitung ein Fehler: Dann nimmt es eine neue
+    await ablegen(this.relays, this.s.rueckweg, fach, inhalt, gueltig, offen);
   }
 }

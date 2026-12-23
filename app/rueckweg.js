@@ -46,8 +46,9 @@ export function ablegenBei(relay, e, frist = 8000) {
   });
 }
 
-/** An alle Relays gleichzeitig. Fertig, sobald das erste angenommen hat; die anderen laufen nebenher zu Ende. */
-export async function ablegen(relays, saat, fach, content, gueltig) {
+/** An alle Relays gleichzeitig. Fertig, sobald das erste angenommen hat; die anderen laufen nebenher zu Ende.
+ *  offen(relay, e): legt es über eine Leitung ab, die schon steht. Klappt das nicht gleich, nimmt es eine neue. */
+export async function ablegen(relays, saat, fach, content, gueltig, offen) {
   const e = await eintrag(saat, fach, content, gueltig);
-  return Promise.any(relays.map((r) => ablegenBei(r, e)));
+  return Promise.any(relays.map((r) => offen(r, e).catch(() => ablegenBei(r, e))));
 }

@@ -67,6 +67,8 @@ class Relay:
         self.eintraege: dict[tuple, dict] = {}
         self.abgelehnt: list[str] = []
         self.voll = ""      # Grund, aus dem es gerade nichts annimmt
+        self._tot: set = set()  # still abgerissene Leitungen
+        self.extra = 0      # Einträge, für die jemand eigens eine Verbindung aufgebaut hat
         self.still = False  # wie am Wochenende: Was das System abgelegt hat, bekommt die App nicht
         self._leser: list[tuple] = []
         self._sperre = threading.RLock()
@@ -83,19 +85,25 @@ class Relay:
         with self._sperre:
             if fach not in self.eintraege or self.eintraege[fach]["created_at"] < e["created_at"]:
                 self.eintraege[fach] = e
-            leser = [(ws, abo) for ws, abo, filter_ in self._leser if self._passt(e, filter_)]
+            leser = [(ws, abo) for ws, abo, filter_ in self._leser if self._passt(e, filter_) and ws not in self._tot]
         for ws, abo in leser:
             try:
                 ws.send(json.dumps(["EVENT", abo, e]))
             except Exception:  # Leser ist weg
                 pass
 
-    def abreissen(self) -> None:
-        """Alle Leitungen der App brechen ab (sie fragt nach Fächern, das System nach dem Absender)."""
+    def _zur_app(self) -> list:
+        """Leitungen der App: Sie fragt nach Fächern, das System nach dem Absender."""
         with self._sperre:
-            leitungen = [ws for ws, _, filter_ in self._leser if any("#d" in f for f in filter_)]
-        for ws in leitungen:
+            return [ws for ws, _, filter_ in self._leser if any("#d" in f for f in filter_)]
+
+    def abreissen(self) -> None:
+        for ws in self._zur_app():
             ws.close()
+
+    def verstummen(self) -> None:
+        """Das Handy hat das Netz gewechselt: Die Leitungen sind tot, ohne dass es das merkt. Neue gehen."""
+        self._tot |= set(self._zur_app())
 
     def _passt(self, e: dict, filter_: list[dict]) -> bool:
         faecher = {t[1] for t in e["tags"] if t[0] == "d"}
@@ -103,10 +111,14 @@ class Relay:
                    and ("#d" not in f or (faecher & set(f["#d"]) and not self.still)) for f in filter_)
 
     def _bedienen(self, ws) -> None:
+        steht = False
         try:
             for roh in ws:
                 art, *rest = json.loads(roh)
                 if art == "EVENT":
+                    if ws in self._tot:
+                        continue
+                    self.extra += not steht
                     grund = self.voll or grund_zur_ablehnung(rest[0])
                     if grund:
                         self.abgelehnt.append(grund)
@@ -115,6 +127,7 @@ class Relay:
                         self.ablegen(rest[0])
                 elif art == "REQ":
                     abo, *filter_ = rest
+                    steht = True
                     with self._sperre:
                         da = [e for e in self.eintraege.values() if self._passt(e, filter_)]
                         self._leser.append((ws, abo, filter_))
