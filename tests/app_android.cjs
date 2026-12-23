@@ -128,13 +128,28 @@ async function frage(sekunden = 15) {
   const seit = Date.now(), liste = await bis(() => { const l = lesen(); return l.some((x) => JA.test(x.text)) && l; }, sekunden, 200);
   return liste && { ja: liste.find((x) => JA.test(x.text)), nein: liste.find((x) => NEIN.test(x.text)), wer: [...new Set(liste.map((x) => x.wer))].join(", "), text: `${seitWann(seit)} · ${worte(liste)}` };
 }
+const vorn = () => (versuche(() => adb("shell", "dumpsys", "window")).match(/mCurrentFocus=(.*)/) || [])[1] || "?";
 /** „Zulassen“ antippen, auch noch einmal: Als Verknüpfung fragt erst die Seite und dann Chrome für sich selbst. */
-async function zulassen(f) {
+async function zulassen(f, s) {
   for (let nummer = 1; f && nummer <= 3; nummer += 1) {
     antippen(f.ja);
-    await warte(1200);
-    f = await frage(3);
-    if (f) { sage(`Noch eine Frage (${f.wer}): ${f.text}`); bild("noch_eine_frage"); }
+    await warte(2000);
+    bild("nach_zulassen");
+    sage(`Nach „Zulassen“ vorn: ${vorn()} · Erlaubnis: ${await s.erlaubnis()}`);
+    f = await frage(4);
+    if (f) sage(`Noch eine Frage (${f.wer}): ${f.text}`);
+  }
+  if ((await s.erlaubnis()) === "granted") return;
+  sage(`Noch nicht erlaubt. Vorn: ${vorn()} · zu lesen: ${worte(lesen()) || "nichts"} · Seite: ${(await s.text()).slice(0, 200)}`);
+  bild("noch_nicht_erlaubt");
+  console.log(logcat(/permission|GrantPermissions/i, 14));
+  if (/permission/i.test(vorn())) { // das Fenster von Android lässt sich nicht lesen: mit der Tastatur auf den ersten Knopf
+    taste("TAB");
+    await warte(400);
+    bild("mit_tastatur");
+    taste("ENTER");
+    await warte(1500);
+    sage(`Mit der Tastatur: vorn ${vorn()} · Erlaubnis: ${await s.erlaubnis()}`);
   }
 }
 const logcat = (muster, zeilen = 25) => versuche(() => adb("logcat", "-d", "-v", "time")).split("\n").filter((z) => muster.test(z)).slice(-zeilen).map((z) => "    " + z.slice(0, 260)).join("\n");
@@ -211,7 +226,7 @@ const logcat = (muster, zeilen = 25) => versuche(() => adb("logcat", "-d", "-v",
     f = await frage();
     pruefe("Zweiter Versuch: Android fragt wieder", f, f ? f.text : `Zu sehen: ${worte(lesen())}`);
   }
-  await zulassen(f);
+  await zulassen(f, a);
   const erlaubt = Date.now(), abo = await bis(() => a.angemeldet(), 60);
   pruefe("Google hat das Handy angemeldet", abo, abo ? `${seitWann(erlaubt)} nach „Zulassen“, über ${abo}` : `${await a.erlaubnis()} · ${(await a.text()).slice(0, 300)}`);
   const da = await bis(() => mitteilungen().find((t) => t.includes("Verbunden!")), 60);
