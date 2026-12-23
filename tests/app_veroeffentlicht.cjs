@@ -7,7 +7,7 @@ const playwright = require("playwright");
 
 const [adresse, art = "webkit"] = process.argv.slice(2), code = (process.env.NTFY_THEMA || "").trim();
 const ohneCode = (t) => (code ? String(t).replaceAll(code, "***").replaceAll(code.toLowerCase(), "***") : String(t));
-const ergebnis = [];
+const ergebnis = [], fehlten = [];
 const pruefe = (was, ok, info = "") => { ergebnis.push(Boolean(ok)); console.log(`${ok ? "✅" : "❌"} ${was}${info ? "  " + ohneCode(info) : ""}`); };
 const seit = (t) => `${((Date.now() - t) / 1000).toFixed(1)} s`;
 async function bis(tun, sekunden) {
@@ -34,6 +34,10 @@ async function bis(tun, sekunden) {
     return s;
   };
   const s = await handy();
+  // Kommt eine Datei der App nicht an, steht das am Ende dabei (nur Pfad und Status)
+  const eigenerPfad = (r) => (r.url().startsWith(adresse) ? new URL(r.url()).pathname : "");
+  s.on("response", (r) => { if (r.status() >= 400 && eigenerPfad(r)) fehlten.push(`${r.status()} ${eigenerPfad(r)}`); });
+  s.on("requestfailed", (r) => { if (eigenerPfad(r)) fehlten.push(`abgebrochen ${eigenerPfad(r)}`); });
   s.on("pageerror", (e) => fehler.push(String(e)));
   s.on("console", (m) => { if (m.type() === "error") fehler.push(m.text()); });
   const oeffne = (ort) => s.evaluate((ort) => { location.hash = ort; }, ort);
@@ -105,6 +109,6 @@ async function bis(tun, sekunden) {
   console.log(`${ergebnis.filter(Boolean).length} von ${ergebnis.length} Prüfungen bestanden`);
   process.exit(ergebnis.every(Boolean) ? 0 : 1);
 })().catch((e) => {
-  console.error("ABBRUCH", ohneCode(e.stack || e).slice(0, 900));
+  console.error("ABBRUCH", ohneCode(e.stack || e).slice(0, 900), `\nNicht geladen: ${ohneCode(fehlten.slice(0, 12).join(" · ")) || "nichts"}`);
   process.exit(2);
 });

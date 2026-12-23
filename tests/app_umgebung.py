@@ -343,6 +343,9 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             relay.abreissen()
         elif wort in ("github trödelt", "github geht"):  # die Einstellungen der App kommen erst nach 8 Sekunden
             nachbau.troedelt = {"konfig.json"} if wort == "github trödelt" else set()
+            nachbau.fehlt = set()
+        elif wort == "github fehlt":
+            nachbau.fehlt = {"konfig.json"}
         elif wort in ("niemand da", "wieder da"):  # wie am Wochenende: Vom System kommt nichts
             nachbau.still = relay.still = wort == "niemand da"
         elif wort == "verstummen":  # wie „abreissen“, nur dass die App davon nichts merkt

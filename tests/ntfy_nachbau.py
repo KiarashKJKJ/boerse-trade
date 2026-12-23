@@ -26,6 +26,7 @@ class Nachbau:
         self.abgerissen = 0  # wie oft alle Leitungen schon abgebrochen sind
         self.anfragen: list[str] = []
         self.troedelt: set[str] = set()  # diese Pfade antworten erst nach 8 Sekunden
+        self.fehlt: set[str] = set()     # und diese gerade gar nicht, wie kurz nach dem Veröffentlichen
         self.voll = False   # das Tageslimit ist verbraucht
         self.still = False  # wie am Wochenende: Es liegt nichts bereit, und es kommt auch nichts
 
@@ -127,6 +128,8 @@ def server(nachbau: Nachbau, port: int = 0) -> ThreadingHTTPServer:
             nachbau.anfragen.append(f"GET /{pfad}?{teile.query}")
             if pfad in nachbau.troedelt:
                 time.sleep(8)
+            if pfad in nachbau.fehlt:
+                return self._antwort(b"404", "text/html", code=404)
             if pfad in nachbau.dateien:
                 return self._antwort(nachbau.dateien[pfad], "image/png")
             if m := re.fullmatch(r"([\w,-]+)/sse", pfad):

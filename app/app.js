@@ -1302,8 +1302,14 @@ const cookie = (code, sekunden) => {
   document.cookie = `einrichten=${code}; max-age=${sekunden}; path=${new URL("./", location.href).pathname}; samesite=strict` + (location.protocol === "https:" ? "; secure" : "");
 };
 
-/** Die Schlüssel zum Code aus dem Link, null = er stimmt nicht (oder das Netz fehlt). */
-const ausLink = () => (z.ausLink ??= schluesselPruefen(LINKCODE).catch(() => null));
+/** Die Schlüssel zum Code aus dem Link, null = er stimmt nicht (oder das Netz fehlt). Beim ersten Öffnen ist noch nichts gespeichert,
+ *  und direkt nach einem Update fehlt auf dem Server manchmal kurz eine Datei: nicht gleich aufgeben. */
+const ausLink = () => (z.ausLink ??= (async () => {
+  for (const pause of [1000, 2000, 4000, 8000, 0]) {
+    try { return await schluesselPruefen(LINKCODE); } catch { if (pause) await new Promise((r) => setTimeout(r, pause)); }
+  }
+  return null;
+})());
 
 /** Den Code aus dem Link übernehmen. false = er stimmt nicht. */
 async function linkUebernehmen(veraltet) {
@@ -1315,7 +1321,7 @@ async function linkUebernehmen(veraltet) {
   z.schluessel = null; // im Browser auf dem Handy: zuerst installieren
   if (s && !APPLE) await S.setze("schluessel", s); // Android: Die installierte App hat denselben Speicher wie der Browser
   zeichne();
-  if (!s && z.konfig) melde("Der Code in diesem Link gilt nicht mehr. Du brauchst den neuen.");
+  if (!s) melde(z.konfig ? "Der Code in diesem Link gilt nicht mehr. Du brauchst den neuen." : "Keine Verbindung. Bist du online? Dann tippe auf „Weiter“.");
   return Boolean(s);
 }
 

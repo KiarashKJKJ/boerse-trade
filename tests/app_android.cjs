@@ -198,15 +198,23 @@ const logcat = (muster, zeilen = 25) => versuche(() => adb("logcat", "-d", "-v",
   sage(`Knopf „App installieren“: ${knopf ? "da" : "fehlt"} · ${(await s.text()).slice(0, 300)}`);
 
   // 2. Installieren. Ein frisches Chrome will vorher für sich selbst Benachrichtigungen: „Nein, danke“, denn das darf unserer App nicht schaden.
-  const vorher = pakete();
-  if (knopf) await s.tippe("App installieren");
-  else { await tippe(/^(Google Chrome anpassen|Weitere Optionen|Customi[sz]e|More options)/i, 10); await tippe(/Startbildschirm|App installieren|Home screen|Install app/i, 10); }
-  const getippt = await bis(() => {
-    const l = lesen(), eigene = l.find((x) => /^(Nein, danke|No thanks)$/i.test(x.text)), ja = l.find((x) => /^(Installieren|Hinzufügen|Install|Add)$/i.test(x.text));
-    if (eigene || ja) { sage("Fenster beim Installieren: " + worte(l)); bild(eigene ? "chrome_fragt" : "installieren"); antippen(eigene || ja); }
-    return ja;
-  }, 45, 1000);
-  if (!getippt) { bild("kein_installieren"); sage("Zu sehen: " + worte(lesen())); }
+  // Manchmal kommt die Frage erst, wenn „Installieren“ schon angetippt ist, und wirft es weg. Dann noch einmal.
+  const vorher = pakete(), KEINE = /^(Nein, danke|No thanks)$/i;
+  for (let runde = 1; runde <= 3; runde += 1) {
+    if (knopf) await s.tippe("App installieren");
+    else { await tippe(/^(Google Chrome anpassen|Weitere Optionen|Customi[sz]e|More options)/i, 10); await tippe(/Startbildschirm|App installieren|Home screen|Install app/i, 10); }
+    const getippt = await bis(() => {
+      const l = lesen(), eigene = l.find((x) => KEINE.test(x.text)), ja = l.find((x) => /^(Installieren|Hinzufügen|Install|Add)$/i.test(x.text));
+      if (eigene || ja) { sage("Fenster beim Installieren: " + worte(l)); bild(eigene ? "chrome_fragt" : "installieren"); antippen(eigene || ja); }
+      return ja;
+    }, 45, 1000);
+    if (!getippt) { bild("kein_installieren"); sage("Zu sehen: " + worte(lesen())); }
+    const quer = getippt && await bis(() => lesen().find((x) => KEINE.test(x.text)), 8, 1000);
+    if (!quer) break;
+    sage(`Chrome wirbt dazwischen für sich selbst (${runde}. Mal)`);
+    antippen(quer);
+    await warte(1500);
+  }
   const los = Date.now(), neu = await bis(() => pakete().find((p) => !vorher.includes(p)), 90, 1500);
   sage(neu ? `Als richtige App installiert nach ${seitWann(los)}: ${neu}` : "Keine richtige App, höchstens eine Verknüpfung · zu sehen: " + worte(lesen()));
   if (!neu) console.log(logcat(/webapk/i));

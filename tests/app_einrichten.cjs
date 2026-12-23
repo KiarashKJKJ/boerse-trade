@@ -58,6 +58,17 @@ let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
   pruefe("Kopierter Link: ein Tipp genügt", true);
   await sf.context().close();
 
+  // Kurz nach dem Veröffentlichen kann auf dem Server eine Datei fehlen. Gespeichert ist beim ersten Öffnen noch nichts
+  const sg = await seite("dark", { standalone: true, push: false });
+  u.befehl("github fehlt");
+  await u.lage(); // der Befehl davor ist damit erledigt
+  await sg.goto(u.adresse + "#code=" + u.code);
+  await sg.waitForTimeout(2000);
+  const wartet = await sg.getByText("Einen Moment …").isVisible();
+  u.befehl("github geht");
+  pruefe("Beim ersten Öffnen fehlt kurz eine Datei: Die App gibt nicht auf", wartet && await sg.getByRole("heading", { name: "Passt!" }).waitFor().then(() => true, () => false));
+  await sg.context().close();
+
   // Android: derselbe Link. Chrome installiert die App auf Knopfdruck, und sie hat denselben Speicher wie Chrome
   const sa = await seite("light", { standalone: false, push: false, android: true });
   await sa.goto(u.adresse + "#code=" + u.code);
