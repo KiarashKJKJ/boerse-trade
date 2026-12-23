@@ -358,8 +358,8 @@ kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die A
 **der geheime Name deines ntfy-Themas** (Secret `NTFY_THEMA`).
 
 **Auf Android:** den Link in **Chrome** öffnen → **App installieren** (oder die drei Punkte → **Zum Startbildschirm hinzufügen** →
-**Installieren**). Dann das neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Der Code ist schon da. Fragt das Handy nicht
-nach der Erlaubnis: Symbol „Signale“ gedrückt halten → **App-Info** → **Benachrichtigungen** einschalten, dann die App ganz
+**Installieren**). Dann das neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Der Code ist schon da. Manchmal fragt das Handy
+zweimal, erst für die App und dann für Chrome: beides zulassen. Fragt es gar nicht: Symbol „Signale“ gedrückt halten → **App-Info** → **Benachrichtigungen** einschalten, dann die App ganz
 schließen und neu öffnen. Die App zeigt das nach ein paar Sekunden auch selbst, dazu einen Prüfbericht zum Weiterschicken.
 
 - *Eigenen Kauf eintragen:* Aktie antippen, unter dem Chart bei „Dein Schein“ die **ISIN aus Trade Republic** und deinen

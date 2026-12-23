@@ -177,7 +177,7 @@ let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
     const sh = await android("light");
     await sh.getByRole("button", { name: "Mitteilungen erlauben" }).click();
     await sh.clock.runFor(4000);
-    pruefe("Android: Die App sagt, worauf man gleich tippen soll", (await inhalt(sh)).includes("„Zulassen“") && await dreht(sh), await inhalt(sh));
+    pruefe("Android: Die App sagt, worauf man gleich tippen soll", /zweimal[^]*„Zulassen“ oder „Erlauben“/.test(await inhalt(sh)) && await dreht(sh), await inhalt(sh));
     await sh.clock.runFor(6000);
     await weg(sh).waitFor();
     pruefe("Android fragt nicht: Nach ein paar Sekunden steht da, was hilft, statt endlos zu laden", (await sh.locator(".schritte li").count()) === 3 && /App-Info[^]*Benachrichtigungen[^]*neu/.test(await inhalt(sh)) && !(await dreht(sh)), await inhalt(sh));
@@ -243,6 +243,23 @@ let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
     await sg.getByRole("button", { name: "Los geht’s" }).click();
     await sg.locator(".meldung").first().waitFor();
     pruefe("Danach klappt es ohne Neustart", u.pushes.length > schonDa && (await karte.count()) === 0, `${schonDa} → ${u.pushes.length}`);
+
+    // Später im Handy ausgeschaltet: Die Anmeldung bleibt, nur sieht niemand mehr etwas davon
+    const umschalten = (wort) => sg.evaluate((w) => { window.lage = w; window.merker.dispatchEvent(new Event("change")); }, wort);
+    await umschalten("denied");
+    await sg.clock.runFor(1000);
+    const startseite = await karte.innerText();
+    await sg.locator('nav a[href="#mehr"]').click();
+    await sg.clock.runFor(500);
+    pruefe("Später im Handy ausgeschaltet: Die App sagt es, statt weiter „eingeschaltet“ zu behaupten", startseite.includes("ausgeschaltet") && (await karte.innerText()).includes("ausgeschaltet") && !(await inhalt(sg)).includes("Eingeschaltet auf diesem Gerät"), startseite);
+    await umschalten("default"); // darf noch einmal fragen
+    await sg.evaluate(() => { window.sofort = "granted"; });
+    await sg.clock.runFor(500);
+    await karte.click();
+    await sg.clock.runFor(1500);
+    const gemeldet = await sg.locator("#hinweis").innerText();
+    for (let i = 0; i < 20 && !(await inhalt(sg)).includes("Das bekommst du"); i++) { await sg.clock.runFor(500); await new Promise((r) => setTimeout(r, 100)); }
+    pruefe("… und ein Tipp schaltet sie wieder ein", (await karte.count()) === 0 && (await inhalt(sg)).includes("Das bekommst du") && gemeldet.includes("Mitteilungen sind an"), `${gemeldet} · ${(await inhalt(sg)).slice(0, 120).replace(/\n+/g, " | ")}`);
     await sg.context().close();
 
     // Das Handy lehnt ab, ohne überhaupt zu fragen

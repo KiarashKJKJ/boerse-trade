@@ -12,7 +12,7 @@ const readline = require("node:readline");
 
 const [bilder = ""] = process.argv.slice(2);
 const CHROME = "com.android.chrome", RECHNER = "signale.example.com", TOR = 9333, beginn = Date.now(); // für „localhost“ baut Chrome keine richtige App
-const JA = /^(Zulassen|Allow)$/i, NEIN = /^(Nicht zulassen|Don.t allow)$/i;
+const JA = /^(Zulassen|Erlauben|Allow)$/i, NEIN = /^(Nicht zulassen|Nicht erlauben|Blockieren|Don.t allow|Block)$/i;
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const adb = (...a) => execFileSync("adb", a.map(String), { encoding: "utf8", maxBuffer: 1e8, timeout: 45000, stdio: ["ignore", "pipe", "pipe"] });
 const versuche = (tun, sonst = "") => { try { return tun(); } catch { return sonst; } };
@@ -139,18 +139,7 @@ async function zulassen(f, s) {
     f = await frage(4);
     if (f) sage(`Noch eine Frage (${f.wer}): ${f.text}`);
   }
-  if ((await s.erlaubnis()) === "granted") return;
-  sage(`Noch nicht erlaubt. Vorn: ${vorn()} · zu lesen: ${worte(lesen()) || "nichts"} · Seite: ${(await s.text()).slice(0, 200)}`);
-  bild("noch_nicht_erlaubt");
-  console.log(logcat(/permission|GrantPermissions/i, 14));
-  if (/permission/i.test(vorn())) { // das Fenster von Android lässt sich nicht lesen: mit der Tastatur auf den ersten Knopf
-    taste("TAB");
-    await warte(400);
-    bild("mit_tastatur");
-    taste("ENTER");
-    await warte(1500);
-    sage(`Mit der Tastatur: vorn ${vorn()} · Erlaubnis: ${await s.erlaubnis()}`);
-  }
+  if ((await s.erlaubnis()) !== "granted") sage(`Noch nicht erlaubt. Vorn: ${vorn()} · zu lesen: ${worte(lesen()) || "nichts"} · Seite: ${(await s.text()).slice(0, 200)}`);
 }
 const logcat = (muster, zeilen = 25) => versuche(() => adb("logcat", "-d", "-v", "time")).split("\n").filter((z) => muster.test(z)).slice(-zeilen).map((z) => "    " + z.slice(0, 260)).join("\n");
 
@@ -237,26 +226,37 @@ const logcat = (muster, zeilen = 25) => versuche(() => adb("logcat", "-d", "-v",
   bild("mitteilung");
   adb("shell", "cmd", "statusbar", "collapse");
 
-  // 6. Ablehnen und dann den Weg gehen, den die App zeigt: Symbol gedrückt halten → App-Info → Benachrichtigungen → neu öffnen
-  if (neu && abo) {
+  // 6. Später im Handy ausgeschaltet: Die App muss es merken. Dann noch einmal ablehnen und den Weg gehen, den sie zeigt:
+  //    Symbol gedrückt halten → App-Info → Benachrichtigungen → einschalten → neu öffnen
+  if (abo) {
+    const traeger = neu || CHROME; // als Verknüpfung zeigt Chrome die Mitteilungen an
     a.zu();
     taste("HOME");
     adb("shell", "am", "force-stop", CHROME);
-    versuche(() => adb("shell", "pm", "revoke", neu, "android.permission.POST_NOTIFICATIONS"));
-    versuche(() => adb("shell", "pm", "clear-permission-flags", neu, "android.permission.POST_NOTIFICATIONS", "user-set", "user-fixed"));
+    adb("shell", "pm", "revoke", traeger, "android.permission.POST_NOTIFICATIONS");
+    versuche(() => adb("shell", "pm", "clear-permission-flags", traeger, "android.permission.POST_NOTIFICATIONS", "user-set", "user-fixed"));
     a = await oeffnen(adresse);
     await warte(5000);
-    sage(`Ohne Erlaubnis geöffnet: ${await a.erlaubnis()} · ${(await a.text()).slice(0, 260)}`);
-    await a.wert('location.hash = "#mitteilungen"');
-    await warte(800);
-    await a.tippe("Mitteilungen erlauben") || await a.tippe("Noch einmal versuchen");
-    f = await frage(12);
-    sage(f ? "Frage: " + f.text : "Keine Frage · zu sehen: " + worte(lesen()));
-    if (f) antippen(f.nein);
+    const start = await a.text();
+    pruefe("Später ausgeschaltet: Die App sagt es gleich auf der Startseite", start.includes("Mitteilungen einschalten"), `${await a.erlaubnis()} · ${start.slice(0, 260)}`);
+    bild("ausgeschaltet");
+    await a.tippe("Mitteilungen einschalten");
+    for (let nummer = 1; nummer <= 2; nummer += 1) { // die Seite erlauben, Chrome aber nicht
+      f = await frage(nummer === 1 ? 12 : 4);
+      if (!f) break;
+      sage(`Frage ${nummer} (${f.wer}): ${f.text}`);
+      const vonAndroid = /permissioncontroller/.test(f.wer);
+      antippen(vonAndroid ? f.nein : f.ja);
+      if (vonAndroid) break;
+      await warte(1500);
+    }
     await warte(2500);
-    const hilfe = await a.text();
-    pruefe("Abgelehnt: Die App zeigt den Weg über die Einstellungen", /App-Info/.test(hilfe) && /ausgeschaltet/.test(hilfe), `${await a.erlaubnis()} · ${hilfe.slice(0, 400)}`);
     bild("abgelehnt");
+    if (!/App-Info/.test(await a.text())) await a.tippe("Mitteilungen einschalten"); // von der Startseite aus führt der Hinweis zur Hilfe
+    await warte(1000);
+    const hilfe = await a.text();
+    pruefe("Abgelehnt: Die App zeigt den Weg über die Einstellungen", hilfe.includes("App-Info"), `${await a.erlaubnis()} · ${hilfe.slice(0, 330)}`);
+    bild("hilfe_danach");
     a.zu();
     const k = await symbol();
     adb("shell", "input", "swipe", k.x, k.y, k.x, k.y, 1200);
@@ -277,10 +277,17 @@ const logcat = (muster, zeilen = 25) => versuche(() => adb("logcat", "-d", "-v",
     await warte(1500);
     bild("eingeschaltet");
     const b = await oeffnen(adresse), auf = Date.now();
-    const wieder = b && await bis(() => b.angemeldet(), 45);
-    pruefe("Neu geöffnet: Die App meldet sich von selbst an", wieder, `${seitWann(auf)} · ${b ? `${await b.erlaubnis()} · ${(await b.text()).slice(0, 200)}` : "geht nicht auf"}`);
-    if (b) sage("Prüfbericht: " + (await b.bericht()).replace(/\n/g, " | "));
+    const wieder = b && await bis(async () => (await b.erlaubnis()) === "granted" && !(await b.wert('location.hash = "#start"; document.body.innerText.includes("Mitteilungen einschalten")')) && b.angemeldet(), 45);
+    pruefe("Neu geöffnet: Mitteilungen sind wieder an", wieder, `${seitWann(auf)} · ${b ? `${await b.erlaubnis()} · ${(await b.text()).slice(0, 200)}` : "geht nicht auf"}`);
     bild("wieder_da");
+    kind.stdin.write("neu\n");
+    const alarm = Date.now(), kam = await bis(() => mitteilungen().find((t) => t.includes("Nvidia")), 45);
+    pruefe("Der nächste Alarm kommt an", kam, kam ? `${seitWann(alarm)} · ${kam}` : `Auf dem Handy: ${mitteilungen().join(" | ") || "keine"}`);
+    taste("HOME");
+    adb("shell", "cmd", "statusbar", "expand-notifications");
+    await warte(2500);
+    bild("alarm");
+    adb("shell", "cmd", "statusbar", "collapse");
   }
   kind.stdin.write("ende\n");
   console.log(logcat(/NotificationPermission|webapk.*(?:permission|notif)/i, 12));
