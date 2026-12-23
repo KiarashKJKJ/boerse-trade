@@ -131,6 +131,21 @@ _GEGENMASSNAHME = r"(?:retaliat\w*|counter-?measures?|hits? back|gegenma(?:ß|ss
 _UEBERSTIMMT = r"\boverr(?:id|od)\w*\b.{0,60}\bveto|\bveto override\b|\bveto\b.{0,40}\büberstimm\w*|\büberstimm\w*\b.{0,40}\bveto\b"
 _CHEF = r"(?:ceo|cfo|chief executive|chief financial officer|finanzchef\w*|konzernchef\w*|vorstandschef\w*)"
 _ERLAUBT = r"(?:(?:allow|permit|clear|green-?light|restart)(?:s|ted|ed|ing|ting)?|(?:approv|resum|authori[sz])(?:es?|ed|ing))"
+# „Nvidia can sell H200 chips to China“, „gets green light to sell …“: Das ist auch ohne „allow“ eine Erlaubnis
+_UM_CHIPS = r"(?=.*\b(?:chips?|gpus?|h20|h200|b30a?|blackwell|nvidia|amd|semiconductors?|accelerators?|processors?)\b)"  # „Amazon lets sellers ship from China“ gehört nicht hierher
+_REGIERUNG = r"(?=.*\b(?:trump|us|u\.s\.?|usa|white house|washington|commerce|lutnick|bessent|government|officials?)\b)"
+_VERKAUFEN = r"(?:sell|ship|export|supply|deliver)"
+_NACH_CHINA = r".{0,60}\b(?:china|chinese)\b"
+_DARF = (rf"^{_UM_CHIPS}.*(?:\b(?:nvidia|amd|broadcom|intel|micron|chip ?makers?|companies|firms|it|they)\s+(?:can|may|(?:is|are) free to|will be able to)\s+(?:(?:now|again|soon|once again)\s+)?(?:{_VERKAUFEN}|resume|restart)\b"
+         rf"(?!\s+(?:\$|\d|(?:(?:its|an?|the)\s+)?(?:stake|shares?|stock|bonds?|debt|unit|business|fewer|less|more|no|off|up to|about|only)\b)){_NACH_CHINA}|"
+         rf"\blet(?:s|ting)?\s+(?:[\w.&-]+\s+){{1,3}}{_VERKAUFEN}\b{_NACH_CHINA}|"
+         rf"\b(?:gives?|gave|gets?|got|wins?|won|receives?|received|grants?|granted|secures?|secured|obtains?)\b.{{0,40}}\b(?:green[- ]?light|go-?ahead|nod|permission|clearance|okay|blessing)\b.{{0,50}}\b(?:{_VERKAUFEN}|sales|shipments?|exports?)\b{_NACH_CHINA})")
+# „Nvidia can't sell chips to China, so it courts Saudi Arabia“ ist Hintergrund. Neu ist es, wenn die Regierung es sagt oder die Firma aufhört
+_DARF_NICHT = (rf"^{_UM_CHIPS}{_REGIERUNG}.*(?<!still )\b(?:can['’]?t|cannot|can not|unable to)\s+{_VERKAUFEN}\b{_NACH_CHINA}|"
+               rf"^{_UM_CHIPS}.*(?:\b(?:may not|won['’]?t|will not|not (?:be )?(?:allowed|able|permitted) to|no longer(?: (?:allowed|able|permitted) to)?|forbidden (?:from|to)|barred from)\s+{_VERKAUFEN}\w*\b{_NACH_CHINA}|"
+               rf"\b(?:won['’]?t|will not|would not|wouldn['’]?t|refus\w+ to|not (?:going )?to|never|does(?:n['’]?t| not))\s+(?:let|allow|permit|approve|authori[sz]e)\b.{{0,60}}\b(?:{_VERKAUFEN}\w*|sales|imports?|buy|purchases?|get|have|access)\b|"
+               r"\bno\s+(?:[\w-]+\s+){0,3}(?:sales|shipments|exports)\s+to\s+china\b)")
+_NICHT_ERLAUBT = re.compile(_DARF_NICHT, re.IGNORECASE)
 _ABFINDUNG = (r"(?:\b(?:voluntary|employee|staff|worker|retirement) (?:buyout|exit|separation)s?\b|\bbuyouts?\b.{0,60}\b(?:employees|staff|workers|memo|packages?)\b|"
               r"\b(?:employees|staff|workers)\b.{0,60}\bbuyouts?\b)")
 # „Nvidia to buy Hugging Face“ ist eine Übernahme – „helps shoppers to buy things“, „plan to buy 20 million books“ und „to buy $10 billion of AMD chips“ nicht
@@ -161,7 +176,7 @@ KLASSEN = (
                                            rf"(?:earnings|results|revenues?|sales|profits?|eps|deliveries|bookings|orders|numbers|figures)(?: \w+ly)? top)\b.{{0,50}}{_ERWARTET}|(?:earnings|results|revenue|sales|profit|eps|q[1-4]).{{0,30}}\bbeats?\b|"
                                            rf"\bbetter[- ]than[- ]expected\b|übertr\w+.{{0,40}}{_ERWARTET}|über (?:den )?erwartungen|besser als erwartet|(?<!after )(?<!after a )(?<!after its )(?<!despite )(?<!despite a )\brecord (?:revenue|profit|quarter|sales)\b|rekordgewinn|rekordumsatz|{_ERWARTET}\b.{{0,15}}\bübertr\w+"),
     _k("Exportregeln und Verbote", 3, -1, r"\bexport\w*.{0,25}\b(?:controls?|curbs?|restrict\w+|ban(?:s|ned)?|licen[cs]\w+|rules?|limits?|bills?|crackdown)\b(?! compliance)|\bexport (?:law|act|legislation|package)\b|\bchip (?:curbs?|controls?|restrictions?|ban)\b|\b(?:ban(?:s|ned)?|bar(?:s|red)|block(?:s|ed)?)\b.{0,40}\b(?:chips?|sales?|exports?|imports?|app|iphones?|purchases?|deal)\b|"
-                                          r"\bblacklist\w*|\bsanction\w*|(?:export|ausfuhr)(?:verbot|kontroll|beschränk|regel|auflage|gesetz)\w*|\bverbietet\b|"
+                                          rf"\bblacklist\w*|\bsanction\w*|(?:export|ausfuhr)(?:verbot|kontroll|beschränk|regel|auflage|gesetz)\w*|\bverbiet(?:et|en)\b|{_DARF_NICHT}|"
                                           r"^(?=.*\b(?:trump\w*|us|usa|u\.s\.|(?:us-)?kongress|(?:us-)?senat|washington|weißes haus)\b)(?!.*\b(?:eu|europ\w*|brüssel)\b).*\bchip-?gesetz\w*|"
                                           r"\b(?:sign|pass|approv|clear|adopt|enact|advanc)\w*\b.{0,50}(?:\bchips? (?:[\w-]+ ){0,2}(?:bills?|legislation|laws?|crackdown)|\bexport (?:law|act|legislation)|"
                                           rf"\b{_CHIPGESETZ})\b|"
@@ -183,7 +198,8 @@ KLASSEN = (
                                          rf"^(?=.*\b(?:exports?|chips?|china)\b).*\b{_ERLAUBT}\b{_NICHT_REGEL}{{0,60}}\b(?:exports?|sales|sell\w*|ship(?:s|ping|ments?)?|purchases?|licen[cs]es?)\b(?!\W+(?:\w+\W+)?{_REGEL}\b)|"
                                          rf"^(?!.*(?:streng|verschärf|schärfer)).*\b(?:locker[nt]\w*|erlaub\w+|genehmig\w+)\b.{{0,60}}(?:export|ausfuhr|chips?\b)|"
                                          r"\bchina\b.{0,20}\b(?:sales|shipments|exports)\b.{0,20}\b(?:resum\w+|restart\w*)\b|"
-                                         r"\b(?:china|beijing)\b.{0,40}\b(?:approv\w+|clear(?:s|ed)|allow\w*|permit\w*|green[- ]?light\w*|(?:gives?|gave) .{0,15}\b(?:go-ahead|nod)|(?:can|may) (?:now )?(?:buy|order|import|prepare))\b"
+                                         rf"{_DARF}|"
+                                         r"\b(?:china|beijing)\b.{0,40}\b(?:approv\w+|clear(?:s|ed)|allow\w*|permit\w*|lets|green[- ]?light\w*|(?:gives?|gave) .{0,15}\b(?:go-ahead|nod)|(?:can|may) (?:now )?(?:buy|order|import|prepare))\b"
                                          rf"{_NICHT_REGEL}{{0,60}}\b(?:imports?|importing|purchases?|buy(?:ing)?|orders?|sales?)\b.{{0,50}}\b(?:chips?|h20|h200|gpus?|semiconductors?)\b|"
                                          rf"^(?=.*\bchina\b).*\b(?:export|ausfuhr|verkauf|lieferung)\w*\b.{{0,60}}\b(?:erlaubt|genehmigt|freigegeben|gelockert)\b"),
     _k("Kartell, Klage oder Ermittlung", 2, -1, r"\bantitrust\b|\b(?:doj|ftc|sec|eu|european commission|justice department|federal reserve(?: board)?|occ|fdic|cfpb|cftc|finra)\b.{0,40}\b(?:sues?|sued|probes?|investigat\w+|examin(?:e|es|ed|ing)|cease[- ]and[- ]desist|charges?|fines?|fined|case|complaint|penalt\w+|scrutin\w+)\b|\bunder .{0,20}(?:safety review|investigation)\b|"
@@ -287,7 +303,7 @@ _GEGEN_REGEL = re.compile(rf"\b(?:block|reject|oppos|refus|fail|stall|criticiz|s
 _NOCH_OFFEN = re.compile(rf"\b(?:review\w*|undecided|declin\w+ to (?:comment|say)|no decision|weigh\w*|studying|looking at|considers? whether|yet to decide|(?:not|n['’]t|noch nicht) (?:yet )?(?:decided|said|entschieden))\b.{{0,60}}\b(?:bills?|legislation|package|{_CHIPGESETZ})\b|"
                          rf"\b(?:bills?|legislation|package|{_CHIPGESETZ})\b.{{0,60}}\b(?:undecided|under review|(?:not|n['’]t) (?:yet )?(?:decided|said))\b", re.IGNORECASE)
 # „Trump says chip bill goes too far“, „Senator urges Trump to sign“: Entschieden ist nichts, die Richtung zeigt erst der Kurs
-_PRAESIDENT_SPRICHT = re.compile(rf"^(?=.*\b(?:trump|white house|weißes haus)\b)(?=.*\b(?:chips? (?:[\w-]+ ){{0,2}}(?:bills?|legislation|laws?|package)|{_CHIPGESETZ})\b)"
+_PRAESIDENT_SPRICHT = re.compile(rf"^(?=.*\b(?:trump|white house|weißes haus)\b)(?=.*\b(?:chips? (?:[\w-]+ ){{0,2}}(?:bills?|legislation|laws?|package)|(?:bills?|legislation|laws?|package)\b.{{0,40}}\b(?:chips?|exports?)|(?:chip|export)\w*gesetz\w*|{_CHIPGESETZ})\b)"
                                  r"(?!.*\b(?:sign|signs|signed|signing|veto\w*|approv\w*|enact\w*|pass(?:es|ed)?|clear(?:s|ed)|vote[sd]?|adopt\w*|back(?:s|ed)|support\w*|endors\w*|heads? to|sen[dt]s?|awaits?)\b)", re.IGNORECASE)
 _AUFFORDERUNG = re.compile(r"\b(?:urg(?:es?|ed|ing)|calls? on|asks?|press(?:es)?|push(?:es)?|wants?|tells?|begs?|fordert)\b.{0,30}\b(?:trump|president|congress|senate|house)\b.{0,20}\b(?:to|not to) \w+", re.IGNORECASE)
 _FIRMA_SPRICHT = re.compile(r"\b(?:nvidia|amd|broadcom|micron|huang)\b(?:['’]s)?\s+(?:\w+\s+){0,3}?(?:responds?|says?|sees|expects?|comments?|reacts?|calls?)\b", re.IGNORECASE)
@@ -398,6 +414,8 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
         # „Huang urges Trump to veto chip bill“ ist nur ein Wunsch. Lässt Trump es offen, zählt es erst, wenn der Kurs reagiert (im Fokus sofort)
         wirkung = 1 if _AUFFORDERUNG.search(titel) else 3 if gesetz[1] else 2
         return Einordnung(gesetz[0], wirkung, round(gesetz[1] * _STAERKE[wirkung], 2), kritisch)
+    if verboten := bool(_NICHT_ERLAUBT.search(titel)):  # „Trump won't let Nvidia sell …“ enthält auch die Erlaubnis
+        treffer = [k for k in treffer if k.name != "Exportregeln gelockert"]
     if not _WIDERSTAND.search(titel):
         namen = {k.name for k in treffer}
         treffer = [k for k in treffer if _GENAUER.get(k.name) not in namen]
@@ -411,7 +429,7 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
     if k.name.startswith("Exportregeln") and _AUFFORDERUNG.search(titel):
         wirkung = 1  # „Senator urges Trump to sign chip bill“
     # „hebt Prognose, verfehlt aber Erwartungen“ oder „bestreitet Rückruf“: Richtung nicht raten
-    unklar = any(x.wirkung == wirkung and x.richtung * richtung < 0 for x in treffer) or (bool(_VERNEINT.search(titel)) and k.name not in chefs.NAMEN) \
+    unklar = any(x.wirkung == wirkung and x.richtung * richtung < 0 for x in treffer) or (bool(_VERNEINT.search(titel)) and k.name not in chefs.NAMEN and not verboten) \
         or (k.name == "Exportregeln und Verbote" and any(x.search(titel) for x in (_GEGEN_REGEL, _NOCH_OFFEN, _PRAESIDENT_SPRICHT, _AUFFORDERUNG, _FIRMA_SPRICHT)))
     if richtung == 0 or unklar:
         wort = bewerte_titel(titel).stimmung
@@ -451,7 +469,7 @@ def nennt(titel: str, aktie: dict) -> bool:
     return not (aktie["symbol"] == "JPM" and _BANK_ALS_ANALYST.search(titel))
 
 
-_CHIPREGEL = re.compile(rf"^(?=.*(?:\b(?:chips?|chipgesetz\w*|chip ?makers?|semiconductors?|gpus?|h20|h200|{_CHIPGESETZ})\b|halbleiter)).*\b(?:u\.?s\.?|usa|america\w*|trump|white house|commerce|congress|kongress|senate?|house|"
+_CHIPREGEL = re.compile(rf"^(?=.*(?:\b(?:chips?|chipgesetz\w*|chip ?makers?|semiconductors?|gpus?|h20|h200|b30a?|blackwell|{_CHIPGESETZ})\b|halbleiter)).*\b(?:u\.?s\.?|usa|america\w*|trump|white house|commerce|congress|kongress|senate?|house|"
                         r"lawmakers?|china|chinese|beijing|netherlands|dutch|eu)\b", re.IGNORECASE)
 
 
@@ -911,7 +929,7 @@ _SCHRITTE = tuple((name, re.compile(muster, re.IGNORECASE)) for name, muster in 
     ("unterschreibt nicht", _UNTERSCHREIBT_NICHT.pattern),
     ("wird Gesetz", _WIRD_GESETZ.pattern),
     ("abgelehnt", r"\b(?:vetoe[sd]|vetoing|reject\w*|blocks?|blocked|fails?|failed|strikes? down|ablehn\w*|abgelehnt|lehnt)\b"),
-    ("Trump spricht", r"\b(?:trump|white house)\b:?\s+(?:\w+\s+)?(?:says?|tells?|calls?|signals?|considers?|weighs?|reviews?|slams?|blasts?|praises?|criticiz\w*|questions?|likes?|dislikes?|hints?|meets?|declines?|undecided|"
+    ("Trump spricht", r"\b(?:trump|white house|weißes haus):|\b(?:trump|white house)\b:?\s+(?:\w+\s+)?(?:says?|warns?|tells?|calls?|signals?|considers?|weighs?|reviews?|slams?|blasts?|praises?|criticiz\w*|questions?|likes?|dislikes?|hints?|meets?|declines?|undecided|"
                       r"non-?committal|s[kc]eptical|casts?|expresses|voices|asked|won['’]t|not|looking|reviewing|i|i['’]m|we|sagt|skeptisch)\b"),
     ("China handelt", r"\b(?:china|beijing|peking)\b.{0,50}\b(?:bans?|banned|blocks?|blocked|imposes?|imposed|restricts?|launch(?:es|ed)|opens?|orders?|verbietet|verhängt)\b"),
     ("gestoppt", r"\b(?:halts?|halted|stops?|stopped|suspend\w*|paus(?:es|ed)|stoppt|gestoppt|ausgesetzt)\b"),

@@ -903,6 +903,20 @@ def test_dieselbe_geschichte_erst_beim_naechsten_schritt_wieder_wichtig():
     ("WHITE HOUSE: TRUMP WILL REVIEW EXPORT CONTROLS MODERNIZATION ACT", "Exportregeln und Verbote", 0),
     ("White House says Trump has not decided on chip export bill", "Exportregeln und Verbote", 0),
     ("Trump says chip export bill 'goes too far'", "Exportregeln und Verbote", 0),
+    ("Trump says bill restricting chip exports to China will likely cause trade war – wsj", "Exportregeln und Verbote", 0),
+    ("Trump: Chip exports legislation would “likely cause a large-scale trade war, and worse.” - WSJ.", "Exportregeln und Verbote", 0),
+    ("White House says legislation limiting chip exports would hurt allies", "Exportregeln und Verbote", 0),
+    ("Trump backs bill restricting chip exports to China", "Exportregeln und Verbote", -1),
+    ("Trump says Nvidia can sell H200 chips to China", "Exportregeln gelockert", 1),
+    ("Trump to let Nvidia sell H200 chips to China", "Exportregeln gelockert", 1),
+    ("US gives Nvidia green light to sell H200 chips to China", "Exportregeln gelockert", 1),
+    ("China lets firms buy Nvidia H200 chips", "Exportregeln gelockert", 1),
+    ("Trump says Nvidia can't sell Blackwell chips to China", "Exportregeln und Verbote", -1),
+    ("Trump says he won't let Nvidia sell Blackwell to China", "Exportregeln und Verbote", -1),
+    ("Trump will not allow Nvidia to sell Blackwell chips to China", "Exportregeln und Verbote", -1),
+    ("Nvidia won't sell H20 chips to China anymore", "Exportregeln und Verbote", -1),
+    ("White House says no Blackwell sales to China for now", "Exportregeln und Verbote", -1),
+    ("USA verbieten Nvidia Verkauf von H200-Chips nach China", "Exportregeln und Verbote", -1),
     ("Sen. Warren urges Trump to sign chip export bill", "Exportregeln und Verbote", 0),
     ("Nvidia says chip export law will have limited impact on revenue", "Exportregeln und Verbote", 0),
     ("China calls new US chip export restrictions 'egregious', vows countermeasures", "Exportregeln und Verbote", -1),
@@ -1073,3 +1087,24 @@ def test_quellen_zur_aktie_des_tages_oefter_fragen():
 def test_politiker_sind_keine_konkurrenz(symbol, titel, klasse):
     e = einordnen(Meldung(titel, "", "Reuters", JETZT), AKTIEN.get(symbol) or {"symbol": "NFLX", "name": "Netflix", "region": "US", "suche": ["Netflix"]})
     assert (e.klasse, e.wirkung) == (klasse, 1) and e.stimmung < 0, e
+
+
+@pytest.mark.parametrize("symbol, titel", [
+    ("AAPL", "Apple can sell iPhones in China with local AI partner"),
+    ("NVDA", "Nvidia can sell more than $50 billion in China, analyst says"),
+    ("NVDA", "Nvidia wins permission to build chip plant in Texas"),
+    ("NVDA", "Nvidia may sell stake in China chip venture"),
+    ("NVDA", "Huawei can sell AI chips in China at lower price than Nvidia"),
+    ("NVDA", "Nvidia can't sell chips to China, so it courts Saudi Arabia"),
+])
+def test_keine_neue_exportregel(symbol, titel):
+    e = einordnen(Meldung(titel, "", "Reuters", JETZT), AKTIEN[symbol])
+    assert e is None or not e.klasse.startswith("Exportregeln"), e
+
+
+def test_trump_spricht_wird_nur_einmal_gemeldet():
+    """Dieselbe Äußerung aus zwei Quellen (23.12.2026, 10:17 und 10:18)."""
+    g = NewsGedaechtnis([])
+    g.merken("Trump: Chip exports legislation would “likely cause a large-scale trade war, and worse.” - WSJ.", "NVDA", "Exportregeln und Verbote", JETZT)
+    assert g.bekannt("Trump says bill restricting chip exports to China will likely cause trade war – wsj", "NVDA", "Exportregeln und Verbote", JETZT + timedelta(minutes=1), 3)
+    assert not g.bekannt("Trump signs bill restricting chip exports to China", "NVDA", "Exportregeln und Verbote", JETZT + timedelta(minutes=2), 3)
