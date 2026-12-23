@@ -5,12 +5,13 @@
 //
 //   node tests/app_android.cjs <Ordner für Bilder>
 const { execFileSync, spawn } = require("node:child_process");
+const { X509Certificate, createHash } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");
 
 const [bilder = ""] = process.argv.slice(2);
-const CHROME = "com.android.chrome", TOR = 9333, beginn = Date.now();
+const CHROME = "com.android.chrome", RECHNER = "signale.example.com", TOR = 9333, beginn = Date.now(); // für „localhost“ baut Chrome keine richtige App
 const JA = /^(Zulassen|Allow)$/i, NEIN = /^(Nicht zulassen|Don.t allow)$/i;
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const adb = (...a) => execFileSync("adb", a.map(String), { encoding: "utf8", maxBuffer: 1e8, timeout: 45000, stdio: ["ignore", "pipe", "pipe"] });
@@ -125,15 +126,29 @@ async function oeffnen(adresse) {
 /** Auf die Frage von Android warten: was dort steht und wie lange es gedauert hat. */
 async function frage(sekunden = 15) {
   const seit = Date.now(), liste = await bis(() => { const l = lesen(); return l.some((x) => JA.test(x.text)) && l; }, sekunden, 200);
-  return liste && { ja: liste.find((x) => JA.test(x.text)), nein: liste.find((x) => NEIN.test(x.text)), text: `${seitWann(seit)} · ${worte(liste)}` };
+  return liste && { ja: liste.find((x) => JA.test(x.text)), nein: liste.find((x) => NEIN.test(x.text)), wer: [...new Set(liste.map((x) => x.wer))].join(", "), text: `${seitWann(seit)} · ${worte(liste)}` };
 }
+/** „Zulassen“ antippen, auch noch einmal: Als Verknüpfung fragt erst die Seite und dann Chrome für sich selbst. */
+async function zulassen(f) {
+  for (let nummer = 1; f && nummer <= 3; nummer += 1) {
+    antippen(f.ja);
+    await warte(1200);
+    f = await frage(3);
+    if (f) { sage(`Noch eine Frage (${f.wer}): ${f.text}`); bild("noch_eine_frage"); }
+  }
+}
+const logcat = (muster, zeilen = 25) => versuche(() => adb("logcat", "-d", "-v", "time")).split("\n").filter((z) => muster.test(z)).slice(-zeilen).map((z) => "    " + z.slice(0, 260)).join("\n");
 
 (async () => {
-  const kind = spawn("python3", [path.join(__dirname, "app_umgebung.py"), "0", "--echt"], { stdio: ["pipe", "pipe", "inherit"] });
-  const [adresse, code] = await new Promise((r) => readline.createInterface({ input: kind.stdout }).on("line", (z) => { if (z.startsWith("BEREIT ")) r(z.split(" ").slice(1)); }));
-  const tor = new URL(adresse).port;
-  adb("reverse", `tcp:${tor}`, `tcp:${tor}`);
-  adb("shell", "echo 'chrome --disable-fre --no-first-run --no-default-browser-check' > /data/local/tmp/chrome-command-line");
+  const kind = spawn("python3", [path.join(__dirname, "app_umgebung.py"), "0", "--echt", "--https=" + RECHNER], { stdio: ["pipe", "pipe", "inherit"] }), weiss = {};
+  const [adresse, code] = await new Promise((r) => readline.createInterface({ input: kind.stdout }).on("line", (z) => {
+    const [wort, ...rest] = z.split(" ");
+    if (wort === "TLS" || wort === "ZERTIFIKAT") weiss[wort] = rest[0];
+    if (wort === "BEREIT") r(rest);
+  }));
+  const kennung = createHash("sha256").update(new X509Certificate(fs.readFileSync(weiss.ZERTIFIKAT)).publicKey.export({ type: "spki", format: "der" })).digest("base64");
+  adb("reverse", `tcp:${weiss.TLS}`, `tcp:${weiss.TLS}`);
+  adb("shell", `echo 'chrome --disable-fre --no-first-run --no-default-browser-check --host-resolver-rules="MAP ${RECHNER}:443 127.0.0.1:${weiss.TLS}" --ignore-certificate-errors-spki-list=${kennung}' > /data/local/tmp/chrome-command-line`);
   adb("shell", "am", "set-debug-app", "--persistent", CHROME);
   adb("shell", "settings", "put", "system", "screen_off_timeout", "1800000");
   const stand = (paket) => (versuche(() => adb("shell", "dumpsys", "package", paket)).match(/versionName=(\S+)/) || [])[1] || "fehlt";
@@ -161,6 +176,7 @@ async function frage(sekunden = 15) {
   if (!getippt) { bild("kein_installieren"); sage("Zu sehen: " + worte(lesen())); }
   const los = Date.now(), neu = await bis(() => pakete().find((p) => !vorher.includes(p)), 90, 1500);
   sage(neu ? `Als richtige App installiert nach ${seitWann(los)}: ${neu}` : "Keine richtige App, höchstens eine Verknüpfung · zu sehen: " + worte(lesen()));
+  if (!neu) console.log(logcat(/webapk/i));
   bild("installiert");
   await tippe(/^(Automatisch hinzufügen|Zum Startbildschirm hinzufügen|Add automatically|Add to home screen)$/i, neu ? 1 : 5);
 
@@ -177,7 +193,7 @@ async function frage(sekunden = 15) {
   // 4. Die Frage von Android wegwischen: Das darf nicht endlos laden
   await a.tippe("Mitteilungen erlauben");
   let f = await frage();
-  pruefe("Android fragt nach den Mitteilungen", f, f ? f.text : `Zu sehen: ${worte(lesen())}`);
+  pruefe("Android fragt nach den Mitteilungen", f, f ? `${f.wer} · ${f.text}` : `Zu sehen: ${worte(lesen())}`);
   bild("frage");
   if (f) {
     taste("BACK");
@@ -195,7 +211,7 @@ async function frage(sekunden = 15) {
     f = await frage();
     pruefe("Zweiter Versuch: Android fragt wieder", f, f ? f.text : `Zu sehen: ${worte(lesen())}`);
   }
-  if (f) antippen(f.ja);
+  await zulassen(f);
   const erlaubt = Date.now(), abo = await bis(() => a.angemeldet(), 60);
   pruefe("Google hat das Handy angemeldet", abo, abo ? `${seitWann(erlaubt)} nach „Zulassen“, über ${abo}` : `${await a.erlaubnis()} · ${(await a.text()).slice(0, 300)}`);
   const da = await bis(() => mitteilungen().find((t) => t.includes("Verbunden!")), 60);
@@ -252,6 +268,7 @@ async function frage(sekunden = 15) {
     bild("wieder_da");
   }
   kind.stdin.write("ende\n");
+  console.log(logcat(/NotificationPermission|webapk.*(?:permission|notif)/i, 12));
   console.log(`${pruefungen.filter(Boolean).length} von ${pruefungen.length} Prüfungen bestanden`);
   process.exit(pruefungen.every(Boolean) ? 0 : 1);
 })().catch((e) => { console.error("ABBRUCH", e); bild("abbruch"); process.exit(2); });

@@ -3,6 +3,7 @@ und ein System, das Meldungen schickt und Fragen beantwortet. Die Kurse sind aus
 
     python tests/app_umgebung.py [Port] [Daten.json]
     python tests/app_umgebung.py 0 --echt     # echter ntfy-Server, echte Relays, Push-Dienste und Herausgeber der Scheine, mit einmaligem Zufalls-Code
+    python tests/app_umgebung.py 0 --echt --https=signale.example.com   # dazu unter einem richtigen Namen (für das echte Android)
 
 Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
 passend zum Fokus jedes Handys), "nacht", "feierabend", "lage" (was zuletzt angekommen und verschickt ist), "verlieren NVDA" (der nächste
@@ -228,7 +229,11 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
     relay = None if echt else Relay()
     ntfy, relays = ("https://ntfy.sh", app_relays(lade_config())) if echt else (adresse, [relay.adresse])
     aussen = [ntfy, *relays]  # so erreicht die App die Server
-    if rechner:
+    if rechner and echt:  # Chrome bekommt gesagt, dass es den Namen hier findet
+        from tls_davor import davor
+        ausgeben(f"TLS {davor(int(adresse.rsplit(':', 1)[1]), zertifikat)}")
+        adresse = "https://" + rechner
+    elif rechner:
         from tls_davor import davor
         aussen = [f"{'https' if a.startswith('http') else 'wss'}://{rechner}:{davor(int(a.rsplit(':', 1)[1]), zertifikat)}" for a in aussen]
         adresse = aussen[0]
@@ -356,8 +361,15 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
 
 def main() -> None:
     port, echt = int(sys.argv[1]) if len(sys.argv) > 1 else 0, "--echt" in sys.argv
-    daten = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")) if len(sys.argv) > 2 and not echt else None
-    adresse, code, befehl, _ = aufbauen(port, echt, daten)
+    datei = next((a for a in sys.argv[2:] if not a.startswith("--")), "")
+    daten = json.loads(Path(datei).read_text(encoding="utf-8")) if datei and not echt else None
+    rechner = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--https=")), "")
+    zertifikat = None
+    if rechner:
+        from tls_davor import zertifikate
+        zertifikat = zertifikate(rechner, Path(tempfile.mkdtemp(prefix="app-tls-")))[1]
+        ausgeben(f"ZERTIFIKAT {zertifikat}")
+    adresse, code, befehl, _ = aufbauen(port, echt, daten, rechner=rechner, zertifikat=zertifikat)
     ausgeben(f"BEREIT {adresse} {code}")
     for zeile in sys.stdin:
         if zeile.strip() == "ende":
