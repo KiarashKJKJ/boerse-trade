@@ -35,7 +35,8 @@ function pruefe(was, ok, info = "") {
   };
   let nr = 0;
   const bild = async (s, name) => { if (bilder) await s.waitForTimeout(260), await s.screenshot({ path: path.join(bilder, `${String(++nr).padStart(2, "0")}_${name}.png`) }); };
-  const kurs = (s, symbol, preis, spaeter = 0) => s.evaluate(([sym, p, spaeter]) => { // protobuf wie bei Yahoo
+  const kurs = (s, symbol, preis, spaeter = 0) => s.evaluate(async ([sym, p, spaeter]) => { // protobuf wie bei Yahoo
+    for (let i = 0; i < 100 && !window.kursStrom?.onmessage; i++) await new Promise((r) => setTimeout(r, 50)); // die App ist gerade erst aufgegangen
     const zeit = BigInt(Date.now() + spaeter) * 2n, b = [10, sym.length, ...new TextEncoder().encode(sym), 21, ...new Uint8Array(new Float32Array([p]).buffer), 24];
     for (let z = zeit; ; z >>= 7n) { if (z < 128n) { b.push(Number(z)); break; } b.push(Number(z & 127n) | 128); }
     window.kursStrom.onmessage({ data: JSON.stringify({ type: "pricing", message: btoa(String.fromCharCode(...b)) }) });
