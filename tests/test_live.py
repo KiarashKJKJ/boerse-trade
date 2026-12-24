@@ -275,8 +275,11 @@ def test_nur_us_werte_ohne_xetra_und_ohne_alte_signale(umgebung, monkeypatch):
     fahrplan = e.fahrplan_text(datetime(2026, 12, 24, 7, 45, tzinfo=BERLIN))
     assert "⚠️ Heiligabend: Die deutschen Börsen haben zu. In Trade Republic kannst du heute wahrscheinlich nichts kaufen oder verkaufen." in fahrplan
     assert "19:00 US-Börsen schließen heute früher (halber Handelstag)" in fahrplan
-    hinweis = {tag: live_engine.handel_hinweis(datetime(2026, 12, tag, 15, 0, tzinfo=BERLIN)) for tag in (23, 24, 28, 30, 31)}
-    assert {tag for tag, text in hinweis.items() if text} == {24, 31} and hinweis[31].startswith("⚠️ Silvester: "), hinweis
+    hinweis = {tag: live_engine.handel_hinweis(datetime(2026, 12, tag, 15, 0, tzinfo=BERLIN)) for tag in (23, 24, 28, 29, 30, 31)}
+    assert {tag for tag, text in hinweis.items() if text} == {24, 30, 31} and hinweis[31].startswith("⚠️ Silvester: "), hinweis
+    # Letzter Handelstag des Jahres: Um 14 Uhr ist hier Schluss, die US-Börse macht erst danach auf
+    assert hinweis[30].endswith("seit 14 Uhr zu. In Trade Republic kannst du wahrscheinlich erst am Mo 04.01. wieder kaufen oder verkaufen.")
+    assert "wahrscheinlich nur bis 14 Uhr" in e.fahrplan_text(datetime(2026, 12, 30, 7, 45, tzinfo=BERLIN))
     for tag in (23, 24):  # Ausblick kurz vor dem US-Start
         zeilen = e._us_vorab_text(datetime(2026, 12, tag, 15, 0, tzinfo=BERLIN), datetime(2026, 12, tag, 15, 30, tzinfo=BERLIN)).split("\n")
         assert (zeilen[1] == hinweis[24]) == (tag == 24) and "Gleich 15:30 Uhr" in zeilen[0], zeilen

@@ -4,7 +4,8 @@ Quellen (alle kostenlos, Fehler einzelner Quellen werden übersprungen):
   * Nasdaq-Kalender (US-Aktien, inkl. "vor/nach Börsenöffnung")
   * Yahoo Finance über das Paket yfinance (deutsche und US-Aktien)
   * Finnhub (optional, Umgebungsvariable FINNHUB_API_KEY, US-Aktien)
-  * Wirtschaftskalender (ForexFactory-Feed): Zinsentscheide, Inflation, Arbeitsmarkt …
+  * Wirtschaftskalender (ForexFactory-Feed): Zinsentscheide, Inflation, Arbeitsmarkt … für diese und nächste Woche
+  * Pläne der US-Behörden für die Zeit danach (AMTLICH)
   * Eigene Termine aus config.yaml (termine: manuell)
 Der Kalender wird in data/kalender.json zwischengespeichert (Standard: 6 Stunden).
 """
@@ -14,8 +15,8 @@ import json
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
-from datetime import date, datetime, timedelta
+from dataclasses import asdict, dataclass, replace
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -24,7 +25,7 @@ import requests
 from .config import ordner
 from .data import USER_AGENT
 
-BERLIN = ZoneInfo("Europe/Berlin")
+BERLIN, NEW_YORK = ZoneInfo("Europe/Berlin"), ZoneInfo("America/New_York")
 WOCHENTAG_KURZ = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 
 
@@ -42,6 +43,7 @@ MAKRO_NAMEN = [
     ("FOMC Statement", "Fed-Zinsentscheid", False),
     ("Federal Funds Rate", "Fed-Zinsentscheid", False),
     ("FOMC Meeting Minutes", "Fed-Protokoll", False),
+    ("FOMC Economic Projections", "Fed-Prognosen", False),
     ("Fed Chair", "Rede des Fed-Chefs", False),
     ("Main Refinancing Rate", "EZB-Zinsentscheid", False),
     ("Monetary Policy Statement", "EZB-Zinsentscheid", False),
@@ -50,7 +52,10 @@ MAKRO_NAMEN = [
     ("Core CPI", "Kerninflation (CPI)", True),
     ("CPI", "Inflationsdaten (CPI)", True),
     ("Core PCE", "Kerninflation (PCE)", True),
+    ("ADP", "Neue Jobs (Umfrage von ADP)", True),
     ("Non-Farm Employment Change", "Arbeitsmarktbericht", True),
+    ("Hourly Earnings", "Stundenlöhne", True),
+    ("JOLTS", "Offene Stellen (JOLTS)", True),
     ("Unemployment Rate", "Arbeitslosenquote", True),
     ("Unemployment Claims", "Erstanträge Arbeitslosenhilfe", True),
     ("GDP", "Bruttoinlandsprodukt", True),
@@ -58,10 +63,23 @@ MAKRO_NAMEN = [
     ("ISM Manufacturing PMI", "ISM-Industrieindex", True),
     ("ISM Services PMI", "ISM-Dienstleistungsindex", True),
     ("PPI", "Erzeugerpreise", True),
+    ("Consumer Confidence", "Verbrauchervertrauen", True),
+    ("Consumer Sentiment", "Verbraucherstimmung (Uni Michigan)", True),
+    ("Durable Goods", "Bestellungen langlebiger Güter", True),
+    ("Trump Speaks", "Rede von Präsident Trump", False),
     ("German ifo", "ifo-Geschäftsklima", False),
     ("ZEW", "ZEW-Konjunkturerwartungen", True),
 ]
 LAND = {"USD": "USA", "EUR": "Euroraum"}
+# Die Pläne der US-Behörden für 2027: Name wie im Wirtschaftskalender, Uhrzeit in New York, Tage. Nachgesehen am 24.12.2026 bei federalreserve.gov
+# (Plan vom 12.11.2026: Im Oktober berät die Notenbank nur ihre Strategie, dafür tagt sie im November), bls.gov/schedule/2027 und bea.gov/news/schedule
+AMTLICH = [(name, zeit, [date.fromisoformat(f"2027-{t}") for t in tage.split()]) for name, zeit, tage in (
+    ("FOMC Statement", time(14, 0), "01-27 03-17 04-28 06-09 07-28 09-15 11-17"),
+    ("Non-Farm Employment Change", time(8, 30), "01-08 02-05 03-05 04-02 05-07 06-04 07-02 08-06 09-03 10-08 11-05 12-03"),
+    ("CPI y/y", time(8, 30), "01-13 02-11 03-10 04-13 05-12 06-10 07-14 08-11 09-14 10-14 11-10 12-10"),
+    ("Core PCE Price Index m/m", time(8, 30), "01-28 02-25 03-31 04-29 05-27 06-25 07-29 08-25 09-30 10-28 11-24 12-22"),
+)]
+YAHOO_ALLE = "https://query1.finance.yahoo.com/v7/finance/quote"
 ZAHLEN_ZEIT = {
     "time-pre-market": "vor Börsenöffnung", "bmo": "vor Börsenöffnung",
     "time-after-hours": "nach Börsenschluss", "amc": "nach Börsenschluss",
@@ -83,6 +101,7 @@ class Termin:
     original: str = ""       # Name im Wirtschaftskalender: „Core PCE Price Index m/m“
     prognose: str = ""       # „0.2%“
     zuletzt: str = ""
+    geschaetzt: bool = False  # bei Quartalszahlen: Die Firma hat den Tag noch nicht bestätigt
 
     @property
     def tag(self) -> date:
@@ -102,8 +121,8 @@ class Termin:
         txt += f" {self.titel}"
         if namen is not None and self.art == "zahlen" and self.symbol:
             txt += f" {namen.get(self.symbol, self.symbol)}"
-        if self.zusatz:
-            txt += f" ({self.zusatz})"
+        if self.zusatz or self.geschaetzt:
+            txt += f" ({self.zusatz or 'voraussichtlich'})"
         return txt
 
 
@@ -166,6 +185,26 @@ def _finnhub_zahlen(von: date, bis: date, symbole: dict[str, str]) -> list[Termi
     ]
 
 
+def _yahoo_zahlen(symbole: list[str], heute: date, bis: date) -> list[Termin]:
+    """Die nächsten Quartalszahlen aller Aktien mit einer einzigen Anfrage, samt Uhrzeit und ob Yahoo den Tag nur schätzt."""
+    try:
+        from yfinance.data import YfData
+        zeilen = YfData().get_raw_json(YAHOO_ALLE, params={"symbols": ",".join(symbole), "formatted": "false"}, timeout=15)["quoteResponse"]["result"]
+    except Exception:  # yfinance wirft je nach Version sehr unterschiedliche Fehler
+        return []
+    termine = []
+    for z in zeilen if isinstance(zeilen, list) else []:
+        von, ende = z.get("earningsTimestampStart"), z.get("earningsTimestampEnd")
+        zeiten = [datetime.fromtimestamp(x, NEW_YORK) for x in (z.get("earningsTimestamp"), von) if isinstance(x, (int, float))]
+        zp = min((x for x in zeiten if heute <= x.date() <= bis), default=None)
+        if zp is None or z.get("symbol") not in symbole:
+            continue
+        geschaetzt = bool(z.get("isEarningsDateEstimate", von != ende))
+        zusatz = "" if geschaetzt else "vor Börsenöffnung" if zp.time() < time(9, 30) else "nach Börsenschluss" if zp.time() >= time(15, 55) else ""
+        termine.append(Termin(zp.date().isoformat(), "zahlen", "Quartalszahlen", z["symbol"], zusatz=zusatz, quelle="Yahoo", geschaetzt=geschaetzt))
+    return termine
+
+
 def _yfinance_zahlen(symbol: str, heute: date, bis: date) -> Termin | None:
     try:
         import yfinance as yf
@@ -185,12 +224,13 @@ def _yfinance_zahlen(symbol: str, heute: date, bis: date) -> Termin | None:
         except ValueError:
             continue
         if heute <= d <= bis:
-            return Termin(d.isoformat(), "zahlen", "Quartalszahlen", symbol, quelle="Yahoo")
+            return Termin(d.isoformat(), "zahlen", "Quartalszahlen", symbol, quelle="Yahoo", geschaetzt=len(daten) > 1)
     return None
 
 
-def _makro(heute: date) -> list[Termin]:
-    termine = []
+def _makro(heute: date) -> tuple[list[Termin], list[tuple[date, date]]]:
+    """Wirtschaftstermine und für welche Zeit der Kalender welche nennt."""
+    termine, gedeckt = [], []
     for woche in ("thisweek", "nextweek"):
         try:
             r = requests.get(f"https://nfs.faireconomy.media/ff_calendar_{woche}.json",
@@ -200,21 +240,30 @@ def _makro(heute: date) -> list[Termin]:
             eintraege = r.json()
         except (requests.RequestException, ValueError):
             continue
+        tage = []
         for e in eintraege if isinstance(eintraege, list) else []:
-            if e.get("impact") != "High" or e.get("country") not in ("USD", "EUR"):
-                continue
             try:
                 zp = datetime.fromisoformat(e["date"])
             except (KeyError, ValueError):
                 continue
             tag = zp.astimezone(BERLIN).date()
-            if tag < heute:
+            tage.append(tag)
+            if tag < heute or e.get("impact") != "High" or e.get("country") not in ("USD", "EUR"):
                 continue
             termine.append(Termin(tag.isoformat(), "makro", _makro_name(e.get("title", ""), e["country"]),
                                   zeit=zp.astimezone(BERLIN).isoformat(), quelle="Wirtschaftskalender", land=e["country"],
                                   zusatz=", ".join(f"{wort} {zahl_deutsch(e[k])}" for k, wort in (("forecast", "Prognose"), ("previous", "zuletzt")) if e.get(k)),
                                   original=e.get("title", ""), prognose=e.get("forecast") or "", zuletzt=e.get("previous") or ""))
-    return termine
+        if tage:
+            gedeckt.append((min(tage), max(tage)))
+    return termine, gedeckt
+
+
+def _amtlich(von: date, bis: date, gedeckt: list[tuple[date, date]]) -> list[Termin]:
+    """Was der Wirtschaftskalender noch nicht nennt. Für seine Wochen zählt nur er: Dort steht auch, was verschoben wurde."""
+    return [Termin(tag.isoformat(), "makro", _makro_name(name, "USD"), zeit=datetime.combine(tag, zeit, NEW_YORK).astimezone(BERLIN).isoformat(),
+                   quelle="Behörde", land="USD", original=name)
+            for name, zeit, tage in AMTLICH for tag in tage if von <= tag <= bis and not any(a <= tag <= z for a, z in gedeckt)]
 
 
 def _land_passt(t: Termin, laender: set[str]) -> bool:
@@ -227,8 +276,10 @@ def _land_passt(t: Termin, laender: set[str]) -> bool:
 
 # ---------------------------------------------------------------- Kalender
 class Kalender:
-    def __init__(self, termine: list[Termin], stand: str):
-        self.termine = sorted(termine, key=lambda t: (t.datum, t.zeit or ""))
+    """termine: die nächsten Wochen, daraus werden Meldungen und Regeln. fern: was danach kommt, nur für den Kalender in der App."""
+
+    def __init__(self, termine: list[Termin], stand: str, fern: list[Termin] | None = None):
+        self.termine, self.fern = (sorted(liste, key=lambda t: (t.datum, t.zeit or "")) for liste in (termine, fern or []))
         self.stand = stand
 
     @classmethod
@@ -238,12 +289,17 @@ class Kalender:
         try:
             daten = json.loads(pfad.read_text(encoding="utf-8"))
             stand = datetime.fromisoformat(daten["stand"])
-            if jetzt - stand < timedelta(hours=max_alter_h) and stand.date() == jetzt.date():
+            if jetzt - stand < timedelta(hours=max_alter_h) and stand.date() == jetzt.date() and daten["fern"]:
                 return cls._mit_manuellen([Termin(**t) for t in daten["termine"]], daten["stand"], cfg, jetzt.date())
         except (FileNotFoundError, KeyError, ValueError, TypeError):
             pass
         kal = cls.abrufen(cfg, jetzt)
-        pfad.write_text(json.dumps({"stand": kal.stand, "termine": [asdict(t) for t in kal.termine if t.quelle != "eigene"]},
+        def zahlen(k: Kalender) -> list[Termin]:
+            return [t for t in k.termine + k.fern if t.art == "zahlen" and t.quelle != "eigene"]
+        if not zahlen(kal) and (alt := cls.gespeichert(cfg, jetzt)):  # Yahoo antwortet gerade nicht: lieber die Tage von vorhin als gar keine
+            rest = [t for t in kal.termine + kal.fern if t.quelle != "eigene"]
+            kal = cls._mit_manuellen(rest + [t for t in zahlen(alt) if t.tag >= jetzt.date()], kal.stand, cfg, jetzt.date())
+        pfad.write_text(json.dumps({"stand": kal.stand, "fern": True, "termine": [asdict(t) for t in kal.termine + kal.fern if t.quelle != "eigene"]},
                                    ensure_ascii=False, indent=1), encoding="utf-8")
         return kal
 
@@ -262,7 +318,7 @@ class Kalender:
     def abrufen(cls, cfg: dict, jetzt: datetime | None = None) -> "Kalender":
         jetzt = jetzt or datetime.now(BERLIN)
         heute = jetzt.date()
-        bis = heute + timedelta(days=cfg.get("termine", {}).get("vorschau_tage", 21))
+        bis = heute + timedelta(days=cfg.get("termine", {}).get("app_tage", 100))
         us = {a["symbol"].upper(): a["symbol"] for a in cfg["watchlist"] if a.get("region") == "US"}
         termine: list[Termin] = []
         tage_nasdaq = [heute + timedelta(days=i) for i in range(15) if (heute + timedelta(days=i)).weekday() < 5]
@@ -270,10 +326,12 @@ class Kalender:
             makro = pool.submit(_makro, heute)
             quellen = [pool.submit(_nasdaq_zahlen, tage_nasdaq, us), pool.submit(_finnhub_zahlen, heute, bis, us)]
             termine += [t for q in quellen for t in q.result()]
+            termine += _yahoo_zahlen([a["symbol"] for a in cfg["watchlist"]], heute, bis)
             gefunden = {t.symbol for t in termine}
             fehlen = [a["symbol"] for a in cfg["watchlist"] if a["symbol"] not in gefunden]
             termine += [t for t in pool.map(lambda s: _yfinance_zahlen(s, heute, bis), fehlen) if t]
-            termine += makro.result()
+            nah, gedeckt = makro.result()
+            termine += nah + _amtlich(heute, bis, gedeckt)
         return cls._mit_manuellen(termine, jetzt.isoformat(), cfg, heute)
 
     @classmethod
@@ -296,9 +354,10 @@ class Kalender:
                 rest.append(t)
             elif t.symbol not in zahlen:
                 zahlen[t.symbol] = t
-            elif zahlen[t.symbol].datum == t.datum and not zahlen[t.symbol].zusatz:
-                zahlen[t.symbol].zusatz = t.zusatz
-        return cls(rest + list(zahlen.values()), stand)
+            elif zahlen[t.symbol].datum == t.datum and t.zusatz and not zahlen[t.symbol].zusatz:
+                zahlen[t.symbol] = replace(zahlen[t.symbol], zusatz=t.zusatz, geschaetzt=False)
+        alle, nah = rest + list(zahlen.values()), heute + timedelta(days=cfg.get("termine", {}).get("vorschau_tage", 21))
+        return cls([t for t in alle if t.tag <= nah], stand, [t for t in alle if t.tag > nah])
 
     # ------------------------------------------------------------ Abfragen
     def naechste_zahlen(self, symbol: str) -> Termin | None:

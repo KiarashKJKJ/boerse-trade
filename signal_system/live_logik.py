@@ -92,15 +92,37 @@ def feiertag(region: str, tag: date) -> str:
     return (us_feiertage if region == "US" else de_feiertage)(tag.year).get(tag, "")
 
 
-def handel_hinweis(jetzt: datetime) -> str:
-    """An Heiligabend, Silvester, Ostermontag und am 1. Mai kann die US-Börse offen haben, die deutschen Handelsplätze haben aber zu. Dann lassen
-    sich Scheine wahrscheinlich weder kaufen noch verkaufen, ausgeknockt werden können sie trotzdem. An allen anderen Tagen „“."""
-    frei = feiertag("DE", jetzt.astimezone(BERLIN).date())
-    return f"⚠️ {frei}: Die deutschen Börsen haben zu. In Trade Republic kannst du heute wahrscheinlich nichts kaufen oder verkaufen." if frei else ""
-
-
 def handelstag(region: str, tag: date) -> bool:
     return tag.weekday() < 5 and not feiertag(region, tag)
+
+
+def handelstag_nach(region: str, tag: date) -> date:
+    """Der erste Handelstag nach diesem Tag."""
+    tag += timedelta(days=1)
+    while not handelstag(region, tag):
+        tag += timedelta(days=1)
+    return tag
+
+
+def letzter_im_jahr(tag: date) -> bool:
+    """Am letzten Handelstag des Jahres machen die deutschen Börsen schon um 14 Uhr zu."""
+    return handelstag("DE", tag) and handelstag_nach("DE", tag).year > tag.year
+
+
+def handel_hinweis(jetzt: datetime) -> str:
+    """An Heiligabend, Silvester, Ostermontag und am 1. Mai kann die US-Börse offen haben, die deutschen Handelsplätze haben aber zu. Dann lassen
+    sich Scheine wahrscheinlich weder kaufen noch verkaufen, ausgeknockt werden können sie trotzdem. Am letzten Handelstag des Jahres gilt das
+    ab 14 Uhr. An allen anderen Tagen „“."""
+    hier = jetzt.astimezone(BERLIN)
+    if frei := feiertag("DE", hier.date()):
+        return f"⚠️ {frei}: Die deutschen Börsen haben zu. In Trade Republic kannst du heute wahrscheinlich nichts kaufen oder verkaufen."
+    if not letzter_im_jahr(hier.date()):
+        return ""
+    if hier.hour < 14:
+        return "⚠️ Letzter Handelstag des Jahres: In Trade Republic kannst du heute wahrscheinlich nur bis 14 Uhr kaufen und verkaufen."
+    weiter = handelstag_nach("DE", hier.date())
+    return ("⚠️ Letzter Handelstag des Jahres: Die deutschen Börsen haben seit 14 Uhr zu. In Trade Republic kannst du wahrscheinlich erst am "
+            f"{WOCHENTAG_KURZ[weiter.weekday()]} {weiter:%d.%m.} wieder kaufen oder verkaufen.")
 
 
 def boersenschluss(region: str, tag: date) -> time | None:

@@ -665,6 +665,25 @@ SCHEINE = {"HSBC": ["DE000HS4ZUK6", "DE000HM82L21", "DE000HM71248", "DE000HT5H99
            "UBS": ["DE000UH6F2W6", "DE000WA9FEW7", "DE000WA68ST8"], "Vontobel": ["DE000VM4S9K1", "DE000VC7WJE2", "DE000VK59VE4"], "Aktie": ["US67066G1040"]}
 
 
+def teste_kalender(cfg: dict) -> None:
+    """Woher kommen die Termine im Kalender der App, und fehlt bei einer Aktie der Tag der nächsten Zahlen?"""
+    from signal_system import kalender
+    from signal_system.app_kalender import kalender_daten
+    jetzt, namen = datetime.now(BERLIN), {a["symbol"]: a["name"] for a in cfg["watchlist"]}
+    bis = jetzt.date() + timedelta(days=cfg["termine"]["app_tage"])
+    alle = kalender._yahoo_zahlen(list(namen), jetzt.date(), bis)
+    nah, gedeckt = kalender._makro(jetzt.date())
+    print(f"Yahoo (eine Anfrage): {len(alle)} von {len(namen)} Aktien, davon {sum(t.geschaetzt for t in alle)} nur geschätzt")
+    print(f"Wirtschaftskalender: {len(nah)} wichtige Termine, er reicht {', '.join(f'{a:%d.%m.}–{z:%d.%m.}' for a, z in gedeckt) or 'gar nicht'}")
+    t0 = time.monotonic()
+    kal = kalender.Kalender.abrufen(cfg, jetzt)
+    daten = kalender_daten(kal, cfg, jetzt)
+    print(f"Zusammen {len(daten['k'])} Zeilen bis {daten['bis']} in {time.monotonic() - t0:.0f} s, ohne Termin: "
+          f"{', '.join(n for s, n in namen.items() if not any(z.get('s') == s for z in daten['k'])) or 'keine'}")
+    for z in daten["k"]:
+        print(f"  {z['d']} {z.get('u', ''):5} {z['a']} {z['n']}{' (voraussichtlich)' if z.get('v') else ''}{' · ' + z['z'] if z.get('z') else ''}")
+
+
 def teste_scheine() -> None:
     """Findet die App zu einer ISIN alles, was sie braucht? Prüft bekannte Beispiele, nichts von euch, und zeigt keine Preise."""
     from signal_system import scheine
@@ -799,6 +818,7 @@ def main() -> int:
     ap.add_argument("--auswahl", action="store_true", help="nur zeigen, welche echten Schlagzeilen durchkämen")
     ap.add_argument("--roh", action="store_true", help="zusätzlich Beispiele im Original und einen Belastungstest")
     ap.add_argument("--scheine", action="store_true", help="nur prüfen, woher die Stammdaten der Knock-out-Scheine kommen")
+    ap.add_argument("--kalender", action="store_true", help="nur die Termine für den Kalender in der App holen und zeigen")
     args = ap.parse_args()
     konsole_utf8()
     cfg = lade_config()
@@ -806,6 +826,9 @@ def main() -> int:
     print(f"Quellentest {datetime.now(timezone.utc):%d.%m.%Y %H:%M} UTC")
     if args.scheine:
         teste_scheine()
+        return 0
+    if args.kalender:
+        teste_kalender(cfg)
         return 0
     if args.auswahl:
         zeige_ueberblick(cfg)

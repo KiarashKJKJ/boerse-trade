@@ -7,7 +7,7 @@ und ein System, das Meldungen schickt und Fragen beantwortet. Die Kurse sind aus
 
 Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "alle" (jede Art Meldung einmal), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
 passend zum Fokus jedes Handys), "nacht", "feierabend", "lage" (was zuletzt angekommen und verschickt ist), "verlieren NVDA" (der nächste
-Stand mit diesem Kauf geht verloren), "abreissen" (alle Leitungen), "github trödelt" und "github geht",
+Stand mit diesem Kauf geht verloren), "termin DIS" (im Kalender kommen Quartalszahlen dazu), "abreissen" (alle Leitungen), "github trödelt" und "github geht",
 "niemand da" (vom System kommt nichts mehr) und "wieder da", "version neu2" (die App neu veröffentlichen), "ende".
 Ausgabe: "BEREIT <Adresse> <Code>", danach für jede Push-Mitteilung "PUSH <Inhalt>" und "FOKUS <Handy: Aktien>", sobald sich etwas ändert.
 """
@@ -113,6 +113,25 @@ def stand(nr: int = 0) -> dict:
             "g": [82, 0.32, -13.0, 9], "rb": [716, 2493, 0.48, -3.16], "pa": False, "li": True}
 
 
+def termine(heute: date, dazu: list[str]):
+    """Ausgedachte Termine, in Werktagen ab heute gezählt. Feiertage und andere Börsenzeiten rechnet das System selbst aus."""
+    from signal_system.kalender import Kalender, Termin
+
+    def tag(anzahl: int) -> str:
+        t = heute
+        while anzahl:
+            t += timedelta(days=1)
+            anzahl -= t.weekday() < 5
+        return t.isoformat()
+
+    zahlen = [(1, "NVDA", "nach Börsenschluss"), (10, "TSLA", ""), (12, "AAPL", ""), (12, "MSFT", "nach Börsenschluss"), (40, "AVGO", ""), *((3, s, "vor Börsenöffnung") for s in dazu)]
+    wirtschaft = [(5, "20:00", "Fed-Zinsentscheid", ""), (5, "14:30", "USA: Erstanträge Arbeitslosenhilfe", ""), (5, "14:30", "USA: Kerninflation (PCE)", "Prognose 0,2 %, zuletzt 0,3 %"),
+                  *((n, "14:30", "USA: Arbeitsmarktbericht", "") for n in range(8, 60, 5))]
+    alle = [Termin(tag(n), "zahlen", "Quartalszahlen", s, zusatz=z, geschaetzt=not z) for n, s, z in zahlen]
+    alle += [Termin(tag(n), "makro", titel, zeit=datetime.fromisoformat(f"{tag(n)}T{um}").replace(tzinfo=ZoneInfo("Europe/Berlin")).isoformat(), land="USD", zusatz=z) for n, um, titel, z in wirtschaft]
+    return Kalender(alle, "", alle[-1:])
+
+
 def nachschlagen(kurse: dict[str, float], isin: str, jetzt: datetime):
     """Statt der echten Herausgeber."""
     from signal_system import scheine
@@ -155,6 +174,7 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
             self.cfg["live"]["schwerpunkt"] = {"symbole": ["NVDA"], "bis": "2099-12-31"}  # für alle im Fokus, bis es jemand abwählt
             self.zustand, self._handy, self._auswahl, self._scheine, self._ungespeichert, self._stand_zeit = {}, "", {}, {}, False, 0.0
             self._schein_sperren, self._gebucht = {}, {}
+            self._kalender_ab, self._kalender_liegt, self.dazu = 0.0, (None, 0.0), []
             self.ticker, self.speicher, self.nr, self.kurse = None, object(), 0, {a[0]: a[2] for a in AKTIEN}
             self._app_pool, self._schein_pool = ThreadPoolExecutor(4), ThreadPoolExecutor(2)
             self.depot = SimpleNamespace(offen_fuer=lambda s: next((
@@ -178,6 +198,9 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
             selbst = [{**self._trade_daten(PapierTrade(**x["trade"]), jetzt), "an": handy[:6], "q": x["q"]}
                       for handy, drin in self.zustand.get("drin_app", {}).items() for x in drin.values()]
             return {"t": beginn, **d, "sp": sp["symbole"], "spb": sp["bis"], "dr": selbst}
+
+        def kalender(self, jetzt):
+            return termine(jetzt.date(), self.dazu)
 
         def _aktie_nachricht(self, symbol, jetzt, titel="+0,4 %"):
             return Nachricht(f"🔎 {symbol} {titel}{TEXT}", "antwort", symbol, chart(symbol), rahmen=[chart(symbol, m, 110) for m in (15, 60, 1440)])
@@ -317,6 +340,9 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             if kanal.gerade_geoeffnet:
                 senden_stand()
             system._app_fragen(jetzt())
+            if not system._kalender_liegt[0]:  # nicht erst in einer Minute noch einmal
+                system._kalender_ab = 0.0
+            system._app_kalender(jetzt())
             neu = json.dumps({handy: sp["symbole"] if sp else [] for handy, sp in system._auswahl.items()})
             if neu != fokus:
                 fokus = neu
@@ -339,6 +365,9 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             senden_stand()
         elif wort.startswith("verlieren "):  # der nächste Stand mit einem eigenen Kauf dieser Aktie kommt nirgends an
             verlieren.append(wort.split()[1])
+        elif wort.startswith("termin "):
+            system.dazu.append(wort.split()[1])
+            system._kalender_ab = 0.0
         elif wort == "abreissen":  # alle Leitungen der App brechen ab, sie muss sich neu verbinden
             nachbau.abreissen()
             relay.abreissen()

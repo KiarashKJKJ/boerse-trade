@@ -99,7 +99,7 @@ let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
     await eigene.reload(); // die Frage kommt nur einmal
   }
   await eigene.locator(".meldung").first().waitFor();
-  pruefe("Android: Die App kennt den Code nach dem Installieren schon", (await eigene.getByLabel("Dein Code").count()) === 0 && (await eigene.getByRole("heading", { name: "Passt!" }).count()) === 0 && (await eigene.locator("#leiste a").count()) === 4, eigene.url());
+  pruefe("Android: Die App kennt den Code nach dem Installieren schon", (await eigene.getByLabel("Dein Code").count()) === 0 && (await eigene.getByRole("heading", { name: "Passt!" }).count()) === 0 && (await eigene.locator("#leiste a").count()) === 5, eigene.url());
   await sa.context().close();
 
   // Der Link ging in einem Messenger auf statt im richtigen Browser: Die Seite sagt es, und der Code bleibt in der Adresse, damit er mitkommt

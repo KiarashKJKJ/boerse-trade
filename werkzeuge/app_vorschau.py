@@ -20,6 +20,7 @@ import pandas as pd
 WURZEL = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(WURZEL))
 
+from signal_system.app_kalender import ERKLAERT  # noqa: E402
 from signal_system.bilder import Linie, Marke  # noqa: E402
 from signal_system.nachricht import Chart, Nachricht  # noqa: E402
 
@@ -44,6 +45,19 @@ KURS = {a[0]: a[2] for a in AKTIEN}
 NAME = {a[0]: a[1] for a in AKTIEN}
 HEBEL = {"NVDA": 50, "GOOGL": 75, "AMD": 50, "META": 75, "TSLA": 50, "AAPL": 100, "MSFT": 100, "AMZN": 75, "AVGO": 50, "DIS": 100}
 INDIZES = [["S&P 500", 0.0048, "^GSPC", 6803.1], ["Nasdaq", 0.0079, "^IXIC", 23001.5]]
+
+
+def termine() -> list[tuple[int, dict]]:
+    """Ausgedachte Termine für den Kalender: an welchem Werktag ab heute, und was dann ist."""
+    wirtschaft = [(0, "20:00", "Fed-Protokoll", ""), (1, "14:30", "Erstanträge Arbeitslosenhilfe", "Prognose 220 Tsd., zuletzt 214 Tsd."), (5, "14:30", "Arbeitsmarktbericht", ""),
+                  (9, "14:30", "Inflationsdaten (CPI)", ""), (17, "20:00", "Fed-Zinsentscheid", ""), (18, "14:30", "Kerninflation (PCE)", ""), (26, "14:30", "Arbeitsmarktbericht", ""),
+                  (31, "14:30", "Inflationsdaten (CPI)", ""), (40, "14:30", "Kerninflation (PCE)", ""), (52, "20:00", "Fed-Zinsentscheid", "")]
+    zahlen = [(2, "NVDA", "nach Börsenschluss"), (14, "TSLA", "nach Börsenschluss"), (15, "MSFT", ""), (15, "META", ""), (18, "AAPL", ""), (18, "AMZN", ""), (22, "GOOGL", ""), (23, "AMD", ""),
+              (29, "DIS", ""), (46, "AVGO", "")]
+    zeilen = [(tag, {"u": um, "a": "w", "n": n, "z": z, "x": next(text for anfang, text in ERKLAERT if n.startswith(anfang))}) for tag, um, n, z in wirtschaft]
+    zeilen += [(tag, {"a": "z", "n": NAME[s], "s": s, "z": z, "v": int(not z)}) for tag, s, z in zahlen]
+    zeilen.append((12, {"a": "b", "n": "US-Börse geschlossen", "z": "Beispiel für einen Feiertag", "x": "An diesem Tag kommen keine Kaufsignale. Trade Republic hat normalerweise offen."}))
+    return sorted(zeilen, key=lambda z: (z[0], "bwz".index(z[1]["a"])))
 
 
 def euro(x: float) -> str:
@@ -136,7 +150,7 @@ def daten() -> dict:
     ]
     antwort = lambda text, liste=None: {k: v for k, v in meldung("", 0, text, "antwort", liste=liste).items() if k in ("h", "x", "b")}  # noqa: E731
     return {
-        "minute": MINUTE, "aktien": aktien, "indizes": INDIZES, "fokus": ["NVDA", "GOOGL"], "offen": [offen], "meldungen": meldungen,
+        "minute": MINUTE, "aktien": aktien, "indizes": INDIZES, "fokus": ["NVDA", "GOOGL"], "offen": [offen], "meldungen": meldungen, "termine": termine(),
         "stand": {"l": "US-Börse offen bis 22:00", "ph": "offen", "e": [["Meta", "LONG", 24.0, "ziel"], ["Tesla", "SHORT", -27.0, "stop"]],
                   "te": [["20:00", "USA: Protokoll der Notenbank"]], "g": [82, 0.32, -13.0, 9], "rb": [716, 2493, 0.48, -3.16], "pa": False, "li": True},
         "spaeter": meldung("spaeter", 0, "⚡ Nvidia +1,1 % in 3 Minuten\nKurs 141,70 $ · heute +1,4 %\n📰 Kurz davor gemeldet: „Beispiel: Großer Kunde bestellt mehr KI-Chips“", "alarm", "NVDA",

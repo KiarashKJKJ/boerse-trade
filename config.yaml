@@ -95,7 +95,7 @@ news:
     - {name: US-Notenbank, amt: fed, nur_bei: Zinsentscheid, sekunden: 3}
     - {name: US-Statistikamt BIP, amt: bip, nur_bei: Bruttoinlandsprodukt, sekunden: 4}
     - {name: US-Statistikamt PCE, amt: pce, nur_bei: PCE, sekunden: 4}
-    - {name: US-Statistikamt Census, amt: census, nur_bei: "Einzelhandelsumsatz|Durable Goods", sekunden: 4}
+    - {name: US-Statistikamt Census, amt: census, nur_bei: "Einzelhandelsumsatz|langlebiger Güter", sekunden: 4}
     - {name: US-Arbeitsministerium CPI, amt: inflation, nur_bei: CPI, sekunden: 11}            # höchstens 25 Abfragen am Tag erlaubt
     - {name: US-Arbeitsministerium Jobs, amt: jobs, nur_bei: Arbeitsmarktbericht, sekunden: 11}
     - {name: US-Arbeitsministerium PPI, amt: erzeugerpreise, nur_bei: Erzeugerpreise, sekunden: 11}
@@ -155,7 +155,8 @@ ki:
 # Termine: Quartalszahlen und Wirtschaftsdaten
 # ---------------------------------------------------------------------
 termine:
-  vorschau_tage: 21
+  vorschau_tage: 21             # so weit schauen Meldungen und Regeln voraus
+  app_tage: 100                 # so weit reicht der Kalender in der App
   makro_sperre_minuten: 30      # Live: keine neuen Trades ±30 Min um Zinsentscheide & Co.
   makro_laender: [USD]          # nur US-Wirtschaftstermine (EUR dazu, wenn wieder DAX-Werte beobachtet werden)
   # Eigene Termine, falls eine Quelle etwas nicht kennt, z. B.:

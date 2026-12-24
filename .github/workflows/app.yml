@@ -95,15 +95,17 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: bash werkzeuge/browser_holen.sh ${{ matrix.browser }}
-      - name: Im Browser durchspielen (beide Teile gleichzeitig)
+      - name: Im Browser durchspielen (alle Teile gleichzeitig)
         run: |
           mkdir bilder
           node tests/app_einrichten.cjs ${{ matrix.browser }} bilder > einrichten.txt 2>&1 & eins=$!
           node tests/app_browser.cjs ${{ matrix.browser }} bilder > danach.txt 2>&1 & zwei=$!
+          node tests/app_kalender.cjs ${{ matrix.browser }} bilder > kalender.txt 2>&1 & drei=$!
           schlecht=0
           wait "$eins" || schlecht=1
           wait "$zwei" || schlecht=1
-          cat einrichten.txt danach.txt
+          wait "$drei" || schlecht=1
+          cat einrichten.txt danach.txt kalender.txt
           exit "$schlecht"
       - name: Dauerprobe (dreimal gleichzeitig, einmal davon mit Ausfällen)
         if: always() && inputs.dauer

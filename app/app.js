@@ -2,6 +2,7 @@
 // nimmt Push-Mitteilungen an und stellt dem System Fragen.
 import { el, schlicht, sicherer, symbol, textbild, ueberschrift, zeichenBild } from "./ansicht.js";
 import { anteil, chartsZeichnen, entpacke, kerzenChart, kerzenTabelle, kurslinie, prozent, zahl } from "./chart.js";
+import { Kalender } from "./kalender.js";
 import { Kanal } from "./kanal.js";
 import { auspacken, b64, kennungAus, schluesselAusCode, unb64 } from "./krypto.js";
 import { LiveKurse } from "./kurse.js";
@@ -605,7 +606,7 @@ function ansichtStart() {
   }
   return el("div", null, oben.satz, oben.licht.element, hinweisMitteilungen(),
     z.stand?.pa && el("p", { class: "karte warnung" }, symbol("pause"), "Signale sind gerade pausiert."),
-    offene().map(trade), fokusReihe(),
+    offene().map(trade), fokusReihe(), kalender.karte(),
     el("div", { class: "filter", role: "group", "aria-label": "Meldungen filtern" }, Object.entries(FILTER).map(([k, [name]]) =>
       el("button", { "aria-pressed": String(k === z.filter), onclick: () => { z.filter = k; z.anzahl = 25; zeichne(); } }, name))),
     strecke,
@@ -727,7 +728,7 @@ function pruefung(s) {
 function ansichtAktie(s) {
   const wort = el("h1"), stern = fokusKnopf(s, "merker"), werte = el("div", { class: "was" });
   const kopf = el("header", { class: "aktie" }, el("div", null, wort, stern), werte);
-  const chart = el("div"), kauf = el("div"), schein = el("div"), check = el("div"), antworten = el("div"), mehr = TRADINGVIEW ? tvAufWunsch(s) : el("div");
+  const chart = el("div"), zahlen = el("div"), kauf = el("div"), schein = el("div"), check = el("div"), antworten = el("div"), mehr = TRADINGVIEW ? tvAufWunsch(s) : el("div");
   const sonst = { warten: el("div", { class: "karte chartkarte warten", role: "status" }, el("span", { class: "dreher" }), "Der Live-Chart kommt …") };
   const diese = z.aktieAuffrischen = () => { // direkt geöffnet kommen Name und Kurs erst mit dem Stand
     const alt = !systemLaeuft() && !z.fragen.has("aktie" + s) && gemerkt(s);
@@ -744,6 +745,7 @@ function ansichtAktie(s) {
     if (chart.firstChild !== karteOben) chart.replaceChildren(karteOben || ""); // sonst reißt ein frischer Stand den Finger vom Chart
     chartsZeichnen(chart);
     mehr.hidden = !karteOben || karteOben === sonst.tv;
+    zahlen.replaceChildren(kalender.zahlen(s) || "");
     if (bekannt) { // Das Formular bleibt stehen, sonst wäre weg, was gerade getippt wird
       const f = formular(s);
       kauf.replaceChildren(selbst(s) || "");
@@ -759,8 +761,17 @@ function ansichtAktie(s) {
   setTimeout(() => { if (z.aktieAuffrischen === diese) neuZeichnen("tipp"); }, 5100); // meldet sich das System nicht, dann doch TradingView
   const dazu = z.meldungen.filter((m) => m.s === s && m.a !== "antwort").slice(0, 8);
   return el("article", { class: "ganz" },
-    kopf, chart, kauf, schein, check, antworten,
+    kopf, chart, zahlen, kauf, schein, check, antworten,
     dazu.length ? el("section", null, el("h3", { class: "tag" }, "Meldungen dazu"), dazu.map(karte)) : null, mehr);
+}
+
+const kalender = new Kalender(imFokus);
+/** Er kommt über die Relays und bleibt auf dem Handy: So ist er auch nachts, am Wochenende und ohne Netz da. */
+function ansichtKalender() {
+  if (!kalender.daten) return el("div", null, titel("Kalender"), el("div", { class: "leer" }, el("p", null, "Die Termine kommen, sobald das System läuft."), el("p", { class: "leise" }, `Das ist ${ZEITEN}. Danach siehst du sie hier immer, auch ohne Internet.`)));
+  return el("div", null, titel("Kalender"), kalender.zeigen(),
+    el("p", { class: "leise mitte" }, "Kaufsignale machen Pause: bei Quartalszahlen an dem Tag und am Handelstag davor, bei Wirtschaftsterminen 30 Minuten vorher und nachher. Bei „voraussichtlich“ hat die Firma den Tag noch nicht bestätigt."),
+    el("p", { class: "leise mitte" }, `Termine können sich verschieben. Stand: ${wann(kalender.daten.t)} Uhr.`));
 }
 
 const leererStand = (wort) => el("div", null, titel(wort), el("div", { class: "leer" }, el("p", null, z.verbunden ? "Warte auf das System …" : "Verbinde …"), el("p", { class: "leise" }, `Es läuft ${ZEITEN}. Danach siehst du hier den letzten Stand.`)));
@@ -965,7 +976,7 @@ async function pruefbericht() {
 }
 
 // ---------------------------------------------------------------- Zeichnen und Navigation
-const TABS = { start: ["Signale", "start", ansichtStart], aktien: ["Aktien", "aktien", ansichtAktien], trades: ["Trades", "trades", ansichtTrades], mehr: ["Mehr", "mehr", ansichtMehr] };
+const TABS = { start: ["Signale", "start", ansichtStart], aktien: ["Aktien", "aktien", ansichtAktien], trades: ["Trades", "trades", ansichtTrades], kalender: ["Kalender", "kalender", ansichtKalender], mehr: ["Mehr", "mehr", ansichtMehr] };
 const EXTRA = { m: ansichtMeldung, aktie: ansichtAktie, installieren: ansichtInstallieren, code: ansichtCode, moment: ansichtMoment, fertig: ansichtFertig, mitteilungen: ansichtMitteilungen };
 
 function ort() {
@@ -1003,7 +1014,11 @@ function kopfZeichnen() {
 
 /** Die Leiste unten bleibt immer dieselbe. Neu gebaut ginge ein Tipp verloren, der gerade läuft. */
 const reiter = Object.entries(TABS).map(([k, [wort, bild]]) =>
-  el("a", { href: "#" + k, onclick: () => { if (k === ort()[0]) scrollTo({ top: 0, behavior: "smooth" }); } }, symbol(bild), el("span", null, wort), el("i", { class: "zahl", hidden: true })));
+  el("a", { href: "#" + k, onclick: () => {
+    if (k !== ort()[0]) return;
+    if (k === "kalender") kalender.waehlen("");
+    scrollTo({ top: 0, behavior: "smooth" });
+  } }, symbol(bild), el("span", null, wort), el("i", { class: "zahl", hidden: true })));
 function leisteZeichnen() {
   if (!$("leiste").firstChild) {
     $("leiste").append(el("div", { class: "reiter" }, reiter), el("button", { type: "button", class: "standknopf", "aria-label": "Stand jetzt", onclick: blattOeffnen }, symbol("stand"), el("span", null, "Stand")));
@@ -1036,7 +1051,7 @@ function zeichne() {
 }
 
 /** Nach neuen Daten auffrischen. Liegt gerade ein Finger auf dem Bildschirm, wartet das einen Moment: Würde genau dann der Knopf darunter
- *  ersetzt, ginge der Tipp verloren. anlass: "tipp" = immer, "stand", "meldungen", "kopf" = nur die Kopfzeile, "kerzen" = 1-Minuten-Kerzen. */
+ *  ersetzt, ginge der Tipp verloren. anlass: "tipp" = immer, "stand", "meldungen", "kopf" = nur die Kopfzeile, "kerzen" = 1-Minuten-Kerzen, "kalender". */
 const finger = { bis: 0, wecker: 0 }, faellig = new Set();
 const ohneFinger = (tun) => (Date.now() < finger.bis ? setTimeout(ohneFinger, 100, tun) : tun());
 function neuZeichnen(anlass) {
@@ -1058,6 +1073,8 @@ function auffrischen(anlass) {
   if (!z.schluessel || ["installieren", "code", "fertig"].includes(name) || (name === "mitteilungen" && anlass !== "abo")) return;
   if (anlass === "kopf") return kopfZeichnen();
   if (anlass === "kerzen" && name !== "aktie") return name === "start" ? obenZeigen() : undefined;
+  if (name === "kalender" && !["kalender", "tipp"].includes(anlass) && !kalender.vonGestern()) return kopfZeichnen();
+  if (anlass === "kalender" && !["kalender", "start", "aktie"].includes(name)) return;
   if (name === "aktie") {
     kopfZeichnen();
     return z.aktieAuffrischen?.();
@@ -1069,7 +1086,7 @@ function auffrischen(anlass) {
     $("neues").hidden = !z.neue;
     return;
   }
-  if (name === "start" && anlass === "stand" && scrollY > 250) return kopfZeichnen();
+  if (name === "start" && ["stand", "kalender"].includes(anlass) && scrollY > 250) return kopfZeichnen();
   if (name === "mehr" && document.activeElement?.closest("#inhalt details, #inhalt .schalter")) return kopfZeichnen();
   const offen = [...$("inhalt").querySelectorAll("details")].map((d) => d.open), hoehe = scrollY;
   zeichne();
@@ -1105,6 +1122,7 @@ function wechsel() {
   hier = location.hash;
   if ($("blatt").open) $("blatt").close();
   if (name !== "aktie") z.aktieAuffrischen = null;
+  if (name === "kalender" && s) kalender.waehlen(s);
   zeichne();
   if (hier.startsWith("#schein=")) zumSchein(s);
   else springe(() => (TABS[name] ? z.gescrollt[hier] || 0 : 0));
@@ -1203,6 +1221,12 @@ function standAnnehmen(stand, weg) {
   stromStarten();
   neuZeichnen(getippt ? "tipp" : "stand");
   if (schlief) aktieFragen();
+}
+
+function kalenderAnnehmen(daten) {
+  if (!kalender.annehmen(daten)) return;
+  S.setze("kalender", daten);
+  neuZeichnen("kalender");
 }
 
 const stromStarten = () => strom.starten([...new Set([...(z.stand?.w || []).map((w) => w.s), ...(z.stand?.i || []).map((i) => i[2]), ...MAERKTE.map((m) => m[2])])]);
@@ -1438,7 +1462,7 @@ async function starten(schluessel, neu = false) {
   const letzte = await S.wert("letzte");
   z.erstesMal = !letzte; // beim allerersten Start ist der ganze Verlauf unbekannt, aber nicht „neu“
   z.kanal = z.konfig && new Kanal(z.konfig.server, z.konfig.relays, schluessel, {
-    letzte, beiDaten: aufnehmen, beiStand: standAnnehmen, beiVerbindung: (an) => { if (z.verbunden !== an) { z.verbunden = an; neuZeichnen("kopf"); } },
+    letzte, beiDaten: aufnehmen, beiStand: standAnnehmen, beiKalender: kalenderAnnehmen, beiVerbindung: (an) => { if (z.verbunden !== an) { z.verbunden = an; neuZeichnen("kopf"); } },
   });
   z.leitungDa();
   await S.aufraeumen();
@@ -1547,12 +1571,14 @@ async function los() {
   };
   hier = location.hash;
 
-  const [schluessel, stand, aus, kennung, vorher, angemeldet, takt, fokus, einsatz, scheine, konfig] = await Promise.all(
-    ["schluessel", "stand", "aus", "kennung", "vorher", "angemeldet", "takt", "fokus", "einsatz", "scheine", "konfig"].map((n) => S.wert(n).catch(() => null)));
+  const [schluessel, stand, aus, kennung, vorher, angemeldet, takt, fokus, einsatz, scheine, konfig, termine] = await Promise.all(
+    ["schluessel", "stand", "aus", "kennung", "vorher", "angemeldet", "takt", "fokus", "einsatz", "scheine", "konfig", "kalender"].map((n) => S.wert(n).catch(() => null)));
   Object.assign(z, { stand: stand || null, aus: aus || [], kennung: kennung || "", vorher: vorher || "", angemeldet: angemeldet || "", takt: takt || 5,
     fokus: fokus || z.fokus, einsatz: einsatz || z.einsatz, scheine: scheine || {}, konfig });
   if (schluessel) z.schluessel = schluessel; // sofort den letzten Stand zeigen
   else z.linkPruefen = Boolean(LINKCODE) && (!HANDY || INSTALLIERT);
+  kalender.annehmen(termine);
+  if (ort()[0] === "kalender") kalender.waehlen(ort()[1]);
   z.meldungen = schluessel ? (await S.alle()).filter((m) => m.h) : [];
   zeichne();
   // Die Leitung steht sofort, mit den zuletzt geladenen Adressen. Ob sich daran etwas geändert hat, sieht die App nebenher nach (auch wenn GitHub trödelt)

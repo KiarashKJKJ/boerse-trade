@@ -122,9 +122,9 @@ class Relay:
                     grund = self.voll or grund_zur_ablehnung(rest[0])
                     if grund:
                         self.abgelehnt.append(grund)
-                    ws.send(json.dumps(["OK", rest[0]["id"], not grund, grund]))
                     if not grund:
-                        self.ablegen(rest[0])
+                        self.ablegen(rest[0])  # erst ablegen, dann bestätigen, wie ein echtes Relay
+                    ws.send(json.dumps(["OK", rest[0]["id"], not grund, grund]))
                 elif art == "REQ":
                     abo, *filter_ = rest
                     steht = True

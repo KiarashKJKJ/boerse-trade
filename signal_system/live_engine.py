@@ -180,6 +180,7 @@ class LiveEngine(Sofort, Bedienung):
         self._reif: dict = {}
         self._bald_seit: datetime | None = None
         self._stand_zeit, self._stand_sofort = -1e9, False
+        self._kalender_ab, self._kalender_liegt = 0.0, (None, 0.0)  # nächster Versuch, was zuletzt für die App hingelegt wurde und wann
         # Knöpfe unter den ntfy-Meldungen (siehe bedienung.py)
         self.mitleser = None
         self.weckruf = threading.Event()  # gesetzt, sobald jemand getippt hat (in ntfy oder in der App)
@@ -474,7 +475,8 @@ class LiveEngine(Sofort, Bedienung):
         self._markt_ik = {}
         schritte = (self._nachsenden, self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._makro_danach, self._markt_check,
                     self._tipps, self._us_eroeffnung, self._fokus_meldungen, self._eilnews if self.ticker is not None else self._news,
-                    self._positionen, self._eigene_positionen, self._einstiege, self._marktupdate, self._abendbilanz, self._knoepfe_erklaeren, self._app_stand)
+                    self._positionen, self._eigene_positionen, self._einstiege, self._marktupdate, self._abendbilanz, self._knoepfe_erklaeren, self._app_stand,
+                    self._app_kalender)
         if self.fokus_aktiv(jetzt):
             # Fokus: nur die eigenen Werte (jede Minute) und Markt-Schocks – der Rest holt danach auf
             schritte = (self._fokus, self._markt_check)

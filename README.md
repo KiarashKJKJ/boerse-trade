@@ -403,6 +403,10 @@ Steht bei einer Mitteilung **„Möglicherweise Spam“**, ist das der Filter vo
   Live-Kurse in eingebauten Charts verlangen die Börsen Geld von jeder einzelnen Website. Zum Feierabend legt das System
   von jeder Aktie die Charts in die App, damit sie auch nachts da sind (öffne die App dafür bis zum nächsten Vormittag
   einmal). Nur wenn ein eigener Chart fehlt, springt TradingView ein.
+- *Kalender:* gut drei Monate voraus stehen dort Quartalszahlen, Zinsentscheide, Inflation und Arbeitsmarkt sowie die Tage, an
+  denen Börsen oder Trade Republic wahrscheinlich zu haben oder früher schließen. Tag oder Termin antippen zeigt mehr. Die nächsten
+  Termine stehen auch auf der Startseite, die nächsten Zahlen auf der Seite der Aktie. Er liegt zwei Wochen lang auf den Relays
+  bereit, ist also auch nachts, am Wochenende und ohne Internet da. Woher die Tage kommen, steht in Abschnitt 9.
 - *Bilder:* In der Mitteilung selbst zeigt das iPhone bei Web-Apps nur Text. Der Chart ist da, sobald du sie
   antippst. In der ntfy-App siehst du das Bild schon in der Mitteilung.
 - *Beides zusammen* geht auch, dann kommt aber alles doppelt. In der App lässt sich unter „Mehr“ jede Art von
@@ -582,14 +586,24 @@ Kostenschutz (`config.yaml` → `x:`):
 ## 9. Termine
 
 - **Quartalszahlen**: Nasdaq-Kalender (US, inkl. „vor Börsenöffnung/nach Börsenschluss“), Finnhub
-  (falls eingerichtet), Yahoo Finance (auch deutsche Aktien). Regeln:
+  (falls eingerichtet), Yahoo Finance (auch deutsche Aktien, alle mit einer Anfrage). „Voraussichtlich“ heißt: Die Firma hat
+  den Tag noch nicht bestätigt. Regeln:
   - Zahlen heute oder am nächsten Handelstag: **kein neuer Trade**
   - Zahlen im Haltezeitraum: Haltedauer endet am Vortag
   - Offene Positionen: Meldung „📅 Vor den Zahlen schließen“ in der letzten Handelsstunde davor
 - **Wirtschaftsdaten** mit hoher Bedeutung für USA und Euroraum (Zinsentscheide, Inflation,
   Arbeitsmarkt …): Vorwarnung 45 Minuten vorher, danach die Werte im Vergleich zur Prognose und die Reaktion
   des Marktes, keine neuen Einstiege 30 Minuten davor bis danach
-- **Eigene Termine**, falls eine Quelle etwas nicht kennt, in `config.yaml` unter `termine: manuell`
+- **Weiter voraus:** Der Wirtschaftskalender reicht nur ein bis zwei Wochen. Für die Zeit danach stehen die Tage von Zinsentscheid,
+  Arbeitsmarktbericht, Inflation (CPI) und Kerninflation (PCE) für 2027 fest im Code (`AMTLICH` in `kalender.py`), aus den Plänen von
+  [Notenbank](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm), [Arbeitsministerium](https://www.bls.gov/schedule/news_release/)
+  und [Handelsministerium](https://www.bea.gov/news/schedule). Einmal im Jahr müssen die neuen dazu.
+- **Handelstage:** US-Feiertage, verkürzte Tage und die Wochen, in denen die US-Börse wegen der Zeitumstellung schon um 14:30 öffnet, rechnet das
+  System aus. Für Trade Republic nimmt es die Feiertage der deutschen Börsen an und am letzten Handelstag des Jahres 14 Uhr als Schluss, wie es die
+  [LS Exchange](https://www.ls-x.de/de/wissen/handelszeiten) macht. Amtlich ist das nicht, deshalb steht dort „wohl“.
+- **Eigene Termine**, falls eine Quelle etwas nicht kennt, in `config.yaml` unter `termine: manuell`. Sie stehen auch im Kalender der App.
+
+`python quellentest.py --kalender` (auf GitHub: **Run workflow → kalender**) zeigt, welche Quelle antwortet und bei welcher Aktie ein Tag fehlt.
 
 Die Quellen sind kostenlos, aber nicht offiziell für so etwas gedacht und können sich ändern.
 Prüfe bei wichtigen Positionen die Termine auf der Investor-Relations-Seite der Firma.
@@ -730,11 +744,12 @@ python -m pytest                                 # alles in Python, dazu die App
 node tests/app_android.cjs bilder/               # auf echtem Android (vorher werkzeuge/android_starten.sh, nur auf GitHub: Actions → App)
 node tests/app_einrichten.cjs chromium bilder/   # Link, Installieren, Mitteilungen einschalten (auch wenn das Handy nie antwortet)
 node tests/app_browser.cjs chromium bilder/      # danach die App im Browser durchspielen, mit Bildschirmfotos
+node tests/app_kalender.cjs chromium bilder/     # der Kalender: blättern, wischen, filtern, neue Termine, ohne Netz
 node tests/app_dauerprobe.cjs chromium 60        # eine Minute lang auf zwei Handys kaufen und verkaufen: findet seltene Fehler
 node tests/app_dauerprobe.cjs chromium 60 ausfaelle   # dasselbe, aber unterwegs geht ständig etwas verloren
 ```
 
-Rund 1.260 Tests, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,
+Rund 1.500 Tests, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,
 Verschlüsselung (auch gegen das Beispiel aus dem Web-Push-Standard), ntfy (es geht nie eine echte Nachricht
 raus) und ein komplett simulierter Handelstag. Bei jeder Änderung prüft der Workflow `app.yml` das alles auf
 GitHub, dazu die App in Chromium, im Kern von Safari und im iPhone-Simulator sowie einen echten Push.

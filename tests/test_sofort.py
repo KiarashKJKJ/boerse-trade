@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import time
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -510,6 +511,36 @@ def test_app_fragen_und_startseite(buehne):
     assert len(s["w"][0]["m"]) == 20 and s["li"] is True and "rb" not in s
     (ordner("data") / "tagestest.json").write_text('{"stand": "2026-12-22", "tage": 716, "trades": 2493, "treffer": 0.483, "je_trade": -3.16}')
     assert b.engine.stand_daten(b.zeit)["rb"] == [716, 2493, 0.48, -3.16]
+
+
+def test_kalender_fuer_die_app_wird_hingelegt_bis_er_liegt(buehne, monkeypatch):
+    """Am Anfang stehen die Leitungen noch nicht: jede Minute noch einmal. Liegt er, dann erst wieder, wenn sich etwas ändert."""
+    b, geklappt, gelegt, uhr = buehne(), [False, True, True, True, True], [], [1000.0]
+    monkeypatch.setattr("signal_system.sofort.time", SimpleNamespace(monotonic=lambda: uhr[0]))
+
+    class App:
+        def kalender(self, daten):
+            gelegt.append([z["n"] for z in daten["k"] if z["a"] == "z"])
+            return geklappt.pop(0)
+
+    class Gleich:
+        def submit(self, tun, *arg):
+            tun(*arg)
+    e, zahlen = b.engine, [Termin("2027-01-27", "zahlen", "Quartalszahlen", "META")]
+    e.cfg["watchlist"] = [{"symbol": "META", "name": "Meta", "region": "US"}, {"symbol": "NVDA", "name": "Nvidia", "region": "US"}]
+    e.app, e._app_pool = App(), Gleich()
+
+    def nach(sekunden: float) -> int:
+        uhr[0] += sekunden
+        e._kalender_fest = Kalender([], b.zeit.isoformat(), zahlen)
+        e._app_kalender(b.zeit)
+        return len(gelegt)
+    assert [nach(s) for s in (0, 30, 31, 61, 61)] == [1, 1, 2, 2, 2], "nach einer Minute noch einmal, dann liegt er"
+    zahlen.append(Termin("2027-02-24", "zahlen", "Quartalszahlen", "NVDA"))
+    assert nach(61) == 3 and gelegt[-1] == ["Meta", "Nvidia"]
+    assert nach(3600) == 3 and nach(3 * 3600) == 4, "alle drei Stunden noch einmal, falls ein Relay ihn verloren hat"
+    zahlen.clear()
+    assert nach(4 * 3600) == 4, "ein leerer Abruf überschreibt den guten nicht"
 
 
 def test_aktie_mit_nachricht_und_reaktion_meldet_den_sprung_nicht_doppelt(buehne):

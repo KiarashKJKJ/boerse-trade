@@ -563,6 +563,17 @@ def test_startseite_und_antworten_gehen_ueber_die_relays(mit_relays):
     assert netz.kanal[-1]["topic"] == k.s.thema_daten
 
 
+def test_kalender_liegt_zwei_wochen_auf_den_relays(mit_relays):
+    """Die App soll ihn auch am Wochenende und über die Feiertage finden, wenn das System schläft. ntfy bekommt davon nichts mit."""
+    k, netz, relays = mit_relays.k, mit_relays.netz, mit_relays.relays
+    assert k.kalender({"t": 1, "k": [{"d": "2027-01-27", "a": "z", "n": "Meta"}]}) and k.kalender({"t": 2, "k": []}) and k.stand({"l": "x"})
+    for relay in relays:
+        eintrag_dort = next(e for e in relay.eintraege.values() if e["tags"][0][1] == "kalender")
+        assert abgelegt(relay, k, "kalender") == {"kalender": {"t": 2, "k": []}} and "stand" in abgelegt(relay, k, "stand")
+        assert int(eintrag_dort["tags"][1][1]) - eintrag_dort["created_at"] == 14 * 86400 and "Meta" not in json.dumps(eintrag_dort)
+    assert [v["topic"] for v in netz.kanal] == [k.s.thema_stand]
+
+
 def test_nehmen_die_relays_nichts_an_geht_es_ueber_ntfy(mit_relays):
     k, netz, b = mit_relays.k, mit_relays.netz, mit_relays.relays[1]
     b.voll = "rate-limited: you are noting too much"

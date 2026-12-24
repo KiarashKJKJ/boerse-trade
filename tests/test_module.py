@@ -1312,3 +1312,116 @@ def test_makro_nur_gewuenschte_laender():
     from datetime import date
     kal = Kalender._mit_manuellen(termine, "2026-12-14T07:00:00+01:00", cfg, date(2026, 12, 14))
     assert sorted(t.titel for t in kal.termine) == ["Quartalszahlen", "USA: Einzelhandelsumsatz"]
+
+
+# ---------------------------------------------------------------- Kalender in der App
+def test_amtliche_termine_springen_ein_wo_der_wirtschaftskalender_aufhoert(cfg, ordner, monkeypatch):
+    """Der Feed kennt nur zwei Wochen. Danach gelten die Pläne der US-Behörden, in seinen Wochen nur er (dort steht, was verschoben wurde)."""
+    feed = {"thisweek": [{"title": "CPI m/m", "country": "USD", "date": "2027-01-14T08:30:00-05:00", "impact": "High"},  # verschoben, geplant war der 13.
+                         {"title": "Bank Holiday", "country": "JPY", "date": "2027-01-11T00:00:00-05:00", "impact": "Holiday"},
+                         {"title": "Egal", "country": "GBP", "date": "2027-01-15T04:30:00-05:00", "impact": "Low"}]}
+    monkeypatch.setattr(kalender_mod.requests, "get", lambda url, **_: FakeAntwort(200, next((v for k, v in feed.items() if k in url), None)))
+    monkeypatch.setattr(kalender_mod, "_yahoo_zahlen", lambda *a: [])
+    monkeypatch.setattr(kalender_mod, "_yfinance_zahlen", lambda *a: None)
+    kal = Kalender.abrufen(cfg, datetime(2027, 1, 11, 8, 0, tzinfo=BERLIN))
+    assert [(t.datum, t.titel) for t in kal.termine] == [("2027-01-14", "USA: Inflationsdaten (CPI)"), ("2027-01-27", "Fed-Zinsentscheid"), ("2027-01-28", "USA: Kerninflation (PCE)")]
+    fern = {t.datum: (t.titel, t.zeitpunkt.astimezone(BERLIN).strftime("%H:%M")) for t in kal.fern}
+    assert fern["2027-03-17"] == ("Fed-Zinsentscheid", "19:00"), "dann gilt in den USA schon Sommerzeit"
+    assert fern["2027-04-13"][0] == "USA: Inflationsdaten (CPI)" and max(fern) <= "2027-04-21"
+    # Antwortet der Feed gar nicht, fehlt trotzdem nichts Wichtiges
+    feed.clear()
+    monkeypatch.setattr(kalender_mod.requests, "get", lambda url, **_: FakeAntwort(503, None))
+    assert "2027-01-13" in [t.datum for t in Kalender.abrufen(cfg, datetime(2027, 1, 11, 8, 0, tzinfo=BERLIN)).termine]
+
+
+def test_amtliche_termine_sind_handelstage_mit_deutschem_namen():
+    from signal_system.live_logik import handelstag
+    for name, _, tage in kalender_mod.AMTLICH:
+        assert tage == sorted(set(tage)) and all(handelstag("US", t) for t in tage), name
+        assert kalender_mod._makro_name(name, "USD").removeprefix("USA: ") != name
+    entscheide = next(tage for name, _, tage in kalender_mod.AMTLICH if name == "FOMC Statement")
+    assert len(entscheide) == 7 and not any(t.month in (10, 12) for t in entscheide), "Plan der Notenbank vom 12.11.2026"
+
+
+def test_quartalszahlen_aller_aktien_mit_einer_anfrage(cfg, monkeypatch):
+    """Yahoo nennt Uhrzeit und ob der Tag nur geschätzt ist. Vergangene Zahlen und fremde Kürzel zählen nicht."""
+    def ts(monat, tag, stunde, minute=0, jahr=2027):
+        return datetime(jahr, monat, tag, stunde, minute, tzinfo=kalender_mod.NEW_YORK).timestamp()
+    antwort, anfragen = [
+        {"symbol": "META", "earningsTimestamp": ts(1, 27, 16), "earningsTimestampStart": ts(1, 27, 16), "earningsTimestampEnd": ts(1, 27, 16), "isEarningsDateEstimate": False},
+        {"symbol": "NVDA", "earningsTimestamp": ts(11, 18, 16, jahr=2026), "earningsTimestampStart": ts(2, 24, 16), "earningsTimestampEnd": ts(3, 1, 16), "isEarningsDateEstimate": True},
+        {"symbol": "JPM", "earningsTimestampStart": ts(1, 14, 7), "earningsTimestampEnd": ts(1, 14, 7)},
+        {"symbol": "XYZ", "earningsTimestampStart": ts(1, 14, 7)}, {"symbol": "AMD", "earningsTimestamp": ts(11, 3, 16, jahr=2026)}, {"symbol": "TSLA"}], []
+
+    class Yf:
+        def get_raw_json(self, url, params=None, timeout=30):
+            anfragen.append(params["symbols"])
+            if antwort is None:
+                raise ValueError("Yahoo sagt nein")
+            return {"quoteResponse": {"result": antwort}}
+    monkeypatch.setitem(sys.modules, "yfinance.data", SimpleNamespace(YfData=Yf))
+    termine = {t.symbol: t for t in kalender_mod._yahoo_zahlen(["META", "NVDA", "JPM", "AMD", "TSLA"], date(2026, 12, 24), date(2027, 4, 3))}
+    assert anfragen == ["META,NVDA,JPM,AMD,TSLA"] and set(termine) == {"META", "NVDA", "JPM"}
+    assert termine["META"].kurz({"META": "Meta"}) == "Mi 27.01. Quartalszahlen Meta (nach Börsenschluss)"
+    assert termine["JPM"].zusatz == "vor Börsenöffnung" and termine["NVDA"].kurz() == "Mi 24.02. Quartalszahlen (voraussichtlich)"
+    antwort = None
+    assert kalender_mod._yahoo_zahlen(["META"], date(2026, 12, 24), date(2027, 4, 3)) == []
+
+
+def test_antwortet_yahoo_nicht_bleiben_die_alten_zahlentermine(cfg, ordner, monkeypatch):
+    zahlen = [[Termin("2027-01-27", "zahlen", "Quartalszahlen", "META"), Termin("2027-02-24", "zahlen", "Quartalszahlen", "NVDA", geschaetzt=True)], []]
+    monkeypatch.setattr(Kalender, "abrufen", classmethod(lambda cls, c, jetzt=None: cls._mit_manuellen(
+        zahlen.pop(0) + [Termin("2027-01-08", "makro", "USA: Arbeitsmarktbericht", land="USD")], jetzt.isoformat(), c, jetzt.date())))
+    jetzt, datei = datetime(2026, 12, 28, 8, 0, tzinfo=BERLIN), kalender_mod.ordner("data") / "kalender.json"
+    datei.write_text(json.dumps({"stand": jetzt.isoformat(), "termine": []}), encoding="utf-8")  # von vor dem Kalender in der App: Da fehlt alles, was weiter weg ist
+    k1, k2 = Kalender.lade(cfg, jetzt=jetzt), Kalender.lade(cfg, jetzt=jetzt + timedelta(hours=8))
+    assert not zahlen, "beide Male neu geholt"
+    assert Kalender.lade(cfg, jetzt=jetzt + timedelta(hours=9)).fern == k2.fern, "eine Stunde später reicht der gespeicherte"
+    for k in (k1, k2):
+        assert [t.symbol for t in k.termine + k.fern if t.art == "zahlen"] == ["META", "NVDA"] and k.fern[-1].geschaetzt
+        assert [t.datum for t in k.termine] == ["2027-01-08"], "was weiter weg ist, darf in keiner Meldung auftauchen"
+        assert k.naechste_zahlen("META") is None
+
+
+def test_besondere_boersentage():
+    from signal_system.app_kalender import boersentag
+    texte = {tag: " | ".join(f"{z['n']}: {z.get('z', '')} {z.get('x', '')}" for z in boersentag(tag)) for tag in (date(2026, 12, 20) + timedelta(days=i) for i in range(400))}
+    besonders = [t for t, text in texte.items() if text]
+    assert besonders == [date(2026, 12, 24), date(2026, 12, 25), date(2026, 12, 30), date(2026, 12, 31), date(2027, 1, 1), date(2027, 1, 18), date(2027, 2, 15), date(2027, 3, 15),
+                         date(2027, 3, 26), date(2027, 3, 29), date(2027, 5, 31), date(2027, 6, 18), date(2027, 7, 5), date(2027, 9, 6), date(2027, 11, 1), date(2027, 11, 25), date(2027, 11, 26),
+                         date(2027, 12, 24), date(2027, 12, 30), date(2027, 12, 31), date(2028, 1, 17)]
+    assert texte[date(2026, 12, 24)].startswith("Trade Republic wohl zu: Heiligabend. Die US-Börse hat bis 19 Uhr offen.") and "am Mo 28.12." in texte[date(2026, 12, 24)]
+    assert "wohl nur bis 14 Uhr" in texte[date(2026, 12, 30)] and "bis Mo 04.01." in texte[date(2026, 12, 30)]
+    assert texte[date(2027, 1, 18)].startswith("US-Börse geschlossen: Martin-Luther-King-Tag")
+    assert "bis Do 25.03." in texte[date(2027, 3, 15)] and "bis Fr 05.11." in texte[date(2027, 11, 1)], "Karfreitag zählt nicht mehr"
+    assert texte[date(2027, 11, 26)].startswith("US-Börse schließt schon um 19 Uhr")
+    assert texte[date(2027, 12, 24)].startswith("Börsen geschlossen: Heiligabend"), "fällt der 25. auf einen Samstag, hat die US-Börse am 24. zu"
+
+
+def test_kalenderzeilen_fuer_die_app(cfg):
+    from signal_system import push
+    from signal_system.app_kalender import ERKLAERT, SONST, kalender_daten
+    um = "2027-01-28T14:30:00+01:00"
+    cfg["watchlist"] = [{"symbol": "META", "name": "Meta", "region": "US"}, {"symbol": "NVDA", "name": "Nvidia", "region": "US"}]
+    termine = [Termin("2027-01-28", "makro", kalender_mod._makro_name(name, "USD"), zeit=um, land="USD", original=name, zusatz=zusatz) for name, zusatz in (
+        ("Unemployment Claims", "zuletzt 214 Tsd."), ("Core PCE Price Index m/m", "Prognose 0,2 %"), ("Advance GDP q/q", "Prognose 2,1 %, zuletzt 3,0 %"))]
+    termine += [Termin("2027-01-13", "makro", "USA: Inflationsdaten (CPI)", zeit="2027-01-13T14:30:00+01:00", original=o, zusatz=x) for o, x in (("CPI m/m", "Monat"), ("CPI y/y", "Jahr"))]
+    termine += [Termin("2027-01-27", "zahlen", "Quartalszahlen", "META", zusatz="nach Börsenschluss"), Termin("2027-02-24", "zahlen", "Quartalszahlen", "NVDA", geschaetzt=True),
+                Termin("2027-01-20", "zahlen", "Quartalszahlen", "NFLX"), Termin("2027-01-27", "makro", "Fed-Zinsentscheid", zeit="2027-01-27T20:00:00+01:00"),
+                Termin("2026-12-22", "makro", "Vorbei"), Termin("2027-05-01", "makro", "Zu weit weg")]
+    jetzt = datetime(2026, 12, 24, 18, 0, tzinfo=BERLIN)
+    d = kalender_daten(Kalender._mit_manuellen(termine, "", cfg, jetzt.date()), cfg, jetzt)
+    assert d["bis"] == "2027-04-03" and d["t"] == int(jetzt.timestamp())
+    zeilen = [(z["d"][5:], z["a"], z["n"]) for z in d["k"] if z["a"] != "b"]
+    assert zeilen == [("01-13", "w", "Inflationsdaten (CPI)"), ("01-27", "w", "Fed-Zinsentscheid"), ("01-27", "z", "Meta"), ("01-28", "w", "Kerninflation (PCE)"), ("02-24", "z", "Nvidia")]
+    mal = {z["d"][5:] + z["a"]: z for z in d["k"]}
+    assert mal["01-13w"] == {"d": "2027-01-13", "u": "14:30", "a": "w", "n": "Inflationsdaten (CPI)", "z": "Jahr", "x": dict(ERKLAERT)["Inflationsdaten"]}, "die Jahresrate"
+    assert mal["01-28w"]["x"].endswith("Zur selben Zeit: Bruttoinlandsprodukt, Erstanträge Arbeitslosenhilfe.")
+    assert mal["01-27z"] == {"d": "2027-01-27", "a": "z", "n": "Meta", "s": "META", "z": "nach Börsenschluss"} and mal["02-24z"]["v"] == 1
+    assert d["k"][0]["a"] == "b" and d["k"][0]["d"] == "2026-12-24"
+    # Jeder Name, den der Wirtschaftskalender hier bekommt, hat eine eigene Erklärung (sonst passt der allgemeine Satz)
+    ohne = [name for teil, name, _ in kalender_mod.MAKRO_NAMEN if "EZB" not in name and "ZEW" not in name and "ifo" not in name and not any(name.startswith(a) for a, _ in ERKLAERT)]
+    assert ohne == ["Fed-Prognosen", "Stundenlöhne", "Arbeitslosenquote", "Bestellungen langlebiger Güter"] and SONST
+    # Ein voller Kalender passt bequem in einen Eintrag
+    voll = {**d, "k": [{**z, "d": f"2027-02-{1 + i % 28:02}"} for i, z in enumerate(d["k"] * 8)]}
+    assert len(d["k"]) * 8 > 100 and len(push.b64(push.einpacken(voll, b"k" * 32, "kalender"))) < 8000

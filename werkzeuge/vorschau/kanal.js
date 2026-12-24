@@ -21,6 +21,13 @@ function beispielschein(s, isin) {
   return { i: isin, s, r, ko, b: ko, hs: ["HSBC", "Société Générale", "UBS", "Vontobel"][wuerfel % 4] };
 }
 
+/** Die ausgedachten Termine auf die Werktage ab heute verteilen. */
+function termine() {
+  const tage = [];
+  for (let t = Date.now(); tage.length < 70; t += 864e5) if (new Date(t).getUTCDay() % 6) tage.push(new Date(t).toISOString().slice(0, 10));
+  return { t: jetzt(), bis: tage.at(-1), k: daten.termine.map(([tag, t]) => ({ d: tage[tag], ...t })) };
+}
+
 /** So sieht eine Mitteilung auf dem Handy aus: kommt von oben herein und führt zur Meldung. */
 export function mitteilung(titel, text, ziel) {
   document.getElementById("mitteilung")?.remove();
@@ -34,8 +41,8 @@ export function mitteilung(titel, text, ziel) {
 }
 
 export class Kanal {
-  constructor(server, relays, schluessel, { beiDaten, beiStand, beiVerbindung }) {
-    Object.assign(this, { beiDaten, beiStand, beiVerbindung, selbst: [], signale: daten.offen.map((p) => ({ ...p, t: jetzt() - p.vor })), nr: 0, kennung: "" });
+  constructor(server, relays, schluessel, { beiDaten, beiStand, beiKalender, beiVerbindung }) {
+    Object.assign(this, { beiDaten, beiStand, beiKalender, beiVerbindung, selbst: [], signale: daten.offen.map((p) => ({ ...p, t: jetzt() - p.vor })), nr: 0, kennung: "" });
   }
 
   async verbinden() {
@@ -45,6 +52,7 @@ export class Kanal {
     this.takt = setInterval(() => this.stand(), 15000);
     if (this.da) return;
     this.da = true;
+    this.beiKalender(termine());
     await this.beiDaten(daten.meldungen.map((m) => ({ ...m, t: jetzt() - m.vor, c: verschoben(m.c, m.vor), gelesen: m.vor > 600 ? 1 : 0 })), "");
     await warte(14000);
     const m = { ...daten.spaeter, i: "spaeter", t: jetzt(), c: verschoben(daten.spaeter.c) };

@@ -1,5 +1,5 @@
 // Datenkanal zum System: verpasste Meldungen nachladen und live mitlesen (über ntfy), Startseite und Antworten (über Relays, ersatzweise
-// auch ntfy), Fragen stellen (rueckweg.js). Alles ist verschlüsselt; die Server dazwischen sehen nur Zeichensalat.
+// auch ntfy), Kalender (nur über Relays), Fragen stellen (rueckweg.js). Alles ist verschlüsselt; die Server dazwischen sehen nur Zeichensalat.
 import { auspacken, b64, einpacken, unb64 } from "./krypto.js";
 
 const FAECHER = 12; // so viele Antworten liegen auf den Relays nebeneinander (wie in app_kanal.py)
@@ -68,9 +68,9 @@ class Leitung {
 }
 
 export class Kanal {
-  /** beiDaten(meldungen, kennung), beiStand(stand, weg), beiVerbindung(an): werden aufgerufen, sobald etwas ankommt. */
-  constructor(server, relays, schluessel, { beiDaten, beiStand, beiVerbindung, letzte }) {
-    Object.assign(this, { server: server.replace(/\/$/, ""), relays, s: schluessel, beiDaten, beiStand, beiVerbindung });
+  /** beiDaten(meldungen, kennung), beiStand(stand, weg), beiKalender(termine), beiVerbindung(an): werden aufgerufen, sobald etwas ankommt. */
+  constructor(server, relays, schluessel, { beiDaten, beiStand, beiKalender, beiVerbindung, letzte }) {
+    Object.assign(this, { server: server.replace(/\/$/, ""), relays, s: schluessel, beiDaten, beiStand, beiKalender, beiVerbindung });
     this.letzte = letzte || "12h"; // ab hier nachladen (ntfy hebt Nachrichten 12 Stunden auf)
     this.teile = new Map();
     this.strom = null;
@@ -95,7 +95,7 @@ export class Kanal {
     if (this.lauf !== lauf) return; // inzwischen getrennt oder neu begonnen
     for (const l of this.leitungen) l.zu();
     const von = { authors: [this.system], kinds: [ART] };
-    const frage = () => JSON.stringify(["REQ", "app", { ...von, "#d": ["stand"] }, // Antworten nur, wenn sie eben erst kamen
+    const frage = () => JSON.stringify(["REQ", "app", { ...von, "#d": ["stand", "kalender"] }, // Antworten nur, wenn sie eben erst kamen
       { ...von, "#d": Array.from({ length: FAECHER }, (_, i) => `antwort-${i}`), since: Math.floor(Date.now() / 1000) - 120, limit: 4 }]);
     this.leitungen = this.relays.map((r) => new Leitung(r, frage, (e) => this._vomRelay(e).catch(() => {}), () => this._zustand()));
   }
@@ -105,9 +105,10 @@ export class Kanal {
     this.gesehen.add(e.id);
     if (this.gesehen.size > 300) this.gesehen = new Set([...this.gesehen].slice(-150));
     this.erneuert = Date.now();
-    if (e.tags.some((t) => t[0] === "d" && t[1] === "stand")) {
-      const stand = await auspacken(unb64(e.content), this.s.kanal, "stand");
-      if (stand) this.beiStand(stand, "relay");
+    const [, fach] = e.tags.find((t) => t[0] === "d") || [];
+    if (["stand", "kalender"].includes(fach)) {
+      const daten = await auspacken(unb64(e.content), this.s.kanal, fach);
+      if (daten) (fach === "stand" ? this.beiStand : this.beiKalender)(daten, "relay");
       return;
     }
     const liste = await auspacken(unb64(e.content), this.s.kanal, "daten");

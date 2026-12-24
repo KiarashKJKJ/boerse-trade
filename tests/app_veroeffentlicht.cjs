@@ -101,6 +101,11 @@ async function bis(tun, sekunden) {
     const rahmen = await bis(async () => s.frames().find((f) => f.url().includes("tradingview")), 15);
     pruefe("Chart von TradingView auf Wunsch", rahmen && await bis(async () => (await rahmen.locator("canvas").count()) > 2, 30));
   }
+  // Der Kalender liegt zwei Wochen lang auf den Relays, also auch nachts. Nur ganz am Anfang fehlt er, bis das System ihn das erste Mal hingelegt hat
+  await oeffne("kalender");
+  const termine = await bis(() => s.evaluate(async () => { const k = await Speicher.wert("kalender"); return k && { anzahl: k.k.length, bis: k.bis, alter: Math.round(Date.now() / 1000 - k.t) }; }), 6);
+  if (termine) pruefe("Kalender mit Terminen", await bis(async () => (await s.locator(".tage button").count()) > 0 && (await s.locator(".termine .zeile").count()) > 0, 6), `${termine.anzahl} bis ${termine.bis}, ${(termine.alter / 3600).toFixed(1)} Stunden alt`);
+  else console.log("Kalender: noch keine Termine da, das System legt sie erst hin");
   const bereich = await s.evaluate(async () => (await navigator.serviceWorker?.getRegistration())?.scope || "");
   pruefe("Hintergrund-Teil für Mitteilungen eingerichtet", bereich === adresse, bereich);
   // Ein einzelner Relay darf ausfallen, dafür gibt es mehrere

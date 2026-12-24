@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from . import eilnews, intraday, konjunktur, notify
 from .alarme import Sprung, bestaetigt, finde_sprung, reaktion, sprung_schwelle
+from .app_kalender import kalender_daten
 from .app_kanal import jetzt_genau
 from .bilder import Linie, Marke
 from .config import ordner, schwerpunkt
@@ -835,6 +836,21 @@ class Sofort:
             return
         self._stand_zeit, self._stand_sofort = time.monotonic(), False
         self._app_pool.submit(self.app.stand, self.stand_daten(jetzt))
+
+    def _app_kalender(self, jetzt: datetime):
+        """Der Kalender in der App: neu hinlegen, wenn sich etwas geändert hat, sonst alle drei Stunden (falls ein Relay ihn verloren hat)."""
+        if self.app is None or time.monotonic() < self._kalender_ab:
+            return
+        self._kalender_ab = time.monotonic() + 60
+        kal = self.kalender(jetzt)
+        daten = kalender_daten(kal, self.cfg, jetzt)
+        if kal.fern and (daten["k"] != self._kalender_liegt[0] or time.monotonic() - self._kalender_liegt[1] > 3 * 3600):
+            self._app_pool.submit(self._kalender_hinlegen, daten)
+
+    def _kalender_hinlegen(self, daten: dict) -> None:
+        if self.app.kalender(daten):  # sonst gleich in der nächsten Minute wieder: Am Anfang stehen die Leitungen noch nicht
+            self._kalender_liegt = (daten["k"], time.monotonic())
+            self.log(f"App: Kalender liegt bereit ({len(daten['k'])} Termine bis {daten['bis']})")
 
     def stand_daten(self, jetzt: datetime) -> dict:
         """Inhalt der Startseite in kurzen Schlüsseln (muss verschlüsselt in eine ntfy-Nachricht passen)."""
