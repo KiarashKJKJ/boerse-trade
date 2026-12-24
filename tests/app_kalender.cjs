@@ -175,11 +175,11 @@ const kurz = (tag) => `${tag.slice(8)}.${tag.slice(5, 7)}.`;
   await s.locator("a.naechstes").waitFor();
   await s.evaluate(() => { dispatchEvent(new Event("touchstart")); scrollTo(0, 900); });
   await s.waitForTimeout(300);
-  const punkt = await s.evaluate(() => !document.querySelector(".ring").hidden && parseFloat(document.querySelector(".ring").style.left));
+  await s.evaluate(() => { const punkt = document.querySelector(".ring"); punkt.hidden = false; punkt.style.left = "371px"; }); // von selbst steht der Kaufpunkt nur da, wenn der Kaufkurs zum Verlauf passt
   await s.setViewportSize({ width: 320, height: 667 });
   await s.waitForTimeout(300);
-  const gedreht = await s.evaluate(() => [document.documentElement.scrollWidth, scrollY]);
-  pruefe("Handy gedreht, während die Kurslinie nicht zu sehen ist: Die Seite wird nicht breiter", punkt > 320 && gedreht[0] === 320 && gedreht[1] > 500, `Punkt bei ${punkt}, ${gedreht.join(" ")}`);
+  const gedreht = await s.evaluate(() => [document.documentElement.scrollWidth, scrollY, document.querySelector(".ring").style.left]);
+  pruefe("Handy gedreht, während die Kurslinie nicht zu sehen ist: Die Seite wird nicht breiter", gedreht[0] === 320 && gedreht[1] > 500 && gedreht[2] === "371px", gedreht.join(" "));
   const zuBreit = [];
   for (const [breite, schrift] of [[320, 17], [360, 17], [375, 21]]) {
     await s.setViewportSize({ width: breite, height: 667 });
