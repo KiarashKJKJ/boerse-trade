@@ -336,9 +336,9 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await bild(s, "schein_nach_signal");
     // Kommt ein frischer Stand, während der Finger auf dem Knopf liegt, darf der Tipp nicht verloren gehen
     const raus = knopf("Bin raus"), standZeit = async () => (await s.evaluate(() => Speicher.wert("stand"))).t;
-    await raus.evaluate((e) => { dispatchEvent(new Event("touchstart")); e.scrollIntoView({ block: "center" }); }); // selbst gescrollt: nicht unter die Kopfzeile
-    // Zeichnet sich die Seite gerade neu, steht der Knopf einen Moment lang woanders: erst drücken, wenn er wirklich unter der Maus liegt
+    // Zeichnet sich die Seite genau jetzt neu, gibt es diesen Knopf schon nicht mehr und nichts scrollt: so lange, bis er wirklich unter der Maus liegt
     const kiste = await bis(async () => {
+      await raus.evaluate((e) => { dispatchEvent(new Event("touchstart")); e.scrollIntoView({ block: "center" }); }); // selbst gescrollt: nicht unter die Kopfzeile
       const k = await raus.boundingBox();
       return k && await raus.evaluate((e, [x, y]) => e.contains(document.elementFromPoint(x, y)), [k.x + k.width / 2, k.y + k.height / 2]) ? k : null;
     }), vorher = await standZeit();
@@ -498,12 +498,15 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
   }
   pruefe("Keine bunten Emojis mehr in der App", !emojis.length, emojis.join(" | "));
   const version = () => h.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--version").trim()).catch(() => ""), neu = [];
+  const online = (nummer) => bis(() => h.evaluate((n) => fetch("sw.js", { cache: "no-store" }).then(async (a) => (await a.text()).includes(`"${n}"`)), nummer).catch(() => false)); // liegt sie schon auf dem Server?
   await h.goto(u.adresse + "#start");
   u.befehl("version neu2");
+  await online("neu2");
   await h.reload();
   neu.push(await bis(async () => (await version()) === "neu2", 9));
   await h.waitForTimeout(2500); // kurz nach dem Laden sucht Chrome auch selbst, das soll nicht helfen
   u.befehl("version neu3"); // jetzt war die App nur im Hintergrund, zwei Stunden lang
+  await online("neu3");
   await h.evaluate(() => { const echt = Date.now; Date.now = () => echt() + 7200e3; document.dispatchEvent(new Event("visibilitychange")); });
   neu.push(await bis(async () => (await version()) === "neu3", 9), await h.locator(".trade").first().waitFor().then(() => true, () => false));
   pruefe("Eine neue Version zeigt sich von selbst: beim Öffnen und wenn die App lange im Hintergrund war", neu.every(Boolean), neu.join());
