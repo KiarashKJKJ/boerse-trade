@@ -371,7 +371,8 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     for (const [breite, schrift] of [[320, 17], [375, 17], [375, 21]]) { // zuletzt mit größerer Schrift (iPhone: Textgröße)
       await s.setViewportSize({ width: breite, height: 667 });
       await s.evaluate((px) => { document.documentElement.style.fontSize = px + "px"; }, schrift);
-      const eng = await s.evaluate(() => [document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll(".schein *, .aktie *")].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== "inline").map((e) => e.className || e.tagName)]);
+      const eng = await s.evaluate((breite) => [document.documentElement.scrollWidth - breite, // innerWidth wächst in Chromium mit
+        ...[...document.querySelectorAll(".schein *, .aktie *")].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== "inline").map((e) => e.className || e.tagName)], breite);
       pruefe(`Formular passt auf ein Handy mit ${breite} Punkten Breite, Schrift ${schrift}`, eng[0] <= 0 && eng.length === 1, eng.join(" "));
       await bild(s, `schein_schmal_${breite}_${schrift}`);
     }
@@ -379,7 +380,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     for (const ziel of ["start", "aktien", "trades", "mehr"]) {
       await s.evaluate((x) => { location.hash = "#" + x; }, ziel);
       await s.locator(`#leiste a[href="#${ziel}"][aria-current=page]`).waitFor();
-      if (await s.evaluate(() => document.documentElement.scrollWidth > innerWidth)) zuBreit.push(ziel);
+      if (await s.evaluate(() => document.documentElement.scrollWidth) > 375) zuBreit.push(ziel);
       await bild(s, "schmal_" + ziel);
     }
     pruefe("Auch mit großer Schrift ragt auf keiner Seite etwas heraus", !zuBreit.length, zuBreit.join(" "));

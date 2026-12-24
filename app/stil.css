@@ -61,7 +61,7 @@ h1 .leise { font-size: .8em; font-weight: 400; letter-spacing: 0; }
 .satz > span { display: block; white-space: nowrap; }
 .satz.umbruch > span { white-space: normal; text-wrap: balance; }
 .satz b { color: #fff; }
-.licht { --h: clamp(10.5rem, 28vh, 15.65rem); position: relative; z-index: 1; height: var(--h); margin: 0 calc(-1 * max(1rem, env(safe-area-inset-right))) 0 calc(-1 * max(1rem, env(safe-area-inset-left))); pointer-events: none; }
+.licht { --h: clamp(10.5rem, 28vh, 15.65rem); position: relative; z-index: 1; overflow-x: clip; /* Handy gedreht: bis neu gemalt ist, stünde der Kaufpunkt sonst neben der Seite */ height: var(--h); margin: 0 calc(-1 * max(1rem, env(safe-area-inset-right))) 0 calc(-1 * max(1rem, env(safe-area-inset-left))); pointer-events: none; }
 .licht canvas { position: absolute; left: 0; top: calc(var(--h) * -.188); width: 100%; height: calc(var(--h) * 1.617); }
 .licht > :is(i, span) { position: absolute; margin-top: calc(var(--h) * -.188); white-space: nowrap; }
 .ring { width: 13px; height: 13px; transform: translate(-50%, -50%); border-radius: 50%; border: 2px solid #fff; background: #07110f; }

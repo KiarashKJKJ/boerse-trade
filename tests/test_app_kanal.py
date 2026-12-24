@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import shutil
 import struct
 import threading
 import time
@@ -587,6 +588,34 @@ def test_kalender_laesst_sich_ohne_dauerlauf_hinlegen(mit_relays, monkeypatch, c
     assert not quellentest.kalender_hinlegen({"benachrichtigung": {"app_adresse": ADRESSE, "app_relays": []}}, daten, 0.1), "ohne Relay sagt es das"
     monkeypatch.setenv("NTFY_THEMA", "")
     assert not quellentest.kalender_hinlegen(cfg, daten), "ohne Code gibt es keine App"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node ist nicht installiert")
+@pytest.mark.parametrize("panne", ["", "keine Antwort", "Antwort an das falsche Handy", "kein Kalender"])
+def test_probe_handys_bekommen_alles_ueber_die_relays(mit_relays, monkeypatch, capsys, panne):
+    """Der Probelauf auf GitHub fragt mit dem Programm der App. Fehlt dort etwas, muss er es merken."""
+    import quellentest
+    monkeypatch.setattr(quellentest, "ZWEI_HANDYS", quellentest.ZWEI_HANDYS.replace("0000);", "000);"))  # nicht so lange auf etwas warten, das nie kommt
+    k, zustand = mit_relays.k, {"drin_app": {}}
+
+    class Engine:
+        app, stand_daten = k, staticmethod(lambda jetzt: {"dr": [{"an": "handy1"}]})
+        _tagesbewegung, warten = staticmethod(lambda s, jetzt: (180.0, 0.01)), staticmethod(lambda s: k.weckruf.wait(s))
+
+        def puls(self):
+            k.weckruf.clear()
+            for f in k.fragen():
+                if f["name"] == "kauf":
+                    zustand["drin_app"].setdefault(f["von"], {})["NVDA"] = {"trade": {"einsatz": f["d"]["g"], "hebel": 33}}
+                elif f["name"] == "schein" and panne != "keine Antwort":
+                    k.antworten({**f, "von": "handy2"} if "falsch" in panne else f, Nachricht("Dein Schein", "antwort", "NVDA", daten={"s": "NVDA", "r": "LONG", "ko": 170.5, "b": 169, "hs": "HSBC"}))
+
+    Engine.zustand = zustand
+    assert k.stand({"l": "offen"}) and (panne == "kein Kalender" or k.kalender({"t": 1, "bis": "2027-04-03", "k": [{"d": "2027-01-27", "a": "w", "n": "Fed"}]}))
+    fehler, aus = quellentest.zwei_handys(Engine(), CODE), capsys.readouterr().out
+    assert fehler == bool(panne), aus
+    assert ("NICHT OK" in aus) == bool(panne) and "170" not in aus and CODE not in aus, "Preise und Code gehören nicht ins Protokoll"
+    assert not [v for v in mit_relays.netz.kanal if v["topic"] == k.s.thema_daten], "die Antwort geht nicht über ntfy"
 
 
 def test_nehmen_die_relays_nichts_an_geht_es_ueber_ntfy(mit_relays):

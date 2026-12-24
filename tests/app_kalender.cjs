@@ -170,7 +170,16 @@ const kurz = (tag) => `${tag.slice(8)}.${tag.slice(5, 7)}.`;
   const neu = await bis(async () => (await s.locator(".termine .zeile", { hasText: "Disney" }).count()) === 1, 9), hoehe = await s.evaluate(() => scrollY);
   pruefe("Ein neuer Termin steht von selbst da, die Seite springt nicht", neu && Math.abs(hoehe - 500) < 3, `${neu} · ${hoehe} px`);
 
-  // 8. Kleine Handys und große Schrift
+  // 8. Kleine Handys und große Schrift. Vorher dreht sich das Handy, während die Kurslinie auf der Startseite nicht zu sehen ist
+  await s.evaluate(() => { location.hash = "#start"; });
+  await s.locator("a.naechstes").waitFor();
+  await s.evaluate(() => { dispatchEvent(new Event("touchstart")); scrollTo(0, 900); });
+  await s.waitForTimeout(300);
+  const punkt = await s.evaluate(() => !document.querySelector(".ring").hidden && parseFloat(document.querySelector(".ring").style.left));
+  await s.setViewportSize({ width: 320, height: 667 });
+  await s.waitForTimeout(300);
+  const gedreht = await s.evaluate(() => [document.documentElement.scrollWidth, scrollY]);
+  pruefe("Handy gedreht, während die Kurslinie nicht zu sehen ist: Die Seite wird nicht breiter", punkt > 320 && gedreht[0] === 320 && gedreht[1] > 500, `Punkt bei ${punkt}, ${gedreht.join(" ")}`);
   const zuBreit = [];
   for (const [breite, schrift] of [[320, 17], [360, 17], [375, 21]]) {
     await s.setViewportSize({ width: breite, height: 667 });
@@ -178,8 +187,10 @@ const kurz = (tag) => `${tag.slice(8)}.${tag.slice(5, 7)}.`;
     for (const ort of ["kalender", "start", "aktie=NVDA"]) {
       await s.evaluate((x) => { location.hash = "#" + x; }, ort);
       await s.locator({ kalender: ".monat", start: "a.naechstes", "aktie=NVDA": "a.tipp[href^='#kalender=']" }[ort]).waitFor();
-      const eng = await s.evaluate(() => [document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll(".monat, .monat h2, .tage, .tage button, .termine .zeile, .naechstes, .naechstes b, a.tipp")].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth).map((e) => e.className || e.tagName + " " + e.textContent.slice(0, 20)),
-        ...[...document.querySelectorAll("#leiste .reiter a")].filter((a) => { const wort = a.querySelector("span"), r = wort.getBoundingClientRect(); return r.width > a.getBoundingClientRect().width + 1 || r.height > 1.8 * parseFloat(getComputedStyle(wort).fontSize); }).map((a) => "Reiter " + a.textContent)]);
+      const eng = await s.evaluate((breite) => [document.documentElement.scrollWidth - breite, // innerWidth wächst in Chromium mit
+        ...[...document.querySelectorAll("#inhalt *")].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.right > breite + 1 && !e.closest(".filter, .licht"); }).map((e) => `${e.getAttribute("class") || e.tagName} ragt heraus`),
+        ...[...document.querySelectorAll(".monat, .monat h2, .tage, .tage button, .termine .zeile, .naechstes, .naechstes b, a.tipp")].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth).map((e) => e.className || e.tagName + " " + e.textContent.slice(0, 20)),
+        ...[...document.querySelectorAll("#leiste .reiter a")].filter((a) => { const wort = a.querySelector("span"), r = wort.getBoundingClientRect(); return r.width > a.getBoundingClientRect().width + 1 || r.height > 1.8 * parseFloat(getComputedStyle(wort).fontSize); }).map((a) => "Reiter " + a.textContent)], breite);
       if (eng[0] > 0 || eng.length > 1) zuBreit.push(`${breite}/${schrift} ${ort}: ${eng.join(" ")}`);
       if (ort !== "aktie=NVDA") await bild(s, `kalender_schmal_${breite}_${schrift}_${ort}`);
     }
