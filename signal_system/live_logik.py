@@ -92,6 +92,13 @@ def feiertag(region: str, tag: date) -> str:
     return (us_feiertage if region == "US" else de_feiertage)(tag.year).get(tag, "")
 
 
+def handel_hinweis(jetzt: datetime) -> str:
+    """An Heiligabend, Silvester, Ostermontag und am 1. Mai kann die US-Börse offen haben, die deutschen Handelsplätze haben aber zu. Dann lassen
+    sich Scheine wahrscheinlich weder kaufen noch verkaufen, ausgeknockt werden können sie trotzdem. An allen anderen Tagen „“."""
+    frei = feiertag("DE", jetzt.astimezone(BERLIN).date())
+    return f"⚠️ {frei}: Die deutschen Börsen haben zu. In Trade Republic kannst du heute wahrscheinlich nichts kaufen oder verkaufen." if frei else ""
+
+
 def handelstag(region: str, tag: date) -> bool:
     return tag.weekday() < 5 and not feiertag(region, tag)
 

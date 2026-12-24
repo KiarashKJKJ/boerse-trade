@@ -22,7 +22,7 @@ from .bilder import Linie
 from .config import FOKUS_VORGABE, schwerpunkt
 from .kalender import WOCHENTAG_KURZ
 from .knoepfe import HOECHSTENS, Knopf, Tipp, tipp_aus
-from .live_logik import handelstag, us_eroeffnung_berlin, us_schluss_berlin
+from .live_logik import handel_hinweis, handelstag, us_eroeffnung_berlin, us_schluss_berlin
 from .nachricht import Nachricht
 from .papierdepot import Papierdepot, PapierTrade
 from .report import eur
@@ -404,6 +404,8 @@ class Bedienung:
         else:
             return False
         d["letzte"] = jetzt.isoformat()
+        if uebrig > 0 and (hinweis := handel_hinweis(jetzt)):  # „Jetzt verkaufen“ geht dann vielleicht gar nicht
+            text += f"\n{hinweis}"
         self.senden(text, art="alarm", symbol=sym, chart=self._drin_chart(t, jetzt), immer=True)
         return True
 

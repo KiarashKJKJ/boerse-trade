@@ -38,8 +38,8 @@ from .indicators import berechne_alle
 from .intraday import ausserboerslich, kennzahlen, lade_intraday
 from .kalender import Kalender
 from .ki import KI
-from .live_logik import (einstiegsfenster, fehlt_kurz, feiertag, gesperrt, gruende_kurz, handelstag, letzter_us_schluss, markt_offen,
-                         pruefe_einstieg, pruefe_position, schlussphase, schlussphase_beginn, us_eroeffnung_berlin, us_schluss_berlin)
+from .live_logik import (einstiegsfenster, fehlt_kurz, feiertag, gesperrt, gruende_kurz, handel_hinweis, handelstag, letzter_us_schluss,
+                         markt_offen, pruefe_einstieg, pruefe_position, schlussphase, schlussphase_beginn, us_eroeffnung_berlin, us_schluss_berlin)
 from .nachricht import Nachricht
 from . import news as _news
 from .newsalarm import pruefe_news
@@ -755,7 +755,9 @@ class LiveEngine(Sofort, Bedienung):
         else:  # auf diesem Handy galt bis eben der gemeinsame Fokus
             bekannt = (schwerpunkt(self.cfg, jetzt.date()) or {"symbole": []})["symbole"]
         alt = merk.get("fokus_aktien") or {"datum": heute, "aktien": bekannt}
-        neu = [s for s in sp["symbole"] if s not in alt["aktien"]] if alt["datum"] == heute else []
+        # Der Tag läuft schon (Tagesbericht ist raus), aber einen Fokus gab es heute noch nicht: Dann ist er auch neu
+        laeuft = alt["datum"] == heute or self.zustand.get("tagesbericht") == heute
+        neu = [s for s in sp["symbole"] if s not in alt["aktien"]] if laeuft else []
         if neu and handelsphase(jetzt) != "zu":
             text = self._fokus_zugang_text(sp, neu, jetzt)
             if not text:
@@ -887,6 +889,8 @@ class LiveEngine(Sofort, Bedienung):
 
     def _us_vorab_text(self, jetzt: datetime, auf: datetime) -> str:
         z = [f"🇺🇸 Gleich {auf:%H:%M} Uhr: US-Börsen öffnen (Nasdaq, NYSE)"]
+        if hinweis := handel_hinweis(jetzt):
+            z.append(hinweis)
         try:
             future = self.cfg["markt"].get("us_future", "NQ=F")
             if not future:
@@ -1379,9 +1383,8 @@ class LiveEngine(Sofort, Bedienung):
         namen = {a["symbol"]: a["name"] for a in self.cfg["watchlist"]}
         zahlen = [t for t in kal.termine if t.art == "zahlen" and t.tag == heute and t.symbol in namen]
         z = [f"🗓 Fahrplan heute ({WT[jetzt.weekday()]} {jetzt:%d.%m.})"]
-        if frei := feiertag("DE", heute):
-            z.append(f"⚠️ {frei}: Die deutschen Börsen haben zu. Schau zuerst in Trade Republic, ob du heute Knock-outs "
-                     "kaufen und verkaufen kannst.")
+        if hinweis := handel_hinweis(jetzt):
+            z.append(hinweis)
         z += [f"{zeit} {text}" for zeit, text in sorted(punkte)]
         if zahlen:
             z.append("")
@@ -1825,6 +1828,8 @@ class LiveEngine(Sofort, Bedienung):
         w = sig.get("waehrung", "€")
         lang = pos.richtung == "LONG"
         z = [f"{'🟢 JETZT LONG KAUFEN' if lang else '🔴 JETZT SHORT KAUFEN'}: {sig['name']} ({sig['symbol']})"]
+        if hinweis := handel_hinweis(datetime.fromisoformat(t.zeit)):  # steht ganz oben, damit es schon auf dem Sperrbildschirm zu sehen ist
+            z.append(hinweis)
         if t.haltetage == 0 and pos.ko_schwelle:  # das Wichtigste zuerst: So viel zeigt die Mitteilung auf dem Sperrbildschirm
             z += [f"{eur(pos.einsatz_eur, 0)} · {pos.richtung.title()} · ca. {_hebel(pos.hebel)}x · KO "
                   f"{'höchstens' if lang else 'mindestens'} {eur(pos.ko_schwelle, symbol=w)}",

@@ -910,6 +910,13 @@ def test_aktie_kommt_mitten_am_tag_in_den_fokus(buehne):
     b.engine.zustand["fokus_aktien"] = {"datum": "2026-12-08", "aktien": ["NVDA"]}
     b.engine._fokus_zugang(b.zeit)
     assert sum("Neu im Fokus" in t for t in b.texte) == 1
+    # Gestern und heute früh gab es keinen Fokus, jetzt kommt mitten am Tag einer dazu: Das ist wieder neu
+    b.engine.zustand.update(fokus_aktien={"datum": "2026-12-07", "aktien": ["NVDA"]}, tagesbericht="2026-12-09")
+    b.engine._fokus_zugang(b.zeit)
+    neu = [t for t in b.texte if "Neu im Fokus" in t]
+    assert len(neu) == 2 and neu[1].startswith("⭐ Neu im Fokus: Apple\n"), neu
+    b.engine._fokus_zugang(b.zeit)
+    assert sum("Neu im Fokus" in t for t in b.texte) == 2, "nur einmal"
 
 
 def test_offenes_signal_steht_in_jedem_stand_mit_gewinn_ziel_und_stop(buehne):

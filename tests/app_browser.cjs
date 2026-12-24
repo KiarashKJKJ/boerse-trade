@@ -337,7 +337,11 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     // Kommt ein frischer Stand, während der Finger auf dem Knopf liegt, darf der Tipp nicht verloren gehen
     const raus = knopf("Bin raus"), standZeit = async () => (await s.evaluate(() => Speicher.wert("stand"))).t;
     await raus.evaluate((e) => { dispatchEvent(new Event("touchstart")); e.scrollIntoView({ block: "center" }); }); // selbst gescrollt: nicht unter die Kopfzeile
-    const kiste = await bis(() => raus.boundingBox()), vorher = await standZeit(); // gerade neu gezeichnet: noch einmal nachsehen
+    // Zeichnet sich die Seite gerade neu, steht der Knopf einen Moment lang woanders: erst drücken, wenn er wirklich unter der Maus liegt
+    const kiste = await bis(async () => {
+      const k = await raus.boundingBox();
+      return k && await raus.evaluate((e, [x, y]) => e.contains(document.elementFromPoint(x, y)), [k.x + k.width / 2, k.y + k.height / 2]) ? k : null;
+    }), vorher = await standZeit();
     await s.mouse.move(kiste.x + kiste.width / 2, kiste.y + kiste.height / 2);
     await s.mouse.down();
     u.befehl("stand");

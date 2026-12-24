@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -272,8 +273,13 @@ def test_nur_us_werte_ohne_xetra_und_ohne_alte_signale(umgebung, monkeypatch):
     assert "Xetra" not in fahrplan and "15:30 US-Börsen öffnen" in fahrplan and "Trade Republic" not in fahrplan
     # Heiligabend: US-Börse bis 19 Uhr offen, die deutschen zu
     fahrplan = e.fahrplan_text(datetime(2026, 12, 24, 7, 45, tzinfo=BERLIN))
-    assert "⚠️ Heiligabend: Die deutschen Börsen haben zu. Schau zuerst in Trade Republic" in fahrplan
+    assert "⚠️ Heiligabend: Die deutschen Börsen haben zu. In Trade Republic kannst du heute wahrscheinlich nichts kaufen oder verkaufen." in fahrplan
     assert "19:00 US-Börsen schließen heute früher (halber Handelstag)" in fahrplan
+    hinweis = {tag: live_engine.handel_hinweis(datetime(2026, 12, tag, 15, 0, tzinfo=BERLIN)) for tag in (23, 24, 28, 30, 31)}
+    assert {tag for tag, text in hinweis.items() if text} == {24, 31} and hinweis[31].startswith("⚠️ Silvester: "), hinweis
+    for tag in (23, 24):  # Ausblick kurz vor dem US-Start
+        zeilen = e._us_vorab_text(datetime(2026, 12, tag, 15, 0, tzinfo=BERLIN), datetime(2026, 12, tag, 15, 30, tzinfo=BERLIN)).split("\n")
+        assert (zeilen[1] == hinweis[24]) == (tag == 24) and "Gleich 15:30 Uhr" in zeilen[0], zeilen
     # Altes Papier-Signal zu SAP (nicht mehr auf der Liste): still geschlossen, eine Sammelmeldung
     alt = PapierTrade(id="9", symbol="SAP.DE", name="SAP", richtung="SHORT", region="DE", waehrung="€",
                       einstieg=100.0, zeit=_um(9, 40).isoformat(), hebel=2.0, ko=None, stop=104.0,
@@ -360,6 +366,11 @@ def test_handelstag_hebel_stil_50_euro(umgebung):
     assert t.einsatz == 50 and t.haltetage == 0 and t.hebel in (150, 125, 100, 75, 50, 40, 30)
     assert t.ko == pytest.approx(t.einstieg * (1 - 1 / t.hebel), rel=1e-4)
     assert f"· ca. {t.hebel:g}x ·" in kauf and f"–{t.hebel:g}x)" in kauf
+    # An Heiligabend steht gleich unter dem Titel, dass Trade Republic wahrscheinlich zu hat
+    am_24 = e._einstieg_text(nvda, replace(t, zeit="2026-12-24T16:21:00+01:00"), live_engine.zock_position("LONG", t.einstieg, atr, u.cfg)[0], None,
+                             ["Ausbruch über 100,00 $ (30-Min-Hoch)"], False)
+    assert am_24.split("\n")[1].startswith("⚠️ Heiligabend: Die deutschen Börsen haben zu.") and "haben zu" not in kauf
+    assert len(am_24.encode()) < 1500, len(am_24.encode())
 
     # Kurs steigt weiter: Zertifikat +50 % -> Gewinn mitnehmen
     msgs = e.tick(_um(17, 5))

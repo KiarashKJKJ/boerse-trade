@@ -647,6 +647,18 @@ def test_nach_dem_verkaufssignal_passt_das_system_weiter_auf(buehne):
     assert any(t.startswith("🛑 Nvidia Long: Stop erreicht") for _, t in app.abholen())
 
 
+def test_an_heiligabend_steht_bei_jetzt_verkaufen_dass_trade_republic_zu_hat(buehne):
+    b = buehne(um(17, 1, tag=24))
+    app = EigeneApp(b)
+    b.weiter(4, TSLA=100.0)
+    app.frage("TSLA SHORT", e=100.0, ko=101.0, h=100)
+    b.weiter(60, TSLA=100.8)
+    warnung = next(n.text for _, n, _ in app.nur if "bis zum Knock-out" in n.text and n.text.startswith("⚠️"))
+    assert "Jetzt verkaufen rettet den Rest.\n⚠️ Heiligabend: Die deutschen Börsen haben zu. In Trade Republic kannst du heute" in warnung, warnung
+    b.weiter(60, TSLA=101.1)
+    assert "Heiligabend" not in next(n.text for _, n, _ in app.nur if n.text.startswith("💥")), "da ist nichts mehr zu verkaufen"
+
+
 def test_warnungen_bis_zum_knockout(buehne):
     b = buehne()
     app = EigeneApp(b)
