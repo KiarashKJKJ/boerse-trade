@@ -1351,6 +1351,7 @@ def test_quartalszahlen_aller_aktien_mit_einer_anfrage(cfg, monkeypatch):
         {"symbol": "META", "earningsTimestamp": ts(1, 27, 16), "earningsTimestampStart": ts(1, 27, 16), "earningsTimestampEnd": ts(1, 27, 16), "isEarningsDateEstimate": False},
         {"symbol": "NVDA", "earningsTimestamp": ts(11, 18, 16, jahr=2026), "earningsTimestampStart": ts(2, 24, 16), "earningsTimestampEnd": ts(3, 1, 16), "isEarningsDateEstimate": True},
         {"symbol": "JPM", "earningsTimestampStart": ts(1, 14, 7), "earningsTimestampEnd": ts(1, 14, 7)},
+        {"symbol": "AVGO", "earningsTimestamp": ts(3, 3, 16), "earningsTimestampStart": ts(3, 3, 16), "earningsTimestampEnd": ts(3, 3, 16), "isEarningsDateEstimate": False},
         {"symbol": "XYZ", "earningsTimestampStart": ts(1, 14, 7)}, {"symbol": "AMD", "earningsTimestamp": ts(11, 3, 16, jahr=2026)}, {"symbol": "TSLA"}], []
 
     class Yf:
@@ -1360,8 +1361,9 @@ def test_quartalszahlen_aller_aktien_mit_einer_anfrage(cfg, monkeypatch):
                 raise ValueError("Yahoo sagt nein")
             return {"quoteResponse": {"result": antwort}}
     monkeypatch.setitem(sys.modules, "yfinance.data", SimpleNamespace(YfData=Yf))
-    termine = {t.symbol: t for t in kalender_mod._yahoo_zahlen(["META", "NVDA", "JPM", "AMD", "TSLA"], date(2026, 12, 24), date(2027, 4, 3))}
-    assert anfragen == ["META,NVDA,JPM,AMD,TSLA"] and set(termine) == {"META", "NVDA", "JPM"}
+    termine = {t.symbol: t for t in kalender_mod._yahoo_zahlen(["META", "NVDA", "JPM", "AMD", "TSLA", "AVGO"], date(2026, 12, 24), date(2027, 4, 3))}
+    assert anfragen == ["META,NVDA,JPM,AMD,TSLA,AVGO"] and set(termine) == {"META", "NVDA", "JPM", "AVGO"}
+    assert termine["AVGO"].geschaetzt and not termine["AVGO"].zusatz, "so weit voraus ist kaum ein Tag schon angekündigt"
     assert termine["META"].kurz({"META": "Meta"}) == "Mi 27.01. Quartalszahlen Meta (nach Börsenschluss)"
     assert termine["JPM"].zusatz == "vor Börsenöffnung" and termine["NVDA"].kurz() == "Mi 24.02. Quartalszahlen (voraussichtlich)"
     antwort = None

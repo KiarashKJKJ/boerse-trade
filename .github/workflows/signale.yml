@@ -149,7 +149,7 @@ jobs:
         if: inputs.aufgabe == 'scheine'
         run: python quellentest.py --scheine
 
-      - name: Kalendertest (woher kommen die Termine im Kalender der App?)
+      - name: Kalender (Termine holen, zeigen und gleich in die App legen, ohne Mitteilung)
         if: inputs.aufgabe == 'kalender'
         run: python quellentest.py --kalender
 

@@ -665,8 +665,23 @@ SCHEINE = {"HSBC": ["DE000HS4ZUK6", "DE000HM82L21", "DE000HM71248", "DE000HT5H99
            "UBS": ["DE000UH6F2W6", "DE000WA9FEW7", "DE000WA68ST8"], "Vontobel": ["DE000VM4S9K1", "DE000VC7WJE2", "DE000VK59VE4"], "Aktie": ["US67066G1040"]}
 
 
+def kalender_hinlegen(cfg: dict, daten: dict, sekunden: float = 20) -> bool:
+    """Die Termine gleich in die App legen, auch wenn gerade kein Dauerlauf da ist. Auf den Handys meldet sich dabei nichts, und was sie
+    gerade fragen, bleibt für den Dauerlauf liegen."""
+    from signal_system.app_kanal import AppKanal
+    from signal_system.notify import app_adresse, app_relays, ntfy_server, ntfy_thema
+    if not (code := ntfy_thema(cfg)):
+        return False
+    kanal, ende = AppKanal(code, app_adresse(cfg), ntfy_server(cfg), app_relays(cfg)), time.monotonic() + sekunden
+    kanal.starten()
+    while not (liegt := kanal.kalender(daten)) and time.monotonic() < ende:  # die Leitungen brauchen einen Moment
+        time.sleep(0.3)
+    kanal.beenden()
+    return liegt
+
+
 def teste_kalender(cfg: dict) -> None:
-    """Woher kommen die Termine im Kalender der App, und fehlt bei einer Aktie der Tag der nächsten Zahlen?"""
+    """Woher kommen die Termine im Kalender der App, und fehlt bei einer Aktie der Tag der nächsten Zahlen? Danach liegen sie auch gleich darin."""
     from signal_system import kalender
     from signal_system.app_kalender import kalender_daten
     jetzt, namen = datetime.now(BERLIN), {a["symbol"]: a["name"] for a in cfg["watchlist"]}
@@ -676,12 +691,13 @@ def teste_kalender(cfg: dict) -> None:
     print(f"Yahoo (eine Anfrage): {len(alle)} von {len(namen)} Aktien, davon {sum(t.geschaetzt for t in alle)} nur geschätzt")
     print(f"Wirtschaftskalender: {len(nah)} wichtige Termine, er reicht {', '.join(f'{a:%d.%m.}–{z:%d.%m.}' for a, z in gedeckt) or 'gar nicht'}")
     t0 = time.monotonic()
-    kal = kalender.Kalender.abrufen(cfg, jetzt)
+    kal = kalender.Kalender.lade(cfg, 0, jetzt)
     daten = kalender_daten(kal, cfg, jetzt)
     print(f"Zusammen {len(daten['k'])} Zeilen bis {daten['bis']} in {time.monotonic() - t0:.0f} s, ohne Termin: "
           f"{', '.join(n for s, n in namen.items() if not any(z.get('s') == s for z in daten['k'])) or 'keine'}")
     for z in daten["k"]:
         print(f"  {z['d']} {z.get('u', ''):5} {z['a']} {z['n']}{' (voraussichtlich)' if z.get('v') else ''}{' · ' + z['z'] if z.get('z') else ''}")
+    print("In der App liegen sie jetzt auch." if kalender_hinlegen(cfg, daten) else "In die App legen ging nicht (kein Code oder kein Relay erreichbar).")
 
 
 def teste_scheine() -> None:
@@ -818,7 +834,7 @@ def main() -> int:
     ap.add_argument("--auswahl", action="store_true", help="nur zeigen, welche echten Schlagzeilen durchkämen")
     ap.add_argument("--roh", action="store_true", help="zusätzlich Beispiele im Original und einen Belastungstest")
     ap.add_argument("--scheine", action="store_true", help="nur prüfen, woher die Stammdaten der Knock-out-Scheine kommen")
-    ap.add_argument("--kalender", action="store_true", help="nur die Termine für den Kalender in der App holen und zeigen")
+    ap.add_argument("--kalender", action="store_true", help="nur die Termine für den Kalender in der App holen, zeigen und gleich hineinlegen")
     args = ap.parse_args()
     konsole_utf8()
     cfg = lade_config()

@@ -587,7 +587,7 @@ Kostenschutz (`config.yaml` → `x:`):
 
 - **Quartalszahlen**: Nasdaq-Kalender (US, inkl. „vor Börsenöffnung/nach Börsenschluss“), Finnhub
   (falls eingerichtet), Yahoo Finance (auch deutsche Aktien, alle mit einer Anfrage). „Voraussichtlich“ heißt: Die Firma hat
-  den Tag noch nicht bestätigt. Regeln:
+  den Tag noch nicht bestätigt, oder er ist noch mehr als sechs Wochen hin. Regeln:
   - Zahlen heute oder am nächsten Handelstag: **kein neuer Trade**
   - Zahlen im Haltezeitraum: Haltedauer endet am Vortag
   - Offene Positionen: Meldung „📅 Vor den Zahlen schließen“ in der letzten Handelsstunde davor
@@ -603,7 +603,8 @@ Kostenschutz (`config.yaml` → `x:`):
   [LS Exchange](https://www.ls-x.de/de/wissen/handelszeiten) macht. Amtlich ist das nicht, deshalb steht dort „wohl“.
 - **Eigene Termine**, falls eine Quelle etwas nicht kennt, in `config.yaml` unter `termine: manuell`. Sie stehen auch im Kalender der App.
 
-`python quellentest.py --kalender` (auf GitHub: **Run workflow → kalender**) zeigt, welche Quelle antwortet und bei welcher Aktie ein Tag fehlt.
+`python quellentest.py --kalender` (auf GitHub: **Run workflow → kalender**) zeigt, welche Quelle antwortet und bei welcher Aktie ein Tag fehlt,
+und legt die Termine gleich in die App, auch am Wochenende. Eine Mitteilung gibt es dabei nicht.
 
 Die Quellen sind kostenlos, aber nicht offiziell für so etwas gedacht und können sich ändern.
 Prüfe bei wichtigen Positionen die Termine auf der Investor-Relations-Seite der Firma.

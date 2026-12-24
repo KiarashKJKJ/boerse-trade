@@ -574,6 +574,21 @@ def test_kalender_liegt_zwei_wochen_auf_den_relays(mit_relays):
     assert [v["topic"] for v in netz.kanal] == [k.s.thema_stand]
 
 
+def test_kalender_laesst_sich_ohne_dauerlauf_hinlegen(mit_relays, monkeypatch, capsys):
+    """Neben dem laufenden System her: Es legt nur die Termine hin. Fragen und Anmeldungen der Handys rührt es nicht an, und niemand bekommt eine Mitteilung."""
+    import quellentest
+    monkeypatch.setenv("NTFY_THEMA", CODE)
+    cfg = {"benachrichtigung": {"app_adresse": ADRESSE, "app_relays": [r.adresse for r in mit_relays.relays]}}
+    daten = {"t": 3, "bis": "2027-04-03", "k": [{"d": "2027-01-27", "a": "z", "n": "Meta", "s": "META"}]}
+    assert quellentest.kalender_hinlegen(cfg, daten)
+    for relay in mit_relays.relays:
+        assert abgelegt(relay, mit_relays.k, "kalender") == {"kalender": daten} and len(relay.eintraege) == 1
+    assert not mit_relays.netz.kanal and CODE not in capsys.readouterr().out
+    assert not quellentest.kalender_hinlegen({"benachrichtigung": {"app_adresse": ADRESSE, "app_relays": []}}, daten, 0.1), "ohne Relay sagt es das"
+    monkeypatch.setenv("NTFY_THEMA", "")
+    assert not quellentest.kalender_hinlegen(cfg, daten), "ohne Code gibt es keine App"
+
+
 def test_nehmen_die_relays_nichts_an_geht_es_ueber_ntfy(mit_relays):
     k, netz, b = mit_relays.k, mit_relays.netz, mit_relays.relays[1]
     b.voll = "rate-limited: you are noting too much"

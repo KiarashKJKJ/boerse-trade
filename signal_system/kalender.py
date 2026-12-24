@@ -186,7 +186,8 @@ def _finnhub_zahlen(von: date, bis: date, symbole: dict[str, str]) -> list[Termi
 
 
 def _yahoo_zahlen(symbole: list[str], heute: date, bis: date) -> list[Termin]:
-    """Die nächsten Quartalszahlen aller Aktien mit einer einzigen Anfrage, samt Uhrzeit und ob Yahoo den Tag nur schätzt."""
+    """Die nächsten Quartalszahlen aller Aktien mit einer einzigen Anfrage, samt Uhrzeit und ob der Tag nur geschätzt ist. Mehr als sechs Wochen
+    vorher hat ihn kaum eine Firma schon angekündigt, auch wenn Yahoo ihn für sicher hält (24.12.2026: Broadcom am 3. März)."""
     try:
         from yfinance.data import YfData
         zeilen = YfData().get_raw_json(YAHOO_ALLE, params={"symbols": ",".join(symbole), "formatted": "false"}, timeout=15)["quoteResponse"]["result"]
@@ -199,7 +200,7 @@ def _yahoo_zahlen(symbole: list[str], heute: date, bis: date) -> list[Termin]:
         zp = min((x for x in zeiten if heute <= x.date() <= bis), default=None)
         if zp is None or z.get("symbol") not in symbole:
             continue
-        geschaetzt = bool(z.get("isEarningsDateEstimate", von != ende))
+        geschaetzt = bool(z.get("isEarningsDateEstimate", von != ende)) or zp.date() > heute + timedelta(days=42)
         zusatz = "" if geschaetzt else "vor Börsenöffnung" if zp.time() < time(9, 30) else "nach Börsenschluss" if zp.time() >= time(15, 55) else ""
         termine.append(Termin(zp.date().isoformat(), "zahlen", "Quartalszahlen", z["symbol"], zusatz=zusatz, quelle="Yahoo", geschaetzt=geschaetzt))
     return termine
