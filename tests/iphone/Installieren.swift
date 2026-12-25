@@ -433,10 +433,14 @@ final class Installieren: XCTestCase {
         foto("ende")
     }
 
-    /// Die frisch geöffnete App einrichten, samt Mitteilungen. Fragt iOS nicht, geht es ohne sie weiter.
+    /// Die frisch geöffnete App einrichten, samt Mitteilungen. Fragt iOS nicht, bietet die App es noch einmal an.
     func richteEin(_ app: XCUIApplication, _ welche: String) {
-        _ = tippe("Mitteilungen erlauben", in: app, schritt: "\(welche): „Mitteilungen erlauben“", frist: 120)
-        if !tippe("Erlauben", "Allow", in: system, schritt: "\(welche): iOS fragt", frist: 120) {
+        var gefragt = false
+        for versuch in 1...3 where !gefragt {
+            guard tippe("Mitteilungen erlauben", in: app, schritt: "\(welche): „Mitteilungen erlauben“ (\(versuch). Mal)", frist: 120) else { break }
+            gefragt = tippe("Erlauben", "Allow", in: system, schritt: "\(welche): iOS fragt", frist: 60)
+        }
+        if !gefragt {
             XCTFail("\(welche): iOS hat nicht gefragt")
             _ = tippe("Später", in: app, schritt: "\(welche): ohne Mitteilungen weiter")
         }
@@ -444,12 +448,19 @@ final class Installieren: XCTestCase {
         erlaubt(app, "\(welche) darf Mitteilungen schicken")
     }
 
-    /// „Mitteilungen einschalten“ steht nur auf der Startseite, solange iOS sie dieser App nicht erlaubt. „Fast geschafft“ heißt: erlaubt, aber Apple
-    /// hat sie noch nicht angemeldet. Im Simulator ist das normal.
+    /// Sind die Mitteilungen nicht fertig eingeschaltet, steht dazu eine Karte auf der Startseite. „Einen Moment“ und „Fast geschafft“ heißen: von iOS
+    /// erlaubt, nur die Anmeldung bei Apple fehlt noch. Im Simulator geht die nie.
     func erlaubt(_ app: XCUIApplication, _ was: String) {
-        let karte = finde(["Mitteilungen einschalten", "Fast geschafft"], in: app, frist: 6)?.name ?? "keine Karte"
-        print("SCHRITT \(karte == "Mitteilungen einschalten" ? "❌" : "✅") \(was): „\(karte)“")
-        XCTAssertNotEqual(karte, "Mitteilungen einschalten", was)
+        let karten = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "Mitteilungen einschalten", "Fast geschafft"))
+        let ende = Date().addingTimeInterval(10)
+        var karte = "keine Karte"
+        repeat {
+            if let s = try? karten.firstMatch.snapshot() { karte = s.label; break }
+            warte(1)
+        } while Date() < ende
+        let gut = karte == "keine Karte" || karte.hasPrefix("Fast geschafft") || karte.contains("Einen Moment")
+        print("SCHRITT \(gut ? "✅" : "❌") \(was): „\(karte)“")
+        if !gut { XCTFail(was) }
     }
 
     /// Wie bei allen, die die App schon haben: Sie liegt mit altem Symbol auf dem Home-Bildschirm und ist eingerichtet. Dann erscheint eine

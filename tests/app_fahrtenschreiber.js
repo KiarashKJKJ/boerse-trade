@@ -1,5 +1,6 @@
 // Läuft in der Testseite im iPhone-Simulator mit (tests/app_iphone.py) und schreibt auf, was dort wirklich ankommt: Finger, Klicks,
-// Tastatur, Scrollen, und wie lange eine Nachricht an das System braucht. Der Test von außen sieht nur Bilder und Stellen auf dem Bildschirm.
+// Tastatur, Scrollen, kurze Hinweise der App, ob Mitteilungen erlaubt sind, und wie lange eine Nachricht an das System braucht. Der Test von
+// außen sieht nur Bilder und Stellen auf dem Bildschirm.
 (() => {
   const zeilen = [], jetzt = () => new Date().toISOString().slice(14, 22);
   const schreibe = (text) => { if (zeilen.at(-1)?.text !== text) zeilen.push({ zeit: jetzt(), text }); };
@@ -22,11 +23,17 @@
     }
     return ws;
   } });
-  let ruhe = 0;
+  addEventListener("DOMContentLoaded", () => {
+    const h = document.getElementById("hinweis");
+    if (h) new MutationObserver(() => { if (!h.hidden) schreibe(`Hinweis „${h.textContent.trim()}“`); }).observe(h, { childList: true, attributes: true, attributeFilter: ["hidden"] });
+  });
+  let ruhe = 0, lage = "";
   const bewegt = () => { clearTimeout(ruhe); ruhe = setTimeout(() => schreibe(seite()), 150); };
   addEventListener("scroll", bewegt, { passive: true });
   visualViewport?.addEventListener("resize", bewegt);
   setInterval(() => {
+    const neu = window.Notification?.permission || "";
+    if (neu !== lage) schreibe(`Mitteilungen: ${(lage = neu)}`);
     if (!zeilen.length) return;
     const info = zeilen.splice(0).map((z) => `${z.zeit} ${z.text}`).join("\n");
     fetch("/fahrt", { method: "POST", body: info }).catch(() => {});

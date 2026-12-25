@@ -158,6 +158,52 @@ let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
     await u.naechsterPush(vorher).catch(() => {});
     pruefe("Erst in den Einstellungen erlaubt: Die App meldet sich beim Öffnen selbst an", u.pushes.length > vorher && (await wieder.locator("button.karte.tipp").count()) === 0, `${vorher} → ${u.pushes.length}`);
     await sw.context().close();
+
+    // Langsames Netz beim ersten Öffnen: Fragen kann das iPhone erst, wenn die App ganz geladen ist. Und ein paar Mal fragt es dann trotzdem nicht
+    const lahm = async (stumm) => {
+      const x = await seite("dark", { standalone: true, push: true });
+      await x.addInitScript((oft) => {
+        const da = navigator.serviceWorker.ready, spaet = new Promise((r) => { window.geladen = () => da.then(r); }), anmelden = PushManager.prototype.subscribe;
+        Object.defineProperty(navigator.serviceWorker, "ready", { get: () => spaet });
+        window.lage = "default";
+        window.versuche = 0;
+        Object.defineProperty(Notification, "permission", { get: () => window.lage });
+        PushManager.prototype.subscribe = function (...a) {
+          window.versuche += 1;
+          if (window.versuche <= oft) return Promise.reject(new DOMException("ohne Frage", "NotAllowedError"));
+          window.lage = "granted";
+          return anmelden.apply(this, a);
+        };
+      }, stumm);
+      await x.clock.install();
+      await x.goto(u.adresse + "#code=" + u.code);
+      await x.clock.runFor(6000); // so lange wartet die App höchstens, bevor es weitergeht
+      await x.getByRole("heading", { name: "Passt!" }).waitFor();
+      return { x, knopf: x.locator(".knopf.haupt"), tippen: () => x.getByRole("button", { name: "Mitteilungen erlauben" }).click(), noch: x.getByText("Dein Handy hat nicht gefragt. Tippe bitte noch einmal.") };
+    };
+    const l1 = await lahm(1), zuerst = [await l1.knopf.innerText(), await l1.knopf.isDisabled()];
+    await bild(l1.x, "laedt_noch");
+    await l1.x.evaluate(() => window.geladen());
+    await l1.x.getByRole("button", { name: "Mitteilungen erlauben" }).waitFor();
+    pruefe("Langsames Netz: „Mitteilungen erlauben“ geht erst, wenn die App fertig geladen ist", zuerst[0].trim() === "Einen Moment …" && zuerst[1] && !(await l1.knopf.isDisabled()), zuerst.join(" "));
+    await l1.tippen();
+    await l1.noch.waitFor();
+    await bild(l1.x, "nicht_gefragt");
+    pruefe("Das iPhone fragt nicht: Die Seite bleibt da, und der Knopf geht wieder", !(await l1.knopf.isDisabled()) && await l1.x.getByRole("heading", { name: "Passt!" }).isVisible() && await l1.x.locator("#hinweis").isHidden(), await l1.x.locator("#hinweis").innerText());
+    await l1.tippen();
+    await l1.x.locator(".meldung").first().waitFor();
+    pruefe("… beim zweiten Mal klappt es", (await l1.x.locator("button.karte.tipp").count()) === 0 && (await l1.x.evaluate(() => window.versuche)) === 2);
+    await l1.x.context().close();
+    const l3 = await lahm(9);
+    await l3.x.evaluate(() => window.geladen());
+    for (let nr = 0; nr < 2; nr += 1) {
+      await l3.tippen();
+      await l3.x.waitForFunction((n) => window.versuche === n && !document.querySelector(".knopf.haupt").disabled, nr + 1);
+    }
+    await l3.tippen();
+    await l3.x.locator("button.karte.tipp").waitFor();
+    pruefe("Es fragt nie: Nach dem dritten Mal geht es ohne weiter, und die Startseite erinnert daran", (await l3.x.locator("button.karte.tipp").innerText()).includes("Mitteilungen einschalten"), await l3.x.locator("button.karte.tipp").innerText());
+    await l3.x.context().close();
   }
 
   // Android (gemeldet von einem Freund: „Es lädt die ganze Zeit“): Chrome bekommt auf seine Frage manchmal nie eine Antwort, und auch Googles

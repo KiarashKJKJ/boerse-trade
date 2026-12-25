@@ -949,21 +949,38 @@ function ansichtCode() {
 /** Der Code aus dem Link wird gerade geprüft. */
 const ansichtMoment = () => el("div", { class: "einrichten" }, logo(), el("p", { class: "warten", role: "status" }, el("span", { class: "dreher" }), "Einen Moment …"));
 
+/** Fragen kann das iPhone erst, wenn die App ganz geladen ist. Beim ersten Öffnen dauert das bei langsamem Netz ein paar Sekunden. */
+const kannFragen = () => !APPLE || Boolean(z.reg && z.konfig), NICHT_GEFRAGT = "Dein Handy hat nicht gefragt. Tippe bitte noch einmal.";
+
 function ansichtFertig() {
-  const kann = "PushManager" in window, dazu = el("p", { class: "leise", role: "status" });
+  const kann = "PushManager" in window, dazu = el("p", { class: "leise", role: "status" }), knopf = el("button", { class: "knopf haupt" });
+  const frei = (ja) => {
+    knopf.disabled = !ja;
+    knopf.replaceChildren(...(ja ? [symbol("glocke"), "Mitteilungen erlauben"] : [el("span", { class: "dreher" }), "Einen Moment …"]));
+  };
+  let versuche = 0;
+  knopf.addEventListener("click", async () => {
+    if (!kannFragen()) return melde("Dein Netz ist gerade langsam. Tippe gleich noch einmal.");
+    frei(false);
+    dazu.textContent = FRAGE_KOMMT;
+    if (APPLE) warte(20000).then(() => { if (z.fragt) dazu.textContent = "Keine Frage zu sehen? Schließ die App ganz und öffne sie neu."; });
+    // Solange das Handy noch fragt, bleibt diese Seite stehen. Dauert danach die Anmeldung bei Apple oder Google zu lange,
+    // geht es schon mal weiter. Sie läuft im Hintergrund zu Ende. Kam gar keine Frage, zeigt die nächste Seite den Weg.
+    await Promise.race([pushEinschalten(), erlaubt().then(() => z.hakt || warte(12000))]);
+    versuche += 1;
+    if (APPLE && !z.abo && !z.fragt && Notification.permission === "default" && versuche < 3) { // weder Ja noch Nein: Das iPhone hat gar nicht gefragt
+      frei(true);
+      dazu.textContent = NICHT_GEFRAGT;
+    } else if (ort()[0] === "fertig") geheZu((z.hakt && z.hakt !== "dienst") || (ANDROID && mitteilungenAn()) ? "mitteilungen" : "start");
+  });
+  frei(kannFragen());
+  if (!kannFragen()) (async () => {
+    for (let nr = 0; nr < 150 && !kannFragen(); nr += 1) await warte(200);
+    frei(true);
+  })();
   return el("div", { class: "einrichten" }, logo(), el("h1", null, "Passt!"),
     el("p", null, kann ? "Noch ein Schritt: Erlaube Mitteilungen, damit Signale sofort auf deinem Handy erscheinen – auch wenn die App zu ist." : "Du kannst jetzt alles lesen. Mitteilungen gehen nur, wenn du die App auf dem Handy installierst."),
-    kann && el("button", { class: "knopf haupt", onclick: async (e) => {
-      e.currentTarget.replaceChildren(el("span", { class: "dreher" }), "Einen Moment …");
-      e.currentTarget.disabled = true;
-      dazu.textContent = FRAGE_KOMMT;
-      if (APPLE) warte(20000).then(() => { if (z.fragt) dazu.textContent = "Keine Frage zu sehen? Schließ die App ganz und öffne sie neu."; });
-      // Solange das Handy noch fragt, bleibt diese Seite stehen. Dauert danach die Anmeldung bei Apple oder Google zu lange,
-      // geht es schon mal weiter. Sie läuft im Hintergrund zu Ende. Kam gar keine Frage, zeigt die nächste Seite den Weg.
-      await Promise.race([pushEinschalten(), erlaubt().then(() => z.hakt || warte(12000))]);
-      if (ort()[0] === "fertig") geheZu((z.hakt && z.hakt !== "dienst") || (ANDROID && mitteilungenAn()) ? "mitteilungen" : "start");
-    } }, symbol("glocke"), "Mitteilungen erlauben"),
-    el("button", { class: "knopf breit leise", onclick: () => geheZu("start") }, kann ? "Später" : "Los geht’s"), dazu);
+    kann && knopf, el("button", { class: "knopf breit leise", onclick: () => geheZu("start") }, kann ? "Später" : "Los geht’s"), dazu);
 }
 
 /** Mitteilungen gehen nicht an: was los ist, was hilft, ein neuer Versuch und ein Prüfbericht zum Weiterschicken. */
@@ -1439,7 +1456,8 @@ function pushEinschalten(still = false) {
     } else if (e.name === "NotAllowedError") {
       const lage = Notification.permission;
       z.hakt = APPLE ? "" : lage === "default" ? "weg" : lage === "denied" && Date.now() - seit < 1000 ? "aus" : ""; // so schnell tippt niemand: Das Handy hat gar nicht gefragt
-      melde("Mitteilungen wurden nicht erlaubt.");
+      if (!APPLE || lage !== "default") melde("Mitteilungen wurden nicht erlaubt.");
+      else if (ort()[0] !== "fertig") melde(NICHT_GEFRAGT); // dort steht es unter dem Knopf
     } else {
       z.hakt = "dienst";
       melde(`${DIENST} konnte dein Handy nicht anmelden. Bist du online?`);
