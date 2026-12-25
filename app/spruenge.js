@@ -11,19 +11,19 @@ export const schnitt = (zeilen) => zeilen.reduce((summe, z) => summe + Math.abs(
 /** Wie oft hätte ein Schein das überlebt? ab: so weit ist der Knock-out vom Kurs weg, −0,02 = 2 % darunter (Long), 0,02 = 2 % darüber (Short) */
 export const ueberlebt = (zeilen, ab) => zeilen.filter((z) => (ab < 0 ? z[TIEF] > ab * 1000 : z[HOCH] < ab * 1000)).length;
 
-const mal = (n) => (n === 0 ? "keinmal" : n === 1 ? "einmal" : `${n}-mal`);
+const mal = (n, von) => (n === von ? "jedes Mal" : n ? `${n} von ${von} Mal` : "kein einziges Mal");
 
 /** Ein Satz dazu. schein: { ab } dein eigener, { hebel } = so hoch wäre der Hebel heute ungefähr */
 export function urteil(zeilen, { ab, hebel }) {
   const n = zeilen.length;
   if (ab) {
     const gut = ueberlebt(zeilen, ab), weit = `Dein ${ab < 0 ? "Long" : "Short"}-Schein (Knock-out ${zahl(Math.abs(ab) * 100, 1)} % entfernt)`;
-    return gut === n ? `${weit} hätte das jedes Mal überlebt.` : gut ? `${weit} hätte das nur ${mal(gut)} von ${n} überlebt.` : `${weit} wäre jedes Mal wertlos gewesen.`;
+    return gut ? `${weit} hätte das ${gut < n ? "nur " : ""}${mal(gut, n)} überlebt.` : `${weit} wäre jedes Mal wertlos gewesen.`;
   }
   const [lang, kurz] = [-1 / hebel, 1 / hebel].map((x) => n - ueberlebt(zeilen, x)), was = `Mit ${hebel}x Hebel wäre ein Schein`;
   if (lang === n && kurz === n) return `${was} jedes Mal wertlos gewesen, egal ob Long oder Short.`;
   if (!lang && !kurz) return `Mit ${hebel}x Hebel hätte ein Schein das jedes Mal überlebt, egal ob Long oder Short.`;
-  return `${was} bei Long ${mal(lang)} und bei Short ${mal(kurz)} von ${n} wertlos gewesen.`;
+  return `${was} bei Long ${mal(lang, n)} und bei Short ${mal(kurz, n)} wertlos gewesen.`;
 }
 
 /** Je Quartal ein Balken bis zum Schlusskurs, dazu als Strich, wie weit es an dem Tag nach unten und oben ging. Antippen zeigt die Zahlen genau.

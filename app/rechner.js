@@ -177,15 +177,17 @@ export class Rechner {
     this.knauf.className = art;
     this.jetzt.style.left = `${ort(kurs)}%`;
     this.jetzt.hidden = !this.wahl;
-    // Beschriftet werden die wichtigsten Marken zuerst. Ist neben einer kein Platz mehr, bekommt sie kein Wort. Ein Buchstabe ist etwa 0,39 rem breit
+    // Beschriftet werden die wichtigsten Marken zuerst. Ist neben einer kein Platz mehr, bekommt sie kein Wort. Ein Buchstabe ist etwa 0,39 rem breit.
+    // Am Rand rückt das Wort nur so weit zur Seite, wie es muss
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize), breite = this.schieber.clientWidth || innerWidth - 4.4 * rem;
     const eigen = daten.kauf || daten.schein?.e, marken = [["Knock-out", p.ko], (this.wahl || !eigen) && ["Jetzt", kurs], eigen && ["Kauf", p.e], ["Ziel", p.z], ["Stop", p.st]].filter((m) => m && m[1] >= von && m[1] <= bis), belegt = [];
-    this.striche.replaceChildren(...marken.map(([wort, k]) => {
-      const hier = (ort(k) * breite) / 100, lang = wort.length * 0.39 * rem, wo = hier < lang / 2 ? "links" : hier > breite - lang / 2 ? "rechts" : "", ab = hier - lang * { links: 0, "": 0.5, rechts: 1 }[wo];
-      const frei = belegt.every(([a, b]) => ab > b + 4 || ab + lang < a - 4), e = el("u", { class: { "Knock-out": "ko", Jetzt: "nur-wort" }[wort] || "" }, frei && el("span", { class: wo }, wort));
-      if (frei) belegt.push([ab, ab + lang]);
-      e.style.left = `${ort(k)}%`;
-      return e;
+    this.striche.replaceChildren(...marken.flatMap(([wort, k]) => {
+      const halb = (wort.length * 0.39 * rem) / 2, mitte = Math.min(breite - halb, Math.max(halb, (ort(k) * breite) / 100)), frei = belegt.every(([m, h]) => Math.abs(m - mitte) > h + halb + 0.5 * rem);
+      const strich = wort !== "Jetzt" && el("u", { class: k === p.ko ? "ko" : "" }), schild = frei && el("span", null, wort); // den Kurs jetzt zeigt schon der Knauf oder der Ring
+      if (strich) strich.style.left = `${ort(k)}%`;
+      if (schild) schild.style.left = `clamp(${halb}px, ${ort(k)}%, calc(100% - ${halb}px))`;
+      if (frei) belegt.push([mitte, halb]);
+      return [strich, schild].filter(Boolean);
     }));
   }
 }

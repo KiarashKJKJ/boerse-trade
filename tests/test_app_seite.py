@@ -276,14 +276,14 @@ def test_der_regler_rechnet_wie_das_system():
 def test_haette_der_schein_die_zahlen_ueberlebt():
     """Entscheidend ist der tiefste Kurs am Tag danach (bei Short der höchste), nicht der Schlusskurs."""
     q = [["2026-02-25", "n", 21, -4, 66, 58], ["2026-05-27", "n", -18, -29, 9, -11], ["2026-08-26", "n", 71, 44, 98, 90], ["2026-11-18", "n", -22, -47, -3, -31]]
-    faelle = [(q, {"hebel": 30}, "Mit 30x Hebel wäre ein Schein bei Long einmal und bei Short 2-mal von 4 wertlos gewesen."),  # 3,3 %: Tief −4,7 % / Hoch +6,6 % und +9,8 %
+    faelle = [(q, {"hebel": 30}, "Mit 30x Hebel wäre ein Schein bei Long 1 von 4 Mal und bei Short 2 von 4 Mal wertlos gewesen."),  # 3,3 %: Tief −4,7 % / Hoch +6,6 % und +9,8 %
               (q, {"hebel": 10}, "Mit 10x Hebel hätte ein Schein das jedes Mal überlebt, egal ob Long oder Short."),
-              (q, {"hebel": 500}, "Mit 500x Hebel wäre ein Schein bei Long 3-mal und bei Short 3-mal von 4 wertlos gewesen."),
-              (q[3:], {"hebel": 50}, "Mit 50x Hebel wäre ein Schein bei Long einmal und bei Short keinmal von 1 wertlos gewesen."),
-              (q, {"ab": -0.03}, "Dein Long-Schein (Knock-out 3,0 % entfernt) hätte das nur 3-mal von 4 überlebt."),
-              (q, {"ab": -0.029}, "Dein Long-Schein (Knock-out 2,9 % entfernt) hätte das nur 2-mal von 4 überlebt."),  # genau berührt heißt ausgeknockt
+              (q, {"hebel": 500}, "Mit 500x Hebel wäre ein Schein bei Long 3 von 4 Mal und bei Short 3 von 4 Mal wertlos gewesen."),
+              (q[3:], {"hebel": 50}, "Mit 50x Hebel wäre ein Schein bei Long jedes Mal und bei Short kein einziges Mal wertlos gewesen."),
+              (q, {"ab": -0.03}, "Dein Long-Schein (Knock-out 3,0 % entfernt) hätte das nur 3 von 4 Mal überlebt."),
+              (q, {"ab": -0.029}, "Dein Long-Schein (Knock-out 2,9 % entfernt) hätte das nur 2 von 4 Mal überlebt."),  # genau berührt heißt ausgeknockt
               (q, {"ab": -0.05}, "Dein Long-Schein (Knock-out 5,0 % entfernt) hätte das jedes Mal überlebt."),
-              (q, {"ab": 0.01}, "Dein Short-Schein (Knock-out 1,0 % entfernt) hätte das nur 2-mal von 4 überlebt."),
+              (q, {"ab": 0.01}, "Dein Short-Schein (Knock-out 1,0 % entfernt) hätte das nur 2 von 4 Mal überlebt."),
               (q[2:3], {"ab": 0.02}, "Dein Short-Schein (Knock-out 2,0 % entfernt) wäre jedes Mal wertlos gewesen.")]
     e = js("""import { imSchnitt, schnitt, urteil } from "./spruenge.js";
         gib({ urteile: d.faelle.map(([q, schein]) => urteil(q, schein)), schnitt: schnitt(d.q), saetze: [d.q, d.q.slice(3), d.q.slice(2, 3)].map(imSchnitt) });""", faelle=[f[:2] for f in faelle], q=q)

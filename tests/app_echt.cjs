@@ -41,7 +41,8 @@ async function bis(tun, sekunden, pause = 100) {
     ignoreDefaultArgs: ["--disable-background-networking"] }); // darüber käme sonst kein Push an
   const s = k.pages()[0] || await k.newPage();
   s.setDefaultTimeout(20000);
-  const fehler = [];
+  const fehler = [], kursleitungen = [];
+  s.on("websocket", (w) => { if (w.url().includes("streamer.finance.yahoo")) kursleitungen.push(w); });
   s.on("pageerror", (e) => fehler.push(String(e)));
   s.on("console", (m) => { if (m.type() === "error") fehler.push(m.text()); });
   const bild = async (name) => { if (bilder) await s.screenshot({ path: path.join(bilder, name + ".jpg"), type: "jpeg", quality: 60 }).catch(() => {}); };
@@ -85,10 +86,12 @@ async function bis(tun, sekunden, pause = 100) {
     pruefe("Meldung samt Chart auf dem Gerät gespeichert", mitChart);
   }
 
-  // Live-Kurse direkt von Yahoo
+  // Live-Kurse direkt von Yahoo. Nachts, am Wochenende und an Feiertagen handelt niemand: Dann kommen keine, und die Charts zeigen die letzten Kerzen
+  kind.stdin.write("handel\n");
+  const zu = await bis(async () => zeilen.find((z) => z.startsWith("HANDEL ")), 10) === "HANDEL zu";
   await s.goto(adresse + "#mehr");
-  const kurse = await bis(async () => (await s.locator("dd").allInnerTexts()).some((t) => t.includes("verbunden")), 40, 500);
-  pruefe("Live-Kurse von Yahoo kommen in der App an", Boolean(kurse));
+  const kurse = await bis(async () => (await s.locator("dd").allInnerTexts()).some((t) => t.includes("verbunden")), zu ? 8 : 40, 500);
+  pruefe(kurse || !zu ? "Live-Kurse von Yahoo kommen in der App an" : "Die Leitung für Live-Kurse von Yahoo steht (gerade handelt niemand)", Boolean(kurse) || (zu && kursleitungen.some((w) => !w.isClosed())));
 
   // Fragen an das System
   await s.goto(adresse + "#start");
@@ -102,9 +105,7 @@ async function bis(tun, sekunden, pause = 100) {
   await s.locator("#blatt").getByRole("button", { name: "Schließen" }).click();
   await bild("start");
 
-  // Aktien-Seite: Der eigene Kerzen-Chart läuft mit den echten Kursen weiter. Nachts, am Wochenende und an Feiertagen handelt niemand, dann zeigt er die letzten Kerzen
-  kind.stdin.write("handel\n");
-  const zu = await bis(async () => zeilen.find((z) => z.startsWith("HANDEL ")), 10) === "HANDEL zu";
+  // Aktien-Seite: Der eigene Kerzen-Chart läuft mit den echten Kursen weiter
   await s.goto(adresse + "#aktie=NVDA");
   const zeile = s.locator(".ganz .chart-zeile").first(), lesen = async () => (await zeile.innerText()).replace(/\s+/g, " ");
   const laeuft = await bis(async () => (await lesen()).startsWith("Live"), zu ? 8 : 45, 300), steht = await lesen().catch(() => "kein Chart");

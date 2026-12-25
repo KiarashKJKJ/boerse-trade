@@ -205,7 +205,7 @@ const lies = (text) => { const m = /([−+±]?)([\d.]+(?:,\d+)?)/.exec(text); re
 
   // Hätte dein Schein die letzten Quartalszahlen überlebt? Verglichen wird mit deinem Knock-out, so weit wie er gerade vom Kurs weg ist
   const sprung = s.locator("#inhalt details.klappe", { hasText: "Quartalszahlen" }), q = (await s.evaluate(() => Speicher.wert("kalender"))).q.NVDA, urteile = [];
-  const urteil = (preis) => { const gut = q.filter((z) => z[3] / 1000 > kauf.ko / preis - 1).length; return `Dein Long-Schein (Knock-out ${(100 * (1 - kauf.ko / preis)).toFixed(1).replace(".", ",")} % entfernt) hätte das nur ${gut}-mal von 8 überlebt.`; };
+  const urteil = (preis) => { const gut = q.filter((z) => z[3] / 1000 > kauf.ko / preis - 1).length; return `Dein Long-Schein (Knock-out ${(100 * (1 - kauf.ko / preis)).toFixed(1).replace(".", ",")} % entfernt) hätte das nur ${gut} von 8 Mal überlebt.`; };
   for (const preis of [144.5, 142]) {
     await neuerKurs(preis);
     urteile.push((await bis(async () => (await sprung.innerText()).replaceAll("\u00a0", " ").includes(urteil(preis)))) ? "ok" : `${urteil(preis)} / ${await sprung.innerText()}`);
@@ -334,9 +334,13 @@ const lies = (text) => { const m = /([−+±]?)([\d.]+(?:,\d+)?)/.exec(text); re
       if (ort === "aktie=AVGO") await knopf("150x").click(); // „+0,25 %“ sind die längsten Wörter auf den Knöpfen
       const eng = await s.evaluate((breite) => [...(document.documentElement.scrollWidth > breite ? ["Seite breiter als das Handy"] : []),
         ...[...document.querySelectorAll("#inhalt *")].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > breite + 1 || r.left < -1) && !e.closest(".licht"); }).map((e) => `${e.getAttribute("class") || e.tagName} ragt heraus`),
-        ...[...document.querySelectorAll(".wenn *, .waechter *, .handel *, .griffe *, .knoepfe *, .takte button")].filter((e) => e.clientWidth && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline" && !e.matches(".beispiel, .striche, .striche u")).map((e) => `${e.className || e.tagName} „${e.textContent.slice(0, 24)}“ abgeschnitten`),
+        ...[...document.querySelectorAll(".wenn *, .waechter *, .handel *, .griffe *, .knoepfe *, .takte button")].filter((e) => e.clientWidth && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline" && !e.matches(".beispiel, .striche")).map((e) => `${e.className || e.tagName} „${e.textContent.slice(0, 24)}“ abgeschnitten`),
         ...[...document.querySelectorAll(".wenn .takte button, .waechter .takte button")].filter((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length > 1; }).map((e) => `„${e.textContent}“ bricht um`),
-        ...[...document.querySelectorAll(".striche span")].flatMap((e, i, alle) => alle.slice(i + 1).filter((a) => { const [p, q] = [e, a].map((x) => x.getBoundingClientRect()); return p.right > q.left && q.right > p.left; }).map((a) => `„${e.textContent}“ über „${a.textContent}“`))], breite);
+        ...[...document.querySelectorAll(".striche span")].flatMap((e, i, alle) => alle.slice(i + 1).filter((a) => { const [p, q] = [e, a].map((x) => x.getBoundingClientRect()); return p.right > q.left - 5 && q.right > p.left - 5; }).map((a) => `„${e.textContent}“ klebt an „${a.textContent}“`)),
+        ...[...document.querySelectorAll(".striche u + span")].filter((e) => { // jedes Wort mitten unter seinem Strich, am Rand so weit daneben wie nötig
+          const [p, q, r] = [e, e.previousElementSibling, e.closest(".schieber")].map((x) => x.getBoundingClientRect()), daneben = (p.left + p.right - q.left - q.right) / 2;
+          return Math.abs(daneben) > 1.5 && !(daneben > 0 ? Math.abs(p.left - r.left) < 2 : Math.abs(p.right - r.right) < 2);
+        }).map((e) => `„${e.textContent}“ steht nicht bei seinem Strich`)], breite);
       if (eng.length) zuBreit.push(`${breite}/${schrift} ${ort.slice(0, 10)}: ${eng.slice(0, 6).join(", ")}`);
       await insBild(s.locator({ "aktie=NVDA": ".mein-kauf .waechter", "aktie=AVGO": ".wenn", mehr: ".waechter" }[ort] || "#inhalt .knoepfe").first());
       await bild(s, `kauf_schmal_${breite}_${schrift}_${ort.slice(0, 2)}${ort.slice(6, 8)}`);

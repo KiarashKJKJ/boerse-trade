@@ -112,7 +112,7 @@ const kurz = (tag) => `${tag.slice(8)}.${tag.slice(5, 7)}.`;
   const offen = await tz.innerText();
   pruefe("In der Zeile steht, wie weit der Kurs im Schnitt sprang, aufgeklappt jedes Quartal", /±6,7\s%\s+im Schnitt/.test(zugeklappt) && !/Am weitesten/.test(zugeklappt) && (await balken.count()) === 3
     && /Nach den letzten 3 Quartalszahlen ging es im Schnitt um 6,7\s% hoch oder runter\./.test(offen) && /Am weitesten ging es im April 2026: \+9,7\s%\./.test(offen) && /\+10\s+Apr\s+2026\s+−8\s+Jul\s+\+2\s+Okt/.test(offen)
-    && /Mit 30x Hebel wäre ein Schein bei Long 2-mal und bei Short einmal von 3 wertlos gewesen\./.test(offen), `${zugeklappt} | ${offen}`);
+    && /Mit 30x Hebel wäre ein Schein bei Long 2 von 3 Mal und bei Short 1 von 3 Mal wertlos gewesen\./.test(offen), `${zugeklappt} | ${offen}`);
   falsch = await falschGezeichnet(tz.locator(".sprung-chart"), daten.q.TSLA, [-1000 / 30, 1000 / 30]);
   pruefe("Balken, Striche und Knock-out-Linien sind genau so lang, wie die Zahlen es sagen", !falsch, falsch);
   const genau = () => tz.locator(".genau").innerText(), erklaerung = await genau();
