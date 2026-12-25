@@ -134,6 +134,13 @@ final class Installieren: XCTestCase {
             .compactMap { try? $0.snapshot().frame }.filter { $0.width > 0 }.map { CGPoint(x: $0.midX, y: $0.midY) }
     }
 
+    /// Womit beginnt die App? „Passt!“ heißt: noch leer, aber den Code kennt sie schon. „Stand jetzt“ heißt: fertig eingerichtet.
+    func beginnt(_ app: XCUIApplication, mit soll: String, _ was: String) {
+        let da = (finde([soll], in: app, frist: 90) ?? finde(["Passt!", "Willkommen!", "Stand jetzt"], in: app, frist: 5))?.name ?? "nichts davon"
+        print("SCHRITT \(da == soll ? "✅" : "❌") \(was): „\(da)“")
+        XCTAssertEqual(da, soll, was)
+    }
+
     // MARK: „Dein Schein“ mit Fingertipps, Tastatur und Zwischenablage
 
     /// Ein Textfeld der App, so wie es gerade dasteht.
@@ -337,15 +344,15 @@ final class Installieren: XCTestCase {
     }
 
     /// Wie bei allen, die die App schon haben: Sie liegt mit altem Symbol auf dem Home-Bildschirm und ist eingerichtet. Dann erscheint eine
-    /// Fassung mit neuem Symbol, und die App wird noch einmal hinzugefügt.
+    /// Fassung mit neuem Symbol, und die App wird noch einmal hinzugefügt. Zuletzt wird die alte gelöscht.
     func testNebenDerAltenApp() throws {
         continueAfterFailure = true
         let app = XCUIApplication(bundleIdentifier: "com.apple.webapp")
         oeffneLink()
         guard zumHomeBildschirm(), let alt = symbole().first else { return XCTFail("Altes Symbol fehlt") }
         antippen(alt)
-        guard tippe("Später", in: app, schritt: "Alte App einrichten", frist: 120) else { return XCTFail("Alte App") }
-        XCTAssertNotNil(finde(["Stand jetzt"], in: app, frist: 40), "Startseite der alten App")
+        _ = tippe("Später", in: app, schritt: "Alte App einrichten", frist: 120)
+        beginnt(app, mit: "Stand jetzt", "Die alte App ist eingerichtet")
         warte(3)
         app.terminate()
 
@@ -357,16 +364,35 @@ final class Installieren: XCTestCase {
         guard let neu = alle.first(where: { hypot($0.x - alt.x, $0.y - alt.y) > 20 }) else { return XCTFail("Kein zweites Symbol") }
         antippen(neu)
         print("SCHRITT ✅ Neues Symbol öffnen: „Signale“ bei \(Int(neu.x)), \(Int(neu.y))")
-        let beginn = finde(["Passt!", "Willkommen!", "Stand jetzt"], in: app, frist: 120)?.name ?? "nichts davon"
-        print("SCHRITT \(beginn == "Passt!" ? "✅" : "❌") Die neue App kennt den Code und beginnt leer: „\(beginn)“")
-        XCTAssertEqual(beginn, "Passt!")
+        beginnt(app, mit: "Passt!", "Die neue App ist leer und kennt den Code")
         foto("neue_app")
+        _ = tippe("Später", in: app, schritt: "Neue App einrichten")
+        beginnt(app, mit: "Stand jetzt", "Die neue App ist eingerichtet")
+        warte(3)
         app.terminate()
         warte(2)
         antippen(alt)
-        let noch = finde(["Stand jetzt", "Passt!", "Willkommen!"], in: app, frist: 120)?.name ?? "nichts davon"
-        print("SCHRITT \(noch == "Stand jetzt" ? "✅" : "❌") Die alte App ist noch eingerichtet: „\(noch)“")
-        XCTAssertEqual(noch, "Stand jetzt")
-        foto("alte_app")
+        beginnt(app, mit: "Stand jetzt", "Die alte App ist noch eingerichtet")
+        app.terminate()
+        warte(5)
+        foto("beide")
+
+        system.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: alt.x, dy: alt.y)).press(forDuration: 1.5)
+        warte(2)
+        foto("gedrueckt")
+        _ = tippe("App entfernen", "App löschen", "Web-App löschen", "Lesezeichen löschen", in: system, schritt: "Alte App löschen", frist: 10)
+        for _ in 1...2 {   // iOS fragt nach
+            warte(3)
+            foto("nachfrage")
+            guard let ja = finde(["Löschen", "App löschen"], in: system, frist: 6) else { break }
+            antippen(ja.mitte)
+            print("SCHRITT ✅ „\(ja.name)“ angetippt")
+        }
+        let uebrig = symbole()
+        print("SCHRITT \(uebrig.count == 1 ? "✅" : "❌") Symbole nach dem Löschen: \(uebrig.count)")
+        XCTAssertEqual(uebrig.count, 1)
+        antippen(uebrig.last ?? neu)
+        beginnt(app, mit: "Stand jetzt", "Die neue App ist auch ohne die alte noch eingerichtet")
+        foto("nur_noch_neu")
     }
 }
