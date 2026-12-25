@@ -13,8 +13,10 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
 from hilfen import BERLIN
+from PIL import Image
 
 from signal_system import push
 
@@ -378,6 +380,24 @@ def test_alle_dateien_da_und_eingetragen():
     for bild in m["icons"]:
         kopf = (APP / bild["src"]).read_bytes()[:24]
         assert f"{struct.unpack('>II', kopf[16:24])[0]}x{struct.unpack('>II', kopf[16:24])[1]}" == bild["sizes"]
+
+
+def test_logo_passt_auf_jedes_handy():
+    quellen = {p.name: p.read_text(encoding="utf-8") for p in (*APP.glob("*.js"), APP / "index.html", APP / "manifest.webmanifest")}
+    benutzt = {name for t in quellen.values() for name in re.findall(r"icons/([\w-]+\.png)", t)}
+    assert benutzt == {p.name for p in (APP / "icons").iterdir()}, "jede Datei wird gebraucht, und keine fehlt"
+
+    def bild(muster: str, datei: str) -> np.ndarray:
+        return np.asarray(Image.open(APP / "icons" / re.search(muster, quellen[datei])[1]).convert("RGBA"), dtype=int)
+
+    iphone = bild(r'apple-touch-icon" href="icons/([^"]+)"', "index.html")
+    assert iphone.shape[0] == iphone.shape[1] >= 180 and iphone[..., 3].min() == 255, "Durchsichtiges macht das iPhone schwarz"
+    android = bild(r'icons/([^"]+)", "sizes": "512x512", "type": "image/png", "purpose": "maskable"', "manifest.webmanifest")
+    y, x = np.indices(android.shape[:2]) - (len(android) - 1) / 2
+    assert android[..., 3].min() == 255 and android[np.hypot(x, y) > 0.4 * len(android)].max(axis=0)[:3].max() < 125, "Android schneidet einen Kreis aus. Außerhalb liegt nur Hintergrund"
+    for datei in ("sw.js", "app.js"):  # in der Statusleiste von Android zählt nur, was durchsichtig ist: Ein volles Bild wäre dort ein weißes Viereck
+        zeichen = bild(r'badge: "icons/([^"]+)"', datei)[..., 3]
+        assert zeichen[0, 0] == zeichen[-1, -1] == 0 and 0.15 < (zeichen > 200).mean() < 0.6
 
 
 def test_seite_laesst_nur_bekannte_adressen_zu(tmp_path):

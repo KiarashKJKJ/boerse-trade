@@ -32,7 +32,7 @@ function termine() {
 export function mitteilung(titel, text, ziel) {
   document.getElementById("mitteilung")?.remove();
   const zeile = (name, inhalt) => Object.assign(document.createElement(name), { textContent: inhalt });
-  const a = Object.assign(document.createElement("a"), { id: "mitteilung", href: ziel }), bild = Object.assign(document.createElement("img"), { src: "icons/icon-192.png", alt: "" }), inhalt = document.createElement("div");
+  const a = Object.assign(document.createElement("a"), { id: "mitteilung", href: ziel }), bild = Object.assign(document.createElement("img"), { src: "icons/ausbruch-256.png", alt: "" }), inhalt = document.createElement("div");
   inhalt.append(zeile("small", "SIGNALE · jetzt"), zeile("b", titel), zeile("p", text));
   a.append(bild, inhalt);
   a.addEventListener("click", () => a.remove());

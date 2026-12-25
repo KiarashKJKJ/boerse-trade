@@ -123,6 +123,11 @@ async function bis(tun, sekunden) {
     await oeffne("aktie=" + mitSprung[0]);
     pruefe(`Auf der Seite der Aktie: Knopf zu Trade Republic${wach ? " und „Was wäre wenn?“" : ""}`, await bis(async () => /traderepublic\.com\/instrument\/[A-Z]{2}\w{10}$/.test(await s.locator(".griffe a").getAttribute("href")) && (!wach || await s.locator(".wenn .schieber").isVisible()), 8));
   }
+  const logo = await s.evaluate(async () => {
+    const b = await createImageBitmap(await (await fetch(document.querySelector('link[rel="apple-touch-icon"]').href)).blob());
+    return `${b.width} × ${b.height}`;
+  }).catch(String);
+  pruefe("Das Logo für den Home-Bildschirm lädt", logo === "512 × 512", logo);
   const bereich = await s.evaluate(async () => (await navigator.serviceWorker?.getRegistration())?.scope || "");
   pruefe("Hintergrund-Teil für Mitteilungen eingerichtet", bereich === adresse, bereich);
   // Ein einzelner Relay darf ausfallen, dafür gibt es mehrere

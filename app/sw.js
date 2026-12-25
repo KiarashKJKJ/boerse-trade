@@ -5,7 +5,7 @@ importScripts("speicher.js");
 const VERSION = "__VERSION__";
 const DATEIEN = ["./", "stil.css", "app.js", "ansicht.js", "chart.js", "handel.js", "kalender.js", "kanal.js", "krypto.js", "kurse.js", "licht.js", "rechner.js", "rueckweg.js", "satz.js", "schein.js", "speicher.js",
   "spruenge.js", "symbole.js", "waechter.js",
-  "lib/secp256k1.js", "schrift/inter-tight.woff2", "korn.png", "manifest.webmanifest", "icons/icon-180.png", "icons/icon-192.png"];
+  "lib/secp256k1.js", "schrift/inter-tight.woff2", "korn.png", "manifest.webmanifest", "icons/ausbruch-256.png", "icons/ausbruch-zeichen.png"];
 const PFADE = new Map(DATEIEN.map((d) => [new URL(d, registration.scope).pathname, d]));
 
 self.addEventListener("install", (e) => e.waitUntil((async () => {
@@ -40,7 +40,7 @@ async function annehmen(e) {
     let d = null;
     try { d = e.data?.json(); } catch { /* unlesbar */ }
     n = d?.notification || { title: "Börsen-Signale", body: "Neue Meldung – tippe zum Öffnen." };
-    zeigen = self.registration.showNotification(n.title, { body: n.body, tag: n.tag, icon: "icons/icon-192.png", badge: "icons/icon-192.png", lang: "de",
+    zeigen = self.registration.showNotification(n.title, { body: n.body, tag: n.tag, icon: "icons/ausbruch-256.png", badge: "icons/ausbruch-zeichen.png", lang: "de",
       data: { url: n.navigate || "./", ...n.data } });
   }
   const daten = n.data || {};

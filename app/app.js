@@ -913,7 +913,7 @@ function ansichtInstallieren() {
 const codeKopieren = () => navigator.clipboard.writeText(LINKCODE).then(
   () => melde("Kopiert. Tippe in der neuen App auf „Kopierten Code einfügen“."), () => melde("Das Kopieren hat nicht geklappt."));
 
-const logo = () => el("img", { class: "logo", src: "icons/icon-192.png", alt: "", width: 84, height: 84 });
+const logo = () => el("img", { class: "logo", src: "icons/ausbruch-256.png", alt: "", width: 84, height: 84 });
 
 function ansichtCode() {
   const feld = el("input", { type: "text", id: "code", value: z.konfig ? "" : LINKCODE, name: "code", placeholder: "dein geheimer Code", autocapitalize: "none", autocorrect: "off", autocomplete: "off", spellcheck: "false", enterkeyhint: "go", "aria-describedby": "code-hilfe" });
@@ -1425,7 +1425,7 @@ function pushEinschalten(still = false) {
     await aboMerken(abo);
     const laut = !still || !z.still;
     if (laut) melde("✅ Mitteilungen sind an.");
-    if (laut) z.reg.showNotification("✅ Mitteilungen sind an", { body: "Ab jetzt kommen Signale, Alarme und News direkt hier an.", icon: "icons/icon-192.png", tag: "einrichtung", data: { url: "./#start" } }).catch(() => {});
+    if (laut) z.reg.showNotification("✅ Mitteilungen sind an", { body: "Ab jetzt kommen Signale, Alarme und News direkt hier an.", icon: "icons/ausbruch-256.png", badge: "icons/ausbruch-zeichen.png", tag: "einrichtung", data: { url: "./#start" } }).catch(() => {});
     neuZeichnen("abo");
     await hallo(!still || !z.angemeldet).catch(() => melde("Mitteilungen sind erlaubt. Die Anmeldung schicke ich ab, sobald du wieder online bist."));
   }).catch(async (e) => {

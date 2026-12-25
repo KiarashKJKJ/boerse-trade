@@ -122,6 +122,15 @@ def kurz(text: str) -> str:
     return "\n".join(zeilen)
 
 
+def symbol_ausschneiden(text: str, bilder: Path) -> None:
+    """Das neue Symbol auf dem Home-Bildschirm in voller Schärfe. Die anderen Bilder werden fürs Protokoll auf 400 Punkte Breite verkleinert."""
+    from PIL import Image
+    stelle, home = re.search(r"Neues Symbol öffnen: „[^“]*“ bei (\d+), (\d+)", text), next(iter(bilder.glob("*_home.png")), None)
+    if stelle and home:
+        x, y = (int(z) * 3 for z in stelle.groups())   # drei Bildpunkte je Punkt
+        Image.open(home).crop((x - 200, y - 200, x + 200, y + 200)).save(bilder / f"{home.stem}_symbol.png")
+
+
 def fahrt_zeigen(nachbau) -> None:
     print("Fahrtenschreiber (nur die ausgedachte Testseite):")
     print("\n".join(n["message"] for n in nachbau.nachrichten if n["topic"] == "fahrt")[-60000:], flush=True)
@@ -151,6 +160,7 @@ def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
             break
         print("Der Simulator war noch nicht bereit", flush=True)   # kam gar nicht bis zur App: noch ein Versuch
     print(kurz(text)[:60000])
+    symbol_ausschneiden(text, bilder)
     fahrt_zeigen(nachbau)
     if code_ende:
         print("Laufende Apps:\n" + "\n".join(z for z in simctl("spawn", kennung, "launchctl", "list").splitlines() if "UIKitApplication" in z))
