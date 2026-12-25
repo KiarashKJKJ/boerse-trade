@@ -2,7 +2,7 @@ import XCTest
 
 /// Macht im iPhone-Simulator genau das, was du auf dem Handy machst: Seite in Safari öffnen, zum Home-Bildschirm
 /// hinzufügen, öffnen, Mitteilungen erlauben, einen eigenen Kauf eintragen. Der Code steckt im Link und soll von selbst
-/// mitkommen. Von jedem Schritt gibt es ein Bild.
+/// mitkommen. Dazu das Gleiche auf einem Handy, das die App mit altem Symbol schon hat. Von jedem Schritt gibt es ein Bild.
 final class Installieren: XCTestCase {
     let umgebung = ProcessInfo.processInfo.environment
     let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
@@ -16,14 +16,18 @@ final class Installieren: XCTestCase {
 
     struct Fund { let name: String; let mitte: CGPoint }
 
-    /// Das Bild macht das Programm auf dem Mac (app_iphone.py), hier wird nur darum gebeten: Ist der Simulator gerade zu
-    /// langsam für ein Bild, würde der Test sonst abbrechen.
+    /// Etwas vom Programm auf dem Mac erledigen lassen (app_iphone.py): Es findet die Datei und löscht sie, wenn es fertig ist.
+    func bitte(_ datei: String, _ inhalt: String = "") {
+        let ort = URL(fileURLWithPath: umgebung["BILDER"]!).appendingPathComponent(datei)
+        try? Data(inhalt.utf8).write(to: ort, options: .atomic)
+        let ende = Date().addingTimeInterval(70)
+        while FileManager.default.fileExists(atPath: ort.path), Date() < ende { warte(0.3) }
+    }
+
+    /// Auch das Bild macht der Mac: Ist der Simulator gerade zu langsam für ein Bild, würde der Test sonst abbrechen.
     func foto(_ name: String) {
         nr += 1
-        let bitte = URL(fileURLWithPath: umgebung["BILDER"]!).appendingPathComponent("\(nr)_\(name).bitte")
-        try? Data().write(to: bitte)
-        let ende = Date().addingTimeInterval(70)
-        while FileManager.default.fileExists(atPath: bitte.path), Date() < ende { warte(0.3) }
+        bitte("\(nr)_\(name).bitte")
     }
 
     func warte(_ sekunden: TimeInterval) { Thread.sleep(forTimeInterval: sekunden) }
@@ -64,15 +68,73 @@ final class Installieren: XCTestCase {
         return false
     }
 
-    // MARK: „Dein Schein“ mit Fingertipps, Tastatur und Zwischenablage
-
-    /// Etwas in die Zwischenablage legen, als hättest du es in Trade Republic kopiert. Das macht das Programm auf dem Mac.
-    func kopiere(_ text: String) {
-        let bitte = URL(fileURLWithPath: umgebung["BILDER"]!).appendingPathComponent("zwischenablage.kopieren")
-        try? Data(text.utf8).write(to: bitte, options: .atomic)
-        let ende = Date().addingTimeInterval(70)
-        while FileManager.default.fileExists(atPath: bitte.path), Date() < ende { warte(0.3) }
+    func fehlt(_ was: String) -> Bool {
+        XCTFail(was)
+        return false
     }
+
+    // MARK: Auf den Home-Bildschirm
+
+    func oeffneLink() {
+        XCUIDevice.shared.system.open(URL(string: umgebung["ADRESSE"]!)!)
+        XCTAssertNotNil(finde(["Hol dir die App"], in: safari, frist: 180), "Seite nicht geladen")
+        warte(25)   // bis die Seite ganz fertig ist, sonst geht das Menü wieder zu
+        if let hinweis = finde(["Schließen", "Close"], in: safari, frist: 3) { antippen(hinweis.mitte) }
+        warte(2)
+        foto("safari")
+    }
+
+    /// In Safari: Teilen, „Zum Home-Bildschirm“, „Hinzufügen“. Danach ist der Home-Bildschirm zu sehen.
+    func zumHomeBildschirm() -> Bool {
+        if finde(["Teilen", "ShareButton"], in: safari, frist: 2) == nil {
+            guard tippe("Weitere", "MoreMenuButton", "More", in: safari, schritt: "Drei Punkte") else { return fehlt("Menü") }
+            warte(4)
+            foto("menue")
+        }
+        guard tippe("Teilen", "ShareButton", "Share", in: safari, schritt: "Teilen") else { return fehlt("Teilen") }
+        // Das Teilen-Menü lädt im Simulator sehr lange. Erst wenn es da ist, lässt es sich ganz nach oben ziehen.
+        _ = finde(["Kopieren", "Copy"], in: safari, frist: 240)
+        warte(8)
+        foto("teilen")
+        var gefunden: Fund?
+        for _ in 1...5 where gefunden == nil {
+            wischeHoch()
+            warte(6)
+            gefunden = finde(["Zum Home-Bildschirm", "Add to Home Screen"], in: safari, frist: 15)
+        }
+        foto("teilen_ganz")
+        guard let ziel = gefunden else {
+            print("SCHRITT ❌ Zum Home-Bildschirm: nicht gefunden. Zu sehen ist:\n\(safari.debugDescription)")
+            return fehlt("Zum Home-Bildschirm")
+        }
+        antippen(CGPoint(x: ziel.mitte.x, y: ziel.mitte.y + menueOben))
+        print("SCHRITT ✅ „\(ziel.name)“ angetippt")
+        warte(25)
+        foto("hinzufuegen")
+        // Auch hier ist nicht sicher, ab wo die Stellen zählen: erst wie angegeben tippen, und wenn der Knopf noch da ist, tiefer
+        for versatz in [0, menueOben] {
+            guard let knopf = finde(["Hinzufügen", "Add"], in: safari, frist: versatz == 0 ? 60 : 15) else {
+                if versatz > 0 { break }   // weg, also hat es geklappt
+                print("SCHRITT ❌ Hinzufügen: nicht gefunden. Zu sehen ist:\n\(safari.debugDescription)")
+                foto("fehlt_hinzufuegen")
+                return fehlt("Hinzufügen")
+            }
+            antippen(CGPoint(x: knopf.mitte.x, y: knopf.mitte.y + versatz))
+            print("SCHRITT ✅ „\(knopf.name)“ angetippt bei \(Int(knopf.mitte.x)), \(Int(knopf.mitte.y + versatz))")
+            warte(10)
+        }
+        warte(5)
+        foto("home")
+        return true
+    }
+
+    /// Wo die Symbole der App auf dem Home-Bildschirm liegen.
+    func symbole() -> [CGPoint] {
+        system.icons.matching(NSPredicate(format: "label ==[c] %@", "Signale")).allElementsBoundByIndex
+            .compactMap { try? $0.snapshot().frame }.filter { $0.width > 0 }.map { CGPoint(x: $0.midX, y: $0.midY) }
+    }
+
+    // MARK: „Dein Schein“ mit Fingertipps, Tastatur und Zwischenablage
 
     /// Ein Textfeld der App, so wie es gerade dasteht.
     func feld(_ name: String, in app: XCUIApplication, frist: TimeInterval = 20) -> XCUIElementSnapshot? {
@@ -171,7 +233,7 @@ final class Installieren: XCTestCase {
         antippen(CGPoint(x: nvidia.frame.midX, y: nvidia.frame.midY))
         warte(8)
         foto("aktie")
-        kopiere(long)
+        bitte("zwischenablage.kopieren", long)   // als hättest du sie in Trade Republic kopiert
         guard tippeImBild("Einfügen", in: app, schritt: "Einfügen") else { return }
         warte(3)
         foto("schein_einfuegen")
@@ -210,54 +272,10 @@ final class Installieren: XCTestCase {
 
     func testAufDenHomeBildschirm() throws {
         continueAfterFailure = true
-        XCUIDevice.shared.system.open(URL(string: umgebung["ADRESSE"]!)!)
-        XCTAssertNotNil(finde(["Hol dir die App"], in: safari, frist: 180), "Seite nicht geladen")
-        warte(25)   // bis die Seite ganz fertig ist, sonst geht das Menü wieder zu
-        if let hinweis = finde(["Schließen", "Close"], in: safari, frist: 3) { antippen(hinweis.mitte) }
-        warte(2)
-        foto("safari")
+        oeffneLink()
         _ = tippe("Code kopieren, falls die App danach fragt", in: safari, schritt: "Zur Sicherheit kopieren", frist: 10)
         warte(4)
-        if finde(["Teilen", "ShareButton"], in: safari, frist: 2) == nil {
-            guard tippe("Weitere", "MoreMenuButton", "More", in: safari, schritt: "Drei Punkte") else { return XCTFail("Menü") }
-            warte(4)
-            foto("menue")
-        }
-        guard tippe("Teilen", "ShareButton", "Share", in: safari, schritt: "Teilen") else { return XCTFail("Teilen") }
-        // Das Teilen-Menü lädt im Simulator sehr lange. Erst wenn es da ist, lässt es sich ganz nach oben ziehen.
-        _ = finde(["Kopieren", "Copy"], in: safari, frist: 240)
-        warte(8)
-        foto("teilen")
-        var gefunden: Fund?
-        for _ in 1...5 where gefunden == nil {
-            wischeHoch()
-            warte(6)
-            gefunden = finde(["Zum Home-Bildschirm", "Add to Home Screen"], in: safari, frist: 15)
-        }
-        foto("teilen_ganz")
-        guard let ziel = gefunden else {
-            print("SCHRITT ❌ Zum Home-Bildschirm: nicht gefunden. Zu sehen ist:\n\(safari.debugDescription)")
-            return XCTFail("Zum Home-Bildschirm")
-        }
-        antippen(CGPoint(x: ziel.mitte.x, y: ziel.mitte.y + menueOben))
-        print("SCHRITT ✅ „\(ziel.name)“ angetippt")
-        warte(25)
-        foto("hinzufuegen")
-        // Auch hier ist nicht sicher, ab wo die Stellen zählen: erst wie angegeben tippen, und wenn der Knopf noch da ist, tiefer
-        for versatz in [0, menueOben] {
-            guard let knopf = finde(["Hinzufügen", "Add"], in: safari, frist: versatz == 0 ? 60 : 15) else {
-                if versatz > 0 { break }   // weg, also hat es geklappt
-                print("SCHRITT ❌ Hinzufügen: nicht gefunden. Zu sehen ist:\n\(safari.debugDescription)")
-                foto("fehlt_hinzufuegen")
-                return XCTFail("Hinzufügen")
-            }
-            antippen(CGPoint(x: knopf.mitte.x, y: knopf.mitte.y + versatz))
-            print("SCHRITT ✅ „\(knopf.name)“ angetippt bei \(Int(knopf.mitte.x)), \(Int(knopf.mitte.y + versatz))")
-            warte(10)
-        }
-        warte(5)
-        foto("home")
-
+        guard zumHomeBildschirm() else { return }
         guard tippe("Signale", in: system, schritt: "Neues Symbol öffnen") else { return XCTFail("Symbol fehlt") }
         warte(20)
         foto("app_geoeffnet")
@@ -316,5 +334,39 @@ final class Installieren: XCTestCase {
         XCUIDevice.shared.press(.home)
         warte(3)
         foto("ende")
+    }
+
+    /// Wie bei allen, die die App schon haben: Sie liegt mit altem Symbol auf dem Home-Bildschirm und ist eingerichtet. Dann erscheint eine
+    /// Fassung mit neuem Symbol, und die App wird noch einmal hinzugefügt.
+    func testNebenDerAltenApp() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication(bundleIdentifier: "com.apple.webapp")
+        oeffneLink()
+        guard zumHomeBildschirm(), let alt = symbole().first else { return XCTFail("Altes Symbol fehlt") }
+        antippen(alt)
+        guard tippe("Später", in: app, schritt: "Alte App einrichten", frist: 120) else { return XCTFail("Alte App") }
+        XCTAssertNotNil(finde(["Stand jetzt"], in: app, frist: 40), "Startseite der alten App")
+        warte(3)
+        app.terminate()
+
+        bitte("fassung.neu")
+        oeffneLink()
+        guard zumHomeBildschirm() else { return }
+        let alle = symbole()
+        print("SCHRITT … Symbole der App auf dem Home-Bildschirm: \(alle.count)")
+        guard let neu = alle.first(where: { hypot($0.x - alt.x, $0.y - alt.y) > 20 }) else { return XCTFail("Kein zweites Symbol") }
+        antippen(neu)
+        print("SCHRITT ✅ Neues Symbol öffnen: „Signale“ bei \(Int(neu.x)), \(Int(neu.y))")
+        let beginn = finde(["Passt!", "Willkommen!", "Stand jetzt"], in: app, frist: 120)?.name ?? "nichts davon"
+        print("SCHRITT \(beginn == "Passt!" ? "✅" : "❌") Die neue App kennt den Code und beginnt leer: „\(beginn)“")
+        XCTAssertEqual(beginn, "Passt!")
+        foto("neue_app")
+        app.terminate()
+        warte(2)
+        antippen(alt)
+        let noch = finde(["Stand jetzt", "Passt!", "Willkommen!"], in: app, frist: 120)?.name ?? "nichts davon"
+        print("SCHRITT \(noch == "Stand jetzt" ? "✅" : "❌") Die alte App ist noch eingerichtet: „\(noch)“")
+        XCTAssertEqual(noch, "Stand jetzt")
+        foto("alte_app")
     }
 }

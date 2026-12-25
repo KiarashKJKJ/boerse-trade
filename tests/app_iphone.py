@@ -1,8 +1,9 @@
 """Probiert die App im iPhone-Simulator aus (läuft auf GitHub, braucht einen Mac mit Xcode und XcodeGen):
-ein Durchlauf in echtem Safari (app_selbstlauf.js) und das Einrichten wie auf dem Handy samt eigenem Kauf (iphone/Installieren.swift).
+ein Durchlauf in echtem Safari (app_selbstlauf.js), das Einrichten wie auf dem Handy samt eigenem Kauf und das neue Symbol auf einem Handy,
+das die App schon hat (beides iphone/Installieren.swift).
 
     python tests/app_iphone.py [Ordner für Bilder]
-    python tests/app_iphone.py bilder --teil=durchlauf     # nur das eine, oder --teil=einrichten
+    python tests/app_iphone.py bilder --teil=durchlauf     # nur das eine, oder --teil=einrichten, --teil=umstieg
     python tests/app_iphone.py --nur-server     # zum Ausprobieren ohne Mac: Adresse im Browser öffnen
 """
 from __future__ import annotations
@@ -17,6 +18,8 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_umgebung import OHNE_BOERSE, aufbauen  # noqa: E402
@@ -74,15 +77,18 @@ def selbstlauf(nachbau, foto) -> bool:
     return False
 
 
-def _test_laufen_lassen(kennung: str, ablage: str, bilder: Path, umgebung: dict[str, str]) -> tuple[int, str]:
+def _test_laufen_lassen(welcher: str, kennung: str, ablage: str, bilder: Path, umgebung: dict[str, str], neue_fassung) -> tuple[int, str]:
     """(Rückgabewert, Protokoll) – macht nebenbei die Bilder, um die der Test bittet."""
     protokoll = Path(ablage) / "protokoll.txt"
     with protokoll.open("w", encoding="utf-8") as ausgabe:
         test = subprocess.Popen(["xcodebuild", "test-without-building", "-project", "Installieren.xcodeproj", "-scheme", "Installieren",
-                                 "-destination", f"id={kennung}", "-derivedDataPath", ablage], cwd=PROJEKT, stdout=ausgabe, stderr=subprocess.STDOUT,
+                                 "-destination", f"id={kennung}", "-derivedDataPath", ablage, f"-only-testing:InstallierenTests/Installieren/{welcher}"], cwd=PROJEKT, stdout=ausgabe, stderr=subprocess.STDOUT,
                                 env={**os.environ, "TEST_RUNNER_BILDER": str(bilder.resolve()), **{f"TEST_RUNNER_{k}": v for k, v in umgebung.items()}})
         ende = time.monotonic() + 2100
         while test.poll() is None and time.monotonic() < ende:
+            if (wunsch := bilder / "fassung.neu").exists():     # jetzt soll die neue Fassung der App erscheinen
+                neue_fassung()
+                wunsch.unlink()
             if (kopie := bilder / "zwischenablage.kopieren").exists():     # der Test möchte etwas in die Zwischenablage legen
                 try:
                     r = subprocess.run(["xcrun", "simctl", "pbcopy", kennung], input=kopie.read_text(), text=True, capture_output=True, timeout=60)
@@ -122,13 +128,26 @@ def kurz(text: str) -> str:
     return "\n".join(zeilen)
 
 
-def symbol_ausschneiden(text: str, bilder: Path) -> None:
-    """Das neue Symbol auf dem Home-Bildschirm in voller Schärfe. Die anderen Bilder werden fürs Protokoll auf 400 Punkte Breite verkleinert."""
-    from PIL import Image
-    stelle, home = re.search(r"Neues Symbol öffnen: „[^“]*“ bei (\d+), (\d+)", text), next(iter(bilder.glob("*_home.png")), None)
-    if stelle and home:
-        x, y = (int(z) * 3 for z in stelle.groups())   # drei Bildpunkte je Punkt
-        Image.open(home).crop((x - 200, y - 200, x + 200, y + 200)).save(bilder / f"{home.stem}_symbol.png")
+def alte_fassung(seite: Path):
+    """Legt zuerst eine alte Fassung der App mit rotem Symbol auf den Server. Gibt zurück, womit danach die neue erscheint."""
+    Image.new("RGB", (180, 180), (255, 0, 0)).save(seite / "icons" / "alt.png")
+    neu = {name: (seite / name).read_text(encoding="utf-8") for name in ("index.html", "sw.js")}
+    (seite / "index.html").write_text(re.sub(r'(rel="apple-touch-icon" href=")[^"]+', r"\1icons/alt.png", neu["index.html"]), encoding="utf-8")
+    (seite / "sw.js").write_text(neu["sw.js"].replace('VERSION = "', 'VERSION = "alt-'), encoding="utf-8")
+    return lambda: [(seite / name).write_text(text, encoding="utf-8") for name, text in neu.items()]
+
+
+def neues_symbol(text: str, bilder: Path) -> bool:
+    """Ist es wirklich das neue und nicht das rote? Dazu ein Bild davon in voller Schärfe, denn die anderen werden fürs Protokoll verkleinert."""
+    stelle, home = re.search(r"Neues Symbol öffnen: „[^“]*“ bei (\d+), (\d+)", text), max(bilder.glob("*_home.png"), default=None)
+    if not (stelle and home):
+        return False
+    x, y = (int(z) * 3 for z in stelle.groups())   # drei Bildpunkte je Punkt
+    symbol = Image.open(home).convert("RGB").crop((x - 200, y - 200, x + 200, y + 200))
+    symbol.save(bilder / f"{home.stem}_symbol.png")
+    r, g, _ = symbol.crop((140, 140, 260, 260)).resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
+    print("SCHRITT ❌ Noch das alte Symbol" if r > 150 and g < 80 else "SCHRITT ✅ Es ist das neue Symbol")
+    return not (r > 150 and g < 80)
 
 
 def fahrt_zeigen(nachbau) -> None:
@@ -136,12 +155,14 @@ def fahrt_zeigen(nachbau) -> None:
     print("\n".join(n["message"] for n in nachbau.nachrichten if n["topic"] == "fahrt")[-60000:], flush=True)
 
 
-def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
-    """Link mit Code öffnen, zum Home-Bildschirm hinzufügen, von dort starten, Mitteilungen erlauben, einen Kauf eintragen."""
+def einrichten(kennung: str, ablage: str, bilder: Path, umstieg: bool) -> bool:
+    """Link mit Code öffnen, zum Home-Bildschirm hinzufügen, von dort starten, Mitteilungen erlauben, einen Kauf eintragen. Oder der Umstieg:
+    Das Handy hat die App schon, dann erscheint eine Fassung mit neuem Symbol."""
     stelle, zertifikat = zertifikate(RECHNER, Path(ablage))
     simctl("keychain", kennung, "add-root-cert", str(stelle))
     adresse, code, befehl, nachbau = aufbauen(rechner=RECHNER, zertifikat=zertifikat, vorspann=OHNE_BOERSE + SCHREIBER)
     print(f"Testseite: {adresse}", flush=True)
+    neue_fassung = alte_fassung(nachbau.ordner) if umstieg else None
 
     def wach():     # ohne frischen Stand denkt die App nach sieben Minuten, das System schläft
         while True:
@@ -155,18 +176,19 @@ def einrichten(kennung: str, ablage: str, bilder: Path) -> bool:
         print("Safari braucht lange zum Starten")
     time.sleep(60)
     for _ in range(2):
-        code_ende, text = _test_laufen_lassen(kennung, ablage, bilder, {"ADRESSE": f"{adresse}#code={code}", "CODE": code})
+        code_ende, text = _test_laufen_lassen("testNebenDerAltenApp" if umstieg else "testAufDenHomeBildschirm", kennung, ablage, bilder,
+                                              {"ADRESSE": f"{adresse}#code={code}", "CODE": code}, neue_fassung)
         if "failed to initialize for UI testing" not in text:
             break
         print("Der Simulator war noch nicht bereit", flush=True)   # kam gar nicht bis zur App: noch ein Versuch
     print(kurz(text)[:60000])
-    symbol_ausschneiden(text, bilder)
+    symbol = neues_symbol(text, bilder)
     fahrt_zeigen(nachbau)
     if code_ende:
         print("Laufende Apps:\n" + "\n".join(z for z in simctl("spawn", kennung, "launchctl", "list").splitlines() if "UIKitApplication" in z))
         if "SCHRITT" not in text:
             print(text[-3000:])
-    return code_ende == 0
+    return code_ende == 0 and symbol
 
 
 def main() -> int:
@@ -193,13 +215,13 @@ def main() -> int:
         print(f"Test gebaut nach {time.monotonic() - t0:.0f} s" if not bau.returncode else "❌ Test lässt sich nicht bauen:\n" + ausgabe[-3000:], flush=True)
     simctl("status_bar", kennung, "override", "--time", "17:05", "--batteryState", "charged", "--batteryLevel", "100")
     simctl("ui", kennung, "appearance", "dark")
-    if teil != "einrichten":
+    if teil in ("", "durchlauf"):
         simctl("openurl", kennung, adresse)
         gut = selbstlauf(nachbau, lambda name: simctl("io", kennung, "screenshot", "--type=png", str(bilder / f"{name}.png")))
         print("Durchlauf in Safari", "bestanden" if gut else "NICHT bestanden", f"({time.monotonic() - t0:.0f} s)", flush=True)
         fahrt_zeigen(nachbau)
     if bau:
-        fertig = not bau.returncode and einrichten(kennung, ablage, bilder)
+        fertig = not bau.returncode and einrichten(kennung, ablage, bilder, umstieg=teil == "umstieg")
         print("Einrichten auf dem Home-Bildschirm", "bestanden" if fertig else "NICHT bestanden", f"({time.monotonic() - t0:.0f} s)")
         gut = gut and fertig
     return 0 if gut else 1

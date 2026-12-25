@@ -165,7 +165,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        teil: [durchlauf, einrichten]   # beides gleichzeitig: halbe Wartezeit
+        teil: [durchlauf, einrichten, umstieg]   # gleichzeitig: ein Drittel der Wartezeit
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -174,13 +174,13 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - name: XcodeGen (feste Version, Prüfsumme kontrolliert)
-        if: matrix.teil == 'einrichten'
+        if: matrix.teil != 'durchlauf'
         run: |
           curl -sSfL --retry 8 --retry-delay 5 --retry-all-errors -o "$RUNNER_TEMP/xg.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xg.zip" | shasum -a 256 -c
           unzip -q "$RUNNER_TEMP/xg.zip" -d "$RUNNER_TEMP" && echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Rechnername für die https-Adresse im Test
-        if: matrix.teil == 'einrichten'
+        if: matrix.teil != 'durchlauf'
         run: echo "127.0.0.1 signale.example.com" | sudo tee -a /etc/hosts
       - run: mkdir bilder && python -u tests/app_iphone.py bilder --teil=${{ matrix.teil }}
       - name: Bilder ins Protokoll
