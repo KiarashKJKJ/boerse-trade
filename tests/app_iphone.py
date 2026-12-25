@@ -246,12 +246,15 @@ def main() -> int:
     deutsch(kennung)
     ablage = tempfile.mkdtemp(prefix="xcode-")
     if teil != "durchlauf":
-        bau = subprocess.Popen(f"xcodegen generate --quiet && xcodebuild build-for-testing -quiet -project Installieren.xcodeproj -scheme Installieren "
+        bau = subprocess.Popen(f"nice -n 15 xcodegen generate --quiet && nice -n 15 xcodebuild build-for-testing -quiet -project Installieren.xcodeproj -scheme Installieren "
                                f"-destination id={kennung} -derivedDataPath {ablage}", shell=True, cwd=PROJEKT, text=True,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     entlasten(kennung, gestartet=False)
     simctl("boot", kennung)
-    simctl("bootstatus", kennung, "-b", frist=600)
+    try:
+        simctl("bootstatus", kennung, "-b", frist=1500)    # auf langsamen Macs dauert der erste Start 6 bis über 10 Minuten
+    except subprocess.TimeoutExpired:
+        sys.exit(f"❌ {name} ist nach {time.monotonic() - t0:.0f} s noch nicht gestartet, Last {os.getloadavg()[0]:.0f}: Zeit abgelaufen")
     print(f"{name} gestartet nach {time.monotonic() - t0:.0f} s, Last {os.getloadavg()[0]:.0f}", flush=True)
     entlasten(kennung, gestartet=True)
     if bau:
