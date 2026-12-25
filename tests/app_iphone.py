@@ -55,6 +55,30 @@ def deutsch(kennung: str) -> None:
     datei.write_bytes(plistlib.dumps({**alt, "AppleLanguages": ["de-DE"], "AppleLocale": "de_DE"}, fmt=plistlib.FMT_BINARY))
 
 
+# Was der Test nicht braucht, den Mac aber beschäftigt. Vor allem Apples Mitteilungsdienst: Auf den Macs von GitHub bekommt er keine Verbindung,
+# versucht es ohne Pause und schreibt dabei so viel mit, dass für Safari kaum etwas übrig bleibt. Anmelden könnte er die App dort ohnehin nicht.
+UNNOETIG = ("com.apple.apsd", "com.apple.amsengagementd", "com.apple.mediaanalysisd", "com.apple.photoanalysisd", "com.apple.triald")
+
+
+def entlasten(kennung: str, gestartet: bool) -> None:
+    """Diese Dienste im Simulator abstellen: vor dem Start in seiner Liste, danach noch einmal bei ihm selbst, falls sie trotzdem laufen."""
+    if gestartet:
+        liste = [z.split("\t") for z in simctl("spawn", kennung, "launchctl", "list").splitlines()]
+        laufen = [z[-1] for z in liste if z[-1] in UNNOETIG and z[0].isdigit()]
+        print("Unnötige Dienste:", ", ".join(laufen) or "alle aus", flush=True)
+        for dienst in laufen:
+            for befehl in ("disable", "bootout"):
+                simctl("spawn", kennung, "launchctl", befehl, f"system/{dienst}")
+        return
+    try:
+        datei = Path(f"/private/var/tmp/com.apple.CoreSimulator.SimDevice.{kennung}/disabled.plist")
+        datei.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        alt = plistlib.loads(datei.read_bytes()) if datei.exists() else {}
+        datei.write_bytes(plistlib.dumps({**alt, **dict.fromkeys(UNNOETIG, True)}))
+    except OSError as e:
+        print(f"Dienste lassen sich vor dem Start nicht abstellen: {e}")
+
+
 def selbstlauf(nachbau, foto) -> bool:
     """Die Seite spielt sich selbst durch und meldet, was sie dabei sieht."""
     gelesen, gut, ende = 0, True, time.monotonic() + 540
@@ -198,6 +222,7 @@ def einrichten(kennung: str, ablage: str, bilder: Path, umstieg: bool) -> bool:
             break
         print("Der Simulator war noch nicht bereit", flush=True)   # kam gar nicht bis zur App: noch ein Versuch
     print(kurz(text)[:60000])
+    print(f"Last am Ende: {os.getloadavg()[0]:.0f}")
     symbol = neues_symbol(text, bilder)
     fahrt_zeigen(nachbau)
     if code_ende:
@@ -224,12 +249,14 @@ def main() -> int:
         bau = subprocess.Popen(f"xcodegen generate --quiet && xcodebuild build-for-testing -quiet -project Installieren.xcodeproj -scheme Installieren "
                                f"-destination id={kennung} -derivedDataPath {ablage}", shell=True, cwd=PROJEKT, text=True,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    entlasten(kennung, gestartet=False)
     simctl("boot", kennung)
     simctl("bootstatus", kennung, "-b", frist=600)
-    print(f"{name} gestartet nach {time.monotonic() - t0:.0f} s", flush=True)
+    print(f"{name} gestartet nach {time.monotonic() - t0:.0f} s, Last {os.getloadavg()[0]:.0f}", flush=True)
+    entlasten(kennung, gestartet=True)
     if bau:
         ausgabe = bau.communicate(timeout=900)[0]     # erst fertig bauen: beides zugleich bremst den Simulator aus
-        print(f"Test gebaut nach {time.monotonic() - t0:.0f} s" if not bau.returncode else "❌ Test lässt sich nicht bauen:\n" + ausgabe[-3000:], flush=True)
+        print(f"Test gebaut nach {time.monotonic() - t0:.0f} s, Last {os.getloadavg()[0]:.0f}" if not bau.returncode else "❌ Test lässt sich nicht bauen:\n" + ausgabe[-3000:], flush=True)
     simctl("status_bar", kennung, "override", "--time", "17:05", "--batteryState", "charged", "--batteryLevel", "100")
     simctl("ui", kennung, "appearance", "dark")
     if teil in ("", "durchlauf"):

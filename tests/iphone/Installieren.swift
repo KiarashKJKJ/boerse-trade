@@ -112,14 +112,14 @@ final class Installieren: XCTestCase {
         system.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bild.midX, dy: bild.height - 58)).press(forDuration: 1.2)
     }
 
-    /// „Zum Home-Bildschirm“ im Teilen-Menü. Dafür wird das Menü aufgezogen, weitergeschoben und nötigenfalls „Mehr anzeigen“ angetippt.
+    /// „Zum Home-Bildschirm“ im Teilen-Menü. Dafür wird das Menü aufgezogen und weitergeschoben. Hilft das nicht, wird „Mehr anzeigen“ angetippt.
     func eintrag() -> Fund? {
-        for _ in 1...6 {
+        for versuch in 1...5 {
             wischeHoch()
             warte(6)
             if let fund = finde(["Zum Home-Bildschirm", "Add to Home Screen"], in: safari, frist: 15) {
                 if fund.mitte.y + menueOben < bild.height - 40 { return fund }   // sonst steht es noch unter dem Rand
-            } else if let mehr = finde(["Mehr anzeigen", "View More"], in: safari, frist: 1) {
+            } else if versuch > 2, let mehr = finde(["Mehr anzeigen", "View More"], in: safari, frist: 1) {
                 antippen(CGPoint(x: mehr.mitte.x, y: mehr.mitte.y + menueOben))
                 print("SCHRITT … „\(mehr.name)“ angetippt")
                 warte(4)
@@ -152,20 +152,32 @@ final class Installieren: XCTestCase {
         return false
     }
 
-    /// In Safari: Teilen, „Zum Home-Bildschirm“, „Hinzufügen“. Danach ist der Home-Bildschirm zu sehen.
-    func zumHomeBildschirm() -> Bool {
+    /// Das Teilen-Menü öffnen, ganz aufziehen und den Eintrag „Zum Home-Bildschirm“ suchen.
+    func teilenMenue() -> Fund? {
         if finde(["Teilen", "ShareButton"], in: safari, frist: 2) == nil {
             menueOeffnen()
             warte(4)
             foto("menue")
         }
-        guard tippe("Teilen", "ShareButton", "Share", in: safari, schritt: "Teilen") else { return fehlt("Teilen") }
+        guard tippe("Teilen", "ShareButton", "Share", in: safari, schritt: "Teilen") else { return nil }
         // Das Teilen-Menü lädt im Simulator sehr lange. Erst wenn es da ist, lässt es sich ganz nach oben ziehen.
         _ = finde(["Kopieren", "Copy"], in: safari, frist: 240)
         warte(8)
         foto("teilen")
         let gefunden = eintrag()
         foto("teilen_ganz")
+        return gefunden
+    }
+
+    /// In Safari: Teilen, „Zum Home-Bildschirm“, „Hinzufügen“. Danach ist der Home-Bildschirm zu sehen.
+    func zumHomeBildschirm() -> Bool {
+        var gefunden = teilenMenue()
+        for _ in 1...2 where gefunden == nil {
+            print("SCHRITT … Im Teilen-Menü nichts gefunden. Safari noch einmal neu öffnen")
+            safari.terminate()
+            oeffneLink()
+            gefunden = teilenMenue()
+        }
         guard let ziel = gefunden else {
             print("SCHRITT ❌ Zum Home-Bildschirm: nicht gefunden. Zu sehen ist:\n\(safari.debugDescription)")
             return fehlt("Zum Home-Bildschirm")
