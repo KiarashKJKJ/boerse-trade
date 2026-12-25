@@ -33,7 +33,7 @@ from .bilder import HOCH, RUNTER, Linie, Marke
 from .claude_news import ClaudeAnalyse
 from .config import ordner, regionen, schwerpunkt
 from .data import KeineDaten, lade_kurse
-from .eilnews import NewsGedaechtnis, aehnlich, aktuelle_lage, betroffen, einordnen, serioes
+from .eilnews import NewsGedaechtnis, aehnlich, aktuelle_lage, betroffen, einordnen, einordnungen, serioes
 from .indicators import berechne_alle
 from .intraday import ausserboerslich, kennzahlen, lade_intraday
 from .kalender import Kalender
@@ -52,6 +52,7 @@ from .sentiment import bewerte_titel
 from .sofort import handelsphase, seit_wort, Sofort, termine_titel
 from .tageslauf import INDEX_NAMEN, fuehre_tageslauf, lade_kalender, naechster_handelstag, termine_text
 from .tiefenanalyse import tiefenanalyse
+from .trump import Beitrag
 
 BERLIN = ZoneInfo("Europe/Berlin")
 WT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
@@ -679,9 +680,12 @@ class LiveEngine(Sofort, Bedienung):
         auf = us_eroeffnung_berlin(jetzt)
         gewarnt = self.zustand["gewarnt"]
         minuten = (jetzt - auf).total_seconds() / 60
-        if -30 <= minuten < 0 and "us|vorab" not in gewarnt:
+        if 2 <= minuten < 60 and "us|kurse" not in gewarnt:
+            gewarnt.append("us|kurse")
+            self._stand_sofort = True  # jetzt stehen die Eröffnungskurse fest: gleich an die App, für „Seit dem Start“
+        if -float(self.cfg["live"].get("us_vorab_minuten", 15)) <= minuten < 0 and "us|vorab" not in gewarnt:
             gewarnt.append("us|vorab")
-            self.senden(self._us_vorab_text(jetzt, auf), art="start", liste=self._uebersicht(jetzt, "Vor dem US-Start"))
+            self.senden(self._us_vorab_text(jetzt, auf), art="start", liste=self._uebersicht(jetzt, "Vor dem US-Start"), daten=self._boersenzeiten(jetzt))
         elif 1 <= minuten < 60 and "us|start" not in gewarnt:
             ik = self._intraday(self.cfg["markt"]["indizes"].get("US", "^GSPC"), jetzt)
             if ik is None:
@@ -694,7 +698,7 @@ class LiveEngine(Sofort, Bedienung):
             sym = self.cfg["markt"].get("nasdaq", "^IXIC")
             nasdaq = self._intraday(sym, jetzt) if sym else None
             self.senden(self._us_start_text(auf, ik, nasdaq, aktien), art="start",
-                        liste=self._uebersicht(jetzt, "So startet die US-Börse"))
+                        liste=self._uebersicht(jetzt, "So startet die US-Börse"), daten=self._boersenzeiten(jetzt))
 
     # ------------------------------------------------------------ Börsenstart der Schwerpunkt-Werte
     def _start_einstellung(self, jetzt: datetime) -> tuple[dict, dict, float] | None:
@@ -908,7 +912,8 @@ class LiveEngine(Sofort, Bedienung):
                 + f" · {satz or 'noch kein Kaufsignal'}")
 
     def _us_vorab_text(self, jetzt: datetime, auf: datetime) -> str:
-        z = [f"🇺🇸 Gleich {auf:%H:%M} Uhr: US-Börsen öffnen (Nasdaq, NYSE)"]
+        gross = [b for b in self._bewegt()[:5] if abs(b[2]) >= 0.005]
+        z = [f"🇺🇸 Um {auf:%H:%M} startet die US-Börse: {' · '.join(f'{n} {_pm_prozent(v)}' for _, n, v in gross[:2]) or 'vorbörslich bisher ruhig'}"]
         if hinweis := handel_hinweis(jetzt):
             z.append(hinweis)
         try:
@@ -924,7 +929,7 @@ class LiveEngine(Sofort, Bedienung):
             z.append(f"Nasdaq 100 {_pm_prozent(v)} seit US-Schluss → {stimmung}")
         except (KeineDaten, KeyError, TypeError, ZeroDivisionError):
             z.append("Nasdaq gerade nicht abrufbar.")
-        if gross := [b for b in self._bewegt()[:5] if abs(b[2]) >= 0.005]:
+        if gross:
             z.append("🌅 Vorbörslich: " + " · ".join(f"{n} {_pm_prozent(v)}" for _, n, v in gross))
         if self.ticker is not None:
             lage = [x for x in aktuelle_lage(self.ticker.quellen, self.cfg["watchlist"], 18, 1, jetzt=jetzt) if x[2].wirkung]
@@ -1519,14 +1524,16 @@ class LiveEngine(Sofort, Bedienung):
         for m in self.ticker.letzte(minuten):
             aktie = next(iter(betroffen(m.titel, self.cfg["watchlist"])), None)
             e = einordnen(m, aktie)
+            if isinstance(m, Beitrag):
+                aktie, e = next(iter(einordnungen(m, self.cfg["watchlist"])), (None, None))
             if e is not None and e.wirkung and e.klasse not in ("Neues Produkt", "Kurs bewegt sich") and (serioes(m.quelle) or e.wirkung >= 3) \
                     and not (aktie and aktie["symbol"] in ohne):
                 treffer.append((e.wirkung, m, e, aktie))
         for _, m, e, aktie in sorted(treffer, key=lambda x: (x[0], x[1].zeit), reverse=True):
             symbol = aktie["symbol"] if aktie else "_MARKT"
-            if len(zeilen) >= anzahl or any(aehnlich(m.titel, t) for t in schon) or self._gedaechtnis.bekannt(m.titel, symbol, e.klasse, jetzt, e.wirkung):
+            if len(zeilen) >= anzahl or any(aehnlich(m.merktext, t) for t in schon) or self._gedaechtnis.bekannt(m.merktext, symbol, e.klasse, jetzt, e.wirkung):
                 continue
-            schon.append(m.titel)
+            schon.append(m.merktext)
             zeilen.append(self._news_zeile(symbol, m, e, jetzt))
         return zeilen
 
@@ -1747,6 +1754,8 @@ class LiveEngine(Sofort, Bedienung):
         """„📉 Nvidia (vorbörslich −1,2 %) – Exportregeln und Verbote: House passes … (CNBC, 14:05)“ – das Thema auf
         Deutsch, weil die schnellen Quellen fast alle englisch schreiben."""
         zeichen = "📈" if e.stimmung > 0.15 else "📉" if e.stimmung < -0.15 else "•"
+        if isinstance(m, Beitrag):  # „Trump droht mit Zöllen: 100 % auf China“ sagt schon alles
+            return f"{zeichen} {m.merktext} ({m.quelle}, {m.zeit.astimezone(BERLIN):%H:%M})"
         name = "Markt" if symbol == "_MARKT" else self.namen.get(symbol, symbol)
         bewegung = self._tagesbewegung(symbol, jetzt) if symbol != "_MARKT" else None
         klammer = f" ({seit_wort(jetzt)} {_pm_prozent(bewegung[1])})" if bewegung else ""

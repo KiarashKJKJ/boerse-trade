@@ -205,10 +205,12 @@ geprüft, alles Übrige einmal pro Minute.
 | 🌍 US-Zahlen | Sobald sie da sind: Wert, Prognose, letzter Wert und ob das für Aktien eher gut oder schlecht ist. Drei Minuten später die Reaktion des Marktes, falls es eine gibt |
 | 📅 Vor den Zahlen schließen | Quartalszahlen morgen früh oder heute Abend |
 | 🔔 Gewinn-Wächter | Nur zu Käufen, die du in der App eingetragen hast: Du warst gut im Plus, und ein Teil davon ist schon wieder weg |
+| 🇺🇸 Trump-Alarm | Postet Donald Trump etwas zu Zöllen, Chips, der Notenbank oder zu deinen Aktien: sofort, mit Wortlaut, deutscher Überschrift und der Bewegung des Nasdaq seitdem. Alles andere von ihm bleibt draußen |
 | 📈 Marktupdate | Stündlich: Indizes, stärkste und schwächste Aktien, was kurz vor einem Signal steht |
-| 🇺🇸 US-Start | 15:00 Uhr Ausblick, danach die Start-Bilanz mit den Auslöse-Kursen |
+| 🇺🇸 US-Start | 15 Minuten vorher der Ausblick, in der App mit Countdown und Rangliste, danach die Start-Bilanz mit den Auslöse-Kursen |
 | 👀 Gleich interessant | Ein Einstieg steht kurz bevor |
 | 🌙 Bilanz | Abends 21:40 Uhr, freitags mit Wochenbilanz und Terminen der nächsten Woche |
+| 🗓 Wochen-Vorschau | Sonntags ab 18 Uhr: jeder Tag der neuen Börsenwoche mit seinen Terminen, die letzte Woche und die Nachrichten vom Wochenende |
 
 ### Wann kommt „JETZT LONG KAUFEN“?
 
@@ -416,6 +418,10 @@ Steht bei einer Mitteilung **„Möglicherweise Spam“**, ist das der Filter vo
   Live-Kurse in eingebauten Charts verlangen die Börsen Geld von jeder einzelnen Website. Zum Feierabend legt das System
   von jeder Aktie die Charts in die App, damit sie auch nachts da sind (öffne die App dafür bis zum nächsten Vormittag
   einmal). Nur wenn ein eigener Chart fehlt, springt TradingView ein.
+- *Börsenstart live:* Ab 15 Minuten vor dem US-Start steht auf der Startseite ein Countdown. Antippen zeigt, welche Aktien schon vorher stark
+  laufen. Ab 15:30 Uhr ordnet sich die Rangliste neu: Jetzt zählt jede Aktie ab ihrem ersten Kurs, und wer die Richtung wechselt, ist
+  markiert. Den Rest des Tages findest du sie unter „Aktien“.
+- *Sonntags-Vorschau:* Die Meldung von Sonntagabend zeigt die fünf Tage der neuen Woche als Streifen. Einen Tag antippen führt zu seinen Terminen.
 - *Kalender:* gut drei Monate voraus stehen dort Quartalszahlen, Zinsentscheide, Inflation und Arbeitsmarkt sowie die Tage, an
   denen Börsen oder Trade Republic wahrscheinlich zu haben oder früher schließen. Tag oder Termin antippen zeigt mehr. Die nächsten
   Termine stehen auch auf der Startseite, die nächsten Zahlen auf der Seite der Aktie. Er liegt zwei Wochen lang auf den Relays
@@ -576,6 +582,12 @@ langlebige Güter beim Census Bureau, Inflation (CPI), Erzeugerpreise und Arbeit
 nur in den ersten vier Minuten nach dem Termin, dafür alle 3 bis 11 Sekunden. Fällt ein Nachrichtendienst aus, kommen diese
 Zahlen trotzdem. Nennt eine Schlagzeile nur den neuen Wert, kommen Prognose und letzter Wert aus dem Wirtschaftskalender.
 
+**Beiträge von Donald Trump** (`signal_system/trump.py`): Truth Social selbst hat keine öffentliche Schnittstelle. Das System liest deshalb
+zwei Konten auf Bluesky, die seine Beiträge spiegeln (über die offizielle, freie Schnittstelle von Bluesky), und das Archiv
+[trumpstruth.org](https://trumpstruth.org) von Defending Democracy Together. Gemeldet wird nur, was Kurse bewegt, denn er postet oft mehr als 20 Mal
+am Tag. Die Überschrift ist nach festen Regeln übersetzt, darunter steht der englische Wortlaut. Nachts und am Wochenende schläft
+das System: Was dann kommt, steht im Überblick um 7:45 Uhr oder in der Vorschau am Sonntag.
+
 investingLive brachte Neues erst nach Stunden und wird nur nebenbei gefragt. Die allgemeine Google-News-Suche hinkt 3 bis 16 Stunden hinterher und dient
 nur noch für den Tagesbericht. Welche Quelle wie schnell ist, misst **Run workflow → quellentest**.
 
@@ -678,7 +690,7 @@ Startet nach einem Absturz oder Neustart von selbst wieder.
    (beides Abschnitt 6).
 5. **Actions → Börsen-Signale → Run workflow.** Ab dann läuft alles von selbst: Mo–Fr von 6:30 bis 22:20 Uhr.
    Ein Lauf dauert rund 2 Stunden (rund um den US-Start bis zu 5, damit dort keine Pause entsteht) und startet
-   dann den nächsten. Beim Wechsel ist knapp eine Minute Pause. Sonntags läuft der Backtest.
+   dann den nächsten. Beim Wechsel ist knapp eine Minute Pause. Sonntags läuft der Backtest, abends kommt die Wochen-Vorschau.
 
 Klappt etwas nicht, im Repository unter **Actions** den letzten Lauf öffnen: „Benachrichtigung
 prüfen“ zeigt, wohin die Meldungen gehen. Bericht sofort: **Actions → Börsen-Signale → Run
@@ -764,11 +776,13 @@ node tests/app_einrichten.cjs chromium bilder/   # Link, Installieren, Mitteilun
 node tests/app_browser.cjs chromium bilder/      # danach die App im Browser durchspielen, mit Bildschirmfotos
 node tests/app_kalender.cjs chromium bilder/     # der Kalender: blättern, wischen, filtern, neue Termine, Sprünge nach Zahlen, ohne Netz
 node tests/app_kauf.cjs chromium bilder/         # „Was wäre wenn?“, Gewinn-Wächter und der Knopf zu Trade Republic
+node tests/app_woche.cjs chromium bilder/        # Sonntags-Vorschau und Trump-Alarm
+node tests/app_start.cjs chromium bilder/        # „Börsenstart live“: Countdown, Rangliste, Mitteilung
 node tests/app_dauerprobe.cjs chromium 60        # eine Minute lang auf zwei Handys kaufen und verkaufen: findet seltene Fehler
 node tests/app_dauerprobe.cjs chromium 60 ausfaelle   # dasselbe, aber unterwegs geht ständig etwas verloren
 ```
 
-Rund 1.500 Tests, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,
+Rund 1.600 Tests, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,
 Verschlüsselung (auch gegen das Beispiel aus dem Web-Push-Standard), ntfy (es geht nie eine echte Nachricht
 raus) und ein komplett simulierter Handelstag. Bei jeder Änderung prüft der Workflow `app.yml` das alles auf
 GitHub, dazu die App in Chromium, im Kern von Safari und im iPhone-Simulator sowie einen echten Push.

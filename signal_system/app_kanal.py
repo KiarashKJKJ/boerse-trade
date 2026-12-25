@@ -83,13 +83,16 @@ def _angaben(d) -> dict:
 
 def push_inhalt(n: Nachricht, adresse: str, ungelesen: int = 1) -> bytes:
     """Push im „Declarative Web Push“-Format: Das iPhone zeigt die Meldung auch dann an, wenn die App
-    nicht geladen werden kann. Passt der Text samt Chart nicht in 4 KB, wird zuerst der Chart kleiner."""
+    nicht geladen werden kann. Passt der Text samt Chart nicht in 4 KB, wird zuerst der Chart kleiner. Der Wochenplan der
+    Sonntags-Vorschau (d → k) bleibt dann ganz weg, die App holt ihn sich aus dem Datenkanal."""
     d = n.fuer_app()
     d.pop("cc", None)  # die längeren Kerzen gibt es nur in der offenen App
     titel, text = d.pop("h"), d.pop("x")
     voll = text
-    for kerzen, zeichen in ((72, 9999), (48, 9999), (48, 1200), (30, 900), (0, 1500), (0, 600)):
+    for schritt, (kerzen, zeichen) in enumerate(((72, 9999), (48, 9999), (48, 1200), (30, 900), (0, 1500), (0, 600))):
         daten = dict(d)
+        if schritt and "k" in (n.daten or {}):
+            daten |= {"d": {k: v for k, v in n.daten.items() if k != "k"}, "k": 1}
         if n.chart is not None and "c" in d:
             if kerzen:
                 daten["c"] = d["c"] if kerzen == 72 else n.chart.kompakt(kerzen)
@@ -269,6 +272,8 @@ class AppKanal:
             return ""
         kennung = hashlib.sha256(abo["endpoint"].encode()).hexdigest()[:12]
         aus = [a for a in d.get("aus") or [] if a in ARTEN]
+        if "news" in aus and "trump" not in aus and "trump" not in (d.get("kennt") or ()):
+            aus.append("trump")  # eine ältere App hat den Schalter noch nicht: Wer keine Nachrichten will, will auch das nicht
         with self._sperre:
             alt = self.abos.get(kennung)
             if zeit <= max((alt or {}).get("t", 0), self._weg.get(kennung, 0)):

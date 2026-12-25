@@ -153,6 +153,25 @@ export class Kalender {
     } }, kopf, e);
   }
 
+  // ------------------------------------------------------------ Sonntags-Vorschau
+  /** Montag bis Freitag nebeneinander, mit Punkten für das, was ansteht. tun(tag): beim Antippen, ohne ist es nur ein Bild. */
+  streifen(ab, termine, tun = null) {
+    const [heute] = jetzt();
+    return el("div", { class: "wochentage", ...(tun ? { role: "group", "aria-label": "Tage dieser Woche" } : { "aria-hidden": "true" }) }, [0, 1, 2, 3, 4].map((n) => {
+      const tag = plus(ab, n), da = termine.filter((t) => t.d === tag), arten = ["b", "w", "z"].filter((a) => da.some((t) => t.a === a)), klasse = `${tag === heute ? "heute" : ""} ${da.length ? "" : "frei"}`;
+      const inhalt = [el("small", null, WOCHE[n]), el("b", null, String(Number(tag.slice(8)))), el("span", null, arten.map((a) => el("i", { class: `art-${a}` })))];
+      return tun ? el("button", { type: "button", class: klasse, disabled: !da.length, "aria-label": `${lang(tag, heute)}, ${da.length} ${da.length === 1 ? "Termin" : "Termine"}`, onclick: () => tun(tag) }, ...inhalt) : el("div", { class: klasse }, ...inhalt);
+    }));
+  }
+
+  /** Jeder Tag der Woche mit seinen Terminen. Solange der Kalender den Termin noch kennt, mit dessen Erklärung dazu. */
+  tage(ab, termine) {
+    const [heute] = jetzt(), genauer = (t) => this.daten?.k.find((x) => x.d === t.d && x.a === t.a && x.n === t.n) || t;
+    return [0, 1, 2, 3, 4].map((n) => plus(ab, n)).filter((tag) => termine.some((t) => t.d === tag)).map((tag) => [
+      el("h3", { class: "tag", id: `tag-${tag}` }, tag < heute ? LANG.format(new Date(tag)) : lang(tag, heute)),
+      el("div", { class: "karte liste termine" }, termine.filter((t) => t.d === tag).map((t) => this._zeile(genauer(t))))]).flat();
+  }
+
   // ------------------------------------------------------------ Für die anderen Seiten
   /** Startseite: was in den nächsten sieben Tagen kommt, sonst nur das Nächste. */
   karte() {

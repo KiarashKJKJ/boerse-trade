@@ -5,7 +5,7 @@ und ein System, das Meldungen schickt und Fragen beantwortet. Die Kurse sind aus
     python tests/app_umgebung.py 0 --echt     # echter ntfy-Server, echte Relays, Push-Dienste und Herausgeber der Scheine, mit einmaligem Zufalls-Code
     python tests/app_umgebung.py 0 --echt --https=signale.example.com   # dazu unter einem richtigen Namen (für das echte Android)
 
-Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "alle" (jede Art Meldung einmal), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
+Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "alle" (jede Art Meldung einmal), "woche" (Sonntags-Vorschau), "trump" (Trump-Alarm), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
 passend zum Fokus jedes Handys), "nacht", "feierabend", "lage" (was zuletzt angekommen und verschickt ist), "verlieren NVDA" (der nächste
 Stand mit diesem Kauf geht verloren), "termin DIS" (im Kalender kommen Quartalszahlen dazu), "abreissen" (alle Leitungen), "github trödelt" und "github geht",
 "niemand da" (vom System kommt nichts mehr) und "wieder da", "handel" (wird in New York gerade gehandelt?), "version neu2" (die App neu veröffentlichen), "ende".
@@ -39,6 +39,10 @@ sys.path[:0] = [str(WURZEL), str(WURZEL / "tests"), str(WURZEL / "werkzeuge")]
 CODE = "testcode-1234567890"
 AKTIEN = [("NVDA", "Nvidia", 141.7), ("AAPL", "Apple", 342.9), ("MSFT", "Microsoft", 497.8), ("AVGO", "Broadcom", 349.1), ("META", "Meta", 641.1),
           ("TSLA", "Tesla", 388.4), ("ORCL", "Oracle", 171.2), ("DIS", "Walt Disney", 104.3)]
+KURSE = {a[0]: a[2] for a in AKTIEN}
+# Ausgedachte Bewegung vor dem Börsenstart. „boersenstart … alle“ nimmt die übrigen Aktien der echten Liste dazu
+VORHER = {"NVDA": 0.021, "AAPL": -0.003, "MSFT": 0.004, "AVGO": 0.013, "META": -0.024, "TSLA": 0.0, "ORCL": 0.007, "DIS": -0.011,
+          "GOOGL": 0.002, "AMZN": -0.006, "NFLX": 0.0095, "AMD": 0.017, "PLTR": -0.0155, "MU": 0.031, "LLY": -0.0042, "JPM": 0.0012}
 
 
 # Ausgedachte Scheine: Aktie, Richtung, Knock-out und Basispreis als Anteil vom Kurs, Herausgeber, Stand der Werte
@@ -138,6 +142,24 @@ def termine(heute: date, dazu: list[str]):
     return Kalender(alle, "", alle[-1:])
 
 
+def wochenvorschau(jetzt: datetime):
+    """Die Sonntags-Vorschau auf die nächste Woche: Aufbau und Texte vom echten System, Termine, Kurse und Schlagzeilen ausgedacht."""
+    from signal_system import vorschau
+    from signal_system.kalender import Kalender, Termin
+    montag = vorschau.naechster_montag(jetzt.date() + timedelta(days=1))
+
+    def termin(tag: int, titel: str, um: str = "", symbol: str | None = None, zusatz: str = "") -> Termin:
+        t = montag + timedelta(days=tag)
+        zeit = datetime.combine(t, datetime.strptime(um, "%H:%M").time(), jetzt.tzinfo).isoformat() if um else None
+        return Termin(t.isoformat(), "zahlen" if symbol else "makro", titel, symbol, zeit=zeit, zusatz=zusatz, land="" if symbol else "USD", geschaetzt=bool(symbol) and not zusatz)
+
+    alle = [termin(1, "USA: Verbraucherstimmung", "16:00"), termin(2, "USA: Fed-Zinsentscheid", "20:00"), termin(2, "Quartalszahlen", symbol="NVDA", zusatz="nach Börsenschluss"),
+            termin(3, "Quartalszahlen", symbol="TSLA"), termin(3, "Quartalszahlen", symbol="AAPL"), termin(3, "USA: Kerninflation (PCE)", "14:30", zusatz="Prognose 0,2 %, zuletzt 0,3 %")]
+    bewegung = {s: (4 - i) * 0.0113 for i, (s, *_) in enumerate(AKTIEN)} | {"^IXIC": 0.012, "^GSPC": -0.004}
+    nachrichten = ["📈 Nvidia, Auftrag oder Partnerschaft: Testmeldung Großauftrag (Reuters, Sa)", "📉 Zölle: Testmeldung neue Abgaben (Truth Social, So)"]
+    return vorschau.bauen(Kalender(alle, "", []), scheine_cfg(), datetime.combine(montag - timedelta(days=1), datetime.min.time(), jetzt.tzinfo), bewegung, nachrichten)
+
+
 def nachschlagen(kurse: dict[str, float], isin: str, jetzt: datetime):
     """Statt der echten Herausgeber."""
     from signal_system import scheine
@@ -180,7 +202,8 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
             self.zustand, self._handy, self._auswahl, self._scheine, self._ungespeichert, self._stand_zeit = {}, "", {}, {}, False, 0.0
             self._schein_sperren, self._gebucht = {}, {}
             self._kalender_ab, self._kalender_liegt, self.dazu, self.vergesslich = 0.0, (None, 0.0), [], False
-            self.ticker, self.speicher, self.nr, self.kurse = None, object(), 0, {a[0]: a[2] for a in AKTIEN}
+            self.ticker, self.speicher, self.nr, self.kurse = None, object(), 0, dict(KURSE)
+            self.boersenstart, self.alle = int(time.time()) - 7200, False  # wann die Börse aufmacht, siehe Befehl „boersenstart“
             self._app_pool, self._schein_pool = ThreadPoolExecutor(4), ThreadPoolExecutor(2)
             self.depot = SimpleNamespace(offen_fuer=lambda s: next((
                 SimpleNamespace(richtung=t["r"], einstieg=t["e"], ko=t["ko"], stop=t["st"], ziel=t["z"], hebel=t["h"]) for t in stand()["p"] if t["s"] == s), None))
@@ -197,9 +220,19 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
             if daten:
                 return daten["staende"][-1]
             self.nr += 1
-            beginn, d, sp = jetzt_genau(), stand(self.nr), self.cfg["live"]["schwerpunkt"]
+            beginn, d, sp, seit = jetzt_genau(), stand(self.nr), self.cfg["live"]["schwerpunkt"], time.time() - self.boersenstart
+            d |= {"ph": "offen" if seit >= 0 else "vor", "bz": [self.boersenstart + s for s in (0, 1800, 23400)]}
+            if self.alle:
+                d["w"] += [{"s": a["symbol"], "n": a["name"], "k": 200.0, "v": 0.0, "m": [200.0, 200.0]} for a in self.cfg["watchlist"] if a["symbol"] not in KURSE]
             for w in d["w"]:
-                w["k"] = self.kurse[w["s"]]
+                s, anfang = w["s"], KURSE.get(w["s"], 200.0)
+                w["k"] = self.kurse.get(s, anfang)
+                if seit < 1800:  # vor dem Start und in den ersten 30 Minuten: noch keine Auslöse-Kurse, v zählt seit gestern
+                    w["v"] = round(w["k"] / anfang * (1 + VORHER[s]) - 1, 4)
+                    for k in "lhrfz":
+                        w.pop(k, None)
+                if seit >= 120:
+                    w["o"] = anfang
             return {"t": beginn, **d, "sp": sp["symbole"], "spb": sp["bis"], "dr": self._eigene_daten(jetzt)}
 
         def kalender(self, jetzt):
@@ -250,7 +283,7 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
     from relay_nachbau import Relay
     from signal_system import app_kanal, waechter
     from signal_system.config import lade_config
-    from signal_system.nachricht import Nachricht
+    from signal_system.nachricht import Chart, Nachricht
     from signal_system.notify import app_relays
     from signal_system.sofort import handelsphase
 
@@ -368,8 +401,21 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
                 n.zeit = datetime.now(timezone.utc)
                 ausgeben(f"GESENDET {kanal.senden(n)} {n.text.splitlines()[0]}")
                 time.sleep(3)
+        elif wort == "woche":
+            kanal.senden(wochenvorschau(jetzt()))
+        elif wort == "trump":
+            d = kerzen(141.71, 6)
+            kanal.senden(Nachricht("🇺🇸 Zoll von 100 % auf Chips angekündigt – eher schlecht 📉\n„Testmeldung: We will be putting a tariff of 100% on semiconductors“\nDonald Trump auf Truth Social, vor 1 Min\n"
+                                   "Nasdaq −0,4 % seit dem Beitrag\nTrifft vor allem: Nvidia, Broadcom", "trump", "", Chart(d, "QQQ", "Nasdaq-ETF", "$"), link="https://example.com/beitrag", dringend=True))
         elif wort == "stand":
             senden_stand()
+        elif wort.startswith("boersenstart "):  # „boersenstart 600“ = in zehn Minuten macht die Börse auf, „boersenstart -60 alle“ = seit einer Minute offen, mit allen Aktien
+            system.boersenstart, system.alle = int(time.time()) + int(wort.split()[1]), wort.endswith("alle")
+            senden_stand()
+        elif wort == "vorab":  # die Meldung 15 Minuten vorher
+            bz = system.stand_daten(jetzt())["bz"]
+            kanal.senden(Nachricht("🇺🇸 Um 15:30 startet die US-Börse: Nvidia +2,1 % · Meta −2,4 %\nNasdaq-Future −0,3 %\n🌅 Vorbörslich: Nvidia +2,1 %, Meta −2,4 %, Broadcom +1,3 %\n"
+                                   "⏱ 15:30–16:00: keine neuen Einstiege", "start", daten={"bz": bz}))
         elif wort.startswith("verlieren "):  # der nächste Stand mit einem eigenen Kauf dieser Aktie kommt nirgends an
             verlieren.append(wort.split()[1])
         elif wort == "alles vergessen":  # wie nach einem Neustart ohne Gemerktes: Im nächsten Kalender fehlen die Sprünge

@@ -107,12 +107,16 @@ jobs:
           node tests/app_browser.cjs ${{ matrix.browser }} bilder > danach.txt 2>&1 & zwei=$!
           node tests/app_kalender.cjs ${{ matrix.browser }} bilder > kalender.txt 2>&1 & drei=$!
           node tests/app_kauf.cjs ${{ matrix.browser }} bilder > kauf.txt 2>&1 & vier=$!
+          node tests/app_woche.cjs ${{ matrix.browser }} bilder > woche.txt 2>&1 & fuenf=$!
+          node tests/app_start.cjs ${{ matrix.browser }} bilder > start.txt 2>&1 & sechs=$!
           schlecht=0
           wait "$eins" || schlecht=1
           wait "$zwei" || schlecht=1
           wait "$drei" || schlecht=1
           wait "$vier" || schlecht=1
-          cat einrichten.txt danach.txt kalender.txt kauf.txt
+          wait "$fuenf" || schlecht=1
+          wait "$sechs" || schlecht=1
+          cat einrichten.txt danach.txt kalender.txt kauf.txt woche.txt start.txt
           exit "$schlecht"
       - name: Dauerprobe (dreimal gleichzeitig, einmal davon mit Ausfällen)
         if: always() && inputs.dauer

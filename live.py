@@ -7,6 +7,7 @@ die Bilanz, und beantwortet Fragen aus der App und Befehle aus Telegram.
     python live.py             # Dauerbetrieb (PC, Raspberry Pi, kleiner Server)
     python live.py --einmal    # ein Durchlauf (für Cron)
     python live.py --bericht   # Tagesbericht sofort erstellen
+    python live.py --vorschau  # Sonntags-Vorschau: wartet bis 18 Uhr und schickt sie einmal je Woche
 """
 from __future__ import annotations
 
@@ -85,6 +86,13 @@ def uebergabe_moeglich(jetzt: datetime) -> bool:
     return not (14, 20) <= (jetzt.hour, jetzt.minute) < (17, 45)
 
 
+def _app_starten(cfg: dict, engine: LiveEngine) -> None:
+    if (code := ntfy_thema(cfg)) and (adresse := app_adresse(cfg)):
+        from signal_system.app_kanal import AppKanal
+        engine.app = AppKanal(code, adresse, ntfy_server(cfg), app_relays(cfg), log=engine.log, weckruf=engine.weckruf)
+        engine.app.starten()
+
+
 def live_dienste(cfg: dict, engine: LiveEngine) -> None:
     """Startet, was im Hintergrund mitläuft: Live-Kurse, Nachrichten-Ticker und die Verbindung zur eigenen App."""
     from signal_system import eilnews
@@ -112,10 +120,7 @@ def live_dienste(cfg: dict, engine: LiveEngine) -> None:
                                    weckruf=engine.weckruf)
         engine.mitleser.starten()
 
-    if (code := ntfy_thema(cfg)) and (adresse := app_adresse(cfg)):
-        from signal_system.app_kanal import AppKanal
-        engine.app = AppKanal(code, adresse, ntfy_server(cfg), app_relays(cfg), log=engine.log, weckruf=engine.weckruf)
-        engine.app.starten()
+    _app_starten(cfg, engine)
 
 
 def dienste_beenden(engine: LiveEngine) -> None:
@@ -179,11 +184,43 @@ def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: fl
     return 0
 
 
+def vorschau(cfg: dict, engine: LiveEngine, uhr=lambda: datetime.now(BERLIN), schlafen=time.sleep) -> int:
+    """Die Sonntags-Vorschau, einmal je Woche. GitHub startet den Lauf am Sonntag mehrmals und nie pünktlich: Der erste wartet bis zur
+    eingestellten Uhrzeit, die späteren sehen, dass alles erledigt ist. Von Hand gestartet (an einem anderen Tag oder schon am Morgen) geht sie sofort raus."""
+    from signal_system.vorschau import erstellen, naechster_montag
+    beginn = uhr()
+    woche = naechster_montag(beginn.date()).isoformat()
+    if engine.zustand.get("vorschau") == woche:
+        print("Die Vorschau auf diese Woche ist schon raus.")
+        return 0
+    if not (8, 0) <= (beginn.hour, beginn.minute) <= (22, 30):  # mitten in der Nacht klingelt nichts: Am Montagmorgen kommt der Bericht
+        print("Für die Vorschau ist es zu spät.")
+        return 0
+    stunde, minute = map(int, str(cfg["live"].get("vorschau_uhrzeit", "18:00")).split(":"))
+    ziel = beginn.replace(hour=stunde, minute=minute, second=0, microsecond=0)
+    if beginn.weekday() != 6 or ziel - beginn > timedelta(hours=4):
+        ziel = beginn
+    while (rest := (ziel - uhr()).total_seconds()) > 180:  # drei Minuten zum Nachsehen, was es Neues gibt
+        schlafen(min(rest - 180, 60))
+    n, termine = erstellen(cfg, uhr(), (engine.bericht() or {}).get("signale"), engine.log)
+    _app_starten(cfg, engine)
+    schlafen(max(15.0, (ziel - uhr()).total_seconds()))  # solange kommen die Anmeldungen der Handys an, die sich seit Freitag gemeldet haben
+    if engine.app is not None:
+        engine.app.fragen()
+        engine.app.kalender(termine)
+    engine.senden(n.text, art=n.art, liste=n.liste, daten=n.daten)
+    engine.zustand["vorschau"] = woche
+    dienste_beenden(engine)
+    engine.speichern()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Live-Modus mit Push-Meldungen (eigene App/ntfy/Telegram)")
     ap.add_argument("--config", default=None)
     ap.add_argument("--einmal", action="store_true", help="Nur ein Durchlauf (Cron)")
     ap.add_argument("--bericht", action="store_true", help="Tagesbericht sofort erstellen und beenden")
+    ap.add_argument("--vorschau", action="store_true", help="Sonntags-Vorschau: bis zur eingestellten Uhrzeit warten, einmal je Woche schicken")
     ap.add_argument("--dauer-minuten", type=float, default=0,
                     help="Dauerlauf mit Zeitlimit (GitHub): während der Handelszeit laufen, nach so vielen "
                          "Minuten speichern und beenden. Schreibt weiter=true/false nach $GITHUB_OUTPUT.")
@@ -201,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
     if engine.ki.hinweis:
         print(engine.ki.hinweis)
 
+    if args.vorschau:
+        return vorschau(cfg, engine)
     if args.bericht:
         begruessen(cfg, engine)
         engine.erstelle_tagesbericht()

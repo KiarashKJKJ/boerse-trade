@@ -110,9 +110,10 @@ def test_handelstag_einstieg_stop_bilanz(umgebung):
     heute = tagesbalken(TAG, "09:30", len(preise), preise, volumen=2000, spanne=0.01 * atr)
     schreibe_intraday(u.pfad, "NVDA", vortag + heute, vortag=p0)
 
-    # 15:10 – Ausblick auf den US-Start
-    msgs = e.tick(_um(15, 10))
-    assert len(msgs) == 1 and msgs[0].startswith("🇺🇸 Gleich 15:30 Uhr: US-Börsen öffnen")
+    # 15:15 – Ausblick auf den US-Start, nicht früher
+    assert e.tick(_um(15, 14)) == []
+    msgs = e.tick(_um(15, 15))
+    assert len(msgs) == 1 and msgs[0].startswith("🇺🇸 Um 15:30 startet die US-Börse: ")
     assert "15:30–15:45: keine neuen Einstiege" in msgs[0] and "Nvidia (Long)" in msgs[0]
 
     # 15:50 – US-Börse offen: Start-Bilanz, aber noch Eröffnungsphase (Einstieg erst ab 16:00)
@@ -282,7 +283,7 @@ def test_nur_us_werte_ohne_xetra_und_ohne_alte_signale(umgebung, monkeypatch):
     assert "wahrscheinlich nur bis 14 Uhr" in e.fahrplan_text(datetime(2026, 12, 30, 7, 45, tzinfo=BERLIN))
     for tag in (23, 24):  # Ausblick kurz vor dem US-Start
         zeilen = e._us_vorab_text(datetime(2026, 12, tag, 15, 0, tzinfo=BERLIN), datetime(2026, 12, tag, 15, 30, tzinfo=BERLIN)).split("\n")
-        assert (zeilen[1] == hinweis[24]) == (tag == 24) and "Gleich 15:30 Uhr" in zeilen[0], zeilen
+        assert (zeilen[1] == hinweis[24]) == (tag == 24) and zeilen[0].startswith("🇺🇸 Um 15:30 startet die US-Börse: "), zeilen
     # Altes Papier-Signal zu SAP (nicht mehr auf der Liste): still geschlossen, eine Sammelmeldung
     alt = PapierTrade(id="9", symbol="SAP.DE", name="SAP", richtung="SHORT", region="DE", waehrung="€",
                       einstieg=100.0, zeit=_um(9, 40).isoformat(), hebel=2.0, ko=None, stop=104.0,

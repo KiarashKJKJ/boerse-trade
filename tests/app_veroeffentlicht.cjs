@@ -123,6 +123,15 @@ async function bis(tun, sekunden) {
     await oeffne("aktie=" + mitSprung[0]);
     pruefe(`Auf der Seite der Aktie: Knopf zu Trade Republic${wach ? " und „Was wäre wenn?“" : ""}`, await bis(async () => /traderepublic\.com\/instrument\/[A-Z]{2}\w{10}$/.test(await s.locator(".griffe a").getAttribute("href")) && (!wach || await s.locator(".wenn .schieber").isVisible()), 8));
   }
+  // Börsenstart live: Die Zeiten schickt das System mit jedem Stand
+  const bz = await s.evaluate(async () => (await Speicher.wert("stand"))?.bz);
+  if (!bz) console.log("Börsenstart live: Das laufende System schickt die Zeiten noch nicht mit");
+  else {
+    await oeffne("aktien");
+    await s.locator(".startkarte").click().catch(() => {});
+    const uhr = await bis(async () => { const x = await s.locator(".uhrwerk > b").first().innerText(); return /^\d/.test(x) && x; }, 6), vorher = Date.now() / 1000 < bz[0];
+    pruefe("Börsenstart live: Uhr und Zeiten", uhr && bz[0] < bz[1] && bz[1] < bz[2] && Date.now() / 1000 < bz[2], `${vorher ? "noch" : "seit"} ${uhr}, ${await s.locator(".reihe").count()} Aktien`);
+  }
   const logo = await s.evaluate(async () => {
     const b = await createImageBitmap(await (await fetch(document.querySelector('link[rel="apple-touch-icon"]').href)).blob());
     return `${b.width} × ${b.height}`;

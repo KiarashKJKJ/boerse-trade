@@ -3,6 +3,7 @@
 import { el, schlicht, sicherer, symbol, textbild, ueberschrift, zeichenBild } from "./ansicht.js";
 import { anteil, chartsZeichnen, entpacke, kerzenChart, kerzenTabelle, kurslinie, prozent, zahl } from "./chart.js";
 import { Handel } from "./handel.js";
+import { Boersenstart } from "./boersenstart.js";
 import { Kalender } from "./kalender.js";
 import { Kanal } from "./kanal.js";
 import { auspacken, b64, kennungAus, schluesselAusCode, unb64 } from "./krypto.js";
@@ -35,14 +36,14 @@ const LINKCODE = location.hash.match(/^#code=([\w-]{1,64})$/)?.[1] || (INSTALLIE
 const ABO_GUELTIG = 45 * 86400; // Sekunden: so lange liegt die Anmeldung bereit (jedes Öffnen erneuert sie)
 
 const FILTER = {
-  alle: ["Alle"], signale: ["Signale", "kauf", "verkauf", "bald"], alarme: ["Alarme", "alarm"], news: ["News", "news"],
+  alle: ["Alle"], signale: ["Signale", "kauf", "verkauf", "bald"], alarme: ["Alarme", "alarm"], news: ["News", "news", "trump"],
   markt: ["Markt", "start", "markt", "bericht"],
 };
 const ARTEN = {
-  kauf: "Kaufsignale", verkauf: "Verkaufen", alarm: "Sofort-Alarme", news: "Nachrichten", bald: "Gleich interessant", start: "US-Start und Fokus",
-  markt: "Marktupdates", bericht: "Tagesbericht und Bilanz", info: "Hinweise", antwort: "Antwort",
+  kauf: "Kaufsignale", verkauf: "Verkaufen", alarm: "Sofort-Alarme", news: "Nachrichten", trump: "Trump-Alarm", bald: "Gleich interessant", start: "US-Start und Fokus",
+  markt: "Marktupdates", bericht: "Tagesbericht, Bilanz, Vorschau", info: "Hinweise", antwort: "Antwort",
 };
-const EINZELN = { kauf: "Kaufsignal", verkauf: "Verkaufen", alarm: "Alarm", news: "Nachricht", bald: "Gleich interessant", start: "US-Start", markt: "Marktupdate", bericht: "Bericht", info: "Hinweis", antwort: "Antwort" };
+const EINZELN = { kauf: "Kaufsignal", verkauf: "Verkaufen", alarm: "Alarm", news: "Nachricht", trump: "Trump-Alarm", bald: "Gleich interessant", start: "US-Start", markt: "Marktupdate", bericht: "Bericht", info: "Hinweis", antwort: "Antwort" };
 const FRAGEN = { jetzt: "Stand", news: "News", bilanz: "Bilanz" }; // was der runde Knopf unten rechts beantwortet
 
 // ---------------------------------------------------------------- Zustand
@@ -115,6 +116,7 @@ function spurMerken({ symbol: s, kurs, zeit }) {
 const strom = new LiveKurse((k) => {
   z.kurse.set(k.symbol, k);
   spurMerken(k);
+  boersenstart.gesehen(k);
   z.geaendert.add(k.symbol);
   z.wecker ??= setTimeout(kurseZeigen, 350);
 });
@@ -173,13 +175,14 @@ function seitdem(m) {
 /** Das Zeichen vor der Zeile unter der Überschrift: bei Nachrichten, ob sie eher gut oder schlecht sind, sonst die Art. */
 function artBild(m, emoji, urteil) {
   if (urteil) return urteil === "gut" ? symbol("hoch", "symbol hoch") : symbol("runter", "symbol runter");
+  if (m.a === "trump") return symbol("sprecher");
   const zahlen = m.a === "alarm" && /([+−])\d/.exec(m.h)?.[1];
   return zahlen ? symbol("blitz", `symbol ${zahlen === "+" ? "hoch" : "runter"}`) : (emoji && zeichenBild(emoji)) || symbol("glocke");
 }
 
-/** „Eher gut, Kurs seit 19:36 +0,4 %“ */
+/** „Eher gut, Kurs seit 19:36 +0,4 %“, „Trump, eher schlecht, um 15:45“ */
 function unterzeile(m, emoji, urteil) {
-  const um = uhr.format(m.t * 1000), vorne = urteil ? `Eher ${urteil}, ` : "", e = el("p", { class: "unter" }, artBild(m, emoji, urteil)), text = el("span");
+  const um = uhr.format(m.t * 1000), vorne = (m.a === "trump" ? "Trump, " : "") + (urteil ? `${m.a === "trump" ? "eher" : "Eher"} ${urteil}, ` : ""), e = el("p", { class: "unter" }, artBild(m, emoji, urteil)), text = el("span");
   e.append(text);
   const nurZeit = () => text.replaceChildren(vorne, el("time", null, `${vorne ? "um" : "Um"} ${um}`));
   if (!laeuftNach(m)) return nurZeit(), e;
@@ -231,23 +234,29 @@ function karteBauen(m) {
   let [daten, text] = eckdaten(m);
   if (m.b?.w?.length) text = text.split("\n").filter((t) => !/^(Stark: |Schwach: |S&P 500 |Nasdaq )/.test(t)).join("\n"); // steht in den Kacheln
   if (laeuftNach(m)) text = text.split("\n").filter((t) => !/^Kurs [\d.]+,\d+ /.test(t)).join("\n"); // der Kurs steht schon unter der Überschrift
-  const grafik = farbe && m.c ? kerzenChart(m.c, { hoehe: 170 }) : m.b?.w?.length ? kacheln(m.b) : null;
+  const woche = m.d?.w && m.d.k; // Sonntags-Vorschau. In der Kurzfassung aus der Mitteilung fehlen die Termine, dann bleibt es beim Text
+  if (woche) text = text.split("\n\n")[0]; // nur das Wichtigste, die Tage zeigt der Streifen darunter
+  const grafik = farbe && m.c ? kerzenChart(m.c, { hoehe: 170 }) : woche ? kalender.streifen(m.d.w, m.d.k) : m.b?.w?.length ? kacheln(m.b) : null;
   const licht = !grafik && m.c ? kleinesLicht("m" + m.i, entpacke(m.c).map((k) => k.zu), (m.c.v ?? 0) >= 0) : null;
+  const inhalt = text && !farbe ? textbild(text, { zeilen: grafik || licht ? 2 : 5 }) : null;
+  if (woche) inhalt?.classList.add("ausfuehrlich");
   return el("a", { class: `karte meldung ${farbe && `kauf ${farbe}`} ${licht ? "mit-licht" : ""} ${m.gelesen ? "" : "neu"}`, href: "#m=" + m.i },
     el("header", null, el("div", null, el("h2", null, titel), unterzeile(m, emoji, urteil)), m.gelesen ? null : el("span", { class: "punkt-neu" }, el("span", { class: "vorlesen" }, "neu"))),
-    daten, text && !farbe && textbild(text, { zeilen: grafik || licht ? 2 : 5 }), grafik, !grafik && !licht && foto(m), licht);
+    daten, inhalt, grafik, !grafik && !licht && foto(m), licht);
 }
 
 function ansichtMeldung(kennung) {
   const m = z.meldungen.find((x) => x.i === kennung);
   if (!m) return el("div", { class: "leer" }, el("p", null, "Diese Meldung ist noch unterwegs …"), el("p", { class: "leise" }, "Sie erscheint hier, sobald sie da ist."));
   if (!m.gelesen) { S.gelesen([m.i]); m.gelesen = 1; }
+  if (m.d?.w && m.d.k) return ansichtWoche(m);
+  if (m.d?.bz && jetzt() < m.d.bz[2]) return ansichtBoersenstart(m); // solange die Börse an diesem Tag noch nicht geschlossen hat
   const { emoji, titel, urteil } = ueberschrift(m.h), [daten, text] = eckdaten(m), link = sicherer(m.l);
-  const englisch = m.a === "news" && /„([^“]{12,})“/.exec(m.x)?.[1];
+  const englisch = ["news", "trump"].includes(m.a) && /„([^“]{12,})“/.exec(m.x)?.[1];
   return el("article", { class: "ganz" },
     el("header", { class: "kopf" }, el("h1", null, titel), el("p", { class: "unter" }, artBild(m, emoji, urteil), `${urteil ? `Eher ${urteil} · ` : ""}${EINZELN[m.a] || "Meldung"} · ${wann(m.t)} Uhr`)),
     seitdem(m), daten.length > 0 && el("div", { class: "karte" }, daten),
-    m.c && el("div", { class: "karte" }, laufend(kerzenChart(m.c, { hoehe: 300, fassbar: true }), m.c.s)),
+    m.c && el("div", { class: "karte" }, !m.s && m.c.n && el("p", { class: "leise" }, m.c.n), laufend(kerzenChart(m.c, { hoehe: 300, fassbar: true }), m.c.s)), // ohne Aktie in der Überschrift: was der Chart zeigt
     m.b?.w?.length && el("div", { class: "karte" }, el("p", { class: "leise" }, m.b.u), kacheln(m.b)),
     text && el("div", { class: "karte" }, textbild(text)),
     foto(m),
@@ -257,12 +266,26 @@ function ansichtMeldung(kennung) {
         && tippKnopf({ class: "knopf hoch" }, () => scheinMerken(m.s, null) || eintragen(m.s, farbeVon(m) === "runter" ? "SHORT" : "LONG", { g: z.einsatz }),
           "✅ Notiert. Tippe hier und trage noch die ISIN ein.", [symbol("haken"), "Bin drin"], "#schein=" + m.s),
       ["kauf", "verkauf", "alarm"].includes(m.a) && handel.knopf(isinFuer(m.s), "Trade Republic"),
-      link && el("a", { class: "knopf", href: link, target: "_blank", rel: "noopener noreferrer" }, symbol("link"), "Artikel lesen"),
+      link && el("a", { class: "knopf", href: link, target: "_blank", rel: "noopener noreferrer" }, symbol("link"), m.a === "trump" ? "Beitrag lesen" : "Artikel lesen"),
       englisch && el("a", { class: "knopf", target: "_blank", rel: "noopener noreferrer",
         href: `https://translate.google.com/?sl=auto&tl=de&op=translate&text=${encodeURIComponent(englisch)}` }, symbol("sprache"), "Auf Deutsch"),
       m.s && el("a", { class: "knopf", href: "#aktie=" + m.s }, symbol("start"), "Live-Chart")),
     handel.frage(),
     m.c && el("details", { class: "karte" }, el("summary", null, "Kerzen als Tabelle"), kerzenTabelle(m.c)));
+}
+
+/** Die Sonntags-Vorschau: oben das Wichtigste, dann der Wochenplan mit den Terminen wie im Kalender, darunter Rückblick und Nachrichten.
+ *  Der Text der Meldung besteht aus Absätzen, die Zeilen der einzelnen Tage und die Liste der Aktien ersetzt hier die Zeichnung. */
+function ansichtWoche(m) {
+  const [kurz, ...rest] = m.x.split("\n\n"), tage = kalender.tage(m.d.w, m.d.k), knopf = el("a", { class: "knopf breit", href: `#kalender=${m.d.w}` }, symbol("kalender"), "Zum Kalender");
+  const nochDa = rest.filter((absatz) => !/^(?:Mo|Di|Mi|Do|Fr) \d\d\.\d\d\.: /.test(absatz) && !(m.b && absatz.startsWith("📊")));
+  const springen = (tag) => { const ziel = $(`tag-${tag}`); if (ziel) holen(ziel); };
+  return el("article", { class: "ganz woche" },
+    el("header", { class: "kopf" }, el("h1", null, ueberschrift(m.h).titel), el("p", { class: "unter" }, symbol("kalender"), `Vorschau · ${wann(m.t)} Uhr`)),
+    el("div", { class: "karte" }, textbild(kurz), kalender.streifen(m.d.w, m.d.k, springen)),
+    tage.length ? tage : el("p", { class: "karte leise" }, "In dieser Woche steht kein großer Termin an."), knopf,
+    m.b?.w?.length && el("div", { class: "karte" }, el("header", null, el("h2", null, "Letzte Woche"), el("span", { class: "leise" }, m.b.u)), kacheln(m.b)),
+    nochDa.map((absatz) => el("div", { class: "karte" }, textbild(absatz))));
 }
 
 // ---------------------------------------------------------------- Offene Trades
@@ -650,7 +673,7 @@ function ansichtStart() {
   }
   return el("div", null, oben.satz, oben.licht.element, hinweisMitteilungen(),
     z.stand?.pa && el("p", { class: "karte warnung" }, symbol("pause"), "Signale sind gerade pausiert."),
-    offene().map(trade), fokusReihe(), kalender.karte(),
+    boersenstart.karte(), offene().map(trade), fokusReihe(), kalender.karte(),
     el("div", { class: "filter", role: "group", "aria-label": "Meldungen filtern" }, Object.entries(FILTER).map(([k, [name]]) =>
       el("button", { "aria-pressed": String(k === z.filter), onclick: () => { z.filter = k; z.anzahl = 25; zeichne(); } }, name))),
     strecke,
@@ -682,7 +705,7 @@ function ansichtAktien() {
   if (z.sortierung === "bewegung") werte.sort((a, b) => (kursVon(b.s)?.v ?? 0) - (kursVon(a.s)?.v ?? 0));
   else werte.sort((a, b) => imFokus(b.s) - imFokus(a.s));
   const wahl = (k, name) => el("button", { "aria-pressed": String((z.sortierung || "liste") === k), onclick: () => { z.sortierung = k; zeichne(); } }, name);
-  return el("div", null, titel("Aktien"), el("div", { class: "filter", role: "group", "aria-label": "Sortieren" }, wahl("liste", "Meine Liste"), wahl("bewegung", "Nach Bewegung")),
+  return el("div", null, titel("Aktien"), boersenstart.immer(), el("div", { class: "filter", role: "group", "aria-label": "Sortieren" }, wahl("liste", "Meine Liste"), wahl("bewegung", "Nach Bewegung")),
     el("div", { class: "karte liste" }, werte.map((w) => el("div", { class: "zeile" }, fokusKnopf(w.s, "stern", sternBild()),
       el("a", { class: "zu", href: "#aktie=" + w.s }, el("div", { class: "wer" }, el("b", null, w.n), el("small", null, lage(w) || w.s)),
         kurslinie(w.m, w.v >= 0), el("div", { class: "was" }, preis(w.s), pille(w.s)))))),
@@ -1040,9 +1063,31 @@ async function pruefbericht() {
     `Installiert: ${INSTALLIERT ? "ja" : "nein"}`, `Erlaubnis: ${Notification.permission}`, `Hintergrund-Teil: ${z.reg?.active ? "läuft" : "fehlt"}`, `Angemeldet: ${z.abo ? "ja" : "nein"}`, ...z.protokoll].filter(Boolean).join("\n");
 }
 
+// ---------------------------------------------------------------- Börsenstart live
+/** Worum es in der neuesten Nachricht zu einer Aktie geht: „Exportregeln und Verbote“ */
+function warum(s) {
+  const m = z.meldungen.find((x) => x.a === "news" && x.s === s && jetzt() - x.t < 18 * 3600);
+  return m ? ueberschrift(m.h).titel.replace(/^[^:]+: /, "") : "";
+}
+
+const boersenstart = new Boersenstart(() => ({
+  stand: z.stand, kurs: kursVon, still: Date.now() < finger.bis,
+  unter: (s) => { const p = selbstDrin(s); return p ? `Dein Kauf: ${p.r === "SHORT" ? "Short" : "Long"}` : boersenstart.teil === "vor" ? warum(s) : ""; },
+  marken: (w, hoch) => (w.nur === "-" || w.nur === (hoch ? "SHORT" : "LONG") ? "" : hoch ? `Long ab ${zahl(w.l)}` : `Short ab ${zahl(w.h)}`),
+}));
+
+/** m: Die Seite wurde über die Mitteilung geöffnet, dann steht deren Text unten. */
+function ansichtBoersenstart(m = null) {
+  const { oben: uhrwerk, liste } = boersenstart.teile(), termine = z.stand?.te || [], werte = z.stand?.i || [], markt = werte.find(([name]) => /Nasdaq/.test(name)) || werte[0];
+  boersenstart.markt.replaceChildren(...(markt ? [`${markt[0]} `, pille(markt[2])] : []));
+  return el("article", { class: "boersenstart" }, el("h1", { class: "vorlesen" }, "Börsenstart live"), uhrwerk, neueste(eigene()).map(trade), liste,
+    termine.length > 0 && el("div", { class: "karte" }, el("h2", null, "Heute noch"), el("dl", { class: "heute-noch" }, termine.map(([um, was]) => [el("dt", null, um), el("dd", null, was.replace(/^USA: /, ""))]).flat())),
+    m?.x && el("div", { class: "karte" }, el("h2", null, `Die Lage um ${uhr.format(m.t * 1000)} Uhr`), textbild(m.x)));
+}
+
 // ---------------------------------------------------------------- Zeichnen und Navigation
 const TABS = { start: ["Signale", "start", ansichtStart], aktien: ["Aktien", "aktien", ansichtAktien], trades: ["Trades", "trades", ansichtTrades], kalender: ["Kalender", "kalender", ansichtKalender], mehr: ["Mehr", "mehr", ansichtMehr] };
-const EXTRA = { m: ansichtMeldung, aktie: ansichtAktie, installieren: ansichtInstallieren, code: ansichtCode, moment: ansichtMoment, fertig: ansichtFertig, mitteilungen: ansichtMitteilungen };
+const EXTRA = { m: ansichtMeldung, aktie: ansichtAktie, boersenstart: () => ansichtBoersenstart(), installieren: ansichtInstallieren, code: ansichtCode, moment: ansichtMoment, fertig: ansichtFertig, mitteilungen: ansichtMitteilungen };
 
 function ort() {
   let hash = location.hash.slice(1);
@@ -1082,13 +1127,14 @@ const reiter = Object.entries(TABS).map(([k, [wort, bild]]) =>
   el("a", { href: "#" + k, onclick: () => {
     if (k !== ort()[0]) return;
     if (k === "kalender") kalender.waehlen("");
+    if (!$("neues").hidden) zeichne(); // „1 neue Meldung“ steht da: auch gleich zeigen
     scrollTo({ top: 0, behavior: "smooth" });
   } }, symbol(bild), el("span", null, wort), el("i", { class: "zahl", hidden: true })));
 function leisteZeichnen() {
   if (!$("leiste").firstChild) {
     $("leiste").append(el("div", { class: "reiter" }, reiter), el("button", { type: "button", class: "standknopf", "aria-label": "Stand jetzt", onclick: blattOeffnen }, symbol("stand"), el("span", null, "Stand")));
   }
-  const [name] = ort(), aktiv = name === "aktie" ? "aktien" : name === "m" ? "start" : name, offen = offene().length;
+  const [name] = ort(), aktiv = name === "aktie" ? "aktien" : ["m", "boersenstart"].includes(name) ? "start" : name, offen = offene().length;
   Object.keys(TABS).forEach((k, i) => {
     if (k === aktiv) reiter[i].setAttribute("aria-current", "page");
     else reiter[i].removeAttribute("aria-current");
@@ -1144,6 +1190,7 @@ function auffrischen(anlass) {
     kopfZeichnen();
     return z.aktieAuffrischen?.();
   }
+  if (name === "boersenstart" && !["stand", "tipp"].includes(anlass)) return kopfZeichnen(); // die Kurse gehen von selbst mit
   if (name === "m" && anlass !== "tipp" && !(anlass === "meldungen" && $("inhalt").querySelector(".leer"))) return;
   if (name === "start" && anlass === "meldungen" && scrollY > 250) {
     kopfZeichnen();
@@ -1253,23 +1300,25 @@ async function aufnehmen(liste, kennung) {
       continue;
     }
     if (unbekannt) neu += 1;
-    if (z.frischSeit && m.t > z.frischSeit && !mitteilungenAn()) melde(m.h, "#m=" + m.i);
+    if (z.frischSeit && m.t > z.frischSeit && !mitteilungenAn()) melde(m.a === "trump" ? m.h.replace(/^\S+ /, "🗣 Trump: ") : m.h, "#m=" + m.i);
   }
   if (kennung) await S.setze("letzte", kennung);
   meldungenLaden(neu, anlass);
 }
 
-let ladeWecker = null, ladeAnlass = "";
+let ladeWecker = null, ladeAnlass = "", ladeNeue = 0;
 function meldungenLaden(neu = 0, anlass = "meldungen") {
-  z.neue += neu;
+  ladeNeue += neu; // zählt erst mit der neuen Liste: Wechselt gerade jemand den Reiter, zeichnet der noch die alte
   if (ladeAnlass !== "fragen") ladeAnlass = anlass;
   ladeWecker ??= setTimeout(async () => { // viele auf einmal: nur einmal zeichnen
     ladeWecker = null;
     anlass = ladeAnlass;
-    ladeAnlass = "";
+    neu = ladeNeue;
+    [ladeAnlass, ladeNeue] = ["", 0];
     const alt = new Set(z.meldungen.filter((m) => !m.gelesen).map((m) => m.i));
     z.meldungen = (await S.alle()).filter((m) => m.h);
     for (const m of z.meldungen) if (alt.has(m.i)) m.gelesen = 0; // „neu“ bleibt stehen, solange die App offen ist
+    z.neue += neu;
     neuZeichnen(anlass);
   }, 60);
 }
@@ -1333,7 +1382,7 @@ async function hallo(neu = false) {
   const { fokus, waechter } = z;
   if (!z.abo) return z.kanal.senden("hallo/" + z.kennung, { typ: "hallo", id: z.kennung, fokus, waechter });
   const j = z.abo.toJSON();
-  await z.kanal.senden("abo/" + z.kennung, { typ: "abo", neu, aus: z.aus, fokus, waechter, ...(z.vorher ? { vorher: z.vorher } : {}), abo: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } }, ABO_GUELTIG);
+  await z.kanal.senden("abo/" + z.kennung, { typ: "abo", neu, aus: z.aus, kennt: Object.keys(ARTEN), fokus, waechter, ...(z.vorher ? { vorher: z.vorher } : {}), abo: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } }, ABO_GUELTIG);
   if (z.angemeldet !== z.kennung) {
     z.angemeldet = z.kennung;
     S.setze("angemeldet", z.kennung);
@@ -1629,7 +1678,7 @@ async function los() {
   addEventListener("scroll", () => $("kopf").classList.toggle("fest", scrollY > 6), { passive: true });
   setInterval(() => {
     if (!z.schluessel || document.hidden) return;
-    neuZeichnen("kopf");
+    neuZeichnen(ort()[0] === "start" && boersenstart.faellig() ? "stand" : "kopf");
     stromZeigen();
     z.kanal?.pruefen();
     if (!z.hakt && !z.nachgeholt) pushNachholen(); // gerade erst in den Einstellungen erlaubt
@@ -1642,11 +1691,14 @@ async function los() {
   };
   hier = location.hash;
 
-  const [schluessel, stand, aus, kennung, vorher, angemeldet, takt, fokus, einsatz, scheine, waechter, weg, konfig, termine] = await Promise.all(
-    ["schluessel", "stand", "aus", "kennung", "vorher", "angemeldet", "takt", "fokus", "einsatz", "scheine", "waechter", "handel", "konfig", "kalender"].map((n) => S.wert(n).catch(() => null)));
+  const [schluessel, stand, aus, kennung, vorher, angemeldet, takt, fokus, einsatz, scheine, waechter, weg, konfig, termine, kennt] = await Promise.all(
+    ["schluessel", "stand", "aus", "kennung", "vorher", "angemeldet", "takt", "fokus", "einsatz", "scheine", "waechter", "handel", "konfig", "kalender", "kennt"].map((n) => S.wert(n).catch(() => null)));
   Object.assign(z, { stand: stand || null, aus: aus || [], kennung: kennung || "", vorher: vorher || "", angemeldet: angemeldet || "", takt: takt || 5,
     fokus: fokus || z.fokus, einsatz: einsatz || z.einsatz, scheine: scheine || {}, waechter: STUFEN[waechter] ? waechter : z.waechter, konfig });
   handel.weg = weg || "";
+  // Der Schalter für den Trump-Alarm kam später dazu: Wer keine Nachrichten will, will auch den nicht (so hält es auch das System, siehe _anmelden)
+  if (z.aus.includes("news") && !kennt?.includes("trump")) S.setze("aus", (z.aus = [...new Set([...z.aus, "trump"])]));
+  if (kennt?.length !== Object.keys(ARTEN).length) S.setze("kennt", Object.keys(ARTEN));
   if (schluessel) z.schluessel = schluessel; // sofort den letzten Stand zeigen
   else z.linkPruefen = Boolean(LINKCODE) && (!HANDY || INSTALLIERT);
   kalender.annehmen(termine);

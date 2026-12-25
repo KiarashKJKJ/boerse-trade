@@ -91,6 +91,10 @@ news:
     - {name: Benzinga, url: "https://www.benzinga.com/feed", sekunden: 60}
     - {name: PR Newswire, url: "https://www.prnewswire.com/rss/news-releases-list.rss", sekunden: 60}
     - {name: US-Notenbank, url: "https://www.federalreserve.gov/feeds/press_all.xml", sekunden: 60}
+    # Trump-Alarm: Beiträge von Truth Social über öffentliche Spiegel. Gemeldet wird nur, was Kurse bewegen kann (signal_system/trump.py)
+    - {name: Trump, trump: "bluesky:trumpreposter.bsky.social", sekunden: 15}
+    - {name: Trump 2, trump: "bluesky:trumpstruth.bsky.social", sekunden: 20}
+    - {name: Trump Archiv, trump: archiv, url: "https://trumpstruth.org/feed", sekunden: 60}      # ganzer Text, ein paar Minuten später
     # Direkt vom Amt, nur in den ersten vier Minuten nach dem passenden Termin (nur_bei = Wort im Namen des Termins)
     - {name: US-Notenbank, amt: fed, nur_bei: Zinsentscheid, sekunden: 3}
     - {name: US-Statistikamt BIP, amt: bip, nur_bei: Bruttoinlandsprodukt, sekunden: 4}
@@ -188,9 +192,11 @@ live:
   makro_vorwarnung_minuten: 45  # Vorwarnung vor Zinsentscheiden, Inflationsdaten & Co.
   tagesbericht_uhrzeit: "07:45" # Tagesbericht automatisch erstellen
   marktupdate_stunden: [9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21]  # „📈 Marktupdate“ zur vollen Stunde
-                                # (vor 15:30: vorbörsliche Kurse; 15:00 Ausblick und ~15:45 US-Start kommen extra)
+                                # (vor 15:30: vorbörsliche Kurse; der Ausblick auf den US-Start und ~15:32 der Start selbst kommen extra)
+  us_vorab_minuten: 15          # so viele Minuten vor dem US-Start kommt der Ausblick, dann läuft in der App auch der Countdown
   vorboerse_grenze_prozent: 0.5 # vorbörsliche Bewegungen ab dieser Größe nennen
   abendbilanz_uhrzeit: "21:40"  # Tagesbilanz des Papierdepots (vor dem letzten GitHub-Lauf)
+  vorschau_uhrzeit: "18:00"     # Sonntags-Vorschau auf die neue Börsenwoche (Termine, letzte Woche, Nachrichten vom Wochenende)
   fokus_intervall_minuten: 5    # Fokus-Modus: Zwischenstand so oft (geprüft wird jede Minute)
   news_meldungen: alle         # alle = jede auffällige Meldung zu deinen Aktien | wichtig = nur offene Signale + kritische
   max_offene_signale: 10       # Live: so viele Signale gleichzeitig verfolgen (mit Ausstiegs-Meldungen)

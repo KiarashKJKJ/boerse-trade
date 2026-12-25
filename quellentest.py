@@ -671,6 +671,74 @@ SCHEINE = {"HSBC": ["DE000HS4ZUK6", "DE000HM82L21", "DE000HM71248", "DE000HT5H99
            "UBS": ["DE000UH6F2W6", "DE000WA9FEW7", "DE000WA68ST8"], "Vontobel": ["DE000VM4S9K1", "DE000VC7WJE2", "DE000VK59VE4"], "Aktie": ["US67066G1040"]}
 
 
+def teste_trump(cfg: dict, minuten: float = 0) -> None:
+    """Trump-Alarm: Antworten die Spiegel, wie viel später als auf Truth Social steht ein Beitrag dort, und was davon käme als Meldung?"""
+    from signal_system import trump
+    print("\n== Trump-Alarm")
+    quellen, jetzt, beitraege = [q for q in cfg["news"]["schnelle_quellen"] if q.get("trump")], datetime.now(timezone.utc), {}
+    for q in quellen:
+        name, konto = q["name"], str(q["trump"]).partition(":")[2]
+        try:
+            if konto:
+                r = requests.get(trump.BLUESKY, params={"actor": konto, "limit": "60", "filter": "posts_and_author_threads"}, headers={"User-Agent": USER_AGENT}, timeout=10)
+                alle = trump.lies_bluesky(r.json())
+            else:
+                r = requests.get(q["url"], headers={"User-Agent": USER_AGENT}, timeout=10)
+                alle = trump.lies_feed(r.content)
+        except (requests.RequestException, ValueError, ET.ParseError) as e:
+            print(f"{name:13} {type(e).__name__}")
+            continue
+        beitraege[name] = {b.spur: b for b in alle}
+        neueste = f", neuester vor {(jetzt - max(b.zeit for b in alle)).total_seconds() / 60:.0f} Min" if alle else ""
+        print(f"{name:13} {r.status_code} · {len(alle)} Beiträge{neueste} · mit Nummer {sum(b.nummer.isdigit() for b in alle)} · ganz {sum(b.ganz for b in alle)} · "
+              f"Cache {r.headers.get('Cache-Control', '-')} · ETag {'ja' if r.headers.get('ETag') else 'nein'}")
+        if not konto:
+            continue
+        verzug = []
+        for x in (eintraege := r.json().get("feed") or []):
+            zeit = _zeit(((x.get("post") or {}).get("record") or {}).get("createdAt"))
+            if zeit and (b := trump.lies_bluesky({"feed": [x]})) and b[0].nummer.isdigit():
+                verzug.append((zeit - b[0].zeit).total_seconds())
+        if verzug:
+            print(f"{'':13} später als auf Truth Social: in der Mitte {statistics.median(verzug):.0f} s, höchstens {max(verzug):.0f} s ({len(verzug)} Beiträge)")
+        for x in eintraege[:3]:
+            print(f"{'':13} so sieht er aus: {json.dumps((x.get('post') or {}).get('record'), ensure_ascii=False)[:900]}")
+    if len(beitraege) > 1:
+        archiv = beitraege.pop(quellen[-1]["name"], {})
+        for name, da in beitraege.items():  # Fehlt etwas, oder beginnt derselbe Beitrag dort anders (dann käme er zweimal)?
+            ab = min((b.zeit for b in da.values()), default=jetzt)
+            fehlt = [b for s, b in archiv.items() if b.zeit > ab + timedelta(minutes=5) and s not in da and jetzt - b.zeit > timedelta(minutes=10)]
+            anders = [(b, y) for b in fehlt for y in da.values() if abs((y.zeit - b.zeit).total_seconds()) < 90]
+            print(f"{name}: {len(da)} Beiträge, dem Archiv zufolge fehlen {len(fehlt)}, davon mit anderem Anfang {len(anders)}")
+            for b, y in anders[:4]:
+                print(f"    Archiv: {b.text[:90]!r}\n    dort:   {y.text[:90]!r}")
+        beitraege["Archiv"] = archiv
+    alle = {b.spur: b for da in beitraege.values() for b in da.values()}
+    treffer = [b for b in trump.einordnen_alle(sorted(alle.values(), key=lambda b: b.zeit, reverse=True)) if b.lesart]
+    print(f"Zusammen {len(alle)} Beiträge, daraus würden (3 = sofort, 2 = wenn der Kurs reagiert, 1 = Randnotiz):")
+    for b in treffer:
+        print(f"  {b.lesart.wirkung} {b.zeit:%d.%m. %H:%M} UTC {b.lesart.titel}\n      „{b.lesart.satz[:200]}“")
+    if minuten <= 0:
+        return
+    gesehen, ende, takte = set(alle), time.monotonic() + minuten * 60, {q["name"]: 0.0 for q in quellen}
+    fehler: dict[str, int] = {}
+    while time.monotonic() < ende:
+        for q in quellen:
+            if time.monotonic() < takte[q["name"]]:
+                continue
+            takte[q["name"]] = time.monotonic() + float(q["sekunden"])
+            try:
+                neu = [b for b in trump.quelle(q)() if b.spur not in gesehen]
+            except Exception as e:  # nur berichten
+                fehler[f"{q['name']} {type(e).__name__}"] = fehler.get(f"{q['name']} {type(e).__name__}", 0) + 1
+                continue
+            for b in neu:
+                gesehen.add(b.spur)
+                print(f"  neu bei {q['name']}: {(datetime.now(timezone.utc) - b.zeit).total_seconds():.0f} s nach Truth Social, {b.text[:70]!r}")
+        time.sleep(1)
+    print(f"{minuten:g} Minuten im echten Takt gefragt, Fehler: {fehler or 'keine'}")
+
+
 def kalender_hinlegen(cfg: dict, daten: dict, sekunden: float = 20) -> bool:
     """Die Termine gleich in die App legen, auch wenn gerade kein Dauerlauf da ist. Auf den Handys meldet sich dabei nichts, und was sie
     gerade fragen, bleibt für den Dauerlauf liegen."""
@@ -684,6 +752,14 @@ def kalender_hinlegen(cfg: dict, daten: dict, sekunden: float = 20) -> bool:
         time.sleep(0.3)
     kanal.beenden()
     return liegt
+
+
+def zeige_vorschau(cfg: dict, jetzt: datetime) -> None:
+    """Die Sonntags-Vorschau mit echten Daten, nur angezeigt."""
+    from signal_system import vorschau
+    t0 = time.monotonic()
+    n, _ = vorschau.erstellen(cfg, jetzt)
+    print(f"\n== Sonntags-Vorschau, wie sie jetzt aussähe ({time.monotonic() - t0:.0f} s)\n{n.text}\n")
 
 
 def teste_kalender(cfg: dict) -> None:
@@ -703,6 +779,7 @@ def teste_kalender(cfg: dict) -> None:
           f"{', '.join(n for s, n in namen.items() if not any(z.get('s') == s for z in daten['k'])) or 'keine'}")
     for z in daten["k"]:
         print(f"  {z['d']} {z.get('u', ''):5} {z['a']} {z['n']}{' (voraussichtlich)' if z.get('v') else ''}{' · ' + z['z'] if z.get('z') else ''}")
+    zeige_vorschau(cfg, jetzt)
     print("In der App liegen sie jetzt auch." if kalender_hinlegen(cfg, daten) else "In die App legen ging nicht (kein Code oder kein Relay erreichbar).")
 
 
@@ -734,7 +811,7 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
     einmaliges ntfy-Thema (nicht an dich). Danach wird nachgelesen, was wirklich angekommen ist."""
     import secrets
     import tempfile
-    from live import dienste_beenden, live_dienste
+    from live import dienste_beenden, live_dienste, vorschau
     from signal_system import push
     from signal_system import live_engine
     from signal_system.live_engine import LiveEngine
@@ -796,6 +873,10 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
     meldungen = engine.ticker.letzte(24 * 60)
     print(f"Nachrichten im Ticker: {len(meldungen)} aus {len({m.quelle for m in meldungen})} Quellen")
     dienste_beenden(engine)
+    # Die Sonntags-Vorschau geht denselben Weg wie sonntags um 18 Uhr, nur sofort
+    sonntag = LiveEngine(cfg)
+    code = vorschau(cfg, sonntag, uhr=lambda: datetime.now(BERLIN).replace(hour=18, minute=5), schlafen=lambda s: time.sleep(min(s, 10)))
+    print(f"Sonntags-Vorschau: Rückgabe {code}, gemerkt für die Woche ab {sonntag.zustand.get('vorschau')}")
     if adresse := app_adresse(cfg):
         strom_aus_der_app("/".join(adresse.split("/")[:3]))
 
@@ -854,10 +935,12 @@ def main() -> int:
         zeige_auswahl(cfg)
         if args.minuten > 0:
             abstand = ThreadPoolExecutor(1).submit(teste_abstand, FINANCIALJUICE)
+            verzug = ThreadPoolExecutor(1).submit(teste_trump, cfg, args.minuten)
             teste_amtlich()
             teste_eilig(cfg)
             teste_nachrichten(cfg, args.minuten)
             print(f"\n== Abstand: So oft antwortet FinancialJuice\n{abstand.result(timeout=300)}")
+            verzug.result(timeout=300)
     if args.probelauf:
         return probelauf(cfg)
     if args.auswahl:

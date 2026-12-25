@@ -24,6 +24,7 @@ ARTEN = {
     "verkauf": ("Verkaufen", True),
     "alarm": ("Sofort-Alarme", True),
     "news": ("Nachrichten", False),
+    "trump": ("Trump-Alarm", False),
     "bald": ("Gleich interessant", False),
     "start": ("US-Start", False),
     "markt": ("Marktupdates", False),

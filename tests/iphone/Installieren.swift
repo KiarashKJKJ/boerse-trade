@@ -331,13 +331,13 @@ final class Installieren: XCTestCase {
         foto("schein_gefunden")
         schreibe("20", inFeld: "Einsatz (€)", app: app, erwartet: "20")   // ersetzt, was schon dasteht
         foto("schein_einsatz")
-        guard tippeImBild("✅ Ich bin drin", in: app, schritt: "Ich bin drin") else { return }
-        let drin = finde(["❌ Bin raus"], in: app, frist: 60) != nil
+        guard tippeImBild("Ich bin drin", in: app, schritt: "Ich bin drin") else { return }
+        let drin = finde(["Bin raus"], in: app, frist: 60) != nil
         print("SCHRITT \(drin ? "✅" : "❌") Kauf eingetragen")
         if !drin { XCTFail("Kauf nicht eingetragen") }
         warte(2)
         foto("schein_drin")
-        guard tippeImBild("❌ Bin raus", in: app, schritt: "Bin raus") else { return }
+        guard tippeImBild("Bin raus", in: app, schritt: "Bin raus") else { return }
         let weg = finde(["Dein Schein"], in: app, frist: 60) != nil
         print("SCHRITT \(weg ? "✅" : "❌") Kauf wieder ausgetragen")
         if !weg { XCTFail("Kauf nicht ausgetragen") }

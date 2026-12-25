@@ -33,6 +33,11 @@ class Meldung:
     def id(self) -> str:
         return hashlib.sha1(_normalisiere(self.titel).encode()).hexdigest()[:16]
 
+    @property
+    def merktext(self) -> str:
+        """Woran man die Geschichte wiedererkennt und wie sie in einem Überblick steht."""
+        return self.titel
+
     def alter_stunden(self, jetzt: datetime | None = None) -> float:
         jetzt = jetzt or datetime.now(timezone.utc)
         return max(0.0, (jetzt - self.zeit).total_seconds() / 3600)

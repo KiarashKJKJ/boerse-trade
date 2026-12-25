@@ -16,12 +16,13 @@ on:
                                # weil GitHub oft über eine Stunde zu spät dran ist oder einen Start ganz auslässt
     - cron: "5 5-20 * * 1-5"   # Mo–Fr stündlich: startet den Dauerlauf, falls gerade keiner läuft
     - cron: "17 9 * * 0"       # Sonntag: Backtest auffrischen (Kennzahlen je Aktie)
+    - cron: "35 14-17 * * 0"   # Sonntag: Vorschau auf die neue Börsenwoche, wartet bis 18 Uhr (mehrmals wie am Morgen, sie kommt trotzdem nur einmal)
   workflow_dispatch:
     inputs:
       aufgabe:
         description: "Was soll laufen?"
         type: choice
-        options: [live, bericht, backtest, tagestest, quellentest, probelauf, scheine, kalender, waechter]
+        options: [live, bericht, vorschau, backtest, tagestest, quellentest, probelauf, scheine, kalender, waechter]
         default: live
       fokus:
         description: "Nur diese Werte melden (z. B. META,DIS) – leer = alle"
@@ -111,7 +112,7 @@ jobs:
 
       - name: Dauerlauf (Live-Kurse, Nachrichten, Signale)
         id: dauer
-        if: steps.kanal.outputs.bereit == 'true' && ((github.event_name == 'schedule' && github.event.schedule != '17 9 * * 0') || inputs.aufgabe == 'live')
+        if: steps.kanal.outputs.bereit == 'true' && ((github.event_name == 'schedule' && !endsWith(github.event.schedule, ' 0')) || inputs.aufgabe == 'live')   # sonntags nicht
         env:
           FOKUS: ${{ inputs.fokus }}
           FOKUS_MINUTEN: ${{ inputs.fokus_minuten || '120' }}
@@ -124,6 +125,10 @@ jobs:
       - name: Tagesbericht jetzt
         if: steps.kanal.outputs.bereit == 'true' && inputs.aufgabe == 'bericht'
         run: python live.py --bericht
+
+      - name: Sonntags-Vorschau
+        if: steps.kanal.outputs.bereit == 'true' && (github.event.schedule == '35 14-17 * * 0' || inputs.aufgabe == 'vorschau')
+        run: python live.py --vorschau
 
       - name: Backtest
         if: github.event.schedule == '17 9 * * 0' || inputs.aufgabe == 'backtest'

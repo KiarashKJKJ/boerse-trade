@@ -254,6 +254,50 @@ table.werte :is(th, td):first-child { text-align: left; }
 .naechstes small { grid-column: 2 / -1; font-size: .8rem; }
 .naechstes .tupfen { margin-right: .5em; }
 @media (max-width: 21rem) { .naechstes b { hyphens: auto; -webkit-hyphens: auto; } }
+/* Sonntags-Vorschau: die fünf Tage nebeneinander */
+.wochentage { display: grid; grid-template-columns: repeat(5, 1fr); gap: .4rem; margin-top: .9rem; }
+.wochentage > * { display: flex; flex-direction: column; align-items: center; gap: .1rem; min-width: 0; padding: .5rem 0 .55rem; border-radius: 1.05rem; background: rgb(255 255 255 / .085); color: var(--text); }
+.wochentage > .frei { background: rgb(255 255 255 / .03); color: var(--text2); cursor: default; }
+.wochentage > .heute { box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .55); }
+.wochentage small { font-size: .75rem; line-height: 1.3; color: var(--text2); }
+.wochentage b { font-size: 1.12rem; line-height: 1.25; letter-spacing: -.02em; }
+.wochentage span { display: flex; gap: 4px; height: 6px; margin-top: .18rem; }
+.wochentage i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.meldung .text.ausfuehrlich p { -webkit-line-clamp: 5; }
+/* Börsenstart live: die Uhr als leuchtender Ring, darunter die Rangliste. Ihre Reihen gleiten an den neuen Platz */
+.uhrwerk { --dicke: 91%; position: relative; display: grid; place-content: center; justify-items: center; gap: .35rem; width: min(14.6rem, 60vw, 46vh); aspect-ratio: 1; margin: .9rem auto 1.4rem; border-radius: 50%; text-align: center; background: radial-gradient(closest-side, rgb(9 20 22 / .85) 60%, rgb(9 20 22 / .35)); box-shadow: 0 0 70px -4px rgb(74 206 196 / .36); }
+.uhrwerk::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(#2e46be, #167ebe calc(var(--grad, 0deg) * .3), #22c4b2 calc(var(--grad, 0deg) * .62), #8cf7d6 calc(var(--grad, 0deg) * .9), #f0fff9 var(--grad, 0deg), rgb(255 255 255 / .1) 0); -webkit-mask: radial-gradient(closest-side, transparent var(--dicke), #000 calc(var(--dicke) + 1%)); mask: radial-gradient(closest-side, transparent var(--dicke), #000 calc(var(--dicke) + 1%)); }
+.uhrwerk i { position: absolute; inset: 0; transform: rotate(var(--grad, 0deg)); }
+.uhrwerk i::before { content: ""; position: absolute; left: 50%; top: 2.25%; width: 1.05rem; height: 1.05rem; transform: translate(-50%, -50%); border-radius: 50%; background: #fff; box-shadow: 0 0 20px 5px rgb(143 240 207 / .75); }
+.uhrwerk b { font-size: min(15vw, 3.9rem); font-weight: 300; line-height: 1; letter-spacing: -.045em; color: #fff; }
+.uhrwerk.lang b { font-size: min(7.6vw, 2rem); }
+.uhrwerk span { max-width: min(9.5rem, 40vw); font-size: min(.865rem, 4vw); line-height: 1.3; color: var(--text2); }
+.uhrwerk.klein { --dicke: 78%; width: 3.1rem; margin: 0; box-shadow: 0 0 22px -2px rgb(74 206 196 / .5); }
+.uhrwerk.klein i::before { top: 5.5%; width: .5rem; height: .5rem; box-shadow: 0 0 10px 2px rgb(143 240 207 / .75); }
+.uhrwerk.los { animation: los 1.2s ease-out 2; }
+@keyframes los { from { box-shadow: 0 0 0 0 rgb(143 240 207 / .75), 0 0 70px 10px rgb(143 240 207 / .7); } to { box-shadow: 0 0 0 3.2rem rgb(143 240 207 / 0), 0 0 70px -4px rgb(74 206 196 / .36); } }
+.startkarte > .symbol { width: 1.1rem; height: 1.1rem; margin-left: auto; color: var(--text3); }
+.startsatz { min-height: 2.5em; margin-bottom: 1.2rem; font-size: 1.5rem; line-height: 1.25; letter-spacing: -.022em; text-align: center; text-wrap: balance; color: var(--text2); }
+.startsatz span { display: block; }
+.startsatz b { color: #fff; }
+.boersenstart .karte > header { display: flex; align-items: baseline; justify-content: space-between; gap: .8rem; }
+.rennen { --reihe: 3.1rem; position: relative; height: calc(var(--anzahl, 0) * var(--reihe)); margin: .5rem -.35rem .3rem; transition: height .35s; container-type: inline-size; }
+.rennen > * { position: absolute; left: 0; right: 0; top: 0; height: var(--reihe); transform: translateY(calc(var(--platz, 0) * var(--reihe))); transition: transform .5s cubic-bezier(.3, .9, .3, 1), opacity .3s; }
+.reihe { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 8fr) 4rem; align-items: center; gap: .7rem; padding: 0 .35rem; border-radius: .9rem; }
+.reihe.weg { opacity: 0; visibility: hidden; }
+.reihe .wer :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reihe .pille { text-align: right; font-size: .945rem; }
+.reihe.dreht small { color: var(--warm); }
+.balkenfeld { position: relative; height: .62rem; border-radius: 1rem; background: linear-gradient(rgb(255 255 255 / .3), rgb(255 255 255 / .3)) center / 1px 1.5rem no-repeat, rgb(255 255 255 / .05); }
+.balkenfeld i { position: absolute; top: 0; bottom: 0; min-width: 2px; transition: width .5s; }
+.balkenfeld .hoch { left: 50%; border-radius: 0 1rem 1rem 0; background: linear-gradient(90deg, rgb(143 240 207 / .35), #b9ffe9); box-shadow: 4px 0 14px rgb(143 240 207 / .35); }
+.balkenfeld .runter { right: 50%; border-radius: 1rem 0 0 1rem; background: linear-gradient(270deg, rgb(255 143 134 / .35), #ffc3bb); box-shadow: -4px 0 14px rgb(255 143 134 / .3); }
+.balkenfeld .null { left: 50%; width: 0 !important; }
+@container (max-width: 16rem) { .reihe { grid-template-columns: minmax(0, 1fr) 4rem; } .balkenfeld { display: none; } } /* schmales Handy oder große Schrift: Name und Zahl brauchen den Platz */
+.rennen-mehr { font-size: .865rem; color: var(--text2); }
+.rennen + p:not(:empty) { margin-top: 1rem; }
+.heute-noch { grid-template-columns: auto 1fr; margin-top: .6rem; }
+.heute-noch dd { text-align: left; }
 /* Sprünge nach Quartalszahlen: je Quartal ein Balken bis zum Schlusskurs, der Strich dahinter reicht vom tiefsten zum höchsten Kurs */
 .klappe.warnung { display: block; }
 .klappe .nur-zu { color: var(--text); }

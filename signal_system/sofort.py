@@ -21,11 +21,12 @@ from .bilder import Linie, Marke
 from .config import ordner, schwerpunkt
 from .data import KeineDaten
 from .intraday import lade_intraday
-from .live_logik import boersenschluss, einstiegsfenster, fehlt_kurz, handelstag, markt_offen, us_lage
+from .live_logik import boersenschluss, einstiegsfenster, fehlt_kurz, handelstag, markt_offen, us_handelstag, us_lage
 from .nachricht import Chart, Nachricht
 from .papierdepot import Papierdepot, PapierTrade
 from .report import eur, pm_eur, pm_prozent
 from .risk import zock_haupt, zock_plan
+from .trump import Beitrag, zitat
 
 BERLIN, NEW_YORK = ZoneInfo("Europe/Berlin"), ZoneInfo("America/New_York")
 INDIZES = {"^IXIC", "^GSPC", "QQQ", "SPY"}  # schwanken deutlich weniger als einzelne Aktien
@@ -48,6 +49,11 @@ def handelsphase(jetzt: datetime) -> str:
     uhr, zu = ny.hour * 60 + ny.minute, boersenschluss("US", ny.date())
     schluss = zu.hour * 60 + zu.minute
     return "vor" if 4 * 60 <= uhr < 9 * 60 + 30 else "nach" if schluss <= uhr < schluss + 4 * 60 else "zu"
+
+
+def _schlagzeile_mit_quelle(m, jetzt: datetime) -> str:
+    """„Fed signals pause“ (Reuters, vor 3 Min). Beiträge von Trump stehen dort mit ihrer deutschen Überschrift."""
+    return f"{m.merktext if isinstance(m, Beitrag) else f'„{m.titel}“'} ({m.quelle}, {vor_minuten(m.zeit, jetzt)})"
 
 
 def seit_wort(jetzt: datetime) -> str:
@@ -307,9 +313,9 @@ class Sofort:
              f"Kurs {eur(s.kurs, symbol=w)}" + (f" · {seit_wort(jetzt)} {pm_prozent(heute[1])}" if heute else "")]
         grund = self._moeglicher_grund(sym, s.bewegung, jetzt)
         if grund:
-            z.append(f"📰 Möglicher Grund: „{grund.titel}“ ({grund.quelle}, {vor_minuten(grund.zeit, jetzt)})")
+            z.append(f"📰 Möglicher Grund: {_schlagzeile_mit_quelle(grund, jetzt)}")
             if (e := eilnews.einordnen(grund, self._aktie(sym))) and e.wirkung < 3:
-                self._news_gemerkt().merken(grund.titel, sym, e.klasse, jetzt)  # steht damit schon hier: keine zweite Meldung dazu
+                self._news_gemerkt().merken(grund.merktext, sym, e.klasse, jetzt)  # steht damit schon hier: keine zweite Meldung dazu
         elif termin := self._termin_eben(jetzt):
             z.append(f"📰 Kurz davor: {termin}")
         elif self._handy:
@@ -344,9 +350,9 @@ class Sofort:
         if termin and (grund is None or eilnews.zahlenzeilen(grund.titel) or (eilnews.marktnews.lesen(grund.titel) or ("",))[0] == "Zinsentscheid"):
             z.append(f"📰 Wahrscheinlicher Grund: {termin}")
         elif grund:
-            z.append(f"📰 Möglicher Grund: „{grund.titel}“ ({grund.quelle}, {vor_minuten(grund.zeit, jetzt)})")
+            z.append(f"📰 Möglicher Grund: {_schlagzeile_mit_quelle(grund, jetzt)}")
         elif davor := self._kurz_davor(jetzt):
-            z.append("📰 Kurz davor gemeldet: " + " · ".join(f"„{m.titel}“ ({m.quelle}, {vor_minuten(m.zeit, jetzt)})" for m in davor))
+            z.append("📰 Kurz davor gemeldet: " + " · ".join(_schlagzeile_mit_quelle(m, jetzt) for m in davor))
         else:
             z.append("📰 Noch keine passende Nachricht gefunden.")
         betroffen = [t for t in self.depot.offene() if (t.richtung == "LONG") != (bewegung > 0)]
@@ -375,7 +381,7 @@ class Sofort:
             self.ticker.sofort(symbol)  # jetzt gleich nachsehen, nicht erst beim nächsten Takt
         aktie, beste, punkte_beste = (self._aktie(symbol) if symbol else None), None, 0.0
         for m in self.ticker.letzte(45):
-            titel_passt = aktie is not None and aktie in eilnews.betroffen(m.titel, self.cfg["watchlist"])
+            titel_passt = aktie is not None and aktie in eilnews.gemeint(m, self.cfg["watchlist"])
             e = eilnews.einordnen(m, aktie) if titel_passt else eilnews.einordnen(m, None)
             alter = (jetzt - m.zeit).total_seconds() / 60
             if e is None or (e.wirkung == 0 and not eilnews.serioes(m.quelle)) or (e.klasse == eilnews.marktnews.DATEN and alter > 12):
@@ -394,7 +400,8 @@ class Sofort:
         nc, neue = self.cfg.get("news") or {}, self.ticker.neue()
         prognosen = self._prognosen(jetzt) if neue else {}
         for m in neue:
-            m.titel = eilnews.saeubern(m.titel, self.cfg["watchlist"])
+            if not isinstance(m, Beitrag):  # ihn wörtlich
+                m.titel = eilnews.saeubern(m.titel, self.cfg["watchlist"])
             for a, e in eilnews.einordnungen(m, self.cfg["watchlist"], prognosen):
                 if e.wirkung:
                     zahlen = eilnews.zahlenzeilen(m.titel, prognosen) if e.klasse in (eilnews.marktnews.DATEN, eilnews.firmenzahlen.KLASSE) else []
@@ -414,14 +421,14 @@ class Sofort:
             return False
         if x["zahlen"]:
             return self._zahlen_pruefen(x, symbol, jetzt)
-        if self._gedaechtnis.bekannt(m.titel, symbol, e.klasse, jetzt, e.wirkung):
+        if self._gedaechtnis.bekannt(m.merktext, symbol, e.klasse, jetzt, e.wirkung) or (isinstance(m, Beitrag) and m.spur in self.zustand.get("trump", [])):
             return False
         kurs_symbol = symbol if a else self._markt_symbol(jetzt)
         teile = self._kerzen(kurs_symbol, jetzt)
         r = reaktion(teile[0], m.zeit) if teile else None
         atr = self._atr(kurs_symbol, jetzt)
         # Dieselbe Geschichte wie vorhin, nur von einer anderen Quelle: lohnt nur, wenn der Kurs noch einmal deutlich reagiert
-        wirkung = 1 if self._gedaechtnis.erzaehlt(m.titel, symbol, e.klasse, jetzt) else e.wirkung
+        wirkung = 1 if self._gedaechtnis.erzaehlt(m.merktext, symbol, e.klasse, jetzt) else e.wirkung
         eilig = wirkung == 2 and eilnews.serioes(m.quelle) and e.klasse not in ("Chip-Branche", "Neues KI-Modell aus China")
         if eilig and self._im_fokus(symbol, jetzt):
             wirkung = 3  # Aktie des Tages: nicht erst abwarten, ob der Kurs reagiert (bei unbekannten Quellen schon)
@@ -453,10 +460,10 @@ class Sofort:
             if sp and symbol in sp["symbole"] and handy not in x.setdefault("vorab", []):
                 x["vorab"].append(handy)
                 with self._nur_fuer(handy):
-                    if not (gemerkt := self._news_gemerkt()).bekannt(m.titel, symbol, e.klasse, jetzt, 3):
-                        gemerkt.merken(m.titel, symbol, e.klasse, jetzt)
+                    if not (gemerkt := self._news_gemerkt()).bekannt(m.merktext, symbol, e.klasse, jetzt, 3):
+                        gemerkt.merken(m.merktext, symbol, e.klasse, jetzt)
                         text, zubehoer, _, _ = self._news_meldung(x, r, jetzt)
-                        self.senden(text, art="news", **zubehoer)
+                        self.senden(text, **zubehoer)
 
     def _news_gemerkt(self) -> eilnews.NewsGedaechtnis:
         """Was schon gemeldet ist: an alle oder, innerhalb von _nur_fuer(handy), nur an dieses Handy."""
@@ -527,13 +534,15 @@ class Sofort:
         gegenlaeufig = reagiert and stimmung * r < 0
         if reagiert and (stimmung == 0 or gegenlaeufig):
             stimmung = 0.5 if r > 0 else -0.5  # der Kurs entscheidet
-        zeichen = "🚨" if e.kritisch else "📰" if a else "🌍"
-        if e.klasse in OHNE_ERWARTUNG and reagiert:
+        zeichen, von_trump = "🚨" if e.kritisch else "📰" if a else "🌍", isinstance(m, Beitrag)
+        if von_trump:
+            kopf = f"🇺🇸 {m.merktext}" + (f" – {e.lage}" if e.stimmung else "")
+        elif e.klasse in OHNE_ERWARTUNG and reagiert:
             kopf = f"{zeichen} {name} reagiert auf eine Nachricht: {pm_prozent(r)}"
         else:
             kopf = f"{zeichen} {thema or f'{name}: {e.klasse}'}" + (f" – {e.lage}" if e.stimmung else "")
-        z = [kopf] + ([f"• {t}" for t in zeilen] if zeilen else [f"„{m.titel}“"])
-        z.append(f"{m.quelle}, {vor_minuten(m.zeit, jetzt)}")
+        z = [kopf] + ([f"• {t}" for t in zeilen] if zeilen else [f"„{zitat(m.titel) if von_trump else m.titel}“"])
+        z.append(f"{'Donald Trump auf ' if von_trump else ''}{m.quelle}, {vor_minuten(m.zeit, jetzt)}")
         heute = self._tagesbewegung(kurs_symbol, jetzt)
         if heute:
             seit = "" if r is None else f"seit der Meldung {pm_prozent(r)}" if reagiert else "noch keine klare Reaktion"
@@ -541,7 +550,11 @@ class Sofort:
                                             if seit else "", ("Nasdaq 100 " if not a and not seit else "") + f"{seit_wort(jetzt)} {pm_prozent(heute[1])}") if t))
         if gegenlaeufig and e.klasse not in OHNE_ERWARTUNG:
             z.append("Achtung: Der Kurs läuft genau andersherum als erwartet. Es zählt der Kurs.")
-        if a and eilnews.chipregel(m.titel):
+        if von_trump and (andere := [b["name"] for b in self.cfg["watchlist"] if b["symbol"] in m.lesart.aktien and b is not a]):
+            z.append(f"{'Trifft auch' if a else 'Trifft vor allem'}: {', '.join(andere)}")
+        if von_trump and a is None and stimmung and (gegen := [t for t in self.depot.offene() if (t.richtung == "LONG") != (stimmung > 0)]):
+            z.append("⚠️ Gegen deine offenen Signale: " + ", ".join(f"{t.name} {t.richtung.title()}" for t in gegen))
+        if a and not von_trump and eilnews.chipregel(m.titel):
             andere = [b["name"] for b in self.cfg["watchlist"] if b["symbol"] in eilnews._CHIPFIRMEN and b is not a]
             if andere:
                 z.append("Kann auch " + ", ".join(andere) + " bewegen.")
@@ -549,7 +562,7 @@ class Sofort:
         if t:
             z.append(self._position_zeile(symbol, dagegen=stimmung != 0 and (stimmung > 0) != (t.richtung == "LONG")))
         marke = Marke(m.zeit, f"Nachricht {m.zeit.astimezone(BERLIN):%H:%M}")
-        return "\n".join(z), {"symbol": "" if a is None else symbol, "chart": self._chart(kurs_symbol, jetzt, marken=[marke]), "foto": m.bild, "link": m.link,
+        return "\n".join(z), {"art": "trump" if von_trump else "news", "symbol": "" if a is None else symbol, "chart": self._chart(kurs_symbol, jetzt, marken=[marke]), "foto": m.bild, "link": m.link,
                               "dringend": e.wirkung >= 3 or e.kritisch or (e.wirkung == 2 and self._im_fokus(symbol, jetzt))}, stimmung, reagiert
 
     def _news_senden(self, x: dict, r: float | None, jetzt: datetime, zeilen: list[str] | None = None, thema: str = ""):
@@ -562,8 +575,11 @@ class Sofort:
         # Wer die Aktie im eigenen Fokus hat, kennt die Nachricht vielleicht schon
         ohne = () if zeilen or not a else tuple(
             h for h in self._auswahl if eilnews.NewsGedaechtnis((self.zustand.get("handys", {}).get(h) or {}).get("news", [])).bekannt(
-                m.titel, symbol, e.klasse, jetzt, e.wirkung))
-        self._gedaechtnis.merken(m.titel, symbol, e.klasse, jetzt)
+                m.merktext, symbol, e.klasse, jetzt, e.wirkung))
+        for klasse in m.lesart.klassen if isinstance(m, Beitrag) else (e.klasse,):  # „China 125 %, für alle anderen Pause“ sind zwei Themen: Über beide schreibt gleich die Presse
+            self._gedaechtnis.merken(m.merktext, symbol, klasse, jetzt)
+        if isinstance(m, Beitrag):
+            self.zustand["trump"] = [*self.zustand.get("trump", []), m.spur][-60:]
         if reagiert:
             self._news_reaktion[symbol] = (jetzt, r, ohne)
             if a is None:  # Aktien, die nur mitziehen, brauchen keine eigene Meldung mehr
@@ -572,15 +588,15 @@ class Sofort:
         zeiten.append(jetzt.isoformat())
         self.zustand["news_zeiten"] = zeiten[-40:]
         if a:
-            self.zustand.setdefault("schlagzeilen", {})[symbol] = {"titel": zeilen[0] if zeilen else m.titel, "zeit": jetzt.isoformat(),
+            self.zustand.setdefault("schlagzeilen", {})[symbol] = {"titel": zeilen[0] if zeilen else m.merktext, "zeit": jetzt.isoformat(),
                                                                   "stimmung": stimmung, "link": m.link, "klasse": e.klasse}
             if stimmung and (e.wirkung >= 3 or reagiert):
                 # Käufe gegen diese Nachricht sperren – nur bei großen Meldungen oder wenn der Kurs mitgeht
                 stunden = float(self.cfg["live"].get("news_sperre_stunden", 6)) if e.kritisch else 2.0
                 self.zustand["news_sperre"][symbol] = {
                     "bis": (jetzt + timedelta(hours=stunden)).isoformat(), "zeit": jetzt.isoformat(),
-                    "stimmung": stimmung, "kritisch": e.kritisch and stimmung < 0, "titel": m.titel}
-        self.senden(text, art="news", **zubehoer, ohne=ohne)
+                    "stimmung": stimmung, "kritisch": e.kritisch and stimmung < 0, "titel": m.merktext}
+        self.senden(text, **zubehoer, ohne=ohne)
 
     def _im_fokus(self, symbol: str, jetzt: datetime) -> bool:
         """Aktie des Tages: für alle (live → schwerpunkt) oder auf dem Handy, um das es gerade geht?"""
@@ -589,9 +605,9 @@ class Sofort:
     def _fokus_zeile(self, sp: dict, symbol: str, m, e) -> str:
         """„📉 Exportregeln und Verbote: Congress passes … (Bloomberg, 12:09)“, bei mehreren Aktien mit Namen davor."""
         name = "" if len(sp["symbole"]) == 1 else self._aktie(symbol)["name"]
-        thema = "" if not e.wirkung or e.klasse in ("Nachricht", "Kurs bewegt sich") else e.klasse
+        thema = "" if not e.wirkung or isinstance(m, Beitrag) or e.klasse in ("Nachricht", "Kurs bewegt sich") else e.klasse
         kopf = " – ".join(t for t in (name, thema) if t)
-        return (f"{'📈' if e.stimmung > 0.15 else '📉' if e.stimmung < -0.15 else '📰'} {kopf + ': ' if kopf else ''}{m.titel} "
+        return (f"{'📈' if e.stimmung > 0.15 else '📉' if e.stimmung < -0.15 else '📰'} {kopf + ': ' if kopf else ''}{m.merktext} "
                 f"({m.quelle}, {m.zeit.astimezone(BERLIN):%H:%M})")
 
     def _fokus_lage(self, sp: dict, jetzt: datetime, stunden: float, anzahl: int = 5) -> list[str]:
@@ -838,6 +854,11 @@ class Sofort:
             self._kalender_liegt = ({**daten, "t": 0}, time.monotonic())
             self.log(f"App: Kalender liegt bereit ({len(daten['k'])} Termine bis {daten['bis']}, Sprünge nach Zahlen zu {len(daten['q'])} Aktien)")
 
+    def _boersenzeiten(self, jetzt: datetime) -> dict:
+        """„bz“ für die App: wann der laufende oder nächste US-Handelstag beginnt, ab wann dann Kaufsignale kommen und wann er endet."""
+        auf, zu = us_handelstag(jetzt)
+        return {"bz": [int(t.timestamp()) for t in (auf, auf + timedelta(minutes=self._spanne_minuten()), zu)]}
+
     def stand_daten(self, jetzt: datetime) -> dict:
         """Inhalt der Startseite in kurzen Schlüsseln (muss verschlüsselt in eine ntfy-Nachricht passen)."""
         beginn, phase = jetzt_genau(), handelsphase(jetzt)
@@ -851,6 +872,8 @@ class Sofort:
             mini = [round(float(k), 2) for k in teile[0]["close"].iloc[-60::3]] if teile else []
             s = signale.get(sym) or {}
             eintrag = {"s": sym, "n": a["name"], "k": round(x[0], 2), "v": round(x[1], 4), "m": mini}
+            if ik and jetzt - us_handelstag(jetzt)[0] >= timedelta(minutes=2):  # die allerersten Kurse sind oft noch vorbörslich
+                eintrag["o"] = round(ik["eroeffnung"], 2)
             if ik and ik["or_fertig"]:
                 kann = self._richtungen(sym, jetzt)
                 eintrag |= {"l": round(ik["or_hoch"], 2), "h": round(ik["or_tief"], 2), **({"nur": min(kann, default="-")} if len(kann) < 2 else {})}
@@ -871,8 +894,10 @@ class Sofort:
                 indizes.append([name, round(x[1], 4), sym, round(x[0], 2)])
         termine = [[f"{t.zeitpunkt.astimezone(BERLIN):%H:%M}", t.titel[:70]] for t in self.kalender(jetzt).makro(jetzt.date(), jetzt.date())
                    if t.zeitpunkt and t.zeitpunkt > jetzt][:4]
-        sp = schwerpunkt(self.cfg, jetzt.date())
-        return {"t": beginn, "l": us_lage(jetzt), "ph": phase, "i": indizes, "w": aktien, "p": offen, "e": zu_heute[-8:], "te": termine,
+        sp, seit = schwerpunkt(self.cfg, jetzt.date()), jetzt - us_handelstag(jetzt)[0]
+        if timedelta(minutes=2) <= seit < timedelta(minutes=5) and not all("o" in a for a in aktien):
+            self._stand_sofort = True  # gleich noch einmal, bis die App alle Eröffnungskurse hat
+        return {"t": beginn, "l": us_lage(jetzt), "ph": phase, **self._boersenzeiten(jetzt), "i": indizes, "w": aktien, "p": offen, "e": zu_heute[-8:], "te": termine,
                 "g": [g["trades"], round(g["trefferquote"], 2), round(g["summe_eur"], 1), g["knockouts"]],
                 "pa": bool(self.zustand["pause"]), "li": bool(self.speicher and self.speicher.live),
                 **({"sp": sp["symbole"], "spb": str(sp.get("bis") or "")} if sp else {}), **({"dr": selbst} if selbst else {}),

@@ -148,6 +148,14 @@ def us_schluss_berlin(jetzt: datetime) -> datetime | None:
     return ny.replace(hour=zu.hour, minute=zu.minute, second=0, microsecond=0).astimezone(BERLIN) if zu else None
 
 
+def us_handelstag(jetzt: datetime) -> tuple[datetime, datetime]:
+    """Beginn und Ende des laufenden US-Handelstags. Ist er schon vorbei oder heute keiner, dann die des nächsten."""
+    tag = jetzt.astimezone(NEW_YORK).date()
+    while not (zu := boersenschluss("US", tag)) or datetime.combine(tag, zu, NEW_YORK) <= jetzt:
+        tag += timedelta(days=1)
+    return datetime.combine(tag, BOERSEN["US"][1], NEW_YORK), datetime.combine(tag, zu, NEW_YORK)
+
+
 def letzter_us_schluss(jetzt: datetime) -> datetime:
     """Wann die US-Börsen zuletzt geschlossen haben (am Montagmorgen also am Freitagabend)."""
     tag = jetzt

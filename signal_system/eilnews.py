@@ -24,7 +24,7 @@ from urllib.parse import quote_plus
 
 import requests
 
-from . import amtlich, chefs, firmenzahlen, konjunktur, marktnews
+from . import amtlich, chefs, firmenzahlen, konjunktur, marktnews, trump
 from .config import FOKUS_VORGABE, schwerpunkt
 from .data import USER_AGENT
 from .news import Meldung, _passt, ist_feed, parse_rss, suchbegriff
@@ -97,7 +97,7 @@ _ANBIETER_GUT = re.compile(r"reuters|bloomberg|cnbc|wall street journal|wsj|barr
                            r"financial times|seekingalpha|seeking alpha|business wire|globenewswire|pr newswire|benzinga|investing\.com|"
                            r"financialjuice|marketfeed|investinglive|yahoo finance|handelsblatt|dpa|tagesschau|the information|axios|new york times|"
                            r"notenbank|federal reserve|nikkei|^fortune|politico|\b(?:abc|nbc|cbs|sky|fox) (?:news|business)\b|\b(?:cnn|bbc|npr|afp|scmp|n-?tv|faz)\b|washington post|"
-                           r"south china morning post|xinhua|punchbowl|the hill\b|semafor|the guardian|spiegel|techcrunch", re.IGNORECASE)
+                           r"south china morning post|xinhua|punchbowl|the hill\b|semafor|the guardian|spiegel|techcrunch|truth social", re.IGNORECASE)
 # „JPMorgan hebt Kursziel für Tesla“ ist keine Nachricht über JPMorgan
 _BANK_ALS_ANALYST = re.compile(
     r"\b(?:jp ?morgan|j\.p\. morgan)\b.{0,25}\b(?:upgrad\w+|downgrad\w+|raises?|cuts?|lowers?|lifts?|hikes?|trims?|initiat\w+|starts?|reiterat\w+|"
@@ -858,6 +858,8 @@ _SCHUTZ = re.compile(r"\b(?:fight\w*|prevent\w*|detect\w*|combat\w*|protect\w*|s
 
 def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     """None = uninteressant. aktie None = Meldung zum Gesamtmarkt."""
+    if isinstance(m, trump.Beitrag):
+        return _von_trump(m, aktie)
     e = _einordnen(m, aktie)
     if e and aktie and not serioes(m.quelle):
         e.kritisch = False
@@ -868,6 +870,20 @@ def einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     if e and aktie and e.wirkung > 1 and e.klasse.startswith("Exportregeln") and (nur := _nur_erzaehlt(m.titel)):
         e.wirkung, e.stimmung = 1, 0.0 if nur == "meinung" else round(max(-_STAERKE[1], min(_STAERKE[1], e.stimmung)), 2)
     return e
+
+
+def _von_trump(b: trump.Beitrag, aktie: dict | None) -> Einordnung | None:
+    """Ein Beitrag über eine Firma zählt nur für sie, alles andere für den ganzen Markt."""
+    l = b.lesart
+    if l is None or (l.nur_aktie and (aktie is None or aktie["symbol"] not in l.aktien)):
+        return None
+    return Einordnung(l.klasse, l.wirkung, l.richtung * _STAERKE[l.wirkung], False)
+
+
+def gemeint(m: Meldung, watchlist: list[dict]) -> list[dict]:
+    """Um welche Aktien geht es? Bei „Zölle auf Chips“ von Trump auch ohne Firmennamen."""
+    eigene = m.lesart.aktien if isinstance(m, trump.Beitrag) and m.lesart else ()
+    return [a for a in watchlist if a["symbol"] in eigene] or betroffen(m.titel, watchlist)
 
 
 def _einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
@@ -932,6 +948,9 @@ def einordnungen(m: Meldung, watchlist: list[dict], prognosen: dict[str, tuple[s
     """Für welche Aktien ist die Meldung wichtig (None = für den ganzen Markt)? Sammelmeldungen („Apple, Nvidia, Tesla und …“) zählen nicht je Aktie.
     „100 % Zölle auf Chips, Apple ausgenommen“ nennt zwar eine Aktie, trifft aber alle.
     Kurz nach US-Zahlen kommen die Prognosen aus dem Kalender dazu: Dann reicht der nackte Wert."""
+    if isinstance(m, trump.Beitrag):  # „100 % Zölle auf Filme“ trifft Netflix und Disney: trotzdem nur eine Meldung
+        aktie = next((a for a in gemeint(m, watchlist)), None) if m.lesart and m.lesart.nur_aktie else None
+        return [(aktie, e)] if (e := _von_trump(m, aktie)) else []
     if prognosen and _SCHNELL_MARKT.search(m.quelle) and not ist_muell(m.titel, m.quelle) and konjunktur.lesen(m.titel, prognosen):
         return [(None, Einordnung(marktnews.DATEN, 3, 0.0, False))]
     aktien = betroffen(m.titel, watchlist)
@@ -948,6 +967,8 @@ def zahlenzeilen(titel: str, prognosen: dict[str, tuple[str, str]] | None = None
 
 def marktrelevant(m: Meldung) -> bool:
     """Meldung einer schnellen Marktquelle, die den ganzen Markt betreffen könnte (für „kurz davor gemeldet“)."""
+    if isinstance(m, trump.Beitrag):
+        return m.lesart is not None
     return bool(re.search(r"financialjuice|marketfeed|notenbank", m.quelle, re.IGNORECASE)) and not ist_muell(m.titel, m.quelle) \
         and bool(_MARKT_WORTE.search(m.titel))
 
@@ -980,7 +1001,8 @@ _SCHRITTE = tuple((name, re.compile(muster, re.IGNORECASE)) for name, muster in 
     ("wird Gesetz", _WIRD_GESETZ.pattern),
     ("abgelehnt", r"\b(?:vetoe[sd]|vetoing|reject\w*|blocks?|blocked|fails?|failed|strikes? down|ablehn\w*|abgelehnt|lehnt)\b"),
     ("Trump spricht", r"\b(?:trump|white house|weißes haus):|\b(?:trump|white house)\b:?\s+(?:\w+\s+)?(?:says?|warns?|tells?|calls?|signals?|considers?|weighs?|reviews?|slams?|blasts?|praises?|criticiz\w*|questions?|likes?|dislikes?|hints?|meets?|declines?|undecided|"
-                      r"non-?committal|s[kc]eptical|casts?|expresses|voices|asked|won['’]t|not|looking|reviewing|i|i['’]m|we|sagt|skeptisch)\b"),
+                      r"non-?committal|s[kc]eptical|casts?|expresses|voices|asked|won['’]t|not|looking|reviewing|i|i['’]m|we|sagt|skeptisch|"
+                      r"kündigt|droht|setzt|nimmt|verlängert|ändert|lässt|meldet|bricht|wirft|greift|beruhigt|lobt|erlaubt|nennt|besetzt|feuert|will|spricht|schreibt)\b"),
     ("China handelt", r"\b(?:china|beijing|peking)\b.{0,50}\b(?:bans?|banned|blocks?|blocked|imposes?|imposed|restricts?|launch(?:es|ed)|opens?|orders?|verbietet|verhängt)\b"),
     ("gestoppt", r"\b(?:halts?|halted|stops?|stopped|suspend\w*|paus(?:es|ed)|stoppt|gestoppt|ausgesetzt)\b"),
     ("geeinigt", r"\b(?:agrees?|agreed|reach(?:es|ed)|settl\w*|complet\w*|clos(?:es|ed) deal|einig\w*)\b"),
@@ -1268,6 +1290,8 @@ def quellen_aus_config(cfg: dict, wunsch: Collection[str] = ()) -> list[Quelle]:
         return holen
 
     def zugang(q: dict):
+        if q.get("trump"):
+            return trump.quelle(q)
         return amtlich.QUELLEN[q["amt"]] if q.get("amt") else telegram(q["telegram"], q["name"]) if q.get("telegram") else _feed(q["url"], q["name"])
 
     n = cfg.get("news") or {}
@@ -1302,7 +1326,7 @@ def aktuelle_lage(quellen: list[Quelle], watchlist: list[dict], stunden: float =
                  if -0.2 <= m.alter_stunden(jetzt) <= stunden]
     treffer = []
     for m in meldungen:
-        m.titel = saeubern(m.titel, watchlist)
+        m.titel = m.merktext if isinstance(m, trump.Beitrag) else saeubern(m.titel, watchlist)
         treffer += [(a["symbol"] if a else "_MARKT", m, e) for a, e in einordnungen(m, watchlist) if a is None or serioes(m.quelle) or e.wirkung >= 3]
     namen = {a["symbol"]: a for a in watchlist} if genannt_zuerst else {}
     treffer.sort(key=lambda x: (x[2].wirkung, serioes(x[1].quelle), x[0] in namen and nennt(x[1].titel, namen[x[0]]), x[1].zeit), reverse=True)

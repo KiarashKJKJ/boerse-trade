@@ -66,13 +66,15 @@ function attrappen({ standalone, push }) {
   window.EventSource = new Proxy(Quelle, { construct: (_, [url]) => lauschen(new Quelle(url), "ntfy") });
 }
 
-/** Ein neuer Live-Kurs, verpackt wie bei Yahoo (protobuf). spaeter: so viele Millisekunden nach jetzt, denn Kurse zählen nur der Reihe nach. */
-const kurs = (s, symbol, preis, spaeter = 0) => s.evaluate(async ([sym, p, spaeter]) => {
+/** Ein neuer Live-Kurs, verpackt wie bei Yahoo (protobuf). spaeter: so viele Millisekunden nach jetzt, denn Kurse zählen nur der Reihe nach.
+ *  phase: 1 = richtiger Handel, sonst steht bei Yahoo nichts da (vor dem Start) */
+const kurs = (s, symbol, preis, spaeter = 0, phase = 0) => s.evaluate(async ([sym, p, spaeter, phase]) => {
   for (let i = 0; i < 100 && !window.kursStrom?.onmessage; i++) await new Promise((r) => setTimeout(r, 50)); // die App verbindet sich noch
   const zeit = BigInt(Date.now() + spaeter) * 2n, b = [10, sym.length, ...new TextEncoder().encode(sym), 21, ...new Uint8Array(new Float32Array([p]).buffer), 24];
   for (let z = zeit; ; z >>= 7n) { if (z < 128n) { b.push(Number(z)); break; } b.push(Number(z & 127n) | 128); }
+  if (phase) b.push(56, phase);
   window.kursStrom.onmessage({ data: JSON.stringify({ type: "pricing", message: btoa(String.fromCharCode(...b)) }) });
-}, [symbol, preis, spaeter]);
+}, [symbol, preis, spaeter, phase]);
 
 /** Sprünge nach Quartalszahlen: Passt die Zeichnung zu den Zahlen? Alles gemessen in Bildpunkten je Promille, von der Nulllinie aus.
  *  linien: wo eine Knock-out-Linie sein muss. Leer = alles richtig */

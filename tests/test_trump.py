@@ -1,0 +1,338 @@
+"""Trump-Alarm: Aus seinen Beiträgen wird nur dann eine Meldung, wenn sie Kurse bewegen kann. Die Sätze sind kurze Auszüge aus echten
+Beiträgen von 2025, die Antworten der Quellen sind nachgebaut (kein Netz)."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import test_app_kanal
+import test_sofort
+from signal_system import eilnews, live_engine, trump, vorschau
+from signal_system.config import lade_config
+from signal_system.eilnews import Quelle, aktuelle_lage, einordnungen
+from signal_system.nachricht import Nachricht
+from signal_system.papierdepot import PapierTrade
+from test_app_kanal import Handy, anmelden
+from test_sofort import AKTIEN
+
+aufbau, buehne = test_app_kanal.aufbau, test_sofort.buehne
+SOMMER = datetime(2025, 6, 2, 14, 0, tzinfo=timezone.utc)
+
+BEISPIELE = [  # (Satz, Wirkung, Richtung, Überschrift)
+    ("Today, I have implemented a 25% Tariff on Imports from Mexico and Canada (10% on Canadian Energy), and a 10% additional Tariff on China.", 3, -1,
+     "Trump kündigt Zölle an: bis zu 25 % auf Mexiko, Kanada und China"),
+    ("Therefore, if China does not withdraw its 34% increase above their already long term trading abuses by tomorrow, April 8th, 2025, the United States will impose ADDITIONAL Tariffs on China of 50%, effective April 9th.",
+     3, -1, "Trump droht mit Zöllen: 50 % auf China, ab 9. April"),
+    ("Therefore, I am recommending a straight 50% Tariff on the European Union, starting on June 1, 2025.", 3, -1, "Trump droht mit Zöllen: 50 % auf die EU, ab 1. Juni"),
+    ("Because of their serious misrepresentation of the facts, and hostile act, I am increasing the Tariff on Canada by 10% over and above what they are paying now.", 3, -1,
+     "Trump kündigt Zölle an: 10 % auf Kanada"),
+    ("Starting October 1st, 2025, we will be imposing a 100% Tariff on any branded or patented Pharmaceutical Product, unless a Company IS BUILDING their Pharmaceutical Manufacturing Plant in America.", 3, -1,
+     "Trump kündigt Zölle an: 100 % auf Medikamente, ab 1. Oktober"),
+    ("I will be imposing a 100% Tariff on any and all movies that are made outside of the United States.", 3, -1, "Trump kündigt Zölle an: 100 % auf Filme"),
+    ("We are taking a look at Semiconductors and the WHOLE ELECTRONICS SUPPLY CHAIN in the upcoming National Security Tariff Investigations.", 3, -1, "Trump lässt Zölle prüfen: auf Chips und Elektronik"),
+    ("If that is not the case, a Tariff of at least 25% must be paid by Apple to the U.S.", 3, -1, "Trump droht Apple mit Zöllen: 25 %"),
+    ("I am announcing a 50% TARIFF on Copper, effective August 1, 2025, after receiving a robust NATIONAL SECURITY ASSESSMENT.", 2, -1, "Trump kündigt Zölle an: 50 % auf Kupfer, ab 1. August"),
+    ("I am very pleased with this initial outcome, and the Tariffs announced on Saturday will be paused for a 30 day period to see whether or not a final Economic deal with Canada can be structured.", 3, 1,
+     "Trump setzt Zölle für Kanada aus: 30 Tage"),
+    ("I have just signed an Executive Order that will extend the Tariff Suspension on China for another 90 days.", 3, 1, "Trump verlängert die Zoll-Pause für China: 90 Tage"),
+    ("After speaking with President Claudia Sheinbaum of Mexico, I have agreed that Mexico will not be required to pay Tariffs on anything that falls under the USMCA Agreement.", 3, 1,
+     "Trump nimmt Zölle für Mexiko zurück"),
+    ("We just completed a massive Deal with Japan, perhaps the largest Deal ever made.", 3, 1, "Trump meldet Handelsabkommen mit Japan"),
+    ("OUR DEAL WITH CHINA IS DONE, SUBJECT TO FINAL APPROVAL WITH PRESIDENT XI AND ME.", 3, 1, "Trump meldet Handelsabkommen mit China"),
+    ("The bad news is that China, perhaps not surprisingly to some, HAS TOTALLY VIOLATED ITS AGREEMENT WITH US.", 3, -1, "Trump wirft China Vertragsbruch vor"),
+    ("Based on their egregious behavior, ALL TRADE NEGOTIATIONS WITH CANADA ARE HEREBY TERMINATED.", 3, -1, "Trump bricht Gespräche mit Kanada ab"),
+    ("Don’t worry about China, it will all be fine!", 3, 1, "Trump beruhigt im Streit mit China"),
+    ("THIS IS A GREAT TIME TO BUY!!! DJT", 3, 1, "Trump: „Jetzt ist eine gute Zeit zum Kaufen“"),
+    ("DRUG PRICES TO BE CUT BY 59%, PLUS!", 3, -1, "Trump will Medikamentenpreise senken"),
+    ("We have completed our very successful attack on the three Nuclear sites in Iran, including Fordow, Natanz, and Esfahan.", 3, -1, "Trump meldet Militäreinsatz: Iran"),
+    ("It has been fully agreed by and between Israel and Iran that there will be a Complete and Total CEASEFIRE", 3, 1, "Trump meldet Waffenruhe: Iran"),
+    ("Cook must resign, now!!!", 2, -1, "Trump will Wechsel an der Notenbank-Spitze"),
+    ("The easiest way to save money in our Budget, Billions and Billions of Dollars, is to terminate Elon’s Governmental Subsidies and Contracts.", 3, -1, "Trump greift Tesla an"),
+    ("Europe today “hit” another great American company, Google, with a $3.5 Billion Dollar fine, effectively taking money that would otherwise go to American Investments and Jobs.", 2, 0, "Trump nimmt Google in Schutz"),
+]
+STILL = [  # Davon schreibt er jeden Tag etwas
+    "Tariffs will help build back our American Copper Industry, and strengthen our National Defense.",
+    "BILLIONS OF DOLLARS IN TARIFFS ARE NOW FLOWING INTO THE UNITED STATES OF AMERICA!",
+    "MAKE YOUR PRODUCT IN THE USA AND THERE ARE NO TARIFFS!",
+    "Canada is a Tariff abuser, and always has been, but the United States is not going to be subsidizing Canada any longer.",
+    "“Too Late” Powell must now LOWER THE RATE.",
+    "This would be a PERFECT time for Fed Chairman Jerome Powell to cut Interest Rates.",
+    "Congratulations to our new Ambassador to China, David Perdue!",
+    "We have done very little business with India, their Tariffs are too high, among the highest in the World.",
+    "Hopefully, an acceptable ceasefire will be observed, and both Countries will be held accountable for respecting the sanctity of these direct negotiations.",
+    "This is Biden’s Stock Market, not Trump’s.",
+    "Ellie Cohanim on Israel, and Phill Flynn on Tariffs, were GREAT on Fox & Friends this morning.",
+    "As American as Apple Pie, and we will always protect it from Tariffs of 100% on China!"[:25],
+    "RT @realDonaldTrumpAny Country aligning themselves with the Anti-American policies of BRICS, will be charged an ADDITIONAL 10% Tariff.",
+    "“The European Union will impose a 25% tariff on American products starting on June 1”",
+    "https://truthsocial.com/@realDonaldTrump/114000000000000000",
+    "",
+]
+
+
+@pytest.mark.parametrize("satz,wirkung,richtung,titel", BEISPIELE)
+def test_echte_beitraege(satz, wirkung, richtung, titel):
+    l = trump.lesen(satz, SOMMER)
+    assert l and (l.wirkung, l.richtung, l.titel) == (wirkung, richtung, titel)
+    assert l.satz in satz, "das Zitat steht wörtlich so im Beitrag"
+
+
+@pytest.mark.parametrize("satz", STILL)
+def test_alltag_bleibt_still(satz):
+    l = trump.lesen(satz, SOMMER)
+    assert l is None or l.wirkung < 2, l
+
+
+def test_zwei_dinge_in_einem_beitrag():
+    """9. April 2025: Der S&P 500 stieg danach um 9,5 %. Allein der erste Satz hätte nach dem Gegenteil geklungen."""
+    text = ("Based on the lack of respect that China has shown to the World’s Markets, I am hereby raising the Tariff charged to China by the United States of America to 125%, effective immediately. "
+            "Based on the fact that more than 75 Countries have called, I have authorized a 90 day PAUSE, and a substantially lowered Reciprocal Tariff during this period, of 10%, also effective immediately.")
+    l = trump.lesen(text, SOMMER)
+    assert (l.wirkung, l.richtung, l.titel) == (3, 0, "Trump ändert Zölle: 125 % auf China, 90 Tage Pause für alle Länder")
+    assert set(l.klassen) == {"Zölle", "Zölle gelockert"} and "NVDA" in l.aktien
+
+
+def test_termin_in_deutscher_zeit():
+    ruft = "NEWS CONFERENCE ON RECIPROCAL TARIFFS TODAY, 1:00 P.M., THE OVAL OFFICE."
+    assert trump.lesen(ruft, datetime(2025, 2, 13, 13, 49, tzinfo=timezone.utc)).titel == "Trump spricht heute um 19:00 Uhr über Zölle und Handel"
+    assert trump.lesen(ruft, datetime(2025, 3, 20, 13, 49, tzinfo=timezone.utc)).titel == "Trump spricht heute um 18:00 Uhr über Zölle und Handel", "in den Wochen, in denen nur die USA Sommerzeit haben"
+    abends = "I will be giving an ADDRESS TO THE NATION ON TARIFFS tonight at 9:00 P.M."
+    assert trump.lesen(abends, datetime(2025, 6, 2, 14, 0, tzinfo=timezone.utc)).titel == "Trump spricht morgen um 03:00 Uhr über Zölle und Handel"
+
+
+# ---------------------------------------------------------------- Quellen
+def nummer(zeit: datetime) -> str:
+    return str(int(zeit.timestamp() * 1000) << 16)
+
+
+def bsky(text: str, zeit: datetime, rkey: str = "3laa", link: str = "", **k) -> dict:
+    record = {"$type": "app.bsky.feed.post", "text": text, "createdAt": zeit.isoformat().replace("+00:00", "Z")}
+    if link:
+        record["facets"] = [{"index": {"byteStart": 0, "byteEnd": 4}, "features": [{"$type": "app.bsky.richtext.facet#link", "uri": link}]}]
+    record |= k.pop("record", {})
+    return {"post": {"uri": f"at://did:plc:spiegel/app.bsky.feed.post/{rkey}", "record": record}, **k}
+
+
+def feed(*eintraege: tuple[str, datetime, str], art: str = "original", bild: str = "") -> bytes:
+    """So sieht der Feed des Archivs aus (nachgelesen am 22.12.2026)."""
+    items = "".join(
+        f"<item> <title><![CDATA[{text[:80]}]]></title> <link>https://www.trumpstruth.org/statuses/{i}</link> <description><![CDATA[<p>{text}</p>"
+        + (f'<p><a href="{bild}">View image</a></p>' if bild else "") + f"]]></description> <dc:creator>Donald J. Trump</dc:creator> <guid>https://www.trumpstruth.org/statuses/{i}</guid> "
+        f"<pubDate>{zeit:%a, %d %b %Y %H:%M:%S} +0000</pubDate> " + (f"<truth:originalUrl>https://truthsocial.com/@realDonaldTrump/{nr}</truth:originalUrl> <truth:originalId>{nr}</truth:originalId> " if nr else "")
+        + f"<archive:postType>{art}</archive:postType> <archive:removed>false</archive:removed> "
+        + (f'<media:content url="{bild}" medium="image"> <media:thumbnail url="{bild}?klein" /> </media:content> ' if bild else "") + "</item>"
+        for i, (text, zeit, nr) in enumerate(eintraege, 1))
+    raeume = " ".join(f'xmlns:{k}="https://example.com/{k}"' for k in ("dc", "truth", "archive", "media"))
+    return f'<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" {raeume}><channel><title>Trump’s Truth</title>{items}</channel></rss>'.encode()
+
+
+ZOLL = "Therefore, I am recommending a straight 50% Tariff on the European Union, starting on June 1, 2025. Thank you for your attention to this matter!"
+
+
+def test_zeitpunkt_steckt_in_der_nummer():
+    zeit = datetime(2026, 4, 28, 13, 29, 7, tzinfo=timezone.utc)
+    assert trump.zeit_aus_nummer(nummer(zeit)) == zeit
+    assert trump.zeit_aus_nummer("12345") is None and trump.zeit_aus_nummer("") is None and trump.zeit_aus_nummer("9" * 20) is None
+
+
+def test_bluesky_spiegel_lesen():
+    zeit = datetime(2026, 12, 9, 16, 0, tzinfo=timezone.utc)
+    nr, wurzel = nummer(zeit), "at://did:plc:spiegel/app.bsky.feed.post/3lbb"
+    antwort = {"feed": [
+        bsky(ZOLL, zeit + timedelta(seconds=40), "3laa", f"https://truthsocial.com/@realDonaldTrump/{nr}"),
+        bsky("Tariffs of 100% on China will be imposed, says someone else", zeit, "3lxx", reason={"$type": "app.bsky.feed.defs#reasonRepost"}),
+        bsky("as one of the Policies, I am hereby imposing a 100% Tariff on China. 2/2", zeit + timedelta(seconds=62), "3lcc", record={"reply": {"root": {"uri": wurzel}, "parent": {"uri": wurzel}}}),
+        bsky("After careful consideration, and because of the very hostile actions … 1/2", zeit + timedelta(seconds=60), "3lbb"),
+        bsky("I will be imposing a 100% Tariff on any and all movies that are made outside of the …", zeit, "3ldd"),
+        bsky("", zeit, "3lee"),
+        {"post": {}}, {},
+    ]}
+    b = {x.text[:9]: x for x in trump.lies_bluesky(antwort)}
+    assert set(b) == {"Therefore", "After car", "I will be"}
+    eins = b["Therefore"]
+    assert eins.zeit == zeit and eins.link == f"https://truthsocial.com/@realDonaldTrump/{nr}" and eins.quelle == "Truth Social" and eins.ganz, "die Zeit von Truth Social, nicht die des Spiegels"
+    faden = b["After car"]
+    assert faden.text == "After careful consideration, and because of the very hostile actions as one of the Policies, I am hereby imposing a 100% Tariff on China." and faden.ganz
+    assert not b["I will be"].ganz, "abgeschnitten"
+    assert trump.lies_bluesky({}) == [] and trump.lies_bluesky({"feed": None}) == []
+
+
+def test_bluesky_langer_text_als_vorschau_oder_bild():
+    zeit = datetime(2026, 12, 9, 16, 0, tzinfo=timezone.utc)
+    lang = "The European Union, which was formed for the primary purpose of taking advantage of the United States on TRADE, has been very difficult to deal with. " + ZOLL
+    for embed in ({"$type": "app.bsky.embed.images", "images": [{"alt": lang}]},
+                  {"$type": "app.bsky.embed.external", "external": {"uri": f"https://truthsocial.com/@realDonaldTrump/{nummer(zeit)}", "description": lang, "title": "Truth"}}):
+        x, = trump.einordnen_alle(trump.lies_bluesky({"feed": [bsky(lang[:120] + "…", zeit, record={"embed": embed})]}))
+        assert x.lesart.titel == "Trump droht mit Zöllen: 50 % auf die EU, ab 1. Juni" and x.titel == "Therefore, I am recommending a straight 50% Tariff on the European Union, starting on June 1, 2025."
+    fremd, = trump.lies_bluesky({"feed": [bsky("Must read!", zeit, record={"embed": {"external": {"uri": "https://example.com/a", "description": ZOLL}}})]})
+    assert fremd.text == "Must read!", "der Text einer verlinkten Seite ist nicht von ihm"
+
+
+def test_archiv_lesen():
+    zeit, foto = datetime(2026, 12, 9, 16, 0, 5, tzinfo=timezone.utc), "https://truth-archive.example.com/a.jpg"
+    eins, zwei, drei = trump.lies_feed(feed(
+        ("We&#8217;re doing great!<br />" + ZOLL, zeit + timedelta(minutes=3), nummer(zeit)), ("RT @someone I am hereby imposing Tariffs", zeit, nummer(zeit)),
+        ("Donâ\x80\x99t worry about China, it will all be fine!", zeit, ""), ("It will all be fine! " * 30, zeit, nummer(zeit))))
+    assert eins.zeit == zeit and eins.text.startswith("We’re doing great!\nTherefore") and eins.ganz and eins.nummer == nummer(zeit) and eins.bild == ""
+    assert zwei.text == "Don’t worry about China, it will all be fine!" and zwei.link == "https://www.trumpstruth.org/statuses/3" and zwei.zeit == zeit
+    assert len(drei.text) > 500
+    mit_foto, = trump.lies_feed(feed((ZOLL, zeit, nummer(zeit)), bild=foto))
+    assert mit_foto.bild == foto and mit_foto.text == ZOLL, "„View image“ hat das Archiv dazugeschrieben"
+    assert trump.lies_feed(feed(("", zeit, nummer(zeit)), bild=foto)) == [], "nur ein Bild"
+    assert trump.lies_feed(feed((ZOLL, zeit, nummer(zeit)), art="retruth")) == []
+    with pytest.raises(Exception):
+        trump.lies_feed(b"<html>Just a moment")
+
+
+def test_zugang_fragt_nur_freie_schnittstellen(monkeypatch):
+    """Truth Social selbst wird nie abgefragt."""
+    zeit, gefragt = datetime.now(timezone.utc) - timedelta(minutes=1), []
+
+    class Antwort:
+        content = feed((ZOLL, zeit, nummer(zeit)))
+        raise_for_status = staticmethod(lambda: None)
+        json = staticmethod(lambda: {"feed": [bsky(ZOLL, zeit, link=f"https://truthsocial.com/@realDonaldTrump/{nummer(zeit)}")]})
+
+    monkeypatch.setattr(trump.requests, "get", lambda url, **k: gefragt.append((url, k.get("params"), k["headers"]["User-Agent"])) or Antwort)
+    quellen = [q for q in eilnews.quellen_aus_config(lade_config()) if q.name.startswith("Trump")]
+    assert [q.name for q in quellen] == ["Trump", "Trump 2", "Trump Archiv"] and all(q.takt >= 15 for q in quellen)
+    geholt = [q.holen() for q in quellen]
+    assert [x.lesart.titel for liste in geholt for x in liste] == ["Trump droht mit Zöllen: 50 % auf die EU, ab 1. Juni"] * 3
+    assert len({x.id for liste in geholt for x in liste}) == 1, "derselbe Beitrag, egal von welchem Spiegel"
+    assert {url.split("/")[2] for url, *_ in gefragt} == {"public.api.bsky.app", "trumpstruth.org"} and gefragt[0][1]["actor"].endswith(".bsky.social")
+    assert not any("@" in agent for *_, agent in gefragt)
+
+
+# ---------------------------------------------------------------- Im laufenden System
+def posten(b, text: str, vor: float = 20, ganz: bool = True, nr: str = "") -> None:
+    zeit = b.zeit.astimezone(timezone.utc) - timedelta(seconds=vor)
+    b.ticker.aufnehmen(trump.einordnen_alle([trump._beitrag(text, nr or nummer(zeit), zeit, "", ganz)]))
+
+
+CHINA = "Starting November 1st, 2025, the United States of America will impose a Tariff of 100% on China, over and above any Tariff that they are currently paying. It is “impossible” to believe!"
+
+
+def test_alarm_kommt_sofort_und_nur_einmal(buehne):
+    b = buehne()
+    b.weiter(8, QQQ=100.0)
+    posten(b, CHINA)
+    text, = b.weiter(8, QQQ=100.0)
+    zeilen = text.split("\n")
+    assert zeilen[0] == "🇺🇸 Trump kündigt Zölle an: 100 % auf China, ab 1. November – eher schlecht 📉"
+    assert zeilen[1] == "„Starting November 1st, 2025, the United States of America will impose a Tariff of 100% on China, over and above any Tariff that they are currently paying.“"
+    assert zeilen[2] == "Donald Trump auf Truth Social, gerade eben"
+    assert zeilen[-1] == "Trifft vor allem: Nvidia, Apple, Tesla", zeilen
+    posten(b, CHINA)                                                # der zweite Spiegel, Sekunden später
+    posten(b, CHINA[:150] + "…", ganz=False)
+    assert b.weiter(60, QQQ=99.9) == []
+    b.meldung("TRUMP: US WILL IMPOSE A TARIFF OF 100% ON CHINA FROM NOVEMBER 1", quelle="FinancialJuice")
+    b.meldung("Trump announces 100% tariffs on China starting Nov 1", quelle="Reuters")
+    assert not [t for t in b.weiter(60, QQQ=99.9) if t.startswith("🌍")], "darüber schreibt gleich jeder: Er hat es schon erzählt"
+
+
+def test_anfuehrungszeichen_beenden_das_zitat_nicht(buehne):
+    """Die App sucht „…“ in der Meldung und bietet dafür die Übersetzung an."""
+    b = buehne()
+    b.weiter(8, QQQ=100.0)
+    posten(b, "Because of their “hostile” act, I am increasing the Tariff on Canada by 10% over and above what they are paying now.")
+    text, = b.weiter(8, QQQ=100.0)
+    assert text.split("\n")[1] == "„Because of their ‚hostile‘ act, I am increasing the Tariff on Canada by 10% over and above what they are paying now.“"
+
+
+def test_abgeschnitten_kommt_der_ganze_text_noch_dran(buehne):
+    """Bluesky erlaubt 300 Zeichen. Steht das Wichtige dahinter, kommt es über das Archiv ein paar Minuten später."""
+    b = buehne()
+    b.weiter(8, QQQ=100.0)
+    lang = "I have been in very long and very serious conversations about what has been taking place all over the World, and none of it was good for our wonderful Country, " * 2 + CHINA
+    posten(b, lang[:280] + "…", ganz=False)
+    assert b.weiter(60, QQQ=100.0) == []
+    posten(b, lang, vor=200)
+    text, = b.weiter(8, QQQ=100.0)
+    assert text.startswith("🇺🇸 Trump kündigt Zölle an: 100 % auf China") and "vor 3 Min" in text
+
+
+def test_kleineres_wartet_auf_den_kurs(buehne):
+    b = buehne()
+    b.weiter(20, QQQ=100.0)
+    posten(b, "I am announcing a 50% TARIFF on Copper, effective August 1, 2025.")
+    assert b.weiter(60, QQQ=100.0) == [], "bewegt den Markt nicht, also keine Meldung"
+    texte = b.weiter(60, QQQ=99.5)
+    assert any("Trump kündigt Zölle an: 50 % auf Kupfer" in t for t in texte), texte
+    b = buehne()
+    b.weiter(20, QQQ=100.0)
+    posten(b, "Tariffs are making our Country RICH AGAIN! China is not happy about it.")
+    assert b.weiter(120, QQQ=99.2) == [] or not any("Trump" in t for t in b.texte)
+
+
+def test_nur_eine_firma(buehne):
+    b = buehne()
+    b.weiter(8, AAPL=100.0, QQQ=100.0)
+    posten(b, "If that is not the case, a Tariff of at least 25% must be paid by Apple to the U.S.")
+    text, = b.weiter(8, AAPL=100.0, QQQ=100.0)
+    assert text.startswith("🇺🇸 Trump droht Apple mit Zöllen: 25 % – eher schlecht 📉\n") and "Kurs 100,00 $" in text and "Trifft" not in text
+
+
+def test_offene_signale_stehen_dabei(buehne):
+    b = buehne()
+    b.weiter(8, QQQ=100.0, NVDA=100.0, META=100.0)
+    for symbol, richtung in (("NVDA", "LONG"), ("META", "SHORT")):
+        rauf = 1 if richtung == "LONG" else -1
+        b.engine.depot.trades.append(PapierTrade(symbol, symbol, AKTIEN[symbol], richtung, "US", "$", 100.0, b.zeit.isoformat(), 30, 100 - 4 * rauf, 100 - 3 * rauf, 100 - 3 * rauf, 100 + 5 * rauf, 50, 0))
+    posten(b, CHINA)
+    text = next(t for t in b.weiter(8, QQQ=100.0) if t.startswith("🇺🇸"))
+    assert text.split("\n")[-1] == "⚠️ Gegen deine offenen Signale: Nvidia Long"
+
+
+def test_eigene_art_mit_eigenem_schalter(buehne, monkeypatch):
+    b = buehne()
+    gesendet = []
+    monkeypatch.setattr(b.engine, "senden", lambda text, art="info", **k: gesendet.append((art, text, k)))
+    b.weiter(8, QQQ=100.0)
+    posten(b, CHINA)
+    b.meldung("Apple upgraded to buy at Goldman Sachs")
+    b.weiter(30, QQQ=100.0, AAPL=101.0)
+    arten = {text.split(" ")[1]: art for art, text, _ in gesendet}
+    assert arten["Trump"] == "trump" and arten["Apple:"] == "news", arten
+    assert next(k for art, _, k in gesendet if art == "trump")["dringend"]
+
+
+def test_nach_neustart_nicht_noch_einmal(buehne):
+    b = buehne()
+    b.weiter(8, QQQ=100.0)
+    posten(b, CHINA, nr=(nr := nummer(b.zeit)))
+    posten(b, "The easiest way to save money is to terminate Elon’s Governmental Subsidies and Contracts.")
+    assert len(b.weiter(8, QQQ=100.0)) == 2
+    b.engine.speichern()
+    neu = live_engine.LiveEngine(b.cfg, senden=lambda t: None, log=lambda t: None)
+    assert len(neu.zustand["trump"]) == 2 and neu._schlagzeile("TSLA", b.zeit) == "Trump greift Tesla an", "deutsche Überschrift gilt nicht als Werbung"
+    assert nr
+
+
+@pytest.mark.parametrize("titel", sorted({t for *_, t in BEISPIELE}))
+def test_ueberschriften_gelten_nicht_als_werbung(titel):
+    assert not eilnews.ist_muell(titel)
+
+
+def test_uebersicht_und_vorschau_nennen_ihn(tmp_path, monkeypatch):
+    """Nachts und am Wochenende läuft das System nicht. Dann steht er morgens in der Übersicht und sonntags in der Vorschau."""
+    zeit = datetime.now(timezone.utc) - timedelta(hours=3)
+    liste = trump.einordnen_alle([trump._beitrag(CHINA, nummer(zeit), zeit, "", True), trump._beitrag("Happy Birthday to a GREAT American!", "", zeit, "https://example.com", True)])
+    lage = aktuelle_lage([Quelle("Trump", 60, lambda: liste)], lade_config()["watchlist"], 12)
+    assert [(s, m.titel, e.klasse, e.wirkung) for s, m, e in lage] == [("_MARKT", "Trump kündigt Zölle an: 100 % auf China, ab 1. November", "Zölle", 3)]
+    assert [aktie for aktie, _ in einordnungen(liste[0], lade_config()["watchlist"])] == [None]
+    assert vorschau.Beitrag is trump.Beitrag
+
+
+def test_ein_handy_ohne_trump_alarm(aufbau):
+    meins, freund, alt = Handy(), Handy("https://web.push.apple.com/QFreund"), Handy("https://web.push.apple.com/QAlt")
+    kennt = ["signal", "news", "trump"]
+    anmelden(aufbau, meins, aus=["trump"], kennt=kennt)
+    anmelden(aufbau, freund, "n2", aus=["news"], kennt=kennt)
+    anmelden(aufbau, alt, "n3", aus=["news"])
+    aufbau.netz.pushes.clear()
+    aufbau.k.senden(Nachricht("🇺🇸 Trump droht mit Zöllen: 50 % auf die EU – eher schlecht 📉", "trump"))
+    test_app_kanal.wait(aufbau.k._pool.offen)
+    assert [url for url, *_ in aufbau.netz.pushes] == [freund.abo["endpoint"]], "die ältere App kennt den Schalter noch nicht: Wer keine Nachrichten will, will auch das nicht"
+    assert json.loads(json.dumps(sorted(a["aus"] for a in aufbau.k.abos.values()))) == [["news"], ["news", "trump"], ["trump"]]
