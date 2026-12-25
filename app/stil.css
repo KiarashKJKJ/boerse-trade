@@ -298,6 +298,51 @@ table.werte :is(th, td):first-child { text-align: left; }
 .rennen + p:not(:empty) { margin-top: 1rem; }
 .heute-noch { grid-template-columns: auto 1fr; margin-top: .6rem; }
 .heute-noch dd { text-align: left; }
+/* Behalten oder raus?: eine Waage, jeder Grund legt ein bis drei leuchtende Gewichte darauf. Alle Maße stehen in em: Die kleine auf dem Knopf ist dieselbe */
+.waage { position: relative; width: 19em; height: 11.3em; margin: .9rem auto 1rem; font-size: min(1rem, 4.4vw); }
+.waage::before { content: ""; position: absolute; z-index: -1; inset: -2em; background: radial-gradient(closest-side, rgb(70 120 200 / .22), transparent); }
+.waage[data-urteil="behalten"]::before { background: radial-gradient(closest-side at 71% 50%, rgb(74 206 170 / .34), rgb(74 206 170 / .12) 55%, transparent); }
+.waage[data-urteil="raus"]::before, .waage[data-urteil="wertlos"]::before { background: radial-gradient(closest-side at 29% 50%, rgb(240 104 98 / .32), rgb(240 104 98 / .11) 55%, transparent); }
+.waage .fuss { position: absolute; left: 50%; top: 1.5em; bottom: .1em; width: .18em; margin-left: -.09em; border-radius: 1em; background: linear-gradient(rgb(255 255 255 / .7), rgb(255 255 255 / .16)); }
+.waage .fuss::before { content: ""; position: absolute; left: 50%; top: 0; width: 1em; height: 1em; transform: translate(-50%, -50%); border-radius: 50%; background: #fff; box-shadow: 0 0 1.3em .25em rgb(143 200 255 / .55); }
+.waage .fuss::after { content: ""; position: absolute; left: 50%; bottom: 0; width: 5.4em; height: .18em; transform: translateX(-50%); border-radius: 1em; background: linear-gradient(90deg, transparent, rgb(255 255 255 / .42), transparent); }
+.waage .arm { position: absolute; left: 50%; top: 1.4em; width: 12.6em; height: .2em; margin-left: -6.3em; border-radius: 1em; background: linear-gradient(90deg, var(--runter), rgb(255 255 255 / .85) 50%, var(--hoch)); transform: rotate(var(--winkel, 0deg)); }
+.waage .schale { position: absolute; top: 50%; width: 6.4em; height: 6.4em; transform: rotate(calc(-1 * var(--winkel, 0deg))); transform-origin: 50% 0; }
+.waage :is(.arm, .schale) { transition: transform .9s cubic-bezier(.34, 1.45, .5, 1); } /* dieselbe Kurve, sonst hingen die Schalen unterwegs schief */
+.waage .schale.raus { left: -3.2em; } .waage .schale.behalten { right: -3.2em; }
+.schnur { display: block; width: 100%; height: 100%; fill: rgb(255 255 255 / .06); stroke: rgb(255 255 255 / .46); stroke-width: .3; stroke-linejoin: round; }
+.gewichte { position: absolute; left: 50%; bottom: 2.2em; display: flex; flex-wrap: wrap-reverse; justify-content: center; gap: .14em; width: 3.4em; transform: translateX(-50%); }
+.gewichte i { width: .96em; height: .96em; border-radius: 50%; background: radial-gradient(circle at 35% 28%, #fff, #a9f7dc 46%, #48c99f); box-shadow: 0 0 .75em rgb(143 240 207 / .5); animation: fallen .45s cubic-bezier(.3, 0, .7, 1); }
+.raus .gewichte i { background: radial-gradient(circle at 35% 28%, #fff, #ffbcb5 46%, #ef7a72); box-shadow: 0 0 .75em rgb(255 143 134 / .5); }
+@keyframes fallen { from { transform: translateY(-3.4em); opacity: 0; } }
+.schale > span { position: absolute; left: 0; right: 0; top: 6.9em; text-align: center; font-size: .865em; color: var(--text2); }
+.waage.klein { flex: none; width: 3.9rem; height: 2rem; margin: 0; font-size: .2rem; }
+.waage.klein::before { inset: -.5rem; }
+.waage.klein :is(.fuss, .arm) { min-width: 1.5px; } .waage.klein .arm, .waage.klein .fuss::after { height: 1.5px; }
+.waage.klein .schnur { stroke-width: 1.5; }
+.waage.klein .gewichte i { width: 1.05em; height: 1.05em; box-shadow: none; animation: none; }
+.waagkarte > .symbol { width: 1.1rem; height: 1.1rem; margin-left: auto; color: var(--text3); }
+.waagkarte small { display: block; font-size: .83rem; color: var(--text2); }
+.waagkarte b { font-size: 1.12rem; line-height: 1.3; }
+.trade + .waagkarte { margin-top: -.25rem; }
+.abwaegung { padding: .7rem .5rem 1.15rem; text-align: center; }
+.abwaegung h1 { font-size: clamp(1.75rem, 8.6vw, 2.3rem); line-height: 1.15; letter-spacing: -.03em; }
+.abwaegung .satz-dazu { margin-top: .5rem; text-wrap: balance; color: var(--text2); }
+.abwaegung .jetzt-wert { margin-top: .7rem; text-wrap: balance; }
+.abwaegung .jetzt-wert:empty { display: none; }
+.grund { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .85rem; padding: .75rem 0; border-top: 1px solid var(--strich); }
+.grund:first-child { border-top: 0; padding-top: .25rem; } .grund:last-child { padding-bottom: .1rem; }
+.grund b { line-height: 1.3; }
+.grund p { margin-top: .12rem; font-size: .89rem; color: var(--text2); }
+.grund[href] p::after { content: " Ansehen"; color: var(--text); text-decoration: underline; text-underline-offset: .2em; text-decoration-color: rgb(255 255 255 / .3); }
+.merkmal { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 50%; color: var(--text2); background: rgb(255 255 255 / .07); }
+.staerke { display: flex; gap: .2rem; padding-top: .45rem; color: var(--text2); }
+.staerke i { width: .42rem; height: .42rem; border-radius: 50%; background: rgb(255 255 255 / .16); }
+.staerke .an { background: currentColor; }
+[data-seite="dafuer"] :is(.merkmal, .staerke) { color: var(--hoch); } [data-seite="dafuer"] .merkmal { background: rgb(143 240 207 / .13); }
+[data-seite="dagegen"] :is(.merkmal, .staerke) { color: var(--runter); } [data-seite="dagegen"] .merkmal { background: rgb(255 157 148 / .14); }
+.egal h2 { color: var(--text2); }
+.halten .leise.mitte { margin: 1rem .5rem; }
 /* Sprünge nach Quartalszahlen: je Quartal ein Balken bis zum Schlusskurs, der Strich dahinter reicht vom tiefsten zum höchsten Kurs */
 .klappe.warnung { display: block; }
 .klappe .nur-zu { color: var(--text); }

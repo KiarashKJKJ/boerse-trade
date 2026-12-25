@@ -669,7 +669,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     await n.getByText("Nvidia Long von HSBC").waitFor();
     await knopfIn(n, "Ich bin drin").click();
     await knopfIn(n, "Bin raus").waitFor();
-    const knockout = n.locator(".mein-kauf p", { hasText: "Knock-out" });
+    const knockout = n.locator(".mein-kauf .trade p", { hasText: "Knock-out" });
     await kurs(n, "NVDA", 120);
     pruefe("Knock-out während der Börsenzeit: wertlos", await bis(async () => /erreicht, der Schein ist damit wertlos/.test(await knockout.innerText())), await knockout.innerText());
     u.befehl("feierabend");

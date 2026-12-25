@@ -382,6 +382,11 @@ Steht bei einer Mitteilung **„Möglicherweise Spam“**, ist das der Filter vo
   wenige Kurse, da ist er langsamer, und gegen einen Sprung über Nacht hilft er nicht. Ob es danach noch einmal besser wird, weiß er auch
   nicht: Mit Zufallskursen brachte Verkaufen beim Klingeln im Schnitt genauso viel wie Behalten. `python run_tagestest.py --waechter`
   (auf GitHub: **Run workflow → waechter**) rechnet das mit den echten Kursen der letzten vier Wochen nach.
+- *Behalten oder raus?:* Der Knopf unter deinem Kauf zeigt auf einer Waage, was gerade fürs Behalten und was fürs Verkaufen spricht: Abstand
+  zum Knock-out, Ziel und Stop, Trend, Nasdaq, Nachrichten, das Signal des Systems, Uhrzeit, Quartalszahlen und Wirtschaftstermine. Jeder Grund
+  zählt ein bis drei Punkte, ab zwei Punkten Unterschied gibt es ein Urteil. Die App rechnet das selbst, mit jedem neuen Kurs. Es sind feste
+  Regeln (`app/halten.js`) und keine Vorhersage, und ob sie Geld bringen, ist nicht mit alten Kursen geprüft. Die Knock-out-Gefahr ist geschätzt:
+  Sie nimmt an, dass die Aktie so schwankt wie in den letzten Wochen und dabei keine Richtung hat.
 - *Was wäre wenn:* Auf der Seite jeder Aktie schiebst du den Kurs mit dem Finger hin und her und siehst, was dann aus deinem Einsatz wird.
   Gerechnet wird mit deinem Kauf, sonst mit dem Schein aus dem Formular, sonst mit einem Beispiel mit 30x bis 150x. Der helle Bereich zeigt,
   wie weit sich die Aktie an einem gewöhnlichen Tag bewegt. Alles ist geschätzt, mit 1,5 % Unterschied zwischen Kauf- und Verkaufspreis.
@@ -776,6 +781,7 @@ node tests/app_einrichten.cjs chromium bilder/   # Link, Installieren, Mitteilun
 node tests/app_browser.cjs chromium bilder/      # danach die App im Browser durchspielen, mit Bildschirmfotos
 node tests/app_kalender.cjs chromium bilder/     # der Kalender: blättern, wischen, filtern, neue Termine, Sprünge nach Zahlen, ohne Netz
 node tests/app_kauf.cjs chromium bilder/         # „Was wäre wenn?“, Gewinn-Wächter und der Knopf zu Trade Republic
+node tests/app_halten.cjs chromium bilder/       # „Behalten oder raus?“: Regeln, Waage, Seite
 node tests/app_woche.cjs chromium bilder/        # Sonntags-Vorschau und Trump-Alarm
 node tests/app_start.cjs chromium bilder/        # „Börsenstart live“: Countdown, Rangliste, Mitteilung
 node tests/app_dauerprobe.cjs chromium 60        # eine Minute lang auf zwei Handys kaufen und verkaufen: findet seltene Fehler

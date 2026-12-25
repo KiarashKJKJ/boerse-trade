@@ -2,6 +2,7 @@
 // nimmt Push-Mitteilungen an und stellt dem System Fragen.
 import { el, schlicht, sicherer, symbol, textbild, ueberschrift, zeichenBild } from "./ansicht.js";
 import { anteil, chartsZeichnen, entpacke, kerzenChart, kerzenTabelle, kurslinie, prozent, zahl } from "./chart.js";
+import { Halten } from "./halten.js";
 import { Handel } from "./handel.js";
 import { Boersenstart } from "./boersenstart.js";
 import { Kalender } from "./kalender.js";
@@ -252,15 +253,15 @@ function ansichtMeldung(kennung) {
   if (m.d?.w && m.d.k) return ansichtWoche(m);
   if (m.d?.bz && jetzt() < m.d.bz[2]) return ansichtBoersenstart(m); // solange die Börse an diesem Tag noch nicht geschlossen hat
   const { emoji, titel, urteil } = ueberschrift(m.h), [daten, text] = eckdaten(m), link = sicherer(m.l);
-  const englisch = ["news", "trump"].includes(m.a) && /„([^“]{12,})“/.exec(m.x)?.[1];
+  const bericht = ["news", "trump"].includes(m.a), englisch = bericht && /„([^“]{12,})“/.exec(m.x)?.[1], waagen = waagenZu(m);
   return el("article", { class: "ganz" },
     el("header", { class: "kopf" }, el("h1", null, titel), el("p", { class: "unter" }, artBild(m, emoji, urteil), `${urteil ? `Eher ${urteil} · ` : ""}${EINZELN[m.a] || "Meldung"} · ${wann(m.t)} Uhr`)),
-    seitdem(m), daten.length > 0 && el("div", { class: "karte" }, daten),
+    seitdem(m), daten.length > 0 && el("div", { class: "karte" }, daten), !bericht && waagen,
     m.c && el("div", { class: "karte" }, !m.s && m.c.n && el("p", { class: "leise" }, m.c.n), laufend(kerzenChart(m.c, { hoehe: 300, fassbar: true }), m.c.s)), // ohne Aktie in der Überschrift: was der Chart zeigt
     m.b?.w?.length && el("div", { class: "karte" }, el("p", { class: "leise" }, m.b.u), kacheln(m.b)),
     text && el("div", { class: "karte" }, textbild(text)),
     foto(m),
-    m.k && el("p", { class: "leise" }, "Der ganze Text kommt nach, sobald du online bist."),
+    m.k && el("p", { class: "leise" }, "Der ganze Text kommt nach, sobald du online bist."), bericht && waagen,
     el("div", { class: "knoepfe" },
       m.a === "kauf" && !selbstDrin(m.s) && standFrisch() && z.stand.p.some((p) => p.s === m.s)
         && tippKnopf({ class: "knopf hoch" }, () => scheinMerken(m.s, null) || eintragen(m.s, farbeVon(m) === "runter" ? "SHORT" : "LONG", { g: z.einsatz }),
@@ -503,7 +504,7 @@ function scheinMerken(s, daten) {
 /** Dein Kauf zu dieser Aktie. Steht noch keiner da, gibt es nur das Formular darunter. */
 function selbst(s) {
   const p = selbstDrin(s), ergebnis = () => euro(rendite(p, kursVon(s)?.kurs ?? p.k) * p.b);
-  return p && el("section", { class: "mein-kauf" }, trade(p), el("div", { class: "knoepfe" },
+  return p && el("section", { class: "mein-kauf" }, mitWaage(p), el("div", { class: "knoepfe" },
     handel.knopf(z.scheine[s]?.i, "Schein in Trade Republic öffnen", "knopf breit", "kauf"),
     z.scheine[s] && el("button", { type: "button", class: "knopf", onclick: () => { formular(s).aendern(); zumSchein(s); } }, symbol("stift"), "Ändern"),
     tippKnopf({ class: "knopf" }, async () => (await austragen(s)) && (scheinMerken(s, null), true), () => `${p.n} beendet: ungefähr ${ergebnis()}.`, [symbol("raus"), "Bin raus"])),
@@ -522,6 +523,58 @@ function waechterSetzen(stufe) {
 const handel = new Handel({ merken: (weg) => S.setze("handel", weg), melde, neu: () => neuZeichnen("tipp") });
 /** Wohin der Knopf führt: zu deinem Schein, sonst zur Aktie. */
 const isinFuer = (s) => (selbstDrin(s) && z.scheine[s]?.i) || kalender.isin(s);
+
+// ---------------------------------------------------------------- Behalten oder raus? (halten.js)
+/** Eine Nachricht, wie sie auf die Waage kommt. Bei einem Trump-Beitrag steht im Text, welche Aktien er trifft. */
+function bewertet(m, p) {
+  const { titel, urteil } = ueberschrift(m.h), trifft = m.a === "trump" && /^Trifft (?:vor allem|auch): (.*)$/m.exec(m.x)?.[1].split(", ").includes(p.n);
+  const gegenlaeufig = /andersherum als erwartet/.test(m.x); // es zählt der Kurs, und der liegt schon mit dem Trend auf der Waage
+  return { i: m.i, t: m.t, a: m.a, s: trifft ? p.s : m.s || "", titel: titel.replace(/^(?:Markt|[^:]{2,24}): (?=\S)/, ""), gut: gegenlaeufig ? 0 : { gut: 1, schlecht: -1 }[urteil] || 0, richtung: /JETZT (LONG|SHORT) VERKAUFEN/.exec(m.h)?.[1] || "" };
+}
+
+const halten = new Halten((s) => {
+  const p = selbstDrin(s), k = kursVon(s), stand = z.stand, w = stand?.w.find((x) => x.s === s), [auf] = stand?.bz || [], stunde = auf && stand.t - auf >= 3600;
+  return p && { p, kurs: k?.kurs ?? p.k, v: k?.v ?? 0, vorher: (auf && standFrisch() && jetzt() >= auf && (stunde ? w?.m?.at(-5) : w?.o)) || null, seit: stunde ? "in der letzten Stunde" : "seit dem Start",
+    ueblich: kalender.ueblich(s), markt: (stand.i || []).map(([name, v, sym]) => [name, kursVon(sym)?.v ?? v]), meldungen: z.meldungen.filter((m) => ["news", "trump", "verkauf"].includes(m.a)).map((m) => bewertet(m, p)),
+    stufe: z.waechter, signal: (standFrisch() && stand.p.find((x) => x.s === s)?.r) || "", bz: stand.bz, jetzt: jetzt(), termine: kalender.daten?.k || [], spruenge: kalender.spruenge(s),
+    frisch: Boolean(systemLaeuft() || (k?.live && Date.now() - k.live < 600000)) };
+}, () => Date.now() < finger.bis);
+
+/** Bei jedem neuen Kurs der Aktie und des Marktes neu abwägen. */
+function mitKursen(e, s) {
+  for (const l of z.live) if (l.e === e) z.live.delete(l);
+  for (const sym of new Set([s, ...(z.stand?.i || []).map((i) => i[2])])) z.live.add({ e, s: sym, tun: () => halten.auffrischen(s) });
+  return e;
+}
+
+/** Der Knopf „Behalten oder raus?“ */
+const waagknopf = (p) => mitKursen(halten.kachel(p.s), p.s);
+/** Ein offener Trade, bei deinem eigenen Kauf mit dem Knopf darunter. */
+const mitWaage = (p) => (p.an ? [trade(p), waagknopf(p)] : [trade(p)]);
+/** Die Knöpfe zu den eigenen Käufen, um die es in einer Meldung geht. */
+const waagenZu = (m) => eigene().filter((p) => bewertet(m, p).s === p.s).map(waagknopf);
+
+function ansichtHalten(s) {
+  const { oben, listen } = halten.seite(s), karte = el("div"), griffe = el("div"), ohne = el("div", { class: "leer" });
+  const erklaert = el("details", { class: "karte" }, el("summary", null, "So rechnet die App"),
+    el("p", null, "Jeder Grund legt ein bis drei Gewichte auf die Waage. Liegen auf einer Seite mindestens zwei mehr, gibt es ein Urteil. „Eher raus“ heißt es immer, wenn dein Ziel oder dein Stop erreicht ist, wenn gleich Quartalszahlen kommen oder wenn Trade Republic früher schließt."),
+    el("p", null, "Die Gefahr beim Knock-out ist geschätzt: Die App nimmt an, dass die Aktie so schwankt wie in den letzten Wochen und dabei keine Richtung hat."));
+  const mit = el("div", null, oben, karte, listen, griffe, el("p", { class: "leise mitte" }, "Das sind feste Regeln und keine Vorhersage. Ob sie Geld bringen, ist nicht mit alten Kursen geprüft. Entscheiden musst du selbst."), erklaert);
+  const diese = z.haltenAuffrischen = () => {
+    const p = selbstDrin(s), ergebnis = () => euro(rendite(p, kursVon(s)?.kurs ?? p.k) * p.b);
+    ohne.hidden = Boolean(p);
+    mit.hidden = !p;
+    if (!p) return ohne.replaceChildren(...(z.stand ? [el("p", null, `Zu ${nameVon(s)} ist gerade kein Kauf eingetragen.`), el("a", { class: "knopf breit", href: "#aktie=" + s }, symbol("start"), "Zur Aktie")] : [el("p", null, "Warte auf das System …")]));
+    halten.auffrischen(s);
+    karte.replaceChildren(trade(p));
+    return griffe.replaceChildren(el("div", { class: "knoepfe" }, handel.knopf(z.scheine[s]?.i, "Schein in Trade Republic öffnen", "knopf breit", "halten"),
+      el("a", { class: "knopf", href: "#aktie=" + s }, symbol("start"), "Live-Chart"),
+      tippKnopf({ class: "knopf" }, async () => (await austragen(s)) && (scheinMerken(s, null), true), () => `${p.n} beendet: ungefähr ${ergebnis()}.`, [symbol("raus"), "Bin raus"])), handel.frage("halten") || "");
+  };
+  diese();
+  mitKursen(oben, s);
+  return el("article", { class: "halten" }, ohne, mit);
+}
 
 // ---------------------------------------------------------------- Dein Schein (das Formular dazu: schein.js)
 const amSchein = {
@@ -673,7 +726,7 @@ function ansichtStart() {
   }
   return el("div", null, oben.satz, oben.licht.element, hinweisMitteilungen(),
     z.stand?.pa && el("p", { class: "karte warnung" }, symbol("pause"), "Signale sind gerade pausiert."),
-    boersenstart.karte(), offene().map(trade), fokusReihe(), kalender.karte(),
+    boersenstart.karte(), offene().flatMap(mitWaage), fokusReihe(), kalender.karte(),
     el("div", { class: "filter", role: "group", "aria-label": "Meldungen filtern" }, Object.entries(FILTER).map(([k, [name]]) =>
       el("button", { "aria-pressed": String(k === z.filter), onclick: () => { z.filter = k; z.anzahl = 25; zeichne(); } }, name))),
     strecke,
@@ -849,7 +902,7 @@ function ansichtTrades() {
   if (!z.stand) return leererStand("Trades");
   const [anzahl, quote, summe, ko] = z.stand.g, vz = (x) => `${x < 0 ? "−" : x > 0 ? "+" : "±"}${zahl(Math.abs(x), 0)} €`;
   const feld = (name, wert) => el("div", null, el("b", null, wert), el("span", null, name));
-  return el("div", null, titel("Trades"), neueste(eigene()).map(trade),
+  return el("div", null, titel("Trades"), neueste(eigene()).flatMap(mitWaage),
     el("a", { class: "karte tipp", href: "#aktien" }, symbol("dazu"), el("div", null, el("b", null, "Eigenen Kauf eintragen"), el("p", null, "Aktie antippen, dann ISIN und Einsatz eingeben."))),
     el("h3", { class: "tag" }, "Offene Signale"),
     z.stand.p.length ? neueste(z.stand.p).map(trade) : el("p", { class: "karte leise" }, "Kein offenes Signal."),
@@ -1080,14 +1133,14 @@ const boersenstart = new Boersenstart(() => ({
 function ansichtBoersenstart(m = null) {
   const { oben: uhrwerk, liste } = boersenstart.teile(), termine = z.stand?.te || [], werte = z.stand?.i || [], markt = werte.find(([name]) => /Nasdaq/.test(name)) || werte[0];
   boersenstart.markt.replaceChildren(...(markt ? [`${markt[0]} `, pille(markt[2])] : []));
-  return el("article", { class: "boersenstart" }, el("h1", { class: "vorlesen" }, "Börsenstart live"), uhrwerk, neueste(eigene()).map(trade), liste,
+  return el("article", { class: "boersenstart" }, el("h1", { class: "vorlesen" }, "Börsenstart live"), uhrwerk, neueste(eigene()).flatMap(mitWaage), liste,
     termine.length > 0 && el("div", { class: "karte" }, el("h2", null, "Heute noch"), el("dl", { class: "heute-noch" }, termine.map(([um, was]) => [el("dt", null, um), el("dd", null, was.replace(/^USA: /, ""))]).flat())),
     m?.x && el("div", { class: "karte" }, el("h2", null, `Die Lage um ${uhr.format(m.t * 1000)} Uhr`), textbild(m.x)));
 }
 
 // ---------------------------------------------------------------- Zeichnen und Navigation
 const TABS = { start: ["Signale", "start", ansichtStart], aktien: ["Aktien", "aktien", ansichtAktien], trades: ["Trades", "trades", ansichtTrades], kalender: ["Kalender", "kalender", ansichtKalender], mehr: ["Mehr", "mehr", ansichtMehr] };
-const EXTRA = { m: ansichtMeldung, aktie: ansichtAktie, boersenstart: () => ansichtBoersenstart(), installieren: ansichtInstallieren, code: ansichtCode, moment: ansichtMoment, fertig: ansichtFertig, mitteilungen: ansichtMitteilungen };
+const EXTRA = { m: ansichtMeldung, aktie: ansichtAktie, halten: ansichtHalten, boersenstart: () => ansichtBoersenstart(), installieren: ansichtInstallieren, code: ansichtCode, moment: ansichtMoment, fertig: ansichtFertig, mitteilungen: ansichtMitteilungen };
 
 function ort() {
   let hash = location.hash.slice(1);
@@ -1134,7 +1187,7 @@ function leisteZeichnen() {
   if (!$("leiste").firstChild) {
     $("leiste").append(el("div", { class: "reiter" }, reiter), el("button", { type: "button", class: "standknopf", "aria-label": "Stand jetzt", onclick: blattOeffnen }, symbol("stand"), el("span", null, "Stand")));
   }
-  const [name] = ort(), aktiv = name === "aktie" ? "aktien" : ["m", "boersenstart"].includes(name) ? "start" : name, offen = offene().length;
+  const [name] = ort(), aktiv = name === "aktie" ? "aktien" : ["m", "boersenstart"].includes(name) ? "start" : name === "halten" ? "trades" : name, offen = offene().length;
   Object.keys(TABS).forEach((k, i) => {
     if (k === aktiv) reiter[i].setAttribute("aria-current", "page");
     else reiter[i].removeAttribute("aria-current");
@@ -1182,13 +1235,20 @@ function auffrischen(anlass) {
   const [name] = ort();
   blattZeichnen();
   if (!z.schluessel || ["installieren", "code", "fertig"].includes(name) || (name === "mitteilungen" && anlass !== "abo")) return;
-  if (anlass === "kopf") return kopfZeichnen();
+  if (anlass === "kopf") {
+    halten.sichtbare(); // auch die Uhrzeit liegt auf der Waage
+    return kopfZeichnen();
+  }
   if (anlass === "kerzen" && name !== "aktie") return name === "start" ? obenZeigen() : undefined;
   if (name === "kalender" && !["kalender", "tipp"].includes(anlass) && !kalender.vonGestern()) return kopfZeichnen();
-  if (anlass === "kalender" && !["kalender", "start", "aktie"].includes(name)) return;
+  if (anlass === "kalender" && !["kalender", "start", "aktie", "halten"].includes(name)) return;
   if (name === "aktie") {
     kopfZeichnen();
     return z.aktieAuffrischen?.();
+  }
+  if (name === "halten") {
+    kopfZeichnen();
+    return z.haltenAuffrischen?.();
   }
   if (name === "boersenstart" && !["stand", "tipp"].includes(anlass)) return kopfZeichnen(); // die Kurse gehen von selbst mit
   if (name === "m" && anlass !== "tipp" && !(anlass === "meldungen" && $("inhalt").querySelector(".leer"))) return;
@@ -1234,6 +1294,7 @@ function wechsel() {
   hier = location.hash;
   if ($("blatt").open) $("blatt").close();
   if (name !== "aktie") z.aktieAuffrischen = null;
+  if (name !== "halten") z.haltenAuffrischen = null;
   if (name === "kalender" && s) kalender.waehlen(s);
   zeichne();
   if (hier.startsWith("#schein=")) zumSchein(s);

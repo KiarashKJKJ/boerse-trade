@@ -30,7 +30,8 @@ export class Kalender {
   isin(s) { return this.daten?.i?.[s] || ""; }
   /** So weit bewegt sich die Aktie an einem gewöhnlichen Tag (0,021 = 2,1 %). */
   ueblich(s) { return this.daten?.m?.[s] || 0; }
-  _spruenge(s) { return (s && this.daten?.q?.[s]) || []; }
+  /** Wie weit es nach den letzten Quartalszahlen ging (siehe spruenge.js). */
+  spruenge(s) { return (s && this.daten?.q?.[s]) || []; }
 
   /** Neue Termine vom System. false: Die kennt die App schon. Fehlen dabei die Sprünge oder die üblichen Bewegungen (das System sucht sie nach
    *  einem Neustart erst zusammen), gelten die bisherigen weiter. */
@@ -132,7 +133,7 @@ export class Kalender {
   }
 
   _zeile(t) {
-    const zu = t.a === "b" && /(?:geschlossen|zu)$/.test(t.n), unter = t.s ? `Quartalszahlen${t.v ? ", voraussichtlich" : t.z ? " " + t.z : ""}` : t.z, q = this._spruenge(t.s);
+    const zu = t.a === "b" && /(?:geschlossen|zu)$/.test(t.n), unter = t.s ? `Quartalszahlen${t.v ? ", voraussichtlich" : t.z ? " " + t.z : ""}` : t.z, q = this.spruenge(t.s);
     const inhalt = [symbol(zu ? "schloss" : BILD[t.a], `symbol art-${t.a}`), el("div", { class: "wer" }, el("b", null, t.n, t.s && this.imFokus(t.s) && symbol("stern", "symbol stern-bild voll")), unter && el("small", null, unter)),
       t.u && el("time", null, t.u), q.length > 0 && el("span", { class: "schnitt" }, el("span", { class: "vorlesen" }, "Der Kurs sprang danach "), `±${zahl(100 * schnitt(q), 1)} % `, el("small", null, "im Schnitt"))];
     if (q.length) return this._klappe(t.d, t.s, "", el("summary", { class: "zeile" }, ...inhalt), [el("p", null, imSchnitt(q))], [el("a", { class: "knopf breit", href: `#aktie=${t.s}` }, `Zu ${t.n}`)]);
@@ -142,9 +143,9 @@ export class Kalender {
 
   /** Die Sprünge zum Aufklappen. Zeichnet sich die Seite neu, ist wieder offen, was offen war, und der angetippte Balken bleibt angetippt. */
   _klappe(wo, s, klasse, kopf, davor, danach) {
-    const name = wo + s, schein = this.schein(s), stand = JSON.stringify([this._spruenge(s), schein.ab?.toFixed(3), schein.hebel, danach.map((x) => x.href)]);
+    const name = wo + s, schein = this.schein(s), stand = JSON.stringify([this.spruenge(s), schein.ab?.toFixed(3), schein.hebel, danach.map((x) => x.href)]);
     if (this.innen.get(name)?.stand !== stand) this.innen.set(name, { stand, e: el("div", { class: "innen" }) });
-    const { e } = this.innen.get(name), bauen = () => { if (!e.firstChild) e.append(...davor, ...sprungBlock(this._spruenge(s), schein, (this.balken[name] ??= {})), ...danach); };
+    const { e } = this.innen.get(name), bauen = () => { if (!e.firstChild) e.append(...davor, ...sprungBlock(this.spruenge(s), schein, (this.balken[name] ??= {})), ...danach); };
     if (this.offen.has(name)) bauen();
     return el("details", { class: `klappe ${klasse}`, open: this.offen.has(name), ontoggle: ({ target }) => {
       if (!target.open) return this.offen.delete(name);
@@ -184,7 +185,7 @@ export class Kalender {
 
   /** Seite einer Aktie: Wann kommen die nächsten Zahlen, und wie weit ging es nach den letzten? Ab dem Handelstag davor mit Warnung. */
   zahlen(s) {
-    const [heute] = jetzt(), t = this.daten?.k.find((x) => x.s === s && x.d >= heute), q = this._spruenge(s);
+    const [heute] = jetzt(), t = this.daten?.k.find((x) => x.s === s && x.d >= heute), q = this.spruenge(s);
     if (!t && !q.length) return null;
     let davor = plus(t?.d || "2099-01-01", -1); // der Handelstag davor
     while (wochentag(davor) > 4) davor = plus(davor, -1);
