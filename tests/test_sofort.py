@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import io
+import json
 import time
+from concurrent.futures import wait
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -515,12 +517,12 @@ def test_app_fragen_und_startseite(buehne):
 
 def test_kalender_fuer_die_app_wird_hingelegt_bis_er_liegt(buehne, monkeypatch):
     """Am Anfang stehen die Leitungen noch nicht: jede Minute noch einmal. Liegt er, dann erst wieder, wenn sich etwas ändert."""
-    b, geklappt, gelegt, uhr = buehne(), [False, True, True, True, True], [], [1000.0]
+    b, geklappt, gelegt, uhr = buehne(), [False, True, True, True, True, True], [], [1000.0]
     monkeypatch.setattr("signal_system.sofort.time", SimpleNamespace(monotonic=lambda: uhr[0]))
 
     class App:
         def kalender(self, daten):
-            gelegt.append([z["n"] for z in daten["k"] if z["a"] == "z"])
+            gelegt.append([z["n"] for z in daten["k"] if z["a"] == "z"] + [*daten["q"], *daten["m"]])
             return geklappt.pop(0)
 
     class Gleich:
@@ -539,8 +541,37 @@ def test_kalender_fuer_die_app_wird_hingelegt_bis_er_liegt(buehne, monkeypatch):
     zahlen.append(Termin("2027-02-24", "zahlen", "Quartalszahlen", "NVDA"))
     assert nach(61) == 3 and gelegt[-1] == ["Meta", "Nvidia"]
     assert nach(3600) == 3 and nach(3 * 3600) == 4, "alle drei Stunden noch einmal, falls ein Relay ihn verloren hat"
+    e._zahlen_spruenge = {"META": [["2026-10-28", "n", -62, -123, -55, -113]], "ALT": [["2026-10-28", "n", 1, 1, 1, 1]]}
+    monkeypatch.setattr(e, "bericht", lambda: {"signale": [{"symbol": "NVDA", "kurs": 100.0, "atr": 2.0}]})
+    assert nach(61) == 5 and nach(61) == 5 and gelegt[-1] == ["Meta", "Nvidia", "META", "NVDA"], "neue Sprünge nach Zahlen gehen gleich mit"
     zahlen.clear()
-    assert nach(4 * 3600) == 4, "ein leerer Abruf überschreibt den guten nicht"
+    assert nach(4 * 3600) == 5, "ein leerer Abruf überschreibt den guten nicht"
+
+
+def test_spruenge_nach_zahlen_werden_im_hintergrund_geholt(buehne, monkeypatch):
+    """Sofort gilt, was vom letzten Mal da ist. Nachsehen kann eine Minute dauern, deshalb läuft es daneben, höchstens alle drei Stunden."""
+    b = buehne()
+    e, geholt, zeile = b.engine, [], ["2026-10-28", "n", -62, -123, -55, -113]
+    (ordner("data") / "spruenge.json").write_text(json.dumps({"stand": "2026-12-01", "aktien": {"META": [zeile]}}), encoding="utf-8")
+
+    def lade(cfg, jetzt, log):
+        geholt.append(jetzt)
+        if len(geholt) == 2:
+            raise ValueError("kaputt")
+        return {"META": [zeile, zeile]}
+    monkeypatch.setattr("signal_system.live_engine.spruenge.lade", lade)
+    log = []
+    e.log = log.append
+
+    def fragen(stunden: float) -> int:
+        n = len(e.zahlen_spruenge(b.zeit + timedelta(hours=stunden))["META"])
+        if e._zahlen_neu:
+            wait([e._zahlen_neu])
+        return n
+    assert [fragen(0), fragen(0)] == [1, 1] and geholt == [], "in Tests mit festem Kalender geht nichts ins Netz"
+    e._kalender_fest = None
+    assert [fragen(h) for h in (0, 0.1, 3.2, 3.3, 6.5, 6.6)] == [1, 2, 2, 2, 2, 2] and len(geholt) == 3, "ein Fehler lässt das Alte stehen"
+    assert log == ["Sprünge nach Zahlen: ValueError"]
 
 
 def test_aktie_mit_nachricht_und_reaktion_meldet_den_sprung_nicht_doppelt(buehne):

@@ -706,85 +706,6 @@ def teste_kalender(cfg: dict) -> None:
     print("In der App liegen sie jetzt auch." if kalender_hinlegen(cfg, daten) else "In die App legen ging nicht (kein Code oder kein Relay erreichbar).")
 
 
-def teste_spruenge(cfg: dict) -> None:
-    """Woher kommen die Tage und Uhrzeiten der letzten Quartalszahlen? Zeigt nur Termine, keine Kurse."""
-    from yfinance import Ticker
-    from yfinance.data import YfData
-    symbole, yahoo = [a["symbol"] for a in cfg["watchlist"]], "https://query1.finance.yahoo.com"
-
-    def versuch(name: str, tun) -> None:
-        t0 = time.monotonic()
-        try:
-            text = tun()
-        except Exception as e:
-            text = f"Fehler: {type(e).__name__}: {str(e)[:160]}"
-        print(f"\n== {name} ({time.monotonic() - t0:.1f} s)\n{text}")
-
-    def kalenderabfrage(art: str, felder: list[str], frage: dict, anzahl: int = 100, ab: int = 0) -> tuple[list[str], list[list]]:
-        r = YfData().post(f"{yahoo}/v1/finance/visualization", params={"lang": "en-US", "region": "US"}, timeout=20,
-                          body={"sortType": "DESC", "entityIdType": art, "sortField": "startdatetime", "includeFields": felder, "size": anzahl, "offset": ab, "query": frage})
-        d = r.json()
-        if not (d.get("finance") or {}).get("result"):
-            raise ValueError(f"HTTP {r.status_code}: {json.dumps(d)[:300]}")
-        dok = d["finance"]["result"][0]["documents"][0]
-        return [f"{c['label']} ({c['id'] if 'id' in c else c.get('type')})" for c in dok["columns"]], dok["rows"]
-
-    gleich = lambda s: {"operator": "EQ", "operands": ["ticker", s]}
-    felder = ["ticker", "startdatetime", "startdatetimetype", "eventtype", "eventname", "epsactual"]
-
-    def neue(s: str) -> str:
-        spalten, zeilen = kalenderabfrage("sp_earnings", felder, {"operator": "AND", "operands": [{"operator": "EQ", "operands": ["region", "us"]}, gleich(s)]}, 25)
-        return "\n".join([" | ".join(spalten), *(str(z) for z in zeilen[:14])])
-
-    def alle(ab: int) -> str:
-        von = (datetime.now(timezone.utc) - timedelta(days=830)).strftime("%Y-%m-%d")
-        frage = {"operator": "AND", "operands": [{"operator": "EQ", "operands": ["region", "us"]}, {"operator": "OR", "operands": [gleich(s) for s in symbole]},
-                                                 {"operator": "GTE", "operands": ["startdatetime", von]}]}
-        _, zeilen = kalenderabfrage("sp_earnings", felder, frage, 100, ab)
-        je = {s: sorted(str(z[1])[:16] + f" {z[2]} {z[3]}" for z in zeilen if z[0] == s) for s in symbole}
-        return f"{len(zeilen)} Zeilen\n" + "\n".join(f"  {s:5} {len(x):2}: {', '.join(x[-9:])}" for s, x in je.items())
-
-    def alte(s: str) -> str:
-        spalten, zeilen = kalenderabfrage("earnings", ["startdatetime", "timeZoneShortName", "epsactual", "eventtype"], gleich(s), 25)
-        return "\n".join([" | ".join(spalten), *(str(z) for z in zeilen[:12])])
-
-    def seite(s: str) -> str:
-        df = Ticker(s).get_earnings_dates(limit=24)
-        return "nichts" if df is None else f"{len(df)} Zeilen\n" + "\n".join(f"  {i:%Y-%m-%d %H:%M %Z} EPS {'da' if e == e else '-'}" for i, e in zip(df.index[:14], df["Reported EPS"]))
-
-    def chart(s: str) -> str:
-        d = YfData().get_raw_json(f"{yahoo}/v8/finance/chart/{s}", params={"range": "2y", "interval": "1d", "events": "capitalGain|div|split|earn"}, timeout=20)
-        return "Ereignisse: " + json.dumps({k: list(v.values())[-3:] if isinstance(v, dict) else v for k, v in (d["chart"]["result"][0].get("events") or {}).items() if k != "dividends"})[:900]
-
-    def bericht(s: str) -> str:
-        d = YfData().get_raw_json(f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{s}", params={"modules": "earnings,earningsHistory,calendarEvents", "formatted": "false"}, timeout=20)
-        x = d["quoteSummary"]["result"][0]
-        return json.dumps(x.get("earnings", {}).get("earningsChart", {}))[:1500] + "\n" + json.dumps(x.get("calendarEvents", {}).get("earnings", {}))[:500]
-
-    for s in ("NFLX", "JPM"):
-        versuch(f"Kalender neu, {s}", lambda: neue(s))
-    versuch("Kalender neu, alle auf einmal", lambda: alle(0))
-    versuch("Kalender neu, Seite 2", lambda: alle(100))
-    versuch("Kalender alt, NFLX", lambda: alte("NFLX"))
-    versuch("Internetseite, NFLX", lambda: seite("NFLX"))
-    versuch("Internetseite, JPM", lambda: seite("JPM"))
-    versuch("Chart mit Ereignissen, NFLX", lambda: chart("NFLX"))
-    versuch("Kennzahlen, NFLX", lambda: bericht("NFLX"))
-
-
-def teste_handelsknopf() -> None:
-    """Kennt die App von Trade Republic die Adresse hinter unserem Knopf? Beide Dateien sind genau dafür öffentlich: iPhone und Android lesen dort nach."""
-    for name, adresse in (("iPhone, von Apple", "https://app-site-association.cdn-apple.com/a/v1/app.traderepublic.com"),
-                          ("iPhone, von der Seite", "https://app.traderepublic.com/.well-known/apple-app-site-association"),
-                          ("Android", "https://app.traderepublic.com/.well-known/assetlinks.json"),
-                          ("iPhone, Hauptseite", "https://app-site-association.cdn-apple.com/a/v1/traderepublic.com")):
-        try:
-            r = requests.get(adresse, headers={"User-Agent": USER_AGENT}, timeout=15)
-            print(f"\n== {name}: HTTP {r.status_code}, {len(r.content)} Bytes\n{r.text[:3500] if 'json' in r.headers.get('content-type', '') or r.text.lstrip()[:1] in '[{' else 'kein JSON'}")
-        except requests.RequestException as e:
-            print(f"\n== {name}: {type(e).__name__}")
-
-
 def teste_scheine() -> None:
     """Findet die App zu einer ISIN alles, was sie braucht? Prüft bekannte Beispiele, nichts von euch, und zeigt keine Preise."""
     from signal_system import scheine
@@ -917,7 +838,6 @@ def main() -> int:
     ap.add_argument("--roh", action="store_true", help="zusätzlich Beispiele im Original und einen Belastungstest")
     ap.add_argument("--scheine", action="store_true", help="nur prüfen, woher die Stammdaten der Knock-out-Scheine kommen")
     ap.add_argument("--kalender", action="store_true", help="nur die Termine für den Kalender in der App holen, zeigen und gleich hineinlegen")
-    ap.add_argument("--spruenge", action="store_true", help="nur prüfen, woher die Tage der letzten Quartalszahlen kommen")
     args = ap.parse_args()
     konsole_utf8()
     cfg = lade_config()
@@ -928,10 +848,6 @@ def main() -> int:
         return 0
     if args.kalender:
         teste_kalender(cfg)
-        return 0
-    if args.spruenge:
-        teste_spruenge(cfg)
-        teste_handelsknopf()
         return 0
     if args.auswahl:
         zeige_ueberblick(cfg)

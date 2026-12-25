@@ -102,11 +102,13 @@ async function bis(tun, sekunden, pause = 100) {
   await s.locator("#blatt").getByRole("button", { name: "Schließen" }).click();
   await bild("start");
 
-  // Aktien-Seite: Der eigene Kerzen-Chart läuft mit den echten Kursen weiter
+  // Aktien-Seite: Der eigene Kerzen-Chart läuft mit den echten Kursen weiter. Nachts, am Wochenende und an Feiertagen handelt niemand, dann zeigt er die letzten Kerzen
+  kind.stdin.write("handel\n");
+  const zu = await bis(async () => zeilen.find((z) => z.startsWith("HANDEL ")), 10) === "HANDEL zu";
   await s.goto(adresse + "#aktie=NVDA");
-  const zeile = s.locator(".ganz .chart-zeile").first();
-  const laeuft = await bis(async () => (await zeile.innerText()).startsWith("Live"), 45, 300);
-  pruefe("Eigener Kerzen-Chart läuft mit echten Kursen live mit", Boolean(laeuft), (await zeile.innerText().catch(() => "kein Chart")).replace(/\s+/g, " "));
+  const zeile = s.locator(".ganz .chart-zeile").first(), lesen = async () => (await zeile.innerText()).replace(/\s+/g, " ");
+  const laeuft = await bis(async () => (await lesen()).startsWith("Live"), zu ? 8 : 45, 300), steht = await lesen().catch(() => "kein Chart");
+  pruefe(laeuft || !zu ? "Eigener Kerzen-Chart läuft mit echten Kursen live mit" : "Eigener Kerzen-Chart ist da (gerade handelt niemand)", Boolean(laeuft) || (zu && /Schluss \d/.test(steht)), steht);
   await bild("aktie");
 
   // Ein echter Schein: ISIN eintippen, das System fragt beim Herausgeber nach. Öffentliche Beispiele zu Nvidia, falls eines inzwischen beendet ist

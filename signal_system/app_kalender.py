@@ -2,6 +2,8 @@
 
 Jede Zeile hat kurze Schlüssel, weil alles verschlüsselt in einen Eintrag passen muss:
   d Tag · u Uhrzeit hier · a Art (z = Zahlen, w = Wirtschaft, b = Börse) · n Titel oder Firma · s Kürzel · z Zusatz · x Erklärung · v 1 = Tag nur geschätzt
+
+Im selben Eintrag liegt, was sich zu den Aktien selten ändert (siehe kalender_daten).
 """
 from __future__ import annotations
 
@@ -95,8 +97,10 @@ def _wirtschaft(termine: list[Termin]) -> dict:
     return {"n": namen[0].removeprefix("USA: "), "z": haupt.zusatz, "x": text + (f" Zur selben Zeit: {', '.join(rest)}." if rest else "")}
 
 
-def kalender_daten(kal: Kalender, cfg: dict, jetzt: datetime) -> dict:
-    """Alles für die Kalender-Seite der App: {t: von wann, bis: letzter Tag, k: Zeilen nach Tag und Uhrzeit}."""
+def kalender_daten(kal: Kalender, cfg: dict, jetzt: datetime, spruenge: dict[str, list] | None = None, signale: list[dict] | None = None) -> dict:
+    """Alles für die Kalender-Seite der App: {t: von wann, bis: letzter Tag, k: Zeilen nach Tag und Uhrzeit}, dazu je Aktie
+    q: Sprünge nach den letzten Quartalszahlen (Zeilen aus spruenge.messen) · i: ISIN · m: so weit bewegt sie sich an einem gewöhnlichen Tag
+    (0,021 = 2,1 %, aus den signalen des Tagesberichts)."""
     heute, namen = jetzt.date(), {a["symbol"]: a["name"] for a in cfg["watchlist"]}
     bis = heute + timedelta(days=cfg.get("termine", {}).get("app_tage", 100))
     tage = [heute + timedelta(days=i) for i in range((bis - heute).days + 1)]
@@ -112,4 +116,6 @@ def kalender_daten(kal: Kalender, cfg: dict, jetzt: datetime) -> dict:
             gleich.setdefault((t.datum, f"{t.zeitpunkt.astimezone(BERLIN):%H:%M}" if t.zeitpunkt else ""), []).append(t)
     zeilen += [{"d": tag, "u": um, "a": "w", **_wirtschaft(termine)} for (tag, um), termine in gleich.items()]
     zeilen.sort(key=lambda z: (z["d"], "bwz".index(z["a"]), z["u"], z["n"]))
-    return {"t": int(jetzt.timestamp()), "bis": bis.isoformat(), "k": [{k: v for k, v in z.items() if v} for z in zeilen]}
+    return {"t": int(jetzt.timestamp()), "bis": bis.isoformat(), "k": [{k: v for k, v in z.items() if v} for z in zeilen],
+            "q": {s: x for s, x in (spruenge or {}).items() if s in namen and x}, "i": {a["symbol"]: a["isin"] for a in cfg["watchlist"] if a.get("isin")},
+            "m": {s["symbol"]: round(s["atr"] / s["kurs"], 3) for s in signale or [] if s["symbol"] in namen and s.get("atr") and s.get("kurs")}}

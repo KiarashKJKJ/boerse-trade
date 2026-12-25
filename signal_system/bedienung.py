@@ -17,7 +17,7 @@ from typing import Callable
 
 import requests
 
-from . import eilnews, scheine
+from . import eilnews, scheine, waechter
 from .bilder import Linie
 from .config import FOKUS_VORGABE, schwerpunkt
 from .kalender import WOCHENTAG_KURZ
@@ -25,13 +25,14 @@ from .knoepfe import HOECHSTENS, Knopf, Tipp, tipp_aus
 from .live_logik import handel_hinweis, handelstag, us_eroeffnung_berlin, us_schluss_berlin
 from .nachricht import Nachricht
 from .papierdepot import Papierdepot, PapierTrade
-from .report import eur
+from .report import eur, pm_eur, pm_prozent
 from .risk import zock_einstellungen, zock_plan
 from .scheine import Schein
-from .sofort import BERLIN, NEW_YORK, handelsphase, pm_eur, pm_prozent
+from .sofort import BERLIN, NEW_YORK, handelsphase
 
 FRISCH = timedelta(minutes=10)         # Auf „Stand“ von heute Nacht wartet morgens niemand mehr
 KO_NAHE = 0.25                         # Warnung, wenn nur noch ein Viertel des Abstands zum Knock-out übrig ist
+WAECHTER_TAKT_S = 30                   # Außerhalb der US-Zeit gibt es wenige Kurse: So weit liegen die beiden auseinander, die der Gewinn-Wächter vergleicht
 LAENGSTENS = timedelta(days=30)        # so lange bleibt ein eigener Kauf stehen, wenn ihn niemand austrägt
 UNBEKANNT = timedelta(days=4)          # … und so lange auf einem Handy, das sich nicht mehr meldet
 SCHEIN_MERKEN_S = 1800                 # Angaben zu einer ISIN ändern sich höchstens einmal am Tag
@@ -188,7 +189,7 @@ class Bedienung:
     # ------------------------------------------------------------ Eigene Käufe eintragen
     def _drin(self) -> dict[str, dict]:
         """Aktie -> {trade, letzte (Meldung), gemeldet, signal (Ziel und Stop vom Kaufsignal?), q (wann auf dem Handy angetippt, die Quittung für
-        die App), gefragt und gewarnt (an welchem Tag)}"""
+        die App), gefragt und gewarnt (an welchem Tag), dazu der Merkzettel des Gewinn-Wächters (waechter.py)}"""
         return self.zustand.setdefault("drin_app", {}).setdefault(self._handy, {})
 
     def _umziehen(self, alt: str, neu: str) -> None:
@@ -249,7 +250,7 @@ class Bedienung:
             t.zeit = alt["trade"]["zeit"]
         # Ist der Kurs beim Eintragen schon über das Ziel hinaus, braucht es dazu keinen Alarm mehr
         schon = [n for n, da in (("ziel", vz * (kurs - t.ziel) >= 0), ("stop", vz * (kurs - t.stop) <= 0)) if da]
-        self._drin()[sym] = {"trade": asdict(t), "letzte": jetzt.isoformat(), "gemeldet": schon, "signal": signal}
+        self._drin()[sym] = {"trade": asdict(t), "letzte": jetzt.isoformat(), "gemeldet": schon, "signal": signal, **waechter.anfang(t, kurs, jetzt, alt)}
         return ""
 
     def _eigener_plan(self, sym: str, richtung: str, kurs: float, e: float, ko: float | None, basis: float | None, hebel: float | None,
@@ -280,12 +281,22 @@ class Bedienung:
                            einstieg=round(kurs, 4), zeit=jetzt.isoformat(timespec="seconds"), hebel=float(p["hebel"]), ko=round(p["ko"], 4),
                            stop=round(p["stop"], 4), stop_start=round(p["stop"], 4), ziel=round(p["ziel"], 4), einsatz=p["einsatz"], haltetage=0)
 
+    def _gewinn(self, t: PapierTrade, jetzt: datetime) -> Callable[[float], float]:
+        """Kurs der Aktie -> was der Schein dann bringt, nach Spread und Haltekosten."""
+        return lambda kurs: Papierdepot.rendite(t, kurs, jetzt, self.cfg)
+
     def _drin_takt(self) -> float:
         return float(self.cfg["live"].get("fokus_intervall_minuten", 5))
 
     def _drin_chart(self, t: PapierTrade, jetzt: datetime):
         return self._chart(t.symbol, jetzt, linien=[Linie(t.einstieg, "Einstieg", "kauf"), Linie(t.ziel, "Ziel", "ziel"), Linie(t.stop, "Stop", "stop")]
                            + ([Linie(t.ko, "KO", "ko")] if t.ko else []))
+
+    def _drin_senden(self, text: str, t: PapierTrade, jetzt: datetime, vorbei: bool = False) -> None:
+        """Ein Alarm zum eigenen Kauf, auch wenn Alarme auf dem Handy abgeschaltet sind. vorbei: Es gibt nichts mehr zu verkaufen."""
+        if not vorbei and (hinweis := handel_hinweis(jetzt)):  # „Jetzt verkaufen“ geht dann vielleicht gar nicht
+            text += f"\n{hinweis}"
+        self.senden(text, art="alarm", symbol=t.symbol, chart=self._drin_chart(t, jetzt), immer=True)
 
     # ------------------------------------------------------------ … und was dazu gemeldet wird
     def _eigene_positionen(self, jetzt: datetime):
@@ -326,6 +337,7 @@ class Bedienung:
             r = Papierdepot.rendite(t, kurs, jetzt, self.cfg) if kurs else 0.0
             uebrig = t.vz * (kurs - t.ko) / abs(t.einstieg - t.ko) if kurs and t.ko and t.ko != t.einstieg else 1.0
             marken = f"Kurs {eur(kurs, symbol=t.waehrung)} · Knock-out etwa {eur(t.ko, symbol=t.waehrung)}" if kurs and t.ko else ""
+            hoch = waechter.nachsehen(d, t, kurs, self.app.waechter(self._handy), jetzt, self._gewinn(t, jetzt), WAECHTER_TAKT_S) if kurs else None
             if uebrig <= KO_NAHE and d.get("gewarnt") != heute:
                 d["gewarnt"] = d["gefragt"] = heute
                 self.senden(f"⚠️ {t.name} steht schon {'unter' if t.vz > 0 else 'über'} deinem Knock-out\n{marken}\nMeist zählt dafür nur die US-Handelszeit: Steht die Aktie {wann} "
@@ -333,6 +345,9 @@ class Bedienung:
                             f"⚠️ {t.name}: nur noch {_prozent(abs(kurs / t.ko - 1))} bis zum Knock-out\nca. {pm_prozent(r, 0)} ({pm_eur(t.einsatz * r)}) · {marken}\n"
                             f"Steht die Aktie {wann} zum US-Start jenseits davon, ist der ganze Einsatz weg.",
                             art="alarm", symbol=sym, chart=self._drin_chart(t, jetzt), immer=True)
+            elif hoch is not None:
+                d["gefragt"] = heute
+                self._drin_senden(waechter.text(t, kurs, hoch, self._gewinn(t, jetzt)), t, jetzt)
             elif jetzt < auf and not t.zeit.startswith(heute) and d.get("gefragt") != heute:
                 d["gefragt"] = heute
                 fragen.append((sym, "\n".join([
@@ -357,9 +372,14 @@ class Bedienung:
             elif d["signal"]:  # Die Verkaufsmeldung ist raus, aber du bist noch drin: ab hier selbst auf Ziel und Stop achten
                 d["signal"] = False
                 d["gemeldet"] += [n for n, da in (("ziel", t.vz * (kurs - t.ziel) >= 0), ("stop", t.vz * (kurs - t.stop) <= 0)) if da]
+                if "ziel" not in d["gemeldet"]:  # Am Ziel passt er weiter auf: Von dort kann der Kurs noch zurückfallen
+                    waechter.abhaken(d)
             if self._drin_alarm(sym, d, t, kurs, jetzt):
                 continue
             staende[sym] = self._drin_stand(t, kurs, jetzt)
+            hoch, grenze = waechter.lage(d, t, self._gewinn(t, jetzt))
+            if grenze is not None:
+                staende[sym].append(f"🔔 Höchststand {pm_prozent(hoch, 0)}. Der Wächter klingelt bei {eur(grenze, symbol=t.waehrung)}.")
             if schluss and schluss - jetzt <= timedelta(minutes=15) and f"schluss {heute}" not in d["gemeldet"]:
                 d["gemeldet"].append(f"schluss {heute}")
                 staende[sym].append(f"⏰ Um {schluss:%H:%M} schließt die US-Börse. Über Nacht kann der Kurs über den Knock-out springen, ohne dass du noch "
@@ -385,6 +405,8 @@ class Bedienung:
         """Was nicht bis zum nächsten Stand warten kann. Ziel und Stop meldet beim Kaufsignal schon die Verkaufsmeldung."""
         w, name, r = t.waehrung, f"{t.name} {t.richtung.title()}", Papierdepot.rendite(t, kurs, jetzt, self.cfg)
         uebrig = t.vz * (kurs - t.ko) / abs(t.einstieg - t.ko) if t.ko and t.ko != t.einstieg else 1.0
+        gewinn_bei = self._gewinn(t, jetzt)
+        hoch = waechter.nachsehen(d, t, kurs, self.app.waechter(self._handy), jetzt, gewinn_bei)  # Kommt gleichzeitig etwas Dringenderes, reicht diese eine Meldung
         gewinn = f"ca. {pm_prozent(r, 0)} ({pm_eur(t.einsatz * r)})"
         if uebrig <= 0:
             self._drin().pop(sym)
@@ -401,12 +423,12 @@ class Bedienung:
             d["gemeldet"].append("stop")
             text = (f"🛑 {name}: Stop erreicht, {gewinn}\nKurs {eur(kurs, symbol=w)}. Nach deinem Plan jetzt verkaufen. "
                     f"Bis zum Knock-out sind es noch {_prozent(abs(kurs / t.ko - 1))}.")
+        elif hoch is not None:
+            text = waechter.text(t, kurs, hoch, gewinn_bei)
         else:
             return False
         d["letzte"] = jetzt.isoformat()
-        if uebrig > 0 and (hinweis := handel_hinweis(jetzt)):  # „Jetzt verkaufen“ geht dann vielleicht gar nicht
-            text += f"\n{hinweis}"
-        self.senden(text, art="alarm", symbol=sym, chart=self._drin_chart(t, jetzt), immer=True)
+        self._drin_senden(text, t, jetzt, vorbei=uebrig <= 0)
         return True
 
     def _drin_stand(self, t: PapierTrade, kurs: float, jetzt: datetime) -> list[str]:

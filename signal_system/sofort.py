@@ -24,27 +24,13 @@ from .intraday import lade_intraday
 from .live_logik import boersenschluss, einstiegsfenster, fehlt_kurz, handelstag, markt_offen, us_lage
 from .nachricht import Chart, Nachricht
 from .papierdepot import Papierdepot, PapierTrade
-from .report import eur, zahl
+from .report import eur, pm_eur, pm_prozent
 from .risk import zock_haupt, zock_plan
 
 BERLIN, NEW_YORK = ZoneInfo("Europe/Berlin"), ZoneInfo("America/New_York")
 INDIZES = {"^IXIC", "^GSPC", "QQQ", "SPY"}  # schwanken deutlich weniger als einzelne Aktien
 RAHMEN = (15, 60, 1440)  # weitere Kerzenlängen in Minuten für den großen Chart der App (5 kommt mit der Antwort, 1 erst auf Wunsch)
 OHNE_ERWARTUNG = ("Nachricht", "Kurs bewegt sich")  # hier ist offen, ob die Meldung gut oder schlecht ist
-
-
-def pm_eur(x: float | None) -> str:
-    if x is None:
-        return "–"
-    return ("+" if x > 0 else "−" if x < 0 else "±") + eur(abs(x), 0)
-
-
-def pm_prozent(x: float | None, stellen: int = 1) -> str:
-    """0.012 -> „+1,2 %“. Was auf null gerundet wird, bekommt kein Vorzeichen („±0,0 %“)."""
-    if x is None:
-        return "–"
-    gerundet = round(x * 100, stellen)
-    return ("+" if gerundet > 0 else "−" if gerundet < 0 else "±") + f"{zahl(abs(gerundet), stellen)} %"
 
 
 def vor_minuten(zeit: datetime, jetzt: datetime) -> str:
@@ -843,14 +829,14 @@ class Sofort:
             return
         self._kalender_ab = time.monotonic() + 60
         kal = self.kalender(jetzt)
-        daten = kalender_daten(kal, self.cfg, jetzt)
-        if kal.fern and (daten["k"] != self._kalender_liegt[0] or time.monotonic() - self._kalender_liegt[1] > 3 * 3600):
+        daten = kalender_daten(kal, self.cfg, jetzt, self.zahlen_spruenge(jetzt), (self.bericht() or {}).get("signale"))
+        if kal.fern and ({**daten, "t": 0} != self._kalender_liegt[0] or time.monotonic() - self._kalender_liegt[1] > 3 * 3600):
             self._app_pool.submit(self._kalender_hinlegen, daten)
 
     def _kalender_hinlegen(self, daten: dict) -> None:
         if self.app.kalender(daten):  # sonst gleich in der nächsten Minute wieder: Am Anfang stehen die Leitungen noch nicht
-            self._kalender_liegt = (daten["k"], time.monotonic())
-            self.log(f"App: Kalender liegt bereit ({len(daten['k'])} Termine bis {daten['bis']})")
+            self._kalender_liegt = ({**daten, "t": 0}, time.monotonic())
+            self.log(f"App: Kalender liegt bereit ({len(daten['k'])} Termine bis {daten['bis']}, Sprünge nach Zahlen zu {len(daten['q'])} Aktien)")
 
     def stand_daten(self, jetzt: datetime) -> dict:
         """Inhalt der Startseite in kurzen Schlüsseln (muss verschlüsselt in eine ntfy-Nachricht passen)."""
@@ -874,10 +860,7 @@ class Sofort:
             if b.get("fehlt"):
                 eintrag |= {"r": b["richtung"], "f": fehlt_kurz(b["fehlt"], 1)[:90], "z": len(b["fehlt"])}
             aktien.append(eintrag)
-        offen = [self._trade_daten(t, jetzt) for t in self.depot.offene()]
-        # Eigene Käufe, „an“: auf welchem Handy eingetragen. Nur dort zeigt die App sie an. „q“: Quittung für genau diesen Tipp
-        selbst = [{**self._trade_daten(PapierTrade(**d["trade"]), jetzt), "an": handy[:6], **({"q": d["q"]} if d.get("q") else {})}
-                  for handy, drin in self.zustand.get("drin_app", {}).items() for d in drin.values()]
+        offen, selbst = [self._trade_daten(t, jetzt) for t in self.depot.offene()], self._eigene_daten(jetzt)
         heute = jetzt.date().isoformat()
         zu_heute = [[t.name, t.richtung, round(t.ergebnis_eur or 0, 1), t.grund] for t in self.depot.geschlossene()
                     if (t.ausstieg_zeit or "").startswith(heute)]
@@ -894,6 +877,13 @@ class Sofort:
                 "pa": bool(self.zustand["pause"]), "li": bool(self.speicher and self.speicher.live),
                 **({"sp": sp["symbole"], "spb": str(sp.get("bis") or "")} if sp else {}), **({"dr": selbst} if selbst else {}),
                 **({"rb": rb} if (rb := _rueckblick()) else {})}
+
+    def _eigene_daten(self, jetzt: datetime) -> list[dict]:
+        """Eigene Käufe. „an“: auf welchem Handy eingetragen, nur dort zeigt die App sie an. „q“: Quittung für genau diesen Tipp.
+        Für den Gewinn-Wächter: „mx“ bester Kurs seit dem Kauf, „gk“ [bester Kurs beim letzten Klingeln, welcher Teil des Gewinns da weg war]."""
+        return [{**self._trade_daten(PapierTrade(**d["trade"]), jetzt), "an": handy[:6], **({"q": d["q"]} if d.get("q") else {}),
+                 **({"mx": round(d["hoch"], 4)} if "hoch" in d else {}), **({"gk": [round(x, 4) for x in d["geklingelt"]]} if "geklingelt" in d else {})}
+                for handy, drin in self.zustand.get("drin_app", {}).items() for d in drin.values()]
 
     def _trade_daten(self, t: PapierTrade, jetzt: datetime) -> dict:
         x = self._tagesbewegung(t.symbol, jetzt)

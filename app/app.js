@@ -2,13 +2,16 @@
 // nimmt Push-Mitteilungen an und stellt dem System Fragen.
 import { el, schlicht, sicherer, symbol, textbild, ueberschrift, zeichenBild } from "./ansicht.js";
 import { anteil, chartsZeichnen, entpacke, kerzenChart, kerzenTabelle, kurslinie, prozent, zahl } from "./chart.js";
+import { Handel } from "./handel.js";
 import { Kalender } from "./kalender.js";
 import { Kanal } from "./kanal.js";
 import { auspacken, b64, kennungAus, schluesselAusCode, unb64 } from "./krypto.js";
 import { LiveKurse } from "./kurse.js";
 import { kleinesLicht, Licht, lichterMalen } from "./licht.js";
+import { HEBEL, Rechner, rendite } from "./rechner.js";
 import { phaseVon, satz } from "./satz.js";
 import { quittiert, Schein } from "./schein.js";
+import { STUFEN, waechterKarte, wartetAuf } from "./waechter.js";
 
 const $ = (id) => document.getElementById(id);
 const S = globalThis.Speicher;
@@ -47,8 +50,8 @@ const z = {
   takt: 5, minuten: new Map(), spur: new Map(), geoeffnet: Date.now(), standKam: 0, blatt: "",
   // Mitteilungen einschalten: der laufende Versuch (still = ohne Antippen), woran der letzte hing („stumm“, „weg“, „aus“, „dienst“) und was das Handy geantwortet hat
   fragt: null, still: false, hakt: "", protokoll: [],
-  // gehört nur diesem Handy: Aktien im Fokus, der letzte Einsatz, ISIN und Herausgeber zu den eigenen Käufen
-  fokus: { dazu: [], weg: {} }, einsatz: 50, scheine: {}, formulare: new Map(), gehoert: new Set(),
+  // gehört nur diesem Handy: Aktien im Fokus, der letzte Einsatz, ISIN und Herausgeber zu den eigenen Käufen, wie früh der Gewinn-Wächter klingelt
+  fokus: { dazu: [], weg: {} }, einsatz: 50, scheine: {}, waechter: "normal", formulare: new Map(), rechner: new Map(), gehoert: new Set(),
 };
 
 // ---------------------------------------------------------------- Zeit und Kurse
@@ -250,19 +253,16 @@ function ansichtMeldung(kennung) {
       m.a === "kauf" && !selbstDrin(m.s) && standFrisch() && z.stand.p.some((p) => p.s === m.s)
         && tippKnopf({ class: "knopf hoch" }, () => scheinMerken(m.s, null) || eintragen(m.s, farbeVon(m) === "runter" ? "SHORT" : "LONG", { g: z.einsatz }),
           "✅ Notiert. Tippe hier und trage noch die ISIN ein.", [symbol("haken"), "Bin drin"], "#schein=" + m.s),
+      ["kauf", "verkauf", "alarm"].includes(m.a) && handel.knopf(isinFuer(m.s), "Trade Republic"),
       link && el("a", { class: "knopf", href: link, target: "_blank", rel: "noopener noreferrer" }, symbol("link"), "Artikel lesen"),
       englisch && el("a", { class: "knopf", target: "_blank", rel: "noopener noreferrer",
         href: `https://translate.google.com/?sl=auto&tl=de&op=translate&text=${encodeURIComponent(englisch)}` }, symbol("sprache"), "Auf Deutsch"),
       m.s && el("a", { class: "knopf", href: "#aktie=" + m.s }, symbol("start"), "Live-Chart")),
+    handel.frage(),
     m.c && el("details", { class: "karte" }, el("summary", null, "Kerzen als Tabelle"), kerzenTabelle(m.c)));
 }
 
 // ---------------------------------------------------------------- Offene Trades
-/** Rendite des Zertifikats: letzter Stand des Systems plus Kursänderung seitdem mal Hebel. */
-function rendite(p, kurs) {
-  return Math.max(-1, p.p + (p.h * (p.r === "SHORT" ? -1 : 1) * (kurs - p.k)) / p.e);
-}
-
 const euro = (x) => `${x < 0 ? "−" : "+"}${zahl(Math.abs(x))} €`;
 
 function trade(p) {
@@ -397,7 +397,13 @@ function fokusListe() {
 const imFokus = (s) => fokusListe().includes(s);
 const nameVon = (s) => z.stand?.w.find((w) => w.s === s)?.n || s;
 
-let fokusWecker = null;
+/** Dem System sagen, was hier eingestellt ist. Wer schnell hintereinander tippt, schickt es nur einmal. */
+let bescheidWecker = null;
+function bescheid() {
+  clearTimeout(bescheidWecker);
+  bescheidWecker = setTimeout(() => hallo().catch(() => melde("Keine Verbindung – ich merke es mir und sage es dem System später.")), 500);
+}
+
 function fokusSetzen(s) {
   const { sp = [], spb = "" } = z.stand || {}, an = !imFokus(s), weg = Object.fromEntries(Object.entries(z.fokus.weg).filter(([x, bis]) => x !== s && bis === spb));
   z.fokus = { dazu: z.fokus.dazu.filter((x) => x !== s), weg };
@@ -407,8 +413,7 @@ function fokusSetzen(s) {
   S.setze("fokus", z.fokus);
   melde(!an ? `${nameVon(s)} ist nicht mehr in deinem Fokus.` : zuViel ? `${nameVon(s)} ist jetzt in deinem Fokus, dafür ${nameVon(zuViel)} nicht mehr.` : `${nameVon(s)} ist jetzt in deinem Fokus, nur auf diesem Handy.`);
   neuZeichnen("tipp");
-  clearTimeout(fokusWecker);
-  fokusWecker = setTimeout(() => hallo().catch(() => melde("Keine Verbindung – ich merke es mir und sage es dem System später.")), 500);
+  bescheid();
 }
 
 const fokusKnopf = (s, klasse, ...inhalt) =>
@@ -473,9 +478,24 @@ function scheinMerken(s, daten) {
 function selbst(s) {
   const p = selbstDrin(s), ergebnis = () => euro(rendite(p, kursVon(s)?.kurs ?? p.k) * p.b);
   return p && el("section", { class: "mein-kauf" }, trade(p), el("div", { class: "knoepfe" },
+    handel.knopf(z.scheine[s]?.i, "Schein in Trade Republic öffnen", "knopf breit", "kauf"),
     z.scheine[s] && el("button", { type: "button", class: "knopf", onclick: () => { formular(s).aendern(); zumSchein(s); } }, symbol("stift"), "Ändern"),
-    tippKnopf({ class: "knopf" }, async () => (await austragen(s)) && (scheinMerken(s, null), true), () => `${p.n} beendet: ungefähr ${ergebnis()}.`, [symbol("raus"), "Bin raus"])));
+    tippKnopf({ class: "knopf" }, async () => (await austragen(s)) && (scheinMerken(s, null), true), () => `${p.n} beendet: ungefähr ${ergebnis()}.`, [symbol("raus"), "Bin raus"])),
+  handel.frage("kauf"),
+  waechterKarte(z.waechter, waechterSetzen, { stumm: !mitteilungenAn(), text: live(el("p"), s, (e, k) => { e.textContent = wartetAuf(z.waechter, p, k?.kurs); }) }));
 }
+
+function waechterSetzen(stufe) {
+  if (stufe === z.waechter) return;
+  S.setze("waechter", (z.waechter = stufe));
+  neuZeichnen("tipp");
+  bescheid();
+}
+
+// ---------------------------------------------------------------- Zu Trade Republic (handel.js)
+const handel = new Handel({ merken: (weg) => S.setze("handel", weg), melde, neu: () => neuZeichnen("tipp") });
+/** Wohin der Knopf führt: zu deinem Schein, sonst zur Aktie. */
+const isinFuer = (s) => (selbstDrin(s) && z.scheine[s]?.i) || kalender.isin(s);
 
 // ---------------------------------------------------------------- Dein Schein (das Formular dazu: schein.js)
 const amSchein = {
@@ -493,11 +513,32 @@ const amSchein = {
     if (top < kopf && bottom > kopf) holen(e); // wer schon weiter unten liest, bleibt dort
   },
   zu: (s, isin, einsatz) => { formular(s).uebernehmen(isin, einsatz); geheZu("schein=" + s); },
+  gerechnet: (s) => wennZeigen(s),
 };
 
 function formular(s) {
   if (!z.formulare.has(s)) z.formulare.set(s, new Schein(s, amSchein));
   return z.formulare.get(s);
+}
+
+// ---------------------------------------------------------------- Was wäre wenn? (rechner.js)
+function rechner(s) {
+  if (!z.rechner.has(s)) z.rechner.set(s, new Rechner(waehrung(s)));
+  return z.rechner.get(s);
+}
+
+/** Gerechnet wird mit deinem Kauf, sonst mit dem Schein aus dem Formular, sonst mit einem Beispiel, das zu heute passt. Bei jedem neuen Kurs. */
+function wennZeigen(s) {
+  const f = z.formulare.get(s), kurs = kursVon(s)?.kurs, kauf = selbstDrin(s), w = z.stand?.w.find((x) => x.s === s), signal = standFrisch() && z.stand.p.find((p) => p.s === s);
+  const r = f.richtung, h = f.wert("h"), ko = f.wert("ko"), e = f.selbst.has("e") ? f.wert("e") : 0, wunsch = signal?.h || w?.x || 50;
+  rechner(s).zeigen(kurs, { kauf, schein: !kauf && r && h && ko && ko < (e || kurs) === (r === "LONG") ? { r, h, ko, e } : null, b: kauf?.b || f.wert("g") || z.einsatz, ueblich: kalender.ueblich(s),
+    richtung: signal?.r || w?.r || "LONG", hebel: HEBEL.reduce((a, x) => (Math.abs(x - wunsch) < Math.abs(a - wunsch) ? x : a)) });
+}
+
+/** Womit der Kalender die Sprünge nach Zahlen vergleicht: mit deinem Knock-out, sonst mit dem kleinsten Hebel, den du nimmst. */
+function scheinFuer(s) {
+  const p = selbstDrin(s), kurs = p?.ko && (kursVon(s)?.kurs ?? p.k), ab = kurs ? p.ko / kurs - 1 : 0;
+  return ab && ab < 0 === (p.r === "LONG") ? { ab } : { hebel: HEBEL[0] };
 }
 
 /** Antwort zu deinem Schein: gehört ins Formular. Nur wenn das gerade niemand sieht, sagt es ein Hinweis. */
@@ -726,9 +767,9 @@ function pruefung(s) {
 }
 
 function ansichtAktie(s) {
-  const wort = el("h1"), stern = fokusKnopf(s, "merker"), werte = el("div", { class: "was" });
-  const kopf = el("header", { class: "aktie" }, el("div", null, wort, stern), werte);
-  const chart = el("div"), zahlen = el("div"), kauf = el("div"), schein = el("div"), check = el("div"), antworten = el("div"), mehr = TRADINGVIEW ? tvAufWunsch(s) : el("div");
+  const wort = el("h1"), stern = fokusKnopf(s, "merker"), werte = el("div", { class: "was" }), griffe = el("div", { class: "griffe" }, stern);
+  const kopf = el("header", { class: "aktie" }, wort, werte, griffe);
+  const chart = el("div"), zahlen = el("div"), kauf = el("div"), schein = el("div"), check = el("div"), antworten = el("div"), wenn = rechner(s).zurueck().element, mehr = TRADINGVIEW ? tvAufWunsch(s) : el("div");
   const sonst = { warten: el("div", { class: "karte chartkarte warten", role: "status" }, el("span", { class: "dreher" }), "Der Live-Chart kommt …") };
   const diese = z.aktieAuffrischen = () => { // direkt geöffnet kommen Name und Kurs erst mit dem Stand
     const alt = !systemLaeuft() && !z.fragen.has("aktie" + s) && gemerkt(s);
@@ -741,6 +782,7 @@ function ansichtAktie(s) {
     stern.setAttribute("aria-label", `${name} im Fokus`);
     const knopfwort = imFokus(s) ? "Im Fokus" : "In den Fokus";
     if (stern.textContent !== knopfwort) stern.replaceChildren(sternBild(), knopfwort);
+    griffe.replaceChildren(...[stern, handel.knopf(kalender.isin(s), "Trade Republic", "merker", "kopf"), handel.frage("kopf")].filter(Boolean));
     const karteOben = chartKarte(s, sonst);
     if (chart.firstChild !== karteOben) chart.replaceChildren(karteOben || ""); // sonst reißt ein frischer Stand den Finger vom Chart
     chartsZeichnen(chart);
@@ -761,11 +803,11 @@ function ansichtAktie(s) {
   setTimeout(() => { if (z.aktieAuffrischen === diese) neuZeichnen("tipp"); }, 5100); // meldet sich das System nicht, dann doch TradingView
   const dazu = z.meldungen.filter((m) => m.s === s && m.a !== "antwort").slice(0, 8);
   return el("article", { class: "ganz" },
-    kopf, chart, zahlen, kauf, schein, check, antworten,
+    kopf, chart, zahlen, kauf, schein, wenn, check, antworten,
     dazu.length ? el("section", null, el("h3", { class: "tag" }, "Meldungen dazu"), dazu.map(karte)) : null, mehr);
 }
 
-const kalender = new Kalender(imFokus);
+const kalender = new Kalender(imFokus, scheinFuer);
 /** Er kommt über die Relays und bleibt auf dem Handy: So ist er auch nachts, am Wochenende und ohne Netz da. */
 function ansichtKalender() {
   if (!kalender.daten) return el("div", null, titel("Kalender"), el("div", { class: "leer" }, el("p", null, "Die Termine kommen, sobald das System läuft."), el("p", { class: "leise" }, `Das ist ${ZEITEN}. Danach siehst du sie hier immer, auch ohne Internet.`)));
@@ -821,7 +863,7 @@ function ansichtMehr() {
   } else {
     mitteilungen.append(...[hinweisMitteilungen() || el("p", { class: "leise" }, "Dieser Browser kann keine Mitteilungen empfangen.")]);
   }
-  return el("div", null, titel("Mehr"), mitteilungen,
+  return el("div", null, titel("Mehr"), mitteilungen, waechterKarte(z.waechter, waechterSetzen, { stumm: !mitteilungenAn() }), handel.einstellung(),
     el("div", { class: "karte" }, el("h2", null, "System"),
       el("dl", null, el("dt", null, "Zustand"), el("dd", null, systemLaeuft() ? [el("i", { class: "tupfen hoch" }), "läuft"] : "schläft gerade"),
         el("dt", null, "Letzter Stand"), el("dd", null, z.stand ? wann(z.stand.t) + " Uhr" : "–"),
@@ -1088,9 +1130,9 @@ function auffrischen(anlass) {
   }
   if (name === "start" && ["stand", "kalender"].includes(anlass) && scrollY > 250) return kopfZeichnen();
   if (name === "mehr" && document.activeElement?.closest("#inhalt details, #inhalt .schalter")) return kopfZeichnen();
-  const offen = [...$("inhalt").querySelectorAll("details")].map((d) => d.open), hoehe = scrollY;
+  const auf = "details:not(.klappe)", offen = [...$("inhalt").querySelectorAll(auf)].map((d) => d.open), hoehe = scrollY; // die Klappen im Kalender merken es sich selbst
   zeichne();
-  $("inhalt").querySelectorAll("details").forEach((d, i) => { d.open = offen[i] || false; });
+  $("inhalt").querySelectorAll(auf).forEach((d, i) => { d.open = offen[i] || false; });
   if (Math.abs(scrollY - hoehe) > 2) scrollTo(0, hoehe);
 }
 
@@ -1225,7 +1267,7 @@ function standAnnehmen(stand, weg) {
 
 function kalenderAnnehmen(daten) {
   if (!kalender.annehmen(daten)) return;
-  S.setze("kalender", daten);
+  S.setze("kalender", kalender.daten);
   neuZeichnen("kalender");
 }
 
@@ -1265,10 +1307,10 @@ function versteckt() {
  *  zugleich die Anmeldung. Sie liegt wochenlang bereit, falls das System gerade nicht läuft. */
 async function hallo(neu = false) {
   await leitung;
-  const { fokus } = z;
-  if (!z.abo) return z.kanal.senden("hallo/" + z.kennung, { typ: "hallo", id: z.kennung, fokus });
+  const { fokus, waechter } = z;
+  if (!z.abo) return z.kanal.senden("hallo/" + z.kennung, { typ: "hallo", id: z.kennung, fokus, waechter });
   const j = z.abo.toJSON();
-  await z.kanal.senden("abo/" + z.kennung, { typ: "abo", neu, aus: z.aus, fokus, ...(z.vorher ? { vorher: z.vorher } : {}), abo: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } }, ABO_GUELTIG);
+  await z.kanal.senden("abo/" + z.kennung, { typ: "abo", neu, aus: z.aus, fokus, waechter, ...(z.vorher ? { vorher: z.vorher } : {}), abo: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } }, ABO_GUELTIG);
   if (z.angemeldet !== z.kennung) {
     z.angemeldet = z.kennung;
     S.setze("angemeldet", z.kennung);
@@ -1571,10 +1613,11 @@ async function los() {
   };
   hier = location.hash;
 
-  const [schluessel, stand, aus, kennung, vorher, angemeldet, takt, fokus, einsatz, scheine, konfig, termine] = await Promise.all(
-    ["schluessel", "stand", "aus", "kennung", "vorher", "angemeldet", "takt", "fokus", "einsatz", "scheine", "konfig", "kalender"].map((n) => S.wert(n).catch(() => null)));
+  const [schluessel, stand, aus, kennung, vorher, angemeldet, takt, fokus, einsatz, scheine, waechter, weg, konfig, termine] = await Promise.all(
+    ["schluessel", "stand", "aus", "kennung", "vorher", "angemeldet", "takt", "fokus", "einsatz", "scheine", "waechter", "handel", "konfig", "kalender"].map((n) => S.wert(n).catch(() => null)));
   Object.assign(z, { stand: stand || null, aus: aus || [], kennung: kennung || "", vorher: vorher || "", angemeldet: angemeldet || "", takt: takt || 5,
-    fokus: fokus || z.fokus, einsatz: einsatz || z.einsatz, scheine: scheine || {}, konfig });
+    fokus: fokus || z.fokus, einsatz: einsatz || z.einsatz, scheine: scheine || {}, waechter: STUFEN[waechter] ? waechter : z.waechter, konfig });
+  handel.weg = weg || "";
   if (schluessel) z.schluessel = schluessel; // sofort den letzten Stand zeigen
   else z.linkPruefen = Boolean(LINKCODE) && (!HANDY || INSTALLIERT);
   kalender.annehmen(termine);

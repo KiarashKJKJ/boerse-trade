@@ -101,11 +101,13 @@ jobs:
           node tests/app_einrichten.cjs ${{ matrix.browser }} bilder > einrichten.txt 2>&1 & eins=$!
           node tests/app_browser.cjs ${{ matrix.browser }} bilder > danach.txt 2>&1 & zwei=$!
           node tests/app_kalender.cjs ${{ matrix.browser }} bilder > kalender.txt 2>&1 & drei=$!
+          node tests/app_kauf.cjs ${{ matrix.browser }} bilder > kauf.txt 2>&1 & vier=$!
           schlecht=0
           wait "$eins" || schlecht=1
           wait "$zwei" || schlecht=1
           wait "$drei" || schlecht=1
-          cat einrichten.txt danach.txt kalender.txt
+          wait "$vier" || schlecht=1
+          cat einrichten.txt danach.txt kalender.txt kauf.txt
           exit "$schlecht"
       - name: Dauerprobe (dreimal gleichzeitig, einmal davon mit Ausfällen)
         if: always() && inputs.dauer

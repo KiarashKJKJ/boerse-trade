@@ -3,7 +3,7 @@
 // Alles davor (Link, Installieren, wenn Mitteilungen nicht angehen) prüft app_einrichten.cjs.
 //
 //   node tests/app_browser.cjs [chromium|webkit] [Ordner für Bilder] [Daten.json]
-const { aufbau } = require("./app_hilfen.cjs");
+const { aufbau, kurs } = require("./app_hilfen.cjs");
 
 const [art = "chromium", bilder = "", daten = ""] = process.argv.slice(2);
 let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
@@ -15,13 +15,6 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
   const probe = await aufbau(art, bilder, daten);
   const { u, seite, bild, pruefe, fehler } = probe;
   abbruch = probe.abbruch;
-  const kurs = (s, symbol, preis, spaeter = 0) => s.evaluate(async ([sym, p, spaeter]) => { // protobuf wie bei Yahoo
-    for (let i = 0; i < 100 && !window.kursStrom?.onmessage; i++) await new Promise((r) => setTimeout(r, 50)); // die App ist gerade erst aufgegangen
-    const zeit = BigInt(Date.now() + spaeter) * 2n, b = [10, sym.length, ...new TextEncoder().encode(sym), 21, ...new Uint8Array(new Float32Array([p]).buffer), 24];
-    for (let z = zeit; ; z >>= 7n) { if (z < 128n) { b.push(Number(z)); break; } b.push(Number(z & 127n) | 128); }
-    window.kursStrom.onmessage({ data: JSON.stringify({ type: "pricing", message: btoa(String.fromCharCode(...b)) }) });
-  }, [symbol, preis, spaeter]);
-
   const bis = async (tun, sekunden = 6) => { for (const ende = Date.now() + sekunden * 1000; Date.now() < ende; await new Promise((r) => setTimeout(r, 60))) { const x = await tun(); if (x) return x; } return null; };
 
   // 1. Installiert: Code, Mitteilungen
@@ -166,7 +159,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     }
     pruefe("Großer Chart: 1 Minute bis 1 Tag, alle live", gesehen.every((x) => x === "ok"), gesehen.join(" | "));
     const hoehe = await s.locator(".chartkarte").evaluate((e) => e.offsetHeight), luecke = await s.evaluate(() => document.querySelector(".chartkarte").getBoundingClientRect().top - document.querySelector(".aktie .preis").getBoundingClientRect().bottom);
-    pruefe("Der Chart steht direkt unter dem Kurs, und beim Laden springt nichts", luecke < 60 && (!platz || Math.abs(platz - hoehe) < 12), `Lücke ${Math.round(luecke)} px, Platzhalter ${platz} px, Karte ${hoehe} px`);
+    pruefe("Unter dem Kurs kommen nur zwei Knöpfe, dann gleich der Chart, und beim Laden springt nichts", luecke < 80 && (!platz || Math.abs(platz - hoehe) < 12), `Lücke ${Math.round(luecke)} px, Platzhalter ${platz} px, Karte ${hoehe} px`);
     pruefe("TradingView lädt erst auf Wunsch", (await s.locator(".tv").count()) === 0 && await s.locator("summary", { hasText: "TradingView" }).isVisible());
   }
   if (!daten) { // der eigene Chart läuft mit dem Live-Kurs weiter, auch über einen frischen Stand hinweg

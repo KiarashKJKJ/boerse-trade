@@ -25,7 +25,7 @@ function beispielschein(s, isin) {
 function termine() {
   const tage = [];
   for (let t = Date.now(); tage.length < 70; t += 864e5) if (new Date(t).getUTCDay() % 6) tage.push(new Date(t).toISOString().slice(0, 10));
-  return { t: jetzt(), bis: tage.at(-1), k: daten.termine.map(([tag, t]) => ({ d: tage[tag], ...t })) };
+  return { t: jetzt(), bis: tage.at(-1), k: daten.termine.map(([tag, t]) => ({ d: tage[tag], ...t })), q: daten.spruenge, i: daten.isin, m: daten.ueblich };
 }
 
 /** So sieht eine Mitteilung auf dem Handy aus: kommt von oben herein und führt zur Meldung. */
@@ -69,6 +69,7 @@ export class Kanal {
   }
 
   stand() {
+    for (const p of this.selbst) p.mx = (p.r === "SHORT" ? Math.min : Math.max)(p.mx ?? p.e, KURSE.get(p.s)); // bester Kurs seit dem Kauf, für den Gewinn-Wächter
     const w = daten.aktien.map((a) => ({ ...a, k: KURSE.get(a.s), v: veraenderung(a), m: [...a.m.slice(0, -1), KURSE.get(a.s)] }));
     this.beiStand({ ...daten.stand, t: jetzt(), w, i: daten.indizes, sp: daten.fokus, spb: "2099-12-31", p: this.signale.map((p) => this.gewinn(p)), dr: this.selbst.map((p) => ({ ...this.gewinn(p), an: this.kennung.slice(0, 6) })), d: [this.kennung.slice(0, 6)] });
   }

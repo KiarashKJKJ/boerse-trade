@@ -25,7 +25,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from signal_system import konsole_utf8
+from signal_system import konsole_utf8, waechter
 from signal_system.config import lade_config, ordner
 from signal_system.data import KeineDaten, lade_kurse
 from signal_system.indicators import berechne_alle
@@ -463,12 +463,11 @@ def waechter_messen(test: Tagestest) -> None:
         if n and (neu == 0.1 or weg in (1 / 3, 0.4)):
             print(f"{ab:>4.0%} {weg:>4.0%} {neu:>4.0%} | {n / len(wege):>8.0%} {np.mean(je):>7.2f} {np.quantile(je, 0.9):>8.0f} {np.median(minuten):>7.1f} | {np.mean(da):>9.0%} "
                   f"{np.mean(spaeter):>+12.0%} | {was[0]:>10.0%} {was[1]:>14.0%} {was[2]:>6.0%} | {50 * np.mean(verkauft):>+7.2f} € {50 * np.mean(gehalten):>+7.2f} €", flush=True)
-    print("\nNach Hebel (ab 30 %, ein Drittel weg, neu ab +25 Punkten):")
-    for h in sorted({h for h, _ in wege}):
+    print("\nDie Stufen in der App, nach Hebel:")
+    for (name, stufe), h in itertools.product(waechter.STUFEN.items(), sorted({h for h, _ in wege})):
         teil = [r for x, r in wege if x == h]
-        an = [(r, a) for r in teil if (a := klingelt(r, 0.3, 1 / 3, 0.25))]
-        if an:
-            print(f"  {h:>4.0f}x: {len(teil):>5} Käufe, klingelt bei {len(an) / len(teil):.0%}, je Kauf {np.mean([len(a) for _, a in an]):.2f} Mal, "
+        if stufe and (an := [(r, a) for r in teil if (a := klingelt(r, *stufe, waechter.WIEDER))]):
+            print(f"  {name:<6} {h:>4.0f}x: {len(teil):>5} Käufe, klingelt bei {len(an) / len(teil):.0%}, je Kauf {np.mean([len(a) for _, a in an]):.2f} Mal, "
                   f"{np.median([(a[0] - int(np.argmax(r[:a[0] + 1]))) / 4 for r, a in an]):.1f} Minuten nach dem Höchststand")
 
 

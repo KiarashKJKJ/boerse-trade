@@ -10,9 +10,11 @@ import shutil
 import struct
 import subprocess
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+from hilfen import BERLIN
 
 from signal_system import push
 
@@ -199,6 +201,94 @@ def test_getippte_zahlen():
               ("12.345.678", None, 12345678), ("1 234,5", None, 1234.5), ("141,705", 142, 141.705), ("141.705", 142, 141.705), ("1.234", 1250, 1234), ("1.234", 1.2, 1.234),
               ("147.", 150, 147), (",", None, None), ("", None, None), ("abc", None, None)]
     assert js('import { zahlAus } from "./schein.js";\ngib(d.f.map(([t, u]) => zahlAus(t, u)));', f=[f[:2] for f in faelle]) == [f[2] for f in faelle]
+
+
+def _kaeufe(anzahl: int, saat: int):
+    """Zufällige eigene Käufe: wie das System damit rechnet und was davon in der App ankommt (siehe _trade_daten in sofort.py)."""
+    from signal_system.papierdepot import Papierdepot, PapierTrade
+    zufall, cfg, jetzt = random.Random(saat), {"live": {"zock": {"spread": 0.015}}}, datetime(2026, 12, 28, 17, 0, tzinfo=BERLIN)
+    for _ in range(anzahl):
+        vz, h, e = zufall.choice([1, -1]), zufall.uniform(28, 160), round(zufall.uniform(8, 900), 4)
+        t = PapierTrade(id="x", symbol="X", name="X", richtung="LONG" if vz > 0 else "SHORT", region="US", waehrung="$", einstieg=e, zeit=(jetzt - timedelta(days=zufall.choice([0, 0, 1, 3]))).isoformat(),
+                        hebel=h, ko=e * (1 - vz / h), stop=e * (1 - vz / 2 / h), stop_start=0, ziel=e * (1 + vz / 2 / h), einsatz=50, haltetage=0)
+        k = round(e * (1 + vz * zufall.uniform(-1.4, 1.6) / h), 4)
+        gewinn = lambda kurs, t=t: Papierdepot.rendite(t, kurs, jetzt, cfg)  # noqa: E731
+        p = {"r": t.richtung, "e": e, "st": t.stop, "z": t.ziel, "ko": t.ko, "h": h, "k": k, "p": round(gewinn(k), 3), "w": "$", "b": 50}
+        # So genau muss es stimmen. Stand die Aktie schon jenseits vom Knock-out, kennt die App nur den Spread und nicht die Kosten für die Nächte
+        yield zufall, t, gewinn, p, 0.0006 if p["p"] > -1 else 0.092
+
+
+@node
+def test_gewinn_waechter_rechnet_wie_das_system():
+    """Sonst nennt die App einen anderen Kurs als den, bei dem es dann wirklich klingelt."""
+    from signal_system import waechter
+    faelle, soll = [], []
+    for zufall, t, gewinn, p, genau in _kaeufe(600, 5):
+        d = {"hoch": waechter.besser(t, p["k"], t.einstieg * (1 + t.vz * zufall.uniform(0, 1.5) / t.hebel)), "stufe": zufall.choice(list(waechter.STUFEN))}
+        if zufall.random() < 0.4:  # hat schon einmal geklingelt, auf irgendeiner Stufe
+            d["geklingelt"] = [t.einstieg * (1 + t.vz * zufall.uniform(0.3, 1.2) / t.hebel), zufall.choice([0.25, 1 / 3, 0.5, 1])]
+        hoch, grenze = waechter.lage(d, t, gewinn)
+        faelle.append([d["stufe"], {**p, "mx": round(d["hoch"], 4), **({"gk": [round(x, 4) for x in d["geklingelt"]]} if "geklingelt" in d else {})}])
+        soll.append((hoch, grenze, t, genau))
+    ist = js("""
+        import { STUFEN, lage } from "./waechter.js";
+        gib({ stufen: Object.fromEntries(Object.entries(STUFEN).map(([k, [, ab, weg]]) => [k, ab ? [ab, weg] : null])), lagen: d.faelle.map(([stufe, p]) => lage(stufe, p)) });
+    """, faelle=faelle)
+    assert ist["stufen"] == {k: list(x) if x else None for k, x in waechter.STUFEN.items()}
+    scharf = 0
+    for (stufe, p), (hoch, grenze, t, genau), x in zip(faelle, soll, ist["lagen"]):
+        assert x["hoch"] == pytest.approx(hoch, abs=2 * genau), (stufe, p)
+        if x["ab"] is None or abs(x["hoch"] - x["ab"]) > 2 * genau:  # genau an der Schwelle entscheidet das Runden
+            assert (x["grenze"] is None) == (grenze is None), (stufe, p, x, grenze)
+            scharf += grenze is not None
+            assert grenze is None or abs(x["grenze"] - grenze) * t.hebel / t.einstieg < 2 * genau, (stufe, p, x, grenze)
+    assert 150 < scharf < 450, "darunter sind scharfe und wartende"
+
+
+@node
+def test_der_regler_rechnet_wie_das_system():
+    """„Was wäre wenn?“: Bei jedem Kurs kommt dasselbe heraus wie später beim System, und die Skala reicht immer weit genug."""
+    faelle, soll = [], []
+    for zufall, t, gewinn, p, genau in _kaeufe(400, 6):
+        kurs = t.einstieg * (1 + t.vz * zufall.uniform(-0.9, 2.5) / t.hebel)
+        faelle.append([p, kurs])
+        soll.append((gewinn(kurs), genau))
+    e = js("""
+        import { HEBEL, gedacht, kursBei, rendite, schrittweite, spanne } from "./rechner.js";
+        const passt = (p, kurs) => {
+          const [von, bis] = spanne(p, kurs), zwei = 2 * schrittweite(p, kurs), drin = (x) => x > von && x < bis, wo = (x) => (x - von) / (bis - von);
+          return drin(p.ko) && drin(kurs) && (!p.z || drin(p.z)) && drin(kurs * (1 - zwei)) && drin(kurs * (1 + zwei)) && Math.min(wo(p.ko), 1 - wo(p.ko)) < 0.16;
+        };
+        const beispiele = HEBEL.flatMap((h) => ["LONG", "SHORT"].map((r) => gedacht({ r, h, b: 50, e: 200 })));
+        gib({ rendite: d.faelle.map(([p, kurs]) => rendite(p, kurs)), zurueck: d.faelle.map(([p]) => rendite(p, kursBei(p, 0.4))), skala: d.faelle.filter(([p, kurs]) => !passt(p, kurs)).length,
+              beispiele: beispiele.map((p) => [p.r, p.h, p.ko, rendite(p, 200), rendite(p, 200 * (p.r === "LONG" ? 1.01 : 0.99)), passt(p, 200)]), schein: gedacht({ r: "LONG", h: 60, b: 20, e: 100, ko: 98.2 }) });
+    """, faelle=faelle)
+    assert [f for f, ist, (r, genau) in zip(faelle, e["rendite"], soll) if abs(ist - r) > genau] == []
+    assert e["zurueck"] == pytest.approx([0.4] * len(faelle)) and e["skala"] == 0
+    for r, h, ko, jetzt, eins, passt in e["beispiele"]:  # frisch gekauft: nur der Spread ist weg. 1 % Kursgewinn sind Hebel mal 1 %
+        assert ko == pytest.approx(200 * (1 - (1 if r == "LONG" else -1) / h)) and jetzt == -0.015 and eins == pytest.approx(h / 100 - 0.015) and passt
+    assert e["schein"] == {"r": "LONG", "h": 60, "b": 20, "e": 100, "k": 100, "p": -0.015, "ko": 98.2}, "mit dem echten Knock-out, wenn es ihn gibt"
+    config = (WURZEL / "config.yaml").read_text(encoding="utf-8")
+    assert re.search(r"^    spread: ([\d.]+)", config[config.index("\n  zock:"):], re.M)[1] == "0.015" == re.search(r"SPREAD = ([\d.]+)", (APP / "rechner.js").read_text(encoding="utf-8"))[1]
+
+
+@node
+def test_haette_der_schein_die_zahlen_ueberlebt():
+    """Entscheidend ist der tiefste Kurs am Tag danach (bei Short der höchste), nicht der Schlusskurs."""
+    q = [["2026-02-25", "n", 21, -4, 66, 58], ["2026-05-27", "n", -18, -29, 9, -11], ["2026-08-26", "n", 71, 44, 98, 90], ["2026-11-18", "n", -22, -47, -3, -31]]
+    faelle = [(q, {"hebel": 30}, "Mit 30x Hebel wäre ein Schein bei Long einmal und bei Short 2-mal von 4 wertlos gewesen."),  # 3,3 %: Tief −4,7 % / Hoch +6,6 % und +9,8 %
+              (q, {"hebel": 10}, "Mit 10x Hebel hätte ein Schein das jedes Mal überlebt, egal ob Long oder Short."),
+              (q, {"hebel": 500}, "Mit 500x Hebel wäre ein Schein bei Long 3-mal und bei Short 3-mal von 4 wertlos gewesen."),
+              (q[3:], {"hebel": 50}, "Mit 50x Hebel wäre ein Schein bei Long einmal und bei Short keinmal von 1 wertlos gewesen."),
+              (q, {"ab": -0.03}, "Dein Long-Schein (Knock-out 3,0 % entfernt) hätte das nur 3-mal von 4 überlebt."),
+              (q, {"ab": -0.029}, "Dein Long-Schein (Knock-out 2,9 % entfernt) hätte das nur 2-mal von 4 überlebt."),  # genau berührt heißt ausgeknockt
+              (q, {"ab": -0.05}, "Dein Long-Schein (Knock-out 5,0 % entfernt) hätte das jedes Mal überlebt."),
+              (q, {"ab": 0.01}, "Dein Short-Schein (Knock-out 1,0 % entfernt) hätte das nur 2-mal von 4 überlebt."),
+              (q[2:3], {"ab": 0.02}, "Dein Short-Schein (Knock-out 2,0 % entfernt) wäre jedes Mal wertlos gewesen.")]
+    e = js("""import { imSchnitt, schnitt, urteil } from "./spruenge.js";
+        gib({ urteile: d.faelle.map(([q, schein]) => urteil(q, schein)), schnitt: schnitt(d.q), saetze: [d.q, d.q.slice(3), d.q.slice(2, 3)].map(imSchnitt) });""", faelle=[f[:2] for f in faelle], q=q)
+    assert e["urteile"] == [f[2] for f in faelle] and e["schnitt"] == pytest.approx(0.0475)
+    assert e["saetze"] == ["Nach den letzten 4 Quartalszahlen ging es im Schnitt um 4,8 % hoch oder runter.", "Nach den letzten Quartalszahlen ging es um 3,1 % runter.", "Nach den letzten Quartalszahlen ging es um 9,0 % hoch."]
 
 
 @node

@@ -22,6 +22,7 @@ sys.path.insert(0, str(WURZEL))
 
 from signal_system.app_kalender import ERKLAERT  # noqa: E402
 from signal_system.bilder import Linie, Marke  # noqa: E402
+from signal_system.config import lade_config  # noqa: E402
 from signal_system.nachricht import Chart, Nachricht  # noqa: E402
 
 ENDE = datetime(2026, 12, 22, 18, 40, tzinfo=timezone.utc)  # die Vorschau verschiebt alles auf den Tag, an dem sie geöffnet wird
@@ -45,6 +46,18 @@ KURS = {a[0]: a[2] for a in AKTIEN}
 NAME = {a[0]: a[1] for a in AKTIEN}
 HEBEL = {"NVDA": 50, "GOOGL": 75, "AMD": 50, "META": 75, "TSLA": 50, "AAPL": 100, "MSFT": 100, "AMZN": 75, "AVGO": 50, "DIS": 100}
 INDIZES = [["S&P 500", 0.0048, "^GSPC", 6803.1], ["Nasdaq", 0.0079, "^IXIC", 23001.5]]
+QUARTALE = ["2025-02-26", "2025-05-28", "2025-08-27", "2025-11-19", "2026-02-25", "2026-05-27", "2026-08-26", "2026-11-18"]
+
+
+def spruenge() -> dict[str, list]:
+    """Ausgedachte Sprünge nach den letzten Quartalszahlen, Zeilen wie in signal_system/spruenge.py."""
+    zufall, res = np.random.default_rng(12), {}
+    for s in KURS:
+        res[s] = []
+        for tag in QUARTALE:
+            auf, weiter, (runter, rauf) = zufall.normal(0, 45), zufall.normal(0, 18), np.abs(zufall.normal(0, 14, 2))
+            res[s].append([tag, "n", *(round(float(x)) for x in (auf, min(auf, auf + weiter) - runter, max(auf, auf + weiter) + rauf, auf + weiter))])
+    return res
 
 
 def termine() -> list[tuple[int, dict]]:
@@ -151,6 +164,7 @@ def daten() -> dict:
     antwort = lambda text, liste=None: {k: v for k, v in meldung("", 0, text, "antwort", liste=liste).items() if k in ("h", "x", "b")}  # noqa: E731
     return {
         "minute": MINUTE, "aktien": aktien, "indizes": INDIZES, "fokus": ["NVDA", "GOOGL"], "offen": [offen], "meldungen": meldungen, "termine": termine(),
+        "spruenge": spruenge(), "isin": {a["symbol"]: a["isin"] for a in lade_config(WURZEL / "config.yaml")["watchlist"] if a["symbol"] in KURS}, "ueblich": {s: round(1 / h + 0.006, 3) for s, h in HEBEL.items()},
         "stand": {"l": "US-Börse offen bis 22:00", "ph": "offen", "e": [["Meta", "LONG", 24.0, "ziel"], ["Tesla", "SHORT", -27.0, "stop"]],
                   "te": [["20:00", "USA: Protokoll der Notenbank"]], "g": [82, 0.32, -13.0, 9], "rb": [716, 2493, 0.48, -3.16], "pa": False, "li": True},
         "spaeter": meldung("spaeter", 0, "⚡ Nvidia +1,1 % in 3 Minuten\nKurs 141,70 $ · heute +1,4 %\n📰 Kurz davor gemeldet: „Beispiel: Großer Kunde bestellt mehr KI-Chips“", "alarm", "NVDA",

@@ -24,6 +24,7 @@ from . import notify, push
 from .config import ordner
 from .nachricht import ARTEN, Nachricht
 from .rueckweg import Rueckweg
+from .waechter import STUFEN
 
 MAX_ABOS = 20
 ABO_GUELTIG_S = 45 * 86400     # ältere Anmeldungen nicht mehr übernehmen (die App erneuert sie bei jedem Öffnen)
@@ -69,6 +70,11 @@ def _fokus_aus(d: dict) -> dict:
             "weg": {str(s)[:10]: str(bis)[:10] for s, bis in list(weg.items())[:20]} if isinstance(weg, dict) else {}}
 
 
+def _waechter_aus(d: dict) -> str:
+    """Wie früh der Gewinn-Wächter auf diesem Handy klingeln soll. Eine App von vorher schickt das nicht mit, dann gilt die mittlere Stufe."""
+    return w if isinstance(w := d.get("waechter"), str) and w in STUFEN else "normal"
+
+
 def _angaben(d) -> dict:
     """Zahlen und kurze Wörter zu einer Frage, etwa Knock-out und Einsatz beim eigenen Kauf. Alles andere fällt weg."""
     return {k: v for k, v in list(d.items())[:12] if isinstance(k, str) and len(k) <= 4 and not isinstance(v, bool)
@@ -111,7 +117,7 @@ class AppKanal:
         self._sperre = threading.RLock()
         self.abos: dict[str, dict] = {}   # Kennung -> Push-Adresse mit Schlüsseln, abgeschaltete Arten, Fokus, Zeit der Anmeldung
         self._weg: dict[str, float] = {}  # abgemeldete Handys und seit wann
-        self._ohne_push: dict[str, dict] = {}  # Kennung -> Fokus und wann die App zuletzt offen war (ohne Mitteilungen, etwa am Rechner)
+        self._ohne_push: dict[str, dict] = {}  # Kennung -> Fokus, Stufe des Gewinn-Wächters und wann die App zuletzt offen war (ohne Mitteilungen, etwa am Rechner)
         self._laden()
         self.rueckweg = Rueckweg(list(relays), self.s.absender, self._aufnehmen, log, self.s.hinweg)
         self._fach, self._stand_ntfy = 0, -1e9
@@ -156,6 +162,11 @@ class AppKanal:
         with self._sperre:
             return {k: x["fokus"] for k, x in [*self._ohne_push.items(), *self.abos.items()]
                     if x.get("fokus") and ("endpoint" in x or time.time() - x["t"] < OFFEN_S)}
+
+    def waechter(self, kennung: str) -> str:
+        """Eingestellte Stufe des Gewinn-Wächters: „frueh“, „normal“, „spaet“ oder „aus“."""
+        with self._sperre:
+            return (self.abos.get(kennung) or self._ohne_push.get(kennung) or {}).get("waechter", "normal")
 
     def kennt(self, kennung: str) -> bool:
         """Ist dieses Handy angemeldet oder hatte es die App vor Kurzem offen?"""
@@ -212,14 +223,15 @@ class AppKanal:
                     continue
                 if typ in ("abo", "hallo", "frage") and alter < 90:
                     self.zuletzt_offen, self.gerade_geoeffnet = time.time(), True
-                if typ == "hallo" and alter < 600 and (wer := str(d.get("id") or "")[:16]) and wer not in self.abos \
-                        and zeit > self._ohne_push.get(wer, {"t": 0})["t"]:
-                    with self._sperre:
-                        neu = wer not in self._ohne_push and len(self._ohne_push) >= MAX_ABOS
-                        if neu:  # am längsten nicht geöffnet
-                            self._ohne_push.pop(min(self._ohne_push, key=lambda k: self._ohne_push[k]["t"]))
-                        self._ohne_push[wer] = {"fokus": _fokus_aus(d), "t": zeit}
-                    self.speichern()
+                if typ == "hallo" and alter < 600 and (wer := str(d.get("id") or "")[:16]):
+                    with self._sperre:  # Hat das Handy seine Anmeldung verloren, kennt das System sie vielleicht noch. Was es sagt, gilt trotzdem
+                        liste = self.abos if wer in self.abos else self._ohne_push
+                        if neuer := zeit > liste.get(wer, {"t": 0})["t"]:
+                            if wer not in liste and len(liste) >= MAX_ABOS:  # am längsten nicht geöffnet
+                                liste.pop(min(liste, key=lambda k: liste[k]["t"]))
+                            liste[wer] = {**liste.get(wer, {}), "fokus": _fokus_aus(d), "waechter": _waechter_aus(d), "t": zeit}
+                    if neuer:
+                        self.speichern()
                 if typ == "abo" and alter < ABO_GUELTIG_S:
                     neu = self._anmelden(d, zeit, frisch=alter < 600)
                     if neu and d.get("vorher"):
@@ -263,7 +275,8 @@ class AppKanal:
                 return ""  # überholt: Ein anderes Relay hatte schon etwas Neueres
             if alt is None and len(self.abos) >= MAX_ABOS:  # am längsten nicht geöffnet
                 self.abos.pop(min(self.abos, key=lambda k: self.abos[k]["t"]))
-            self.abos[kennung] = {"endpoint": abo["endpoint"], "p256dh": abo["p256dh"], "auth": abo["auth"], "aus": aus, "fokus": _fokus_aus(d), "t": zeit}
+            self.abos[kennung] = {"endpoint": abo["endpoint"], "p256dh": abo["p256dh"], "auth": abo["auth"], "aus": aus, "fokus": _fokus_aus(d),
+                                  "waechter": _waechter_aus(d), "t": zeit}
             self._ohne_push.pop(str(d.get("vorher"))[:16], None)
         self.speichern()
         if alt is None:

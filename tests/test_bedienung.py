@@ -16,7 +16,7 @@ import requests
 
 from hilfen import FakeAntwort
 from ntfy_nachbau import Nachbau, server
-from signal_system import knoepfe, live_engine, notify, scheine
+from signal_system import knoepfe, live_engine, notify, scheine, waechter
 from signal_system.app_kanal import AppKanal
 from signal_system.knoepfe import Knopf, Mitleser
 from signal_system.nachricht import Nachricht
@@ -330,7 +330,7 @@ class EigeneApp:
 
     def __init__(self, b: Buehne):
         self.b, self.offen, self.staende, self.nur, self.unbekannt = b, [], [], [], set()
-        self.abos, self.wahl = {"handy1": {}, "freund": {}}, {}
+        self.abos, self.wahl, self.stufe = {"handy1": {}, "freund": {}}, {}, {}
         self.fuer_alle: list[dict] = []
         b.engine.app, b.engine._app_pool, b.engine._schein_pool = self, self, self
 
@@ -345,6 +345,9 @@ class EigeneApp:
 
     def fokus(self) -> dict[str, dict]:
         return self.wahl
+
+    def waechter(self, handy: str) -> str:
+        return self.stufe.get(handy, "normal")
 
     def kennt(self, handy: str) -> bool:
         return handy not in self.unbekannt
@@ -662,6 +665,7 @@ def test_an_heiligabend_steht_bei_jetzt_verkaufen_dass_trade_republic_zu_hat(bue
 def test_warnungen_bis_zum_knockout(buehne):
     b = buehne()
     app = EigeneApp(b)
+    app.stufe["handy1"] = "aus"  # sonst klingelt auf dem Weg vom Ziel zum Stop auch noch der Gewinn-Wächter
     b.weiter(4, TSLA=100.0)
     app.frage("TSLA SHORT", e=100.0, ko=101.0, h=100)
 
@@ -676,6 +680,177 @@ def test_warnungen_bis_zum_knockout(buehne):
     assert len(texte) == 1 and texte[0][0].startswith("⚠️ Tesla Short: nur noch 0,2") and "Jetzt verkaufen rettet den Rest." in texte[0][0], texte
     (texte, _), = [dazu(60, 101.1)]
     assert [t.split("\n")[0] for t, _ in texte] == ["💥 Tesla Short: Knock-out-Marke 101,00 $ erreicht"] and not b.engine.zustand["drin_app"], texte
+
+
+# ---------------------------------------------------------------- Gewinn-Wächter
+def _gedachter_kauf(richtung="LONG", hebel=100.0) -> tuple[PapierTrade, dict, list]:
+    """(Kauf bei 100 $, sein Merkzettel, was der Schein bei einem Kurs bringt) ohne Spread und Haltekosten."""
+    t = PapierTrade("x", "NVDA", "Nvidia", richtung, "US", "$", 100.0, um(17, 0).isoformat(), hebel, 99.0, 99.5, 99.5, 100.5, 50, 0)
+    return t, {"trade": {"einstieg": 100.0}, **waechter.anfang(t, 100.0, um(17, 0))}, lambda k: max(-1.0, hebel * t.vz * (k / 100 - 1))
+
+
+def _verlauf(d, t, gewinn, *kurse, stufe="normal") -> list[float]:
+    """Jeden Kurs zweimal ansehen, wie im echten Lauf. Rückgabe: bei welchen Kursen er geklingelt hat."""
+    return [k for k in kurse for _ in range(2) if waechter.nachsehen(d, t, k, stufe, um(17, 0), gewinn) is not None]
+
+
+@pytest.mark.parametrize("stufe, still, klingelt", [("frueh", (100.24, 100.1), (100.4, 100.31, 100.3)), ("normal", (100.39, 100.1), (100.6, 100.41, 100.4)),
+                                                    ("spaet", (100.49, 100.1), (100.6, 100.31, 100.3)), ("aus", (101.5, 100.1), None)])
+@pytest.mark.parametrize("richtung", ["LONG", "SHORT"])
+def test_waechter_klingelt_wenn_genug_vom_gewinn_weg_ist(stufe, still, klingelt, richtung):
+    """Bei 100x heißt ein Cent ein Prozent. Zu kleine Gewinne lassen ihn kalt, danach zählt der Anteil am Höchststand."""
+    seite = (lambda k: k) if richtung == "LONG" else (lambda k: round(200 - k, 4))
+    t, d, gewinn = _gedachter_kauf(richtung)
+    assert _verlauf(d, t, gewinn, *map(seite, still), stufe=stufe) == [] and waechter.lage(d, t, gewinn)[1] is None
+    if klingelt is None:
+        return
+    (hoch, fast, grenze), an = map(seite, klingelt), seite(klingelt[2] - 0.001)
+    assert _verlauf(d, t, gewinn, hoch, fast, stufe=stufe) == [], "noch nicht genug weg"
+    assert waechter.lage(d, t, gewinn) == (pytest.approx(gewinn(hoch)), pytest.approx(grenze))
+    assert _verlauf(d, t, gewinn, an, an, seite(99.9), stufe=stufe) == [an], "einmal je Höchststand"
+
+
+def test_waechter_klingelt_erst_nach_einem_deutlich_hoeheren_stand_wieder():
+    t, d, gewinn = _gedachter_kauf()
+    assert _verlauf(d, t, gewinn, 100.6, 100.3, 100.6, 100.3, 100.79, 100.2) == [100.3], "60 %, dann 79 %: kaum höher"
+    assert _verlauf(d, t, gewinn, 100.85, 100.6, 100.5) == [100.5] and d["geklingelt"] == [100.85, 1 / 3], "85 %: Er passt wieder auf"
+    assert "Höchststand war ca. +85 % (+42 €)" in waechter.text(t, 100.5, 0.85, gewinn)
+
+
+def test_waechter_faellt_nicht_auf_einen_ausreisser_herein():
+    t, d, gewinn = _gedachter_kauf()
+    zeit = um(17, 0)
+    for i, k in enumerate((100.2, 100.9, 100.2, 100.5, 100.5, 100.1, 100.5, 100.5, 100.3, 100.3)):
+        klingelt = waechter.nachsehen(d, t, k, "normal", zeit + timedelta(seconds=4 * i), gewinn)
+        assert (klingelt is not None) == (i == 9), f"{i}: {k}"
+    assert d["hoch"] == 100.5, "der eine hohe Kurs zählt nicht als Höchststand"
+    # Wo es wenige Kurse gibt, liegen die beiden weiter auseinander: Derselbe falsche Kurs bestätigt sich nicht selbst
+    t, d, gewinn = _gedachter_kauf()
+    for sekunden, k, erwartet in ((40, 100.6, 100.0), (80, 100.6, 100.6), (84, 100.1, 100.6), (88, 100.1, 100.6)):
+        assert waechter.nachsehen(d, t, k, "normal", zeit + timedelta(seconds=sekunden), gewinn, takt=30) is None and d["hoch"] == erwartet
+    assert waechter.nachsehen(d, t, 100.1, "normal", zeit + timedelta(seconds=120), gewinn, takt=30) is None, "der erste tiefe Kurs"
+    assert waechter.nachsehen(d, t, 100.1, "normal", zeit + timedelta(seconds=151), gewinn, takt=30) == pytest.approx(0.6)
+
+
+def test_waechter_umstellen_klingelt_nicht_und_macht_nicht_blind():
+    """Wer die Stufen nur durchprobiert, bekommt keine Meldung, und auf der alten Stufe passt er weiter auf."""
+    t, d, gewinn = _gedachter_kauf()
+    assert _verlauf(d, t, gewinn, 100.6, 100.43) == []
+    assert _verlauf(d, t, gewinn, 100.43, 100.42, stufe="frueh") == [], "auf „früh“ wäre er längst dran gewesen, das sieht man in der App"
+    assert _verlauf(d, t, gewinn, 100.42, stufe="aus") == [] and waechter.lage(d, t, gewinn)[1] is None
+    assert _verlauf(d, t, gewinn, 100.42, 100.39) == [100.39]
+    assert _verlauf(d, t, gewinn, 100.39, 100.31, 100.3, stufe="spaet") == [100.3] and _verlauf(d, t, gewinn, 100.3, 100.2) == []
+
+
+def test_waechter_im_laufenden_betrieb(buehne):
+    b = buehne()
+    app = EigeneApp(b)
+    b.weiter(4, TSLA=100.0)
+    app.frage("TSLA LONG", e=100.0, ko=99.0, h=100, g=50)
+    b.weiter(40, TSLA=100.63)
+    assert [t.split(",")[0] for _, t in app.abholen()] == ["🎯 Tesla Long: Ziel erreicht"]
+    b.weiter(300, TSLA=100.63)
+    (_, stand), = app.abholen()
+    assert stand.startswith("💼 Tesla Long: ca. +6") and "\n🔔 Höchststand +61 %. Der Wächter klingelt bei 100,42 $." in stand, stand
+    app.staende.clear()
+    b.weiter(60, TSLA=100.38)
+    (handy, n, immer), = app.nur
+    assert handy == "handy1" and immer and n.art == "alarm" and n.chart.symbol == "TSLA" and n.text.startswith("🔔 Tesla Long: Der Kurs dreht, noch ca. +3"), n.text
+    assert "\nDein Höchststand war ca. +6" in n.text and "(+31 €)" in n.text and "Jetzt verkaufen sichert den Rest." in n.text
+    app.nur.clear()
+    b.weiter(8)
+    d, = b.engine.stand_daten(b.zeit)["dr"]
+    assert d["mx"] == pytest.approx(100.63, abs=0.02) and d["gk"] == [d["mx"], 0.3333], "die App zeigt, wann er wieder aufpasst"
+    # Der Kauf übersteht die Übergabe an den nächsten Lauf samt Merkzettel
+    e = live_engine.LiveEngine(b.cfg, senden=lambda t: None, log=lambda t: None)
+    assert e.zustand["drin_app"]["handy1"]["TSLA"]["geklingelt"][0] == pytest.approx(100.63, abs=0.02)
+    b.weiter(240, TSLA=100.3)
+    assert not any("🔔" in t for _, t in app.abholen()), "nicht zweimal, und im Stand steht nichts mehr dazu"
+    assert not any("Höchststand" in z or "+6" in z for z in b.protokoll), "das Protokoll ist öffentlich"
+
+
+def test_waechter_gilt_je_handy_und_beginnt_beim_neuen_schein_von_vorn(buehne):
+    b = buehne()
+    app = EigeneApp(b)
+    app.stufe = {"handy1": "aus", "freund": "frueh"}
+    b.weiter(4, TSLA=100.0)
+    for handy in ("handy1", "freund"):
+        app.frage("TSLA LONG", von=handy, e=100.0, ko=99.0, h=100)
+    b.weiter(30, TSLA=100.4)
+    b.weiter(30, TSLA=100.25)
+    assert [(h, t.split(",")[0]) for h, t in app.abholen()] == [("freund", "🔔 Tesla Long: Der Kurs dreht")]
+    merkzettel = b.engine.zustand["drin_app"]
+    assert merkzettel["handy1"]["TSLA"]["hoch"] == pytest.approx(100.4, abs=0.03), "abgeschaltet merkt er sich den Höchststand trotzdem"
+    app.frage("TSLA LONG", von="freund", e=100.0, ko=99.0, h=100, g=80)
+    assert merkzettel["freund"]["TSLA"]["geklingelt"] and merkzettel["freund"]["TSLA"]["hoch"] == merkzettel["handy1"]["TSLA"]["hoch"], "nur der Einsatz berichtigt"
+    app.frage("TSLA LONG", von="freund", e=100.25, ko=99.2, h=95)
+    assert "geklingelt" not in merkzettel["freund"]["TSLA"] and merkzettel["freund"]["TSLA"]["hoch"] == pytest.approx(100.25, abs=0.03), "neuer Schein"
+
+
+def test_waechter_klingelt_nicht_zusaetzlich_zu_etwas_dringenderem(buehne):
+    """Fällt der Kurs gleich bis zum Stop oder kommt die Verkaufsmeldung zum Kaufsignal, reicht diese eine Meldung."""
+    b = buehne()
+    app = EigeneApp(b)
+    b.weiter(4, TSLA=100.0, NVDA=100.0)
+    app.frage("TSLA LONG", e=100.0, ko=99.0, h=100)
+    b.weiter(30, TSLA=100.45)
+    b.weiter(60, TSLA=99.45)
+    assert [t.split(",")[0] for _, t in app.abholen()] == ["🛑 Tesla Long: Stop erreicht"]
+    s = _signal(b, stop=99.5, ziel=102.0)
+    app.frage("NVDA LONG", e=100.0, ko=98.0, h=50, von="freund")
+    b.weiter(30, NVDA=101.2)
+    s.stop, s.letzter_check = 100.8, b.zeit.isoformat()  # nachgezogen, gilt ab jetzt
+    app.nur.clear()
+    texte = b.weiter(60, NVDA=100.7)
+    assert len(texte) == 1 and "VERKAUFEN" in texte[0] and not [t for h, t in app.abholen() if "🔔" in t], texte
+    b.weiter(30, NVDA=101.9)
+    b.weiter(30, NVDA=101.1)
+    assert any(t.startswith("🔔 Nvidia Long: Der Kurs dreht") for _, t in app.abholen()), "wer drinbleibt, wird beim nächsten Höchststand wieder gewarnt"
+
+
+def test_waechter_passt_nach_dem_ziel_weiter_auf(buehne):
+    """Die Verkaufsmeldung am Ziel ist raus. Wer den Gewinn laufen lässt, wird gewarnt, wenn er schmilzt."""
+    b = buehne()
+    app = EigeneApp(b)
+    b.weiter(120, NVDA=100.0)
+    _signal(b)
+    app.frage("NVDA LONG")
+    assert "VERKAUFEN" in b.weiter(40, NVDA=101.05)[0]
+    b.weiter(8)
+    app.nur.clear()
+    b.weiter(40, NVDA=100.6)
+    assert [t.split(",")[0] for _, t in app.abholen()] == ["🔔 Nvidia Long: Der Kurs dreht"]
+
+
+def test_waechter_vor_dem_us_start(buehne):
+    """Von 8 bis 22 Uhr handelt Trade Republic die Scheine. Kommt in der Zeit schon ein Alarm, fragt das System nicht auch noch, ob du noch drin bist."""
+    b = buehne(um(11, 0))
+    app = EigeneApp(b)
+    b.weiter(4, NVDA=100.0)
+    app.frage("NVDA LONG", e=100.0, ko=98.0, h=50)
+    drin = b.engine.zustand["drin_app"]["handy1"]["NVDA"]
+    drin["trade"]["zeit"], drin["hoch"] = (b.zeit - timedelta(days=1)).isoformat(), 101.2
+    stand = {"kurs": 101.0, "frisch": True}
+    b.engine._ausserboerslich = lambda sym: {"schluss": 100.0, "veraenderung": 0.01, "zeit": b.zeit, **stand}
+    b.weiter(60)
+    assert [t.split("\n")[0] for _, t in app.abholen()] == ["💼 Noch drin?"]
+    stand["kurs"] = 100.6
+    b.weiter(28)
+    assert app.nur == [], "ein Kurs allein reicht nicht"
+    drin["gefragt"] = "gestern"
+    b.engine._ausser_der_zeit = lambda drin, jetzt, echt=b.engine._ausser_der_zeit: echt(drin, jetzt) if (jetzt - um(11, 0)).total_seconds() > 128 else None
+    b.weiter(40)
+    assert [t.split(",")[0] for _, t in app.abholen()] == ["🔔 Nvidia Long: Der Kurs dreht"], "ohne die Frage noch dazu"
+    b.weiter(120)
+    assert app.nur == []
+    drin.pop("geklingelt")
+    stand.update(kurs=99.9, frisch=False)
+    b.weiter(120)
+    assert app.nur == [], "ein alter Kurs zählt nicht"
+    stand.update(frisch=True)
+    b.weiter(80)
+    (_, text), = app.abholen()
+    assert text.startswith("🔔 Nvidia Long: Der Gewinn ist schon wieder weg, ca. −7 %") and "so schnell gedreht" in text, text
 
 
 def test_zwei_positionen_in_einer_meldung(buehne):
@@ -873,11 +1048,11 @@ def test_kauf_mehrmals_geschickt_zaehlt_einmal(buehne):
     app.frage("NVDA LONG", e=100.0, ko=98.0, g=50, t=1000.25)
     d, = app.staende[-1]["dr"]
     assert d["q"] == 1000.25 and d["b"] == 50, "die Quittung für genau diesen Tipp"
-    stand = b.engine.zustand["drin_app"]["handy1"]["NVDA"]
-    vorher, bisher = dict(stand), len(app.staende)
+    kauf = lambda: {k: v for k, v in b.engine.zustand["drin_app"]["handy1"]["NVDA"].items() if k not in ("hoch", "zuvor", "stufe")}  # noqa: E731
+    vorher, bisher = kauf(), len(app.staende)
     b.weiter(8, NVDA=100.4)
     app.frage("NVDA LONG", e=100.0, ko=98.0, g=50, t=1000.25)
-    assert b.engine.zustand["drin_app"]["handy1"]["NVDA"] == vorher and len(app.staende) == bisher + 1, "nichts geändert, aber ein neuer Stand"
+    assert kauf() == vorher and len(app.staende) == bisher + 1, "nichts geändert, aber ein neuer Stand"
     assert sum(z.endswith("eigener Kauf (noch einmal geschickt)") for z in b.protokoll) == 1
     # Nur eine Zahl geändert: neue Quittung. Der alte Tipp, der auf einem langsamen Weg erst jetzt ankommt, ändert nichts mehr
     app.frage("NVDA LONG", e=100.0, ko=98.0, g=50, h=60, t=1010.5)

@@ -138,6 +138,7 @@ export class Schein {
     this.marke.className = "marke " + (r === "SHORT" ? "runter" : "hoch");
     this.marke.textContent = r === "SHORT" ? "Short" : r ? "Long" : "";
     for (const k of this.wahl.children) k.setAttribute("aria-pressed", String(k.dataset.r === r));
+    this.app.gerechnet(this.s);
   }
 
   getippt(name) {

@@ -8,7 +8,7 @@ und ein System, das Meldungen schickt und Fragen beantwortet. Die Kurse sind aus
 Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "alle" (jede Art Meldung einmal), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
 passend zum Fokus jedes Handys), "nacht", "feierabend", "lage" (was zuletzt angekommen und verschickt ist), "verlieren NVDA" (der nächste
 Stand mit diesem Kauf geht verloren), "termin DIS" (im Kalender kommen Quartalszahlen dazu), "abreissen" (alle Leitungen), "github trödelt" und "github geht",
-"niemand da" (vom System kommt nichts mehr) und "wieder da", "version neu2" (die App neu veröffentlichen), "ende".
+"niemand da" (vom System kommt nichts mehr) und "wieder da", "handel" (wird in New York gerade gehandelt?), "version neu2" (die App neu veröffentlichen), "ende".
 Ausgabe: "BEREIT <Adresse> <Code>", danach für jede Push-Mitteilung "PUSH <Inhalt>" und "FOKUS <Handy: Aktien>", sobald sich etwas ändert.
 """
 from __future__ import annotations
@@ -44,6 +44,12 @@ AKTIEN = [("NVDA", "Nvidia", 141.7), ("AAPL", "Apple", 342.9), ("MSFT", "Microso
 # Ausgedachte Scheine: Aktie, Richtung, Knock-out und Basispreis als Anteil vom Kurs, Herausgeber, Stand der Werte
 SCHEINE = {"DE000TEST017": ("NVDA", "LONG", 0.98, 0.98, "HSBC", None), "DE000TEST025": ("NVDA", "SHORT", 1.02, 1.03, "UBS", date(2026, 11, 20)),
            "DE000TEST033": ("TSLA", "LONG", 0.97, 0.97, "Société Générale", None)}
+
+
+# Ausgedachte Sprünge nach Quartalszahlen: Tag, vor oder nach der Börse, dann Eröffnung, Tief, Hoch und Schluss in Promille (siehe spruenge.messen)
+SPRUENGE = {"NVDA": [["2025-02-26", "n", 12, -91, 28, -85], ["2025-05-28", "n", 52, 20, 61, 32], ["2025-08-27", "n", -6, -24, 11, -8], ["2025-11-19", "n", 48, -35, 53, -32],
+                     ["2026-02-25", "n", 21, -4, 66, 58], ["2026-05-27", "n", -18, -29, 9, -11], ["2026-08-26", "n", 71, 44, 98, 90], ["2026-11-18", "n", -22, -47, -3, -31]],
+            "TSLA": [["2026-04-22", "n", 34, 18, 102, 97], ["2026-07-22", "n", -52, -96, -40, -82], ["2026-10-21", "n", -21, -58, 23, 21]]}
 
 
 # Für den iPhone-Simulator: Der Kurs-Strom von Yahoo bleibt stumm, denn echte Kurse passen nicht zu den ausgedachten Scheinen
@@ -160,7 +166,6 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
     from signal_system.bedienung import Bedienung
     from signal_system.bilder import Linie
     from signal_system.nachricht import Chart, Nachricht
-    from signal_system.papierdepot import PapierTrade
     from signal_system.sofort import Sofort
 
     def chart(aktie: str, minuten: int = 5, anzahl: int = 100) -> Chart:
@@ -174,7 +179,7 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
             self.cfg["live"]["schwerpunkt"] = {"symbole": ["NVDA"], "bis": "2099-12-31"}  # für alle im Fokus, bis es jemand abwählt
             self.zustand, self._handy, self._auswahl, self._scheine, self._ungespeichert, self._stand_zeit = {}, "", {}, {}, False, 0.0
             self._schein_sperren, self._gebucht = {}, {}
-            self._kalender_ab, self._kalender_liegt, self.dazu = 0.0, (None, 0.0), []
+            self._kalender_ab, self._kalender_liegt, self.dazu, self.vergesslich = 0.0, (None, 0.0), [], False
             self.ticker, self.speicher, self.nr, self.kurse = None, object(), 0, {a[0]: a[2] for a in AKTIEN}
             self._app_pool, self._schein_pool = ThreadPoolExecutor(4), ThreadPoolExecutor(2)
             self.depot = SimpleNamespace(offen_fuer=lambda s: next((
@@ -183,7 +188,7 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
                 scheine.nachschlagen = lambda isin, jetzt: nachschlagen(self.kurse, isin, jetzt)
 
         def bericht(self):
-            return {}
+            return None if self.vergesslich else {"signale": [{"symbol": s, "kurs": kurs, "atr": kurs * 0.02} for s, _, kurs in AKTIEN]}
 
         def _tagesbewegung(self, symbol, jetzt):
             return None if echt else (self.kurse[symbol], 0.004)  # zu echten Scheinen passen keine ausgedachten Kurse, die App bekommt den echten
@@ -195,12 +200,13 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
             beginn, d, sp = jetzt_genau(), stand(self.nr), self.cfg["live"]["schwerpunkt"]
             for w in d["w"]:
                 w["k"] = self.kurse[w["s"]]
-            selbst = [{**self._trade_daten(PapierTrade(**x["trade"]), jetzt), "an": handy[:6], "q": x["q"]}
-                      for handy, drin in self.zustand.get("drin_app", {}).items() for x in drin.values()]
-            return {"t": beginn, **d, "sp": sp["symbole"], "spb": sp["bis"], "dr": selbst}
+            return {"t": beginn, **d, "sp": sp["symbole"], "spb": sp["bis"], "dr": self._eigene_daten(jetzt)}
 
         def kalender(self, jetzt):
             return termine(jetzt.date(), self.dazu)
+
+        def zahlen_spruenge(self, jetzt):
+            return {} if self.vergesslich else SPRUENGE
 
         def _aktie_nachricht(self, symbol, jetzt, titel="+0,4 %"):
             return Nachricht(f"🔎 {symbol} {titel}{TEXT}", "antwort", symbol, chart(symbol), rahmen=[chart(symbol, m, 110) for m in (15, 60, 1440)])
@@ -242,10 +248,11 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
     from app_bauen import bauen
     from ntfy_nachbau import Nachbau, server
     from relay_nachbau import Relay
-    from signal_system import app_kanal
+    from signal_system import app_kanal, waechter
     from signal_system.config import lade_config
     from signal_system.nachricht import Nachricht
     from signal_system.notify import app_relays
+    from signal_system.sofort import handelsphase
 
     seite = ordner / "seite"
     nachbau = Nachbau(str(seite))
@@ -365,6 +372,8 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             senden_stand()
         elif wort.startswith("verlieren "):  # der nächste Stand mit einem eigenen Kauf dieser Aktie kommt nirgends an
             verlieren.append(wort.split()[1])
+        elif wort == "alles vergessen":  # wie nach einem Neustart ohne Gemerktes: Im nächsten Kalender fehlen die Sprünge
+            system.vergesslich = True
         elif wort.startswith("termin "):
             system.dazu.append(wort.split()[1])
             system._kalender_ab = 0.0
@@ -392,6 +401,17 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             ueber_ntfy = [n["topic"] == kanal.s.thema_stand for n in nachbau.nachrichten if n["topic"] in (kanal.s.thema_stand, kanal.s.thema_daten)]
             ausgeben("LAGE " + json.dumps({"jetzt": round(time.time() % 1000, 2), "extra": relay.extra if relay else 0, "ntfy": {"stand": sum(ueber_ntfy), "daten": len(ueber_ntfy) - sum(ueber_ntfy)}, "gefragt": list(gefragt), "staende": list(verschickt), "relay": zuletzt,
                                            "abgelehnt": relay.abgelehnt[-3:] if relay else [], "kaeufe": {h[:6]: list(x) for h, x in system.zustand.get("drin_app", {}).items()}}, ensure_ascii=False))
+        elif wort.startswith("hoch "):  # Gewinn-Wächter: „hoch NVDA 145“ = bester Kurs seit dem Kauf, „hoch NVDA 145 geklingelt“ = dazu hat er schon geklingelt
+            for drin in system.zustand.get("drin_app", {}).values():
+                if d := drin.get(wort.split()[1]):
+                    d["hoch"] = float(wort.split()[2])
+                    if wort.endswith("geklingelt"):
+                        waechter.abhaken(d)
+            senden_stand()
+        elif wort == "stufen":  # was die Handys zum Gewinn-Wächter eingestellt haben
+            ausgeben("STUFEN " + json.dumps({h[:6]: kanal.waechter(h) for h in {**kanal.abos, **kanal._ohne_push}}))
+        elif wort == "handel":  # wird in New York gerade gehandelt? „vor“, „offen“, „nach“ oder „zu“
+            ausgeben("HANDEL " + handelsphase(jetzt()))
         elif wort.startswith("kurs "):  # derselbe Kurs, den die Seite im Test von „Yahoo“ bekommt
             system.kurse[wort.split()[1]] = float(wort.split()[2])
             senden_stand()

@@ -204,6 +204,7 @@ geprüft, alles Übrige einmal pro Minute.
 | ⏰ Vorwarnung | 45 Min vor Zinsentscheiden, Inflations- und Arbeitsmarktdaten, mit Prognose und letztem Wert. Mehrere Zahlen zur selben Uhrzeit kommen in einer Meldung. 30 Min davor bis 30 Min danach keine neuen Einstiege |
 | 🌍 US-Zahlen | Sobald sie da sind: Wert, Prognose, letzter Wert und ob das für Aktien eher gut oder schlecht ist. Drei Minuten später die Reaktion des Marktes, falls es eine gibt |
 | 📅 Vor den Zahlen schließen | Quartalszahlen morgen früh oder heute Abend |
+| 🔔 Gewinn-Wächter | Nur zu Käufen, die du in der App eingetragen hast: Du warst gut im Plus, und ein Teil davon ist schon wieder weg |
 | 📈 Marktupdate | Stündlich: Indizes, stärkste und schwächste Aktien, was kurz vor einem Signal steht |
 | 🇺🇸 US-Start | 15:00 Uhr Ausblick, danach die Start-Bilanz mit den Auslöse-Kursen |
 | 👀 Gleich interessant | Ein Einstieg steht kurz bevor |
@@ -372,13 +373,25 @@ Steht bei einer Mitteilung **„Möglicherweise Spam“**, ist das der Filter vo
   Kaufsignal genügt „Bin drin“, die ISIN kannst du dort nachtragen. Ohne ISIN geht es auch: Knock-out selbst eintippen.
   Geht unterwegs etwas verloren, schickt die App den Kauf von selbst noch einmal. Gebucht wird er nur einmal.
   Über Nacht bleibt er stehen, und am nächsten Handelstag fragt das System, ob du noch drin bist.
+- *Gewinn-Wächter:* Das System merkt sich zu jedem eigenen Kauf den besten Kurs und klingelt, wenn davon zu viel wieder weg ist.
+  Auf „Normal“ passt er auf, sobald du 40 % im Plus warst, und meldet sich, wenn ein Drittel davon weg ist (Früh: ab 25 %, ein
+  Viertel; Spät: ab 50 %, die Hälfte). Einstellen kannst du das am Kauf oder unter „Mehr“, auf jedem Handy für sich. Die App
+  darf dabei zu sein, die Mitteilungen müssen aber eingeschaltet sein. Er arbeitet an US-Handelstagen von 8 bis 22 Uhr. Bis 15:30 kommen
+  wenige Kurse, da ist er langsamer, und gegen einen Sprung über Nacht hilft er nicht. Ob es danach noch einmal besser wird, weiß er auch
+  nicht: Mit Zufallskursen brachte Verkaufen beim Klingeln im Schnitt genauso viel wie Behalten. `python run_tagestest.py --waechter`
+  (auf GitHub: **Run workflow → waechter**) rechnet das mit den echten Kursen der letzten vier Wochen nach.
+- *Was wäre wenn:* Auf der Seite jeder Aktie schiebst du den Kurs mit dem Finger hin und her und siehst, was dann aus deinem Einsatz wird.
+  Gerechnet wird mit deinem Kauf, sonst mit dem Schein aus dem Formular, sonst mit einem Beispiel mit 30x bis 150x. Der helle Bereich zeigt,
+  wie weit sich die Aktie an einem gewöhnlichen Tag bewegt. Alles ist geschätzt, mit 1,5 % Unterschied zwischen Kauf- und Verkaufspreis.
+- *Knopf zu Trade Republic:* öffnet dort die Aktie oder deinen Schein. Offiziell beschrieben ist diese Adresse nirgends. Ob dein Handy
+  dafür die App nimmt oder nur die Website, fragt die App deshalb nach dem ersten Mal. Geht nur die Website auf, kopiert der Knopf ab dann die ISIN.
 - *Woher die Zahlen kommen:* aus dem öffentlichen Informationsblatt des Herausgebers (HSBC, Société Générale, UBS, Vontobel;
   andere Knock-outs hat Trade Republic nicht) und, wenn das Blatt älter ist, aus dem Wertpapierregister der EU
   ([ESMA](https://registers.esma.europa.eu/publication/)). Das dauert ein paar Sekunden. Der Hebel ist gerechnet und
   deshalb ungefähr. `python quellentest.py --scheine` prüft, ob alle Quellen antworten.
 - *Fokus:* Der Stern nimmt eine Aktie in den Fokus (höchstens drei). Stände, Nachrichten und Kurssprünge zu ihr kommen dann
   öfter.
-- *Jeder für sich:* Fokus, eigene Käufe und die Auswahl der Mitteilungen gelten nur auf dem Handy, auf dem du sie einstellst.
+- *Jeder für sich:* Fokus, eigene Käufe, der Gewinn-Wächter und die Auswahl der Mitteilungen gelten nur auf dem Handy, auf dem du sie einstellst.
   Deine Freunde haben dieselben Funktionen und denselben Code, können bei dir aber nichts ändern und sehen in ihrer App
   deine Käufe nicht. An GitHub kommt über die App niemand. Nur die Kaufsignale sind für alle gleich.
 - *Ausprobieren ohne Einrichten:* `python werkzeuge/app_vorschau.py _vorschau` baut die App mit ausgedachten Kursen und
@@ -407,6 +420,8 @@ Steht bei einer Mitteilung **„Möglicherweise Spam“**, ist das der Filter vo
   denen Börsen oder Trade Republic wahrscheinlich zu haben oder früher schließen. Tag oder Termin antippen zeigt mehr. Die nächsten
   Termine stehen auch auf der Startseite, die nächsten Zahlen auf der Seite der Aktie. Er liegt zwei Wochen lang auf den Relays
   bereit, ist also auch nachts, am Wochenende und ohne Internet da. Woher die Tage kommen, steht in Abschnitt 9.
+- *Sprünge nach Zahlen:* Bei jeder Aktie siehst du, wie weit es nach den letzten acht Quartalszahlen ging: der Balken bis zum
+  Schlusskurs am ersten Tag danach, der Strich bis zum tiefsten und höchsten Kurs. Darunter steht, ob dein Schein das überlebt hätte.
 - *Bilder:* In der Mitteilung selbst zeigt das iPhone bei Web-Apps nur Text. Der Chart ist da, sobald du sie
   antippst. In der ntfy-App siehst du das Bild schon in der Mitteilung.
 - *Beides zusammen* geht auch, dann kommt aber alles doppelt. In der App lässt sich unter „Mehr“ jede Art von
@@ -598,6 +613,8 @@ Kostenschutz (`config.yaml` → `x:`):
   Arbeitsmarktbericht, Inflation (CPI) und Kerninflation (PCE) für 2027 fest im Code (`AMTLICH` in `kalender.py`), aus den Plänen von
   [Notenbank](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm), [Arbeitsministerium](https://www.bls.gov/schedule/news_release/)
   und [Handelsministerium](https://www.bea.gov/news/schedule). Einmal im Jahr müssen die neuen dazu.
+- **Sprünge nach Quartalszahlen:** Tage und Uhrzeiten der letzten acht Berichte kommen von Yahoo, die Sprünge rechnet `spruenge.py` aus den
+  Tageskursen (verglichen mit dem letzten Schlusskurs davor). Nachgesehen wird einmal am Tag, gemerkt wird es in `data/spruenge.json`.
 - **Handelstage:** US-Feiertage, verkürzte Tage und die Wochen, in denen die US-Börse wegen der Zeitumstellung schon um 14:30 öffnet, rechnet das
   System aus. Für Trade Republic nimmt es die Feiertage der deutschen Börsen an und am letzten Handelstag des Jahres 14 Uhr als Schluss, wie es die
   [LS Exchange](https://www.ls-x.de/de/wissen/handelszeiten) macht. Amtlich ist das nicht, deshalb steht dort „wohl“.
@@ -745,7 +762,8 @@ python -m pytest                                 # alles in Python, dazu die App
 node tests/app_android.cjs bilder/               # auf echtem Android (vorher werkzeuge/android_starten.sh, nur auf GitHub: Actions → App)
 node tests/app_einrichten.cjs chromium bilder/   # Link, Installieren, Mitteilungen einschalten (auch wenn das Handy nie antwortet)
 node tests/app_browser.cjs chromium bilder/      # danach die App im Browser durchspielen, mit Bildschirmfotos
-node tests/app_kalender.cjs chromium bilder/     # der Kalender: blättern, wischen, filtern, neue Termine, ohne Netz
+node tests/app_kalender.cjs chromium bilder/     # der Kalender: blättern, wischen, filtern, neue Termine, Sprünge nach Zahlen, ohne Netz
+node tests/app_kauf.cjs chromium bilder/         # „Was wäre wenn?“, Gewinn-Wächter und der Knopf zu Trade Republic
 node tests/app_dauerprobe.cjs chromium 60        # eine Minute lang auf zwei Handys kaufen und verkaufen: findet seltene Fehler
 node tests/app_dauerprobe.cjs chromium 60 ausfaelle   # dasselbe, aber unterwegs geht ständig etwas verloren
 ```

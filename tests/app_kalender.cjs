@@ -3,7 +3,7 @@
 // Ohne Internet (tests/app_umgebung.py), die Termine sind ausgedacht.
 //
 //   node tests/app_kalender.cjs [chromium|webkit] [Ordner für Bilder]
-const { aufbau } = require("./app_hilfen.cjs");
+const { aufbau, falschGezeichnet } = require("./app_hilfen.cjs");
 
 const [art = "chromium", bilder = ""] = process.argv.slice(2);
 let abbruch = () => {};
@@ -105,23 +105,57 @@ const kurz = (tag) => `${tag.slice(8)}.${tag.slice(5, 7)}.`;
   const voraus = await s.locator(".termine .zeile", { hasText: "Tesla" }).innerText();
   pruefe("Nicht bestätigte Tage heißen „voraussichtlich“", /Quartalszahlen, voraussichtlich/.test(voraus) && /Quartalszahlen nach Börsenschluss/.test(await s.locator(".termine .zeile", { hasText: "Nvidia" }).innerText()), voraus);
 
-  // 5. Zur Aktie und zurück
-  await s.locator(".termine .zeile", { hasText: "Tesla" }).click();
+  // 5. Wie weit sprang der Kurs nach den letzten Zahlen? Aufklappen und einen Balken antippen
+  const klappe = (name) => s.locator(".termine details.klappe", { hasText: name }), tz = klappe("Tesla"), balken = tz.locator(".sprung-chart button"), zugeklappt = await tz.innerText();
+  await tz.locator("summary").click();
+  await balken.first().waitFor();
+  const offen = await tz.innerText();
+  pruefe("In der Zeile steht, wie weit der Kurs im Schnitt sprang, aufgeklappt jedes Quartal", /±6,7\s%\s+im Schnitt/.test(zugeklappt) && !/Am weitesten/.test(zugeklappt) && (await balken.count()) === 3
+    && /Nach den letzten 3 Quartalszahlen ging es im Schnitt um 6,7\s% hoch oder runter\./.test(offen) && /Am weitesten ging es im April 2026: \+9,7\s%\./.test(offen) && /\+10\s+Apr\s+2026\s+−8\s+Jul\s+\+2\s+Okt/.test(offen)
+    && /Mit 30x Hebel wäre ein Schein bei Long 2-mal und bei Short einmal von 3 wertlos gewesen\./.test(offen), `${zugeklappt} | ${offen}`);
+  falsch = await falschGezeichnet(tz.locator(".sprung-chart"), daten.q.TSLA, [-1000 / 30, 1000 / 30]);
+  pruefe("Balken, Striche und Knock-out-Linien sind genau so lang, wie die Zahlen es sagen", !falsch, falsch);
+  const genau = () => tz.locator(".genau").innerText(), erklaerung = await genau();
+  await balken.nth(1).click();
+  const angetippt = await genau(), markiert = () => balken.evaluateAll((alle) => alle.map((e) => e.getAttribute("aria-pressed")).join());
+  await knopf("art").click(); // die ganze Liste zeichnet sich zweimal neu
+  await knopf("artz").click();
+  const bleibt = (await genau()) + (await markiert());
+  await tz.evaluate((e) => e.scrollIntoView({ block: "center" }));
+  await bild(s, "kalender_spruenge");
+  await balken.nth(1).click();
+  pruefe("Balken angetippt: die genauen Zahlen, auch wenn sich die Seite neu zeichnet. Noch einmal: wieder die Erklärung", /^Juli 2026: Eröffnung −5,2\s%, tiefster Kurs −9,6\s%, höchster −4,0\s%, Schluss −8,2\s%\.$/.test(angetippt)
+    && bleibt === `${angetippt}false,true,false` && (await markiert()) === "false,false,false" && (await genau()) === erklaerung && /Schlusskurs am ersten Tag danach/.test(erklaerung), [erklaerung, angetippt, bleibt, await genau()].join(" | "));
+
+  // Zur Aktie und zurück
+  await tz.locator("a", { hasText: "Zu Tesla" }).click();
   await s.locator(".aktie h1", { hasText: "Tesla" }).waitFor();
-  const satz = (seite) => seite.locator("a.tipp[href^='#kalender=']");
+  const satz = (seite) => seite.locator("#inhalt .tipp", { hasText: "Quartalszahlen" });
   await satz(s).waitFor();
   const tesla = await satz(s).innerText(), gelb = (seite) => satz(seite).evaluate((e) => e.classList.contains("warnung"));
   pruefe("Seite der Aktie: Dort steht, wann die Zahlen kommen", tesla.includes(`Quartalszahlen am `) && tesla.includes(kurz(tsla.d)) && /noch nicht bestätigt/.test(tesla) && !/wertlos/.test(tesla) && !(await gelb(s)), tesla);
   await s.getByRole("button", { name: "Zurück" }).click();
   await s.locator(".monat").waitFor();
-  pruefe("„Zurück“ führt an dieselbe Stelle im Kalender, die Auswahl bleibt", (await knopf("artz").getAttribute("aria-pressed")) === "true" && await steht(heute, nurZahlen));
+  pruefe("„Zurück“ führt an dieselbe Stelle im Kalender, Auswahl und Aufgeklapptes bleiben", (await knopf("artz").getAttribute("aria-pressed")) === "true" && await steht(heute, nurZahlen) && await balken.first().isVisible());
+  await s.locator(".termine a.zeile", { hasText: "Apple" }).click();
+  await s.locator(".aktie h1", { hasText: "Apple" }).waitFor();
+  const apple = alle.find((t) => t.s === "AAPL");
+  await satz(s).click();
+  await s.locator(".monat").waitFor();
+  pruefe("Sind keine Sprünge bekannt, führt die Zeile direkt zur Aktie und der Satz dort direkt zum Tag", (await blatt()).tage[apple.d]?.an && (await liste())[0][1].includes("Apple"), JSON.stringify((await liste())[0]));
   await knopf("art").click();
   await s.evaluate(() => { location.hash = "#aktie=NVDA"; });
   await s.locator(".aktie h1", { hasText: "Nvidia" }).waitFor();
   const nvidia = await satz(s).innerText();
   pruefe("Am Handelstag vor den Zahlen warnt die Seite", (await gelb(s)) && /nach Börsenschluss/.test(nvidia) && /Ein Schein mit hohem Hebel kann dann auf einen Schlag wertlos sein/.test(nvidia) && !/noch nicht bestätigt/.test(nvidia), nvidia);
-  await bild(s, "kalender_aktie");
   await satz(s).click();
+  const nv = s.locator("#inhalt details.klappe", { hasText: "Quartalszahlen" });
+  await nv.locator(".sprung-chart button").nth(7).waitFor();
+  falsch = await falschGezeichnet(nv.locator(".sprung-chart"), daten.q.NVDA, [-1000 / 30, 1000 / 30]);
+  pruefe("Auch dort lassen sich die Sprünge aufklappen", !falsch && /im Schnitt um 4,3\s%/.test(nvidia) && /Am weitesten ging es im August 2026: \+9,0\s%\./.test(await nv.innerText()), falsch || await nv.innerText());
+  await nv.evaluate((e) => e.scrollIntoView({ block: "center" }));
+  await bild(s, "kalender_aktie");
+  await nv.locator("a", { hasText: "Im Kalender zeigen" }).click();
   await s.locator(".monat").waitFor();
   pruefe("Der Satz führt genau zu diesem Tag", (await blatt()).tage[nvda.d]?.an && (await liste())[0][1].includes("Nvidia"), JSON.stringify((await liste())[0]));
   await s.evaluate(() => { location.hash = "#aktie=ORCL"; });
@@ -166,33 +200,47 @@ const kurz = (tag) => `${tag.slice(8)}.${tag.slice(5, 7)}.`;
   // 7. Neue Termine erscheinen von selbst, ohne beim Lesen zu stören
   await s.evaluate(() => { dispatchEvent(new Event("touchstart")); scrollTo(0, 500); });
   await s.waitForTimeout(200);
+  u.befehl("alles vergessen"); // diesmal kommen nur die Termine, die Sprünge sucht das System gerade erst zusammen
   u.befehl("termin DIS");
   const neu = await bis(async () => (await s.locator(".termine .zeile", { hasText: "Disney" }).count()) === 1, 9), hoehe = await s.evaluate(() => scrollY);
   pruefe("Ein neuer Termin steht von selbst da, die Seite springt nicht", neu && Math.abs(hoehe - 500) < 3, `${neu} · ${hoehe} px`);
+  const gemerkt = await s.evaluate(() => Speicher.wert("kalender"));
+  pruefe("Kommen einmal keine Sprünge mit, gelten die bisherigen weiter", gemerkt.k.some((t) => t.s === "DIS") && JSON.stringify([gemerkt.q, gemerkt.m]) === JSON.stringify([daten.q, daten.m]) && /±4,3\s%/.test(await klappe("Nvidia").locator("summary").innerText()), JSON.stringify([gemerkt.q, gemerkt.m]));
 
-  // 8. Kleine Handys und große Schrift. Vorher dreht sich das Handy, während die Kurslinie auf der Startseite nicht zu sehen ist
+  // 8. Kleine Handys und große Schrift. Vorher dreht sich das Handy, während der große Satz und die Kurslinie auf der Startseite nicht zu sehen sind
   await s.evaluate(() => { location.hash = "#start"; });
   await s.locator("a.naechstes").waitFor();
   await s.evaluate(() => { dispatchEvent(new Event("touchstart")); scrollTo(0, 900); });
   await s.waitForTimeout(300);
   await s.evaluate(() => { const punkt = document.querySelector(".ring"); punkt.hidden = false; punkt.style.left = "371px"; }); // von selbst steht der Kaufpunkt nur da, wenn der Kaufkurs zum Verlauf passt
   await s.setViewportSize({ width: 320, height: 667 });
-  await s.waitForTimeout(300);
-  const gedreht = await s.evaluate(() => [document.documentElement.scrollWidth, scrollY, document.querySelector(".ring").style.left]);
-  pruefe("Handy gedreht, während die Kurslinie nicht zu sehen ist: Die Seite wird nicht breiter", gedreht[0] === 320 && gedreht[1] > 500 && gedreht[2] === "371px", gedreht.join(" "));
+  const gedreht = await s.evaluate(async () => { // vom ersten Bild an: Ragt etwas auch nur kurz hinaus, zoomt das Handy heraus und wieder hinein
+    const seite = document.documentElement, beginn = performance.now();
+    let breite = 0;
+    while (performance.now() < beginn + (breite ? 400 : 4000)) {
+      if (seite.clientWidth === 320) breite = Math.max(breite, seite.scrollWidth); // in WebKit ist die neue Größe manchmal erst nach ein paar Bildern da
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+    return [breite, scrollY, document.querySelector(".ring").style.left];
+  });
+  pruefe("Handy gedreht: Die Seite wird keinen Moment zu breit", gedreht[0] === 320 && gedreht[1] > 500 && gedreht[2] === "371px", gedreht.join(" "));
   const zuBreit = [];
+  await s.evaluate(() => { location.hash = "#kalender"; }); // aufgeklappt, denn acht Balken nebeneinander brauchen Platz
+  if (!(await klappe("Nvidia").evaluate((d) => d.open))) await klappe("Nvidia").locator("summary").click();
+  await klappe("Nvidia").locator(".sprung-chart button").nth(7).waitFor();
   for (const [breite, schrift] of [[320, 17], [360, 17], [375, 21]]) {
     await s.setViewportSize({ width: breite, height: 667 });
     await s.evaluate((px) => { document.documentElement.style.fontSize = px + "px"; }, schrift);
     for (const ort of ["kalender", "start", "aktie=NVDA"]) {
       await s.evaluate((x) => { location.hash = "#" + x; }, ort);
-      await s.locator({ kalender: ".monat", start: "a.naechstes", "aktie=NVDA": "a.tipp[href^='#kalender=']" }[ort]).waitFor();
+      await s.locator({ kalender: ".monat", start: "a.naechstes", "aktie=NVDA": "#inhalt summary.tipp" }[ort]).waitFor();
       const eng = await s.evaluate((breite) => [document.documentElement.scrollWidth - breite, // innerWidth wächst in Chromium mit
         ...[...document.querySelectorAll("#inhalt *")].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.right > breite + 1 && !e.closest(".filter, .licht"); }).map((e) => `${e.getAttribute("class") || e.tagName} ragt heraus`),
-        ...[...document.querySelectorAll(".monat, .monat h2, .tage, .tage button, .termine .zeile, .naechstes, .naechstes b, a.tipp")].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth).map((e) => e.className || e.tagName + " " + e.textContent.slice(0, 20)),
+        ...[...document.querySelectorAll(".monat, .monat h2, .tage, .tage button, .termine .zeile, .naechstes, .naechstes b, .tipp, .klappe, .innen, .legende, .sprung-chart, .sprung-chart button")].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth).map((e) => e.className || e.tagName + " " + e.textContent.slice(0, 20)),
         ...[...document.querySelectorAll("#leiste .reiter a")].filter((a) => { const wort = a.querySelector("span"), r = wort.getBoundingClientRect(); return r.width > a.getBoundingClientRect().width + 1 || r.height > 1.8 * parseFloat(getComputedStyle(wort).fontSize); }).map((a) => "Reiter " + a.textContent)], breite);
       if (eng[0] > 0 || eng.length > 1) zuBreit.push(`${breite}/${schrift} ${ort}: ${eng.join(" ")}`);
-      if (ort !== "aktie=NVDA") await bild(s, `kalender_schmal_${breite}_${schrift}_${ort}`);
+      if (ort === "aktie=NVDA") await s.locator("#inhalt .klappe").evaluate((e) => { dispatchEvent(new Event("touchstart")); e.scrollIntoView({ block: "center" }); });
+      await bild(s, `kalender_schmal_${breite}_${schrift}_${ort.slice(0, 8)}`);
     }
   }
   pruefe("Passt auf kleine Handys, auch mit großer Schrift", !zuBreit.length, zuBreit.join("\n   "));

@@ -30,6 +30,20 @@ def zahl(x: float, nachkomma: int = 2) -> str:
     return f"{x:,.{nachkomma}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def pm_eur(x: float | None) -> str:
+    if x is None:
+        return "–"
+    return ("+" if x > 0 else "−" if x < 0 else "±") + eur(abs(x), 0)
+
+
+def pm_prozent(x: float | None, stellen: int = 1) -> str:
+    """0.012 -> „+1,2 %“. Was auf null gerundet wird, bekommt kein Vorzeichen („±0,0 %“)."""
+    if x is None:
+        return "–"
+    gerundet = round(x * 100, stellen)
+    return ("+" if gerundet > 0 else "−" if gerundet < 0 else "±") + f"{zahl(abs(gerundet), stellen)} %"
+
+
 def prozent(x: float | None, nachkomma: int = 0) -> str:
     if x is None:
         return "–"

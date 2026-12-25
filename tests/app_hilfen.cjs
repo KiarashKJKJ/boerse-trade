@@ -12,7 +12,7 @@ const ANDROID = { ...GERAET, viewport: { width: 412, height: 915 }, userAgent: "
 
 async function umgebung(daten) {
   const kind = spawn("python3", [path.join(__dirname, "app_umgebung.py"), "0", ...(daten ? [daten] : [])], { stdio: ["pipe", "pipe", "inherit"] });
-  const pushes = [], warten = [], fokus = {}, lagen = [];
+  const pushes = [], warten = [], fokus = {}, lagen = [], stufen = [];
   let bereit;
   const start = new Promise((r) => { bereit = r; });
   readline.createInterface({ input: kind.stdout }).on("line", (z) => {
@@ -20,11 +20,13 @@ async function umgebung(daten) {
     else if (z.startsWith("PUSH ")) { pushes.push(z.slice(5)); warten.splice(0).forEach((f) => f()); }
     else if (z.startsWith("FOKUS ")) fokus.jetzt = JSON.parse(z.slice(6)); // Handy → seine Aktien, so wie das System sie kennt
     else if (z.startsWith("LAGE ")) lagen.splice(0).forEach((f) => f(z.slice(5)));
+    else if (z.startsWith("STUFEN ")) stufen.splice(0).forEach((f) => f(JSON.parse(z.slice(7))));
     else if (process.env.LAUT) console.log(z);
   });
   const [adresse, code] = await start;
   return { adresse, code, pushes, fokus, befehl: (b) => kind.stdin.write(b + "\n"),
     lage: () => new Promise((r) => { lagen.push(r); kind.stdin.write("lage\n"); setTimeout(() => r("keine Antwort"), 3000); }), // was beim System angekommen ist
+    stufen: () => new Promise((r) => { stufen.push(r); kind.stdin.write("stufen\n"); setTimeout(() => r({}), 3000); }), // Handy → wie früh sein Gewinn-Wächter klingelt
     naechsterPush: async (ab) => { while (pushes.length <= ab) await Promise.race([new Promise((r) => warten.push(r)), new Promise((_, n) => setTimeout(() => n(new Error("kein Push")), 8000))]); return pushes[ab]; } };
 }
 
@@ -62,6 +64,29 @@ function attrappen({ standalone, push }) {
   const Echt = window.WebSocket, Quelle = window.EventSource;
   window.WebSocket = new Proxy(Echt, { construct: (_, [url]) => (url.includes("yahoo") ? new Strom() : lauschen(new Echt(url), "Relay")) });
   window.EventSource = new Proxy(Quelle, { construct: (_, [url]) => lauschen(new Quelle(url), "ntfy") });
+}
+
+/** Ein neuer Live-Kurs, verpackt wie bei Yahoo (protobuf). spaeter: so viele Millisekunden nach jetzt, denn Kurse zählen nur der Reihe nach. */
+const kurs = (s, symbol, preis, spaeter = 0) => s.evaluate(async ([sym, p, spaeter]) => {
+  for (let i = 0; i < 100 && !window.kursStrom?.onmessage; i++) await new Promise((r) => setTimeout(r, 50)); // die App verbindet sich noch
+  const zeit = BigInt(Date.now() + spaeter) * 2n, b = [10, sym.length, ...new TextEncoder().encode(sym), 21, ...new Uint8Array(new Float32Array([p]).buffer), 24];
+  for (let z = zeit; ; z >>= 7n) { if (z < 128n) { b.push(Number(z)); break; } b.push(Number(z & 127n) | 128); }
+  window.kursStrom.onmessage({ data: JSON.stringify({ type: "pricing", message: btoa(String.fromCharCode(...b)) }) });
+}, [symbol, preis, spaeter]);
+
+/** Sprünge nach Quartalszahlen: Passt die Zeichnung zu den Zahlen? Alles gemessen in Bildpunkten je Promille, von der Nulllinie aus.
+ *  linien: wo eine Knock-out-Linie sein muss. Leer = alles richtig */
+async function falschGezeichnet(chart, zeilen, linien) {
+  const m = await chart.evaluate((c) => {
+    const kasten = (e) => { const r = e.getBoundingClientRect(); return [r.top, r.bottom]; }, mitte = (e) => (kasten(e)[0] + kasten(e)[1]) / 2;
+    return { null: mitte(c.querySelector(".null")), ko: [...c.querySelectorAll(".ko")].map(mitte), balken: [...c.querySelectorAll("button")].map((b) => [kasten(b.querySelector("u")), kasten(b.querySelector("i")), b.querySelector("i").className]) };
+  });
+  const [oben, unten] = m.balken.map((b) => b[0]).reduce(([a, b], [c, d]) => [Math.min(a, c), Math.max(b, d)], [1e9, -1e9]), je = (unten - oben) / (Math.max(...zeilen.map((z) => z[4])) - Math.min(...zeilen.map((z) => z[3])));
+  const soll = (x) => m.null - x * je, nah = (a, b) => Math.abs(a - b) < 1;
+  return [...zeilen.map(([tag, , , tief, hoch, zu], i) => {
+    const [[o, w], [a, b], farbe] = m.balken[i];
+    return nah(o, soll(hoch)) && nah(w, soll(tief)) && nah(a, soll(Math.max(zu, 0))) && nah(b, soll(Math.min(zu, 0))) && farbe === (zu < 0 ? "runter" : "hoch") ? "" : `${tag}: ${m.balken[i]}`;
+  }), m.ko.length === linien.length && linien.every((x) => m.ko.some((y) => nah(y, soll(x)))) ? "" : `Knock-out: ${m.ko} statt ${linien.map(soll)}`].filter(Boolean).join(" ");
 }
 
 /** Alle offenen Seiten und das System: Wie weit ist es gekommen? */
@@ -106,8 +131,8 @@ async function aufbau(art, bilder, daten = "") {
     u.befehl("ende");
     // Für Bildschirmfotos schiebt Playwright in WebKit selbst einen <style> in die Seite. Den lehnt unsere Seite zu Recht ab.
     // „access control checks“: So meldet WebKit alles, was beim Neuladen der Seite noch lief (hier ist alles derselbe Server,
-    // eine echte Sperre kann es also nicht sein)
-    const echte = fehler.filter((f) => !/ERR_INTERNET_DISCONNECTED|Failed to load resource|offline|network connection was lost|TypeError: (Load failed|Failed to fetch)|cannot load .*localhost:\d+\/.*access control checks/i.test(f)
+    // eine echte Sperre kann es also nicht sein). „closed before …“: Eine Leitung, die sich gerade aufbaut, legt die App selbst wieder auf
+    const echte = fehler.filter((f) => !/WebSocket is closed before the connection is established|ERR_INTERNET_DISCONNECTED|Failed to load resource|offline|network connection was lost|TypeError: (Load failed|Failed to fetch)|cannot load .*localhost:\d+\/.*access control checks/i.test(f)
       && !(art === "webkit" && f.startsWith("Refused to apply a stylesheet")));
     pruefe("Keine Fehler im Browser", !echte.length, echte.join("\n   "));
     console.log(`${pruefungen.filter(Boolean).length} von ${pruefungen.length} Prüfungen bestanden`);
@@ -116,4 +141,4 @@ async function aufbau(art, bilder, daten = "") {
   return { u, browser, seite, bild, pruefe, fehler, abbruch, schluss };
 }
 
-module.exports = { ANDROID, GERAET, attrappen, aufbau, lageZeigen, umgebung };
+module.exports = { ANDROID, GERAET, attrappen, aufbau, falschGezeichnet, kurs, lageZeigen, umgebung };

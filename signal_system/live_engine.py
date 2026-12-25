@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from . import marktnews, notify
+from . import marktnews, notify, spruenge
 from .alarme import bestaetigt, reaktion
 from .bedienung import Bedienung
 from .bilder import HOCH, RUNTER, Linie, Marke
@@ -45,11 +45,11 @@ from . import news as _news
 from .newsalarm import pruefe_news
 from .notify import sende, sende_datei
 from .papierdepot import Papierdepot, PapierTrade
-from .report import eur, lade_aktuell, prozent, zahl
+from .report import eur, lade_aktuell, pm_eur as _pm_eur, pm_prozent as _pm_prozent, prozent, zahl
 from .risikomodell import Risiko, bewerte_risiko
 from .risk import Position, berechne_position, skaliere_position, zock_haupt, zock_plan, zock_position
 from .sentiment import bewerte_titel
-from .sofort import handelsphase, pm_eur as _pm_eur, pm_prozent as _pm_prozent, seit_wort, Sofort, termine_titel
+from .sofort import handelsphase, seit_wort, Sofort, termine_titel
 from .tageslauf import INDEX_NAMEN, fuehre_tageslauf, lade_kalender, naechster_handelstag, termine_text
 from .tiefenanalyse import tiefenanalyse
 
@@ -181,6 +181,9 @@ class LiveEngine(Sofort, Bedienung):
         self._bald_seit: datetime | None = None
         self._stand_zeit, self._stand_sofort = -1e9, False
         self._kalender_ab, self._kalender_liegt = 0.0, (None, 0.0)  # nächster Versuch, was zuletzt für die App hingelegt wurde und wann
+        self._zahlen_spruenge: dict[str, list[list]] | None = None  # so weit ging es nach den letzten Quartalszahlen (siehe spruenge.py)
+        self._zahlen_neu: Future | None = None
+        self._zahlen_gefragt: datetime | None = None
         # Knöpfe unter den ntfy-Meldungen (siehe bedienung.py)
         self.mitleser = None
         self.weckruf = threading.Event()  # gesetzt, sobald jemand getippt hat (in ntfy oder in der App)
@@ -434,6 +437,21 @@ class LiveEngine(Sofort, Bedienung):
             # Auffrischen kann eine Minute dauern: im Hintergrund, damit die Kursprüfung weiterläuft
             self._kalender_neu, self._kalender_zeit = self._hintergrund.submit(lade_kalender, self.cfg, jetzt, self.hinweise), jetzt
         return self._kalender
+
+    def zahlen_spruenge(self, jetzt: datetime) -> dict[str, list[list]]:
+        """Wie weit die Aktien nach ihren letzten Quartalszahlen sprangen: sofort das Gemerkte, nachgesehen wird im Hintergrund."""
+        if self._zahlen_spruenge is None:
+            self._zahlen_spruenge = spruenge.gespeichert()
+        if self._zahlen_neu is not None and self._zahlen_neu.done():
+            fertig, self._zahlen_neu = self._zahlen_neu, None
+            if fehler := fertig.exception():
+                self.log(f"Sprünge nach Zahlen: {type(fehler).__name__}")
+            else:
+                self._zahlen_spruenge = fertig.result()
+        if (self._kalender_fest is None and self._zahlen_neu is None
+                and (self._zahlen_gefragt is None or jetzt - self._zahlen_gefragt > timedelta(hours=3))):
+            self._zahlen_neu, self._zahlen_gefragt = self._hintergrund.submit(spruenge.lade, self.cfg, jetzt, self.log), jetzt
+        return self._zahlen_spruenge
 
     def bericht(self) -> dict | None:
         """Der letzte Tagesbericht (wird oft gebraucht, deshalb nur bei Änderung neu gelesen)."""

@@ -300,6 +300,33 @@ def test_eigener_fokus_kommt_mit_der_anmeldung(aufbau):
         k._ohne_push.clear()
 
 
+def test_stufe_des_gewinn_waechters_je_handy(aufbau):
+    k = aufbau.k
+    ich = anmelden(aufbau, Handy(), waechter="spaet")
+    freund = anmelden(aufbau, Handy("https://web.push.apple.com/QFreund"), "n2") and list(k.abos)[1]
+    k._aufnehmen(eintrag(k, {"typ": "hallo", "t": time.time() - 5, "id": "bRechner", "waechter": "aus"}, "n3"))
+    k.fragen()
+    for kanal in (k, AppKanal(CODE, ADRESSE, log=lambda t: None)):  # auch nach einem Neustart
+        assert [kanal.waechter(x) for x in (ich, freund, "bRechner", "bFremd")] == ["spaet", "normal", "aus", "normal"], "ohne Angabe die mittlere"
+    for kaputt in ("immer", 3, ["aus"], {"aus": 1}, None):
+        k._aufnehmen(eintrag(k, {"typ": "hallo", "t": time.time(), "id": "bAlt", "waechter": kaputt}, f"k{kaputt}"))
+        assert k.fragen() == [] and k.waechter("bAlt") == "normal"
+        k._ohne_push.clear()
+
+
+def test_anmeldung_auf_dem_handy_verloren_was_es_sagt_gilt_trotzdem(aufbau):
+    """Das Handy weiß nichts mehr von seiner Anmeldung, das System schon noch. Fokus und Wächter lassen sich trotzdem weiter umstellen."""
+    k, handy = aufbau.k, Handy()
+    ich = anmelden(aufbau, handy, waechter="spaet", fokus={"dazu": ["TSLA"]})
+    k.abos[ich]["t"] -= 60
+    k._aufnehmen(eintrag(k, {"typ": "hallo", "t": time.time() - 5, "id": ich, "waechter": "aus", "fokus": {"dazu": ["DIS"]}}, "n2"))
+    k._aufnehmen(eintrag(k, {"typ": "hallo", "t": time.time() - 20, "id": ich, "waechter": "frueh", "fokus": {"dazu": ["LLY"]}}, "n3"))
+    assert k.fragen() == [] and k.waechter(ich) == "aus" and k.fokus() == {ich: {"dazu": ["DIS"], "weg": {}}}, "das Neueste zählt"
+    assert k.abos[ich]["endpoint"] == handy.abo["endpoint"] and not k._ohne_push, "dasselbe Handy steht nicht zweimal da"
+    anmelden(aufbau, handy, "n4", waechter="normal")
+    assert k.waechter(ich) == "normal" and len(k.abos) == 1
+
+
 def test_mitteilungen_an_und_der_fokus_zieht_mit(aufbau):
     k = aufbau.k
     k._aufnehmen(eintrag(k, {"typ": "hallo", "t": time.time() - 5, "id": "bNeu", "fokus": {"dazu": ["DIS"]}}, "n1"))

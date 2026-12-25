@@ -1424,6 +1424,16 @@ def test_kalenderzeilen_fuer_die_app(cfg):
     # Jeder Name, den der Wirtschaftskalender hier bekommt, hat eine eigene Erklärung (sonst passt der allgemeine Satz)
     ohne = [name for teil, name, _ in kalender_mod.MAKRO_NAMEN if "EZB" not in name and "ZEW" not in name and "ifo" not in name and not any(name.startswith(a) for a, _ in ERKLAERT)]
     assert ohne == ["Fed-Prognosen", "Stundenlöhne", "Arbeitslosenquote", "Bestellungen langlebiger Güter"] and SONST
+    # Dazu, was sich zu den Aktien selten ändert: Sprünge nach Zahlen, ISIN und die Bewegung an einem gewöhnlichen Tag
+    assert (d["q"], d["i"], d["m"]) == ({}, {}, {})
+    cfg["watchlist"][0]["isin"] = "US30303M1027"
+    zeile = ["2026-10-28", "n", -62, -123, -55, -113]
+    mehr = kalender_daten(Kalender([], ""), cfg, jetzt, {"META": [zeile], "NVDA": [], "ALT": [zeile]},
+                          [{"symbol": "META", "kurs": 640.0, "atr": 13.5}, {"symbol": "NVDA", "kurs": 180.0}, {"symbol": "ALT", "kurs": 10.0, "atr": 1.0}])
+    assert (mehr["q"], mehr["i"], mehr["m"]) == ({"META": [zeile]}, {"META": "US30303M1027"}, {"META": 0.021}), "nur beobachtete Aktien, und nur, was da ist"
     # Ein voller Kalender passt bequem in einen Eintrag
-    voll = {**d, "k": [{**z, "d": f"2027-02-{1 + i % 28:02}"} for i, z in enumerate(d["k"] * 8)]}
-    assert len(d["k"]) * 8 > 100 and len(push.b64(push.einpacken(voll, b"k" * 32, "kalender"))) < 8000
+    zufall = np.random.default_rng(1)
+    voll = {**d, "k": [{**z, "d": f"2027-02-{1 + i % 28:02}"} for i, z in enumerate(d["k"] * 8)],
+            "q": {f"AK{i}": [[f"{2025 + q // 4}-{1 + q % 4 * 3:02}-{15 + i // 2}", "vn"[i % 2], *map(int, zufall.integers(-150, 150, 4))] for q in range(8)] for i in range(20)},
+            "i": {f"AK{i}": f"US{zufall.integers(10**9, 10**10)}" for i in range(20)}, "m": {f"AK{i}": 0.02 + i / 1000 for i in range(20)}}
+    assert len(d["k"]) * 8 > 100 and len(push.b64(push.einpacken(voll, b"k" * 32, "kalender"))) < 9000
