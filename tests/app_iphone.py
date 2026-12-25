@@ -155,6 +155,22 @@ def fahrt_zeigen(nachbau) -> None:
     print("\n".join(n["message"] for n in nachbau.nachrichten if n["topic"] == "fahrt")[-60000:], flush=True)
 
 
+def nachsehen(kennung: str, seit: float) -> None:
+    """Etwas ging schief: War der Mac überlastet, ist im Simulator etwas abgestürzt, und was weiß iOS über die Frage nach den Mitteilungen?"""
+    frage = 'process == "webpushd" OR (process == "SpringBoard" AND (eventMessage CONTAINS[c] "webapp" OR eventMessage CONTAINS[c] "authorization"))'
+    for was, befehl in (("Mac", ["sh", "-c", "uptime; memory_pressure -Q; ps -Ao pcpu,pmem,comm -r | head -9"]),
+                        ("iOS", ["xcrun", "simctl", "spawn", kennung, "log", "show", "--last", "8m", "--style", "compact", "--predicate", frage])):
+        try:
+            r = subprocess.run(befehl, capture_output=True, text=True, errors="replace", timeout=150)
+            print(f"{was}:\n" + "\n".join(z[:260] for z in (r.stdout or r.stderr).splitlines()[-120:]), flush=True)
+        except subprocess.TimeoutExpired:
+            print(f"{was}: antwortet nicht")
+    for datei in sorted((Path.home() / "Library/Logs/DiagnosticReports").glob("*.ips")):
+        if datei.stat().st_mtime > seit:
+            grund = re.findall(r'"(?:exception|termination|asi)" ?: ?\{[^}]{0,300}\}', datei.read_text(encoding="utf-8", errors="replace"))
+            print("Abgestürzt:", datei.name, *grund[:3])
+
+
 def einrichten(kennung: str, ablage: str, bilder: Path, umstieg: bool) -> bool:
     """Link mit Code öffnen, zum Home-Bildschirm hinzufügen, von dort starten, Mitteilungen erlauben, einen Kauf eintragen. Oder der Umstieg:
     Das Handy hat die App schon, dann erscheint eine Fassung mit neuem Symbol."""
@@ -162,7 +178,7 @@ def einrichten(kennung: str, ablage: str, bilder: Path, umstieg: bool) -> bool:
     simctl("keychain", kennung, "add-root-cert", str(stelle))
     adresse, code, befehl, nachbau = aufbauen(rechner=RECHNER, zertifikat=zertifikat, vorspann=OHNE_BOERSE + SCHREIBER)
     print(f"Testseite: {adresse}", flush=True)
-    neue_fassung = alte_fassung(nachbau.ordner) if umstieg else None
+    neue_fassung, seit = alte_fassung(nachbau.ordner) if umstieg else None, time.time()
 
     def wach():     # ohne frischen Stand denkt die App nach sieben Minuten, das System schläft
         while True:
@@ -188,6 +204,7 @@ def einrichten(kennung: str, ablage: str, bilder: Path, umstieg: bool) -> bool:
         print("Laufende Apps:\n" + "\n".join(z for z in simctl("spawn", kennung, "launchctl", "list").splitlines() if "UIKitApplication" in z))
         if "SCHRITT" not in text:
             print(text[-3000:])
+        nachsehen(kennung, seit)
     return code_ende == 0 and symbol
 
 
