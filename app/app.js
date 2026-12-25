@@ -963,10 +963,13 @@ function ansichtFertig() {
     if (!kannFragen()) return melde("Dein Netz ist gerade langsam. Tippe gleich noch einmal.");
     frei(false);
     dazu.textContent = FRAGE_KOMMT;
-    if (APPLE) warte(20000).then(() => { if (z.fragt) dazu.textContent = "Keine Frage zu sehen? Schließ die App ganz und öffne sie neu."; });
+    if (APPLE) warte(20000).then(() => { if (z.fragt && Notification.permission !== "granted") dazu.textContent = "Keine Frage zu sehen? Schließ die App ganz und öffne sie neu."; });
     // Solange das Handy noch fragt, bleibt diese Seite stehen. Dauert danach die Anmeldung bei Apple oder Google zu lange,
     // geht es schon mal weiter. Sie läuft im Hintergrund zu Ende. Kam gar keine Frage, zeigt die nächste Seite den Weg.
-    await Promise.race([pushEinschalten(), erlaubt().then(() => z.hakt || warte(12000))]);
+    await Promise.race([pushEinschalten(), erlaubt().then(() => {
+      if (Notification.permission === "granted") dazu.textContent = MELDET_AN;
+      return z.hakt || warte(12000);
+    })]);
     versuche += 1;
     if (APPLE && !z.abo && !z.fragt && Notification.permission === "default" && versuche < 3) { // weder Ja noch Nein: Das iPhone hat gar nicht gefragt
       frei(true);
@@ -997,7 +1000,7 @@ function ansichtMitteilungen() {
   }
   const laeuft = z.fragt && !z.still, da = Notification.permission === "granted", aus = Notification.permission === "denied" && !laeuft; // das iPhone meldet auch „denied“, solange seine Frage noch dasteht
   const gleich = laeuft && da && z.hakt !== "dienst"; // eben erst erlaubt, das dauert nur einen Moment
-  const text = gleich ? `Erlaubt. ${DIENST} meldet dein Handy gerade an.`
+  const text = gleich ? MELDET_AN
     : da ? `Erlaubt sind sie schon. Nur ${DIENST} hat dein Handy noch nicht angemeldet. Das hilft meistens:`
     : aus ? "Sie sind für diese App ausgeschaltet. So schaltest du sie ein:"
       : z.hakt === "stumm" ? "Dein Handy hat dich nicht gefragt. Das kommt vor. So schaltest du sie selbst ein:" : "Dein Handy fragt dich einmal. Kommt keine Frage, schaltest du sie so ein:";
@@ -1341,7 +1344,7 @@ async function hallo(neu = false) {
 // ---------------------------------------------------------------- Mitteilungen
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const DIENST = APPLE ? "Apple" : "Google", FRAGE_KOMMT = APPLE ? "Dein Handy fragt gleich nach. Tippe dann auf „Erlauben“."
+const DIENST = APPLE ? "Apple" : "Google", MELDET_AN = `Erlaubt. ${DIENST} meldet dein Handy gerade an.`, FRAGE_KOMMT = APPLE ? "Dein Handy fragt gleich nach. Tippe dann auf „Erlauben“."
   : HANDY ? "Dein Handy fragt gleich nach, manchmal zweimal. Tippe jedes Mal auf „Zulassen“ oder „Erlauben“." : "Dein Browser fragt gleich nach. Tippe dann auf „Zulassen“.";
 
 /** Angemeldet und erlaubt. Schaltet jemand die Mitteilungen später im Handy aus, bleibt die Anmeldung bestehen, nur sieht niemand mehr etwas davon.
@@ -1370,17 +1373,10 @@ function notiere(was, antwort, seit) {
 // Wichtig: Beim iPhone fragt genau dieser Aufruf nach der Erlaubnis. Er muss ohne Umweg direkt aus dem Antippen heraus kommen, sonst lehnt es ab.
 const anmelden = () => z.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64(z.konfig.vapid) });
 
-/** Android und Computer: erst die Frage, dann die Anmeldung bei Google. Getrennt, damit klar ist, was von beidem hängt. */
-async function fragenUndAnmelden() {
-  let seit = Date.now();
-  if (Notification.permission !== "granted") {
-    const wort = await Notification.requestPermission();
-    notiere("Frage", wort, seit);
-    if (wort !== "granted") throw new DOMException(wort, "NotAllowedError");
-    seit = Date.now();
-  }
-  z.reg ||= await navigator.serviceWorker.ready;
-  if (!z.konfig) await z.nachgesehen;
+/** Bei Google hakt es oft nur kurz. Und das iPhone sagt gleich nach „Erlauben“ manchmal noch „nicht erlaubt“ (gesehen im Simulator, iOS 26.5).
+ *  Ist es erlaubt, braucht ein neuer Versuch auch dort kein Antippen mehr. */
+async function anmeldenMitGeduld() {
+  const seit = Date.now();
   for (let nr = 1; ; nr += 1) {
     try {
       const abo = await anmelden();
@@ -1388,11 +1384,24 @@ async function fragenUndAnmelden() {
       return abo;
     } catch (e) {
       notiere("Anmeldung", `${e.name}, ${e.message}`, seit);
-      if (nr === 3) throw e;
+      if (nr === 3 || Notification.permission !== "granted") throw e;
       if (e.name === "InvalidStateError") await (await z.reg.pushManager.getSubscription())?.unsubscribe(); // alte Anmeldung mit anderem Schlüssel
-      else await warte(nr * 1500); // bei Google hakt es oft nur kurz
+      else await warte(nr * 1500);
     }
   }
+}
+
+/** Android und Computer: erst die Frage, dann die Anmeldung bei Google. Getrennt, damit klar ist, was von beidem hängt. */
+async function fragenUndAnmelden() {
+  const seit = Date.now();
+  if (Notification.permission !== "granted") {
+    const wort = await Notification.requestPermission();
+    notiere("Frage", wort, seit);
+    if (wort !== "granted") throw new DOMException(wort, "NotAllowedError");
+  }
+  z.reg ||= await navigator.serviceWorker.ready;
+  if (!z.konfig) await z.nachgesehen;
+  return anmeldenMitGeduld();
 }
 
 /** Kein Versuch dreht sich ewig. Auf Android gibt Chrome die Frage an die installierte App weiter, und wenn die sich nicht meldet, erfährt diese
@@ -1435,8 +1444,7 @@ function pushEinschalten(still = false) {
     return Promise.resolve();
   }
   const seit = Date.now(), warenAn = mitteilungenAn();
-  const fehlschlag = (e) => { notiere("Anmeldung", `${e.name}, ${e.message}`, seit); throw e; };
-  const frage = (APPLE ? anmelden().catch(fehlschlag) : fragenUndAnmelden()).then(async (abo) => {
+  const frage = (APPLE ? anmeldenMitGeduld() : fragenUndAnmelden()).then(async (abo) => {
     z.hakt = "";
     if (z.abo?.endpoint === abo.endpoint) { // ein früherer Versuch hat es doch noch geschafft, oder sie waren nur im Handy ausgeschaltet
       if (!still && !warenAn) melde("✅ Mitteilungen sind an.");
@@ -1453,7 +1461,7 @@ function pushEinschalten(still = false) {
     if (e.name === "InvalidStateError") { // alte Anmeldung mit anderem Schlüssel
       await (await z.reg.pushManager.getSubscription())?.unsubscribe();
       melde("Bitte noch einmal tippen.");
-    } else if (e.name === "NotAllowedError") {
+    } else if (e.name === "NotAllowedError" && Notification.permission !== "granted") {
       const lage = Notification.permission;
       z.hakt = APPLE ? "" : lage === "default" ? "weg" : lage === "denied" && Date.now() - seit < 1000 ? "aus" : ""; // so schnell tippt niemand: Das Handy hat gar nicht gefragt
       if (!APPLE || lage !== "default") melde("Mitteilungen wurden nicht erlaubt.");

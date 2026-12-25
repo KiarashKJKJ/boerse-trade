@@ -160,9 +160,9 @@ let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
     await sw.context().close();
 
     // Langsames Netz beim ersten Öffnen: Fragen kann das iPhone erst, wenn die App ganz geladen ist. Und ein paar Mal fragt es dann trotzdem nicht
-    const lahm = async (stumm) => {
+    const lahm = async (stumm, erlaubt = false) => {
       const x = await seite("dark", { standalone: true, push: true });
-      await x.addInitScript((oft) => {
+      await x.addInitScript(({ oft, erlaubt }) => {
         const da = navigator.serviceWorker.ready, spaet = new Promise((r) => { window.geladen = () => da.then(r); }), anmelden = PushManager.prototype.subscribe;
         Object.defineProperty(navigator.serviceWorker, "ready", { get: () => spaet });
         window.lage = "default";
@@ -170,11 +170,17 @@ let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
         Object.defineProperty(Notification, "permission", { get: () => window.lage });
         PushManager.prototype.subscribe = function (...a) {
           window.versuche += 1;
+          if (erlaubt) window.lage = "granted";
           if (window.versuche <= oft) return Promise.reject(new DOMException("ohne Frage", "NotAllowedError"));
           window.lage = "granted";
           return anmelden.apply(this, a);
         };
-      }, stumm);
+        window.hinweise = [];
+        document.addEventListener("DOMContentLoaded", () => {
+          const h = document.getElementById("hinweis");
+          new MutationObserver(() => window.hinweise.push(h.textContent)).observe(h, { childList: true });
+        });
+      }, { oft: stumm, erlaubt });
       await x.clock.install();
       await x.goto(u.adresse + "#code=" + u.code);
       await x.clock.runFor(6000); // so lange wartet die App höchstens, bevor es weitergeht
@@ -204,6 +210,26 @@ let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
     await l3.x.locator("button.karte.tipp").waitFor();
     pruefe("Es fragt nie: Nach dem dritten Mal geht es ohne weiter, und die Startseite erinnert daran", (await l3.x.locator("button.karte.tipp").innerText()).includes("Mitteilungen einschalten"), await l3.x.locator("button.karte.tipp").innerText());
     await l3.x.context().close();
+
+    // Gleich nach „Erlauben“ meldet das iPhone manchmal noch „nicht erlaubt“ (gesehen im Simulator, iOS 26.5): Die App versucht es selbst weiter
+    const l5 = await lahm(2, true);
+    await l5.x.evaluate(() => window.geladen());
+    await l5.tippen();
+    await l5.x.getByText("Erlaubt. Apple meldet dein Handy gerade an.").waitFor();
+    await bild(l5.x, "meldet_an");
+    await l5.x.clock.runFor(6000);
+    await l5.x.locator(".meldung").first().waitFor();
+    const gesagt = await l5.x.evaluate(() => window.hinweise);
+    pruefe("Erlaubt, aber die Anmeldung hakt kurz: Die App versucht es selbst noch einmal", (await l5.x.evaluate(() => window.versuche)) === 3 && (await l5.x.locator("button.karte.tipp").count()) === 0 && gesagt.length === 1 && gesagt[0].includes("Mitteilungen sind an"), gesagt.join(" / "));
+    await l5.x.context().close();
+    const l6 = await lahm(99, true);
+    await l6.x.evaluate(() => window.geladen());
+    await l6.tippen();
+    await l6.x.clock.runFor(6000);
+    await l6.x.locator("button.karte.tipp").waitFor();
+    const [sagt, karte] = [await l6.x.evaluate(() => window.hinweise), await l6.x.locator("button.karte.tipp").innerText()];
+    pruefe("… klappt es dreimal nicht, sagt sie, woran es liegt, und nicht „nicht erlaubt“", sagt.length === 1 && sagt[0].includes("Apple konnte dein Handy nicht anmelden") && karte.includes("Fast geschafft"), `${sagt.join(" / ")} · ${karte}`);
+    await l6.x.context().close();
   }
 
   // Android (gemeldet von einem Freund: „Es lädt die ganze Zeit“): Chrome bekommt auf seine Frage manchmal nie eine Antwort, und auch Googles

@@ -27,6 +27,12 @@
     const h = document.getElementById("hinweis");
     if (h) new MutationObserver(() => { if (!h.hidden) schreibe(`Hinweis „${h.textContent.trim()}“`); }).observe(h, { childList: true, attributes: true, attributeFilter: ["hidden"] });
   });
+  const push = window.PushManager?.prototype, anmelden = push?.subscribe;
+  if (anmelden) push.subscribe = function (...wahl) { // bleibt direkt aus dem Antippen heraus, sonst fragt das iPhone nicht
+    const t0 = performance.now(), lauf = anmelden.apply(this, wahl), dauer = () => `nach ${Math.round(performance.now() - t0)} ms`;
+    lauf.then(() => schreibe(`Anmeldung klappt ${dauer()}`), (e) => schreibe(`Anmeldung: ${e.name}, ${e.message} ${dauer()}`));
+    return lauf;
+  };
   let ruhe = 0, lage = "";
   const bewegt = () => { clearTimeout(ruhe); ruhe = setTimeout(() => schreibe(seite()), 150); };
   addEventListener("scroll", bewegt, { passive: true });
