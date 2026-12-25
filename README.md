@@ -205,7 +205,7 @@ geprüft, alles Übrige einmal pro Minute.
 | 🌍 US-Zahlen | Sobald sie da sind: Wert, Prognose, letzter Wert und ob das für Aktien eher gut oder schlecht ist. Drei Minuten später die Reaktion des Marktes, falls es eine gibt |
 | 📅 Vor den Zahlen schließen | Quartalszahlen morgen früh oder heute Abend |
 | 🔔 Gewinn-Wächter | Nur zu Käufen, die du in der App eingetragen hast: Du warst gut im Plus, und ein Teil davon ist schon wieder weg |
-| 🇺🇸 Trump-Alarm | Postet Donald Trump etwas zu Zöllen, Chips, der Notenbank oder zu deinen Aktien: sofort, mit Wortlaut, deutscher Überschrift und der Bewegung des Nasdaq seitdem. Alles andere von ihm bleibt draußen |
+| 🇺🇸 Trump-Alarm | Postet Donald Trump etwas zu Zöllen, Chips, der Notenbank oder zu deinen Aktien: etwa zwei Minuten später, mit Wortlaut, deutscher Überschrift und der Bewegung des Nasdaq seitdem. Alles andere von ihm bleibt draußen |
 | 📈 Marktupdate | Stündlich: Indizes, stärkste und schwächste Aktien, was kurz vor einem Signal steht |
 | 🇺🇸 US-Start | 15 Minuten vorher der Ausblick, in der App mit Countdown und Rangliste, danach die Start-Bilanz mit den Auslöse-Kursen |
 | 👀 Gleich interessant | Ein Einstieg steht kurz bevor |
@@ -587,11 +587,13 @@ langlebige Güter beim Census Bureau, Inflation (CPI), Erzeugerpreise und Arbeit
 nur in den ersten vier Minuten nach dem Termin, dafür alle 3 bis 11 Sekunden. Fällt ein Nachrichtendienst aus, kommen diese
 Zahlen trotzdem. Nennt eine Schlagzeile nur den neuen Wert, kommen Prognose und letzter Wert aus dem Wirtschaftskalender.
 
-**Beiträge von Donald Trump** (`signal_system/trump.py`): Truth Social selbst hat keine öffentliche Schnittstelle. Das System liest deshalb
-zwei Konten auf Bluesky, die seine Beiträge spiegeln (über die offizielle, freie Schnittstelle von Bluesky), und das Archiv
-[trumpstruth.org](https://trumpstruth.org) von Defending Democracy Together. Gemeldet wird nur, was Kurse bewegt, denn er postet oft mehr als 20 Mal
-am Tag. Die Überschrift ist nach festen Regeln übersetzt, darunter steht der englische Wortlaut. Nachts und am Wochenende schläft
-das System: Was dann kommt, steht im Überblick um 7:45 Uhr oder in der Vorschau am Sonntag.
+**Beiträge von Donald Trump** (`signal_system/trump.py`): Truth Social hat keine freie Schnittstelle. Den direkten Zugang verkauft Trump Media
+nur an Firmen, laut Berichten für 60.000 bis 100.000 $ im Monat. Das System liest deshalb zwei Konten auf Bluesky, die seine Beiträge spiegeln
+(über die offizielle, freie Schnittstelle von Bluesky), und das Archiv [trumpstruth.org](https://trumpstruth.org) von Defending Democracy Together.
+Gemessen am 25.12.2026: Der schnellere Spiegel hat einen Beitrag meist 2 Minuten nach ihm (1,5 bis 4,5 Minuten), der andere nach 6 Minuten.
+Den allerersten Ruck machen also andere. Gemeldet wird nur, was Kurse bewegt, denn er postet oft mehr als 20 Mal am Tag. Die Überschrift ist
+nach festen Regeln übersetzt, darunter steht der englische Wortlaut. Nachts und am Wochenende schläft das System: Was dann kommt, steht im
+Überblick um 7:45 Uhr oder in der Vorschau am Sonntag.
 
 investingLive brachte Neues erst nach Stunden und wird nur nebenbei gefragt. Die allgemeine Google-News-Suche hinkt 3 bis 16 Stunden hinterher und dient
 nur noch für den Tagesbericht. Welche Quelle wie schnell ist, misst **Run workflow → quellentest**.

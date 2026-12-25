@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import html
 import json
 import os
 import re
@@ -671,12 +672,38 @@ SCHEINE = {"HSBC": ["DE000HS4ZUK6", "DE000HM82L21", "DE000HM71248", "DE000HT5H99
            "UBS": ["DE000UH6F2W6", "DE000WA9FEW7", "DE000WA68ST8"], "Vontobel": ["DE000VM4S9K1", "DE000VC7WJE2", "DE000VK59VE4"], "Aktie": ["US67066G1040"]}
 
 
+TRUMP_KANDIDATEN = [{"name": "Kandidat", "trump": "bluesky:donaldtrumpposts.bsky.social"}]  # noch nicht im System: Wären sie schneller?
+TRUMP_TELEGRAM = ["TrumpTruthSocial_Alert"]
+
+
+def teste_trump_telegram(kanal: str, archiv: dict) -> None:
+    """Wie schnell ist ein öffentlicher Telegram-Kanal mit seinen Beiträgen, und wie sehen sie dort aus?"""
+    from signal_system import trump
+    try:
+        r = requests.get(f"https://t.me/s/{kanal}", headers={"User-Agent": USER_AGENT}, timeout=10)
+    except requests.RequestException as e:
+        print(f"Telegram {kanal}: {type(e).__name__}")
+        return
+    nur = lambda t: re.sub(r"[^a-z0-9]+", "", re.sub(r"<[^>]+>", " ", html.unescape(t)).lower())
+    teile, verzug = r.text.split('<div class="tgme_widget_message_wrap')[1:], []
+    for teil in teile:
+        da, nummer = _zeit((re.search(r'<time datetime="([^"]+)"', teil) or ["", ""])[1]), trump._NUMMER.search(teil)
+        inhalt = nur(teil)
+        zeit = trump.zeit_aus_nummer(nummer[1]) if nummer else next((b.zeit for b in archiv.values() if len(a := nur(b.text)[:45]) == 45 and a in inhalt), None)
+        if da and zeit and 0 <= (da - zeit).total_seconds() < 7200:
+            verzug.append((da - zeit).total_seconds())
+    print(f"Telegram {kanal}: HTTP {r.status_code}, {len(teile)} Nachrichten, die letzte von {(re.findall(r'<time datetime=.([^ >]{19})', r.text) or ['-'])[-1]}"
+          + (f" · später als auf Truth Social: in der Mitte {statistics.median(verzug):.0f} s, {min(verzug):.0f} bis {max(verzug):.0f} s ({len(verzug)} Beiträge)" if verzug else ""))
+    for teil in teile[-4:]:
+        print("    " + re.sub(r"\s+", " ", (re.search(r'tgme_widget_message_text[^>]*>(.*?)</div>', teil, flags=re.S) or ["", "(kein Text)"])[1])[:700])
+
+
 def teste_trump(cfg: dict, minuten: float = 0) -> None:
     """Trump-Alarm: Antworten die Spiegel, wie viel später als auf Truth Social steht ein Beitrag dort, und was davon käme als Meldung?"""
     from signal_system import trump
     print("\n== Trump-Alarm")
     quellen, beitraege, archiv = [q for q in cfg["news"]["schnelle_quellen"] if q.get("trump")], {}, {}
-    for q in sorted(quellen, key=lambda q: ":" in str(q["trump"])):  # das Archiv zuerst: Es kennt den genauen Zeitpunkt
+    for q in sorted(quellen + TRUMP_KANDIDATEN, key=lambda q: ":" in str(q["trump"])):  # das Archiv zuerst: Es kennt den genauen Zeitpunkt
         name, konto, r = q["name"], str(q["trump"]).partition(":")[2], None
         for warten in (65, 0):
             try:
@@ -699,6 +726,7 @@ def teste_trump(cfg: dict, minuten: float = 0) -> None:
               f"ganz {sum(b.ganz for b in alle)} · Cache {r.headers.get('Cache-Control', '-')}")
         if not konto:
             archiv = beitraege[name]
+            print(f"{'':13} {len(r.content) // 1024} KB, {', '.join(f'{k}: {r.headers[k]}' for k in ('Content-Encoding', 'Content-Length', 'ETag', 'Last-Modified', 'Age', 'Retry-After') if k in r.headers)}")
             continue
         verzug, angabe = [], []  # wann der Spiegel ihn wirklich hatte, und wie weit seine eigene Zeitangabe danebenliegt
         for x in r.json().get("feed") or []:
@@ -728,6 +756,8 @@ def teste_trump(cfg: dict, minuten: float = 0) -> None:
             if s in archiv and b.ganz and (hier := b.text.split()) != (dort := archiv[s].text.split()):
                 i = next((i for i, (u, v) in enumerate(zip(hier, dort)) if u != v), min(len(hier), len(dort)))
                 print(f"{'':15} anders: {' '.join(hier[max(0, i - 2):i + 7])[:90]!r} statt {' '.join(dort[max(0, i - 2):i + 7])[:90]!r}")
+    for kanal in TRUMP_TELEGRAM:
+        teste_trump_telegram(kanal, archiv)
     alle = {b.spur: b for da in beitraege.values() for b in da.values()}
     treffer = [b for b in trump.einordnen_alle(sorted(alle.values(), key=lambda b: b.zeit, reverse=True)) if b.lesart]
     print(f"Zusammen {len(alle)} Beiträge, daraus würden (3 = sofort, 2 = wenn der Kurs reagiert, 1 = Randnotiz):")

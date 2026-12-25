@@ -92,9 +92,10 @@ news:
     - {name: PR Newswire, url: "https://www.prnewswire.com/rss/news-releases-list.rss", sekunden: 60}
     - {name: US-Notenbank, url: "https://www.federalreserve.gov/feeds/press_all.xml", sekunden: 60}
     # Trump-Alarm: Beiträge von Truth Social über öffentliche Spiegel. Gemeldet wird nur, was Kurse bewegen kann (signal_system/trump.py)
-    - {name: Trump, trump: "bluesky:trumpreposter.bsky.social", sekunden: 15}
-    - {name: Trump 2, trump: "bluesky:trumpstruth.bsky.social", sekunden: 20}
-    - {name: Trump Archiv, trump: archiv, url: "https://trumpstruth.org/feed", sekunden: 60}      # ganzer Text, ein paar Minuten später
+    # gemessen (25.12.2026): Trump etwa 2 Minuten nach ihm, seine Zeitangabe ist um so viel zu spät (verzug). Trump 2 alle 5 Minuten, nur als Ersatz
+    - {name: Trump, trump: "bluesky:trumpreposter.bsky.social", sekunden: 15, verzug: 120}
+    - {name: Trump 2, trump: "bluesky:trumpstruth.bsky.social", sekunden: 60}
+    - {name: Trump Archiv, trump: archiv, url: "https://trumpstruth.org/feed", sekunden: 60}      # ganzer Text
     # Direkt vom Amt, nur in den ersten vier Minuten nach dem passenden Termin (nur_bei = Wort im Namen des Termins)
     - {name: US-Notenbank, amt: fed, nur_bei: Zinsentscheid, sekunden: 3}
     - {name: US-Statistikamt BIP, amt: bip, nur_bei: Bruttoinlandsprodukt, sekunden: 4}

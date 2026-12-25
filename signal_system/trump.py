@@ -136,7 +136,7 @@ _LAENDER = tuple((_r(m), auf, mit, gross) for m, auf, mit, gross in (
     (r"\biraq\w*", "den Irak", "dem Irak", False),
     (r"\biran\w*", "den Iran", "dem Iran", False),
 ))
-_ALLE = _r(r"\b(?:all|every|any|other|various|many|75|\d+) (?:other )?(?:countr(?:y|ies)|nations?)\b|\bcountries (?:from )?(?:all )?(?:around|over|throughout)\b|\bworld-?wide\b|\bglobal\b|\bentire world\b|\brest of the world\b|"
+_ALLE = _r(r"\b(?:all|every|any|other|various|many|75|\d+) (?:other |single )?(?:countr(?:y|ies)|nations?)\b|\bcountries (?:from )?(?:all )?(?:around|over|throughout)\b|\bworld-?wide\b|\bglobal\b|\bentire world\b|\brest of the world\b|"
            r"\breciprocal\b|\bbaseline\b|\buniversal\b|\bcountries\b.{0,40}\bdigital\b")
 _WAREN = tuple((_r(m), name, aktien, wirkung) for m, name, aktien, wirkung in (
     (r"\bsemi-?conductors?\b|\b(?:computer |micro)?chips?\b", "Chips", ("NVDA", "AVGO", "AMD", "MU"), 3),
@@ -151,6 +151,15 @@ _WAREN = tuple((_r(m), name, aktien, wirkung) for m, name, aktien, wirkung in (
     (r"\blumber\b|\btimber\b|\bfurniture\b|\bcabinets?\b|\bvanities\b", "Holz und Möbel", (), 1),
     (r"\bwines?\b|\bchampagnes?\b|\balcohol\w*|\bwhisk\w+|\bbourbon\b|\bbeef\b|\bcattle\b|\bsoy\w*|\bdairy\b|\bcoffee\b|\bfertili[sz]er\b|\bagricultur\w+|\bfarm products?\b|\btomatoes\b", "Lebensmittel", (), 1),
     (r"\bgold\b(?!en)", "Gold", (), 1),
+    (r"\bcoal\b|\banthracite\b", "Kohle", (), 1),
+    (r"\bdrones?\b", "Drohnen", (), 1),
+    (r"\btoys?\b", "Spielzeug", (), 1),
+    (r"\bsolar (?:panels?|cells?|products?)\b|\bpolysilicon\b", "Solarmodule", (), 1),
+    (r"\b(?:medical|surgical) (?:devices?|equipment|supplies)\b", "Medizintechnik", (), 1),
+    (r"\bshoes\b|\bsneakers\b|\bapparel\b|\bclothing\b|\btextiles?\b", "Kleidung", (), 1),
+    (r"\bbatter(?:y|ies)\b", "Batterien", ("TSLA",), 2),
+    (r"\baircrafts?\b|\bairplanes?\b|\bjet engines?\b", "Flugzeuge", (), 2),
+    (r"\brobots?\b|\brobotics\b|\bindustrial machinery\b", "Roboter und Maschinen", (), 2),
 ))
 CHIPS = ("NVDA", "AVGO", "AMD", "MU")
 _CHINA_AKTIEN = ("NVDA", "AAPL", "TSLA", "AVGO", "MU")
@@ -218,7 +227,8 @@ _HOCH_FEST = _r(  # er selbst (oder die USA) tut es
     rf"\b\d+ ?% (?:[\w'-]+ ){{0,5}}{_Z}\b[^.;!?]{{0,120}}\b(?:effective|starting|beginning|as of|will be (?:charged|placed|imposed))\b|"
     rf"\b(?:effective|starting|beginning|as of)\b[^.;!?]{{0,200}}\b\d+ ?% (?:[\w'-]+ ){{0,5}}{_Z}\b|"
     rf"\b(?:will|shall) (?:therefore )?(?:be |immediately |indeed, )*(?:tariffed|hit with|subject to|charged|met with|forced to pay|placed|start|raised|increased|increase)\b[^.;!?]{{0,60}}(?:\b{_Z}\b|\b(?:to|by|at)\b.{{0,20}}\d+ ?%)|"
-    rf"\b{_Z}\b(?:(?!\b(?:because|due|billion|billions|trillion|trillions|money)\b)[^.;!?]){{0,90}}?\b(?:will|shall|to|are|is|take|go|goes)\b[^.;!?]{{0,25}}\b(?:be (?:raised|increased|imposed|doubled|charged|placed)|go(?:ing|es)? into effect|take effect|start being paid|increase|rise|double|go on)\b|"
+    rf"\b{_Z}\b(?:(?!\b(?:because|due|billion|billions|trillion|trillions|money)\b)[^.;!?]){{0,90}}?\b(?:will|shall|to|are|is|take|go|goes)\b[^.;!?]{{0,25}}\b(?:be (?:raised|increased|imposed|doubled|charged|placed|put|levied|implemented|applied|added)|go(?:ing|es)? into effect|take effect|start being paid|increase|rise|double|go on)\b|"
+    rf"\btoday,? (?:i|we) (?:have )?{_TUT}\b[^.;!?]{{0,60}}\b{_Z}\b|"
     rf"\b(?:tariffed) at (?:the rate|a rate)\b|\bincreas(?:e|ing) (?:of |the |our )?{_Z}\b")
 _HOCH_ZAHLEN = _r(rf"\bplacing \d+% (?:to \d+% )?{_Z} on\b|\b(?:will|must|to)\b[^.;!?]{{0,30}}\b(?:pay(?:ing)?|paid)\b[^.;!?]{{0,60}}\b{_Z}\b|\b{_Z}\b[^.;!?]{{0,60}}\b(?:must|will) be paid\b|\b(?:will|would) face\b[^.;!?]{{0,40}}\b{_Z}\b|\bsay hello to {_Z}\b|\b\d+% {_Z} on \w+ seems right\b")
 _BEDINGT = _r(r"^\W*(?:therefore,? |so,? |but |and )?if\b|\bif (?:they|this|that|it|china|canada|mexico|the)\b|\bunless (?:they|these|this|it|that|china|the)\b|\b(?:consider(?:ing)?|calculating|looking (?:very )?strongly|recommend\w*|may|might|could|seriously|threaten(?:ing)? to|prepared to|"
@@ -232,13 +242,18 @@ _KEIN_ZOLL_HOCH = _r(  # Eigenlob, Rückblick, fremde Zölle gegen die USA
 _DOCH_ZOLL = _r(r"\b(?:hereby|will (?:shortly )?impose|i will charge|will immediately increase|will be (?:imposing|charged|increasing|placed)|i am (?:increasing|raising)|i will be (?:increasing|raising|imposing)|instructed)\b")
 _RUNTER = _r(
     rf"\b(?:paus(?:e|ed|ing)|suspend(?:ed|ing)?|suspension|delay(?:ed|ing)?|postpon(?:e|ed|ing)|lower(?:ed|ing)?|reduc(?:e|ed|ing|tion)|remov(?:e|ed|ing)|eliminat(?:e|ed|ing)|exempt(?:ed|ing|ions?)?|withdraw\w*|cancel\w*|cut(?:ting)?|terminat(?:e|ed|ing)|waiv(?:e|ed|ing)|rescind\w*)\b"
-    rf"(?:(?!\b(?:because|if|unless|against us|will|impos\w+|additional|increas\w+|rais\w+)\b)[^.;!?]){{0,110}}?\b{_Z}\b|"
+    rf"(?:(?!\b(?:because|if|unless|against us|will|impos\w+|additional|increas\w+|rais\w+|interest rates?|rates? (?:as|while|and|now))\b)[^.;!?]){{0,110}}?\b{_Z}\b|"
     rf"\b{_Z}\b(?:(?!\b(?:because|if|unless|tax(?:es)?|income|deficit|prices?|costs?|people\w*|after)\b)[^.;!?]){{0,110}}?\b(?:paused|suspended|delayed|postponed|lowered|reduced|removed|eliminated|cancell?ed|withdrawn|terminated|waived|on hold)\b|"
     rf"\b(?:not|never|no longer) (?:be )?(?:required to pay|imposing|implementing|charged|impose|paying|have to pay|tariffed|putting)\b[^.;!?]{{0,60}}(?:\b{_Z}\b|(?<=tariffed))|\bwill not be tariffed\b|"
     rf"\b\d+[- ]day pause\b|\bextend\w*\b[^.;!?]{{0,60}}\b(?:{_Z} (?:suspension|pause|truce|deadline)|(?:suspension|pause|period|deadline|truce)\b[^.;!?]{{0,60}}\b(?:{_Z}|deal|china|mexico|canada|eu)\b)|"
     rf"\b(?:agreed|agree) to (?:the|an) extension\b|\bextension\b[^.;!?]{{0,80}}\b{_Z}\b|\b{_Z}\b[^.;!?]{{0,60}}\bextension\b|\bsubstantially lowered\b[^.;!?]{{0,20}}\b{_Z}\b")
 _RUNTER_FREMD = _r(r"\bplacing\b|\bput all countries\b|\b(?:their|its|his) (?:\w+ ){0,3}(?:tariffs?|trade barriers?|non)|\bnon[- ](?:monetary )?tariff\b|\b(?:should|must|courts?|judges?|ruled|democrats?|if|wants?|offered|offer|only lower)\b")
 _KEINE_WERBUNG = _r(rf"\b(?:no|zero) {_Z}\b(?! (?:on|for) (?:china|mexico|canada|japan|the eu))|\bthere are no\b")  # „Baut in den USA, dann gibt es keine Zölle“
+
+
+# Steht keine bekannte Ware da, sagen es seine eigenen Worte: „… Tariff on Rare Earth Magnets“
+_GEGENSTAND = re.compile(rf"(?i:\b{_Z}\b[^.;!?]{{0,40}}?\bon\s+(?:(?:all|any|every|foreign|imported|imports of|the|these|those|certain|other)\s+)*)(?!(?i:{'|'.join(_MONATE)}|\w+day|imports?|products?|goods|countr\w+|nations?|top|it|them)\b)"
+                         r"([A-Z][\w'-]*(?:\s+(?:(?:and|of|&)\s+)?(?!(?:Imports?|IMPORTS?)\b)[A-Z][\w'-]*){0,4})")
 
 
 def _prozente(satz: str) -> str:
@@ -401,6 +416,8 @@ def _zoelle(satz: str, davor: str, danach: str) -> _Fund | None:
         wirkung = min(wirkung, 2)
     aktien = tuple(dict.fromkeys(s for _, a, _ in waren for s in a)) or (_CHINA_AKTIEN if any(a == "China" for a, _, _ in laender) else ())
     ziel = "Länder mit Digitalsteuern" if _DIGITAL.search(satz) else _ziel(satz, laender, waren, alle)
+    if not ziel and (x := _GEGENSTAND.search(satz)):
+        ziel = f"‚{x[1]}‘"
 
     if (m := _RUNTER.search(satz)) and not _RUNTER_FREMD.search(satz) and not _KEINE_WERBUNG.search(satz):
         erweitert, zeit = _ERWEITERT.search(m[0]), _dauer(satz)
@@ -659,6 +676,16 @@ def _teil(text: str, allein: bool) -> tuple[int, int, str]:
     return 0, 0, text.strip()
 
 
+_KOMMAZAHL = _r(r"(?<![\d.,])((?:\b[a-z]+ )?)(\$\d{1,3}\. (?=\d{1,2}\b)|\d{1,3}\. (?=\d{1,3}\s?(?:%|percent\b|(?:[mb]|tr)illion\b)))")
+
+
+def _ohne_luecken(text: str) -> str:
+    """Der schnelle Spiegel setzt hinter jedes Satzzeichen ein Leerzeichen: „U. S. A. , “, „upon my request! ) “, „! ! !“, „12. 5%“."""
+    text = re.sub(r"(?<=\S)[ \t]+(?=[,;:!?)\]”]|\.(?:\s|$))|(?<=[.!?])[ \t]+(?=[\"'’](?:[\s,;:.!?)]|$))", "", text)
+    text = _KOMMAZAHL.sub(lambda m: m[0] if m[1].strip().lower() in _MONATE else m[0].rstrip(), text)
+    return re.sub(r"\b([A-Z]\.) (?=[A-Z]\.)", r"\1", text)
+
+
 def lies_bluesky(antwort: dict) -> list[Beitrag]:
     """Antwort von app.bsky.feed.getAuthorFeed. Lange Beiträge verteilt der Spiegel auf mehrere Antworten unter dem ersten Teil."""
     faeden: dict[str, list[tuple[datetime, str, str, str]]] = {}
@@ -682,10 +709,10 @@ def lies_bluesky(antwort: dict) -> list[Beitrag]:
             continue  # der Anfang ist schon aus der Antwort gerutscht: Mitten im Satz sähe er aus wie ein neuer Beitrag
         stuecke = sorted((nr, zeit, uri, von, t) for zeit, roh, _, uri in teile for nr, von, t in [_teil(roh, len(teile) == 1)])
         text = " ".join(re.sub(r"^(?:\.\.\.|…)\s*|(?:\s*(?:\.\.\.|…|🧵|⬇️))+\s*$", "", t) for *_, t in stuecke)
-        text = re.sub(r"\s*(?:https?://)?truthsocial\.com/\S+", "", text).strip()
+        text = _ohne_luecken(re.sub(r"\s*(?:https?://)?truthsocial\.com/\S+", "", text).strip())
         nummer = next((n for *_, n, _ in teile if n), "") or wurzel.rsplit("/", 1)[-1]
         letzter, gesamt = stuecke[-1][4], max(von for *_, von, _ in stuecke)
-        ganz = len({nr for nr, *_ in stuecke} - {0}) >= gesamt if gesamt else not letzter.endswith(("…", "...")) and len(letzter) < 285
+        ganz = len({nr for nr, *_ in stuecke} - {0}) >= gesamt if gesamt else not _LINK.sub("", letzter).rstrip().endswith(("…", "...")) and len(letzter) < 285
         ergebnis.append(_beitrag(text, nummer, min(zeit for zeit, *_ in teile), "", ganz))
     return [b for b in ergebnis if len(b.text) > 3]
 
@@ -712,15 +739,17 @@ def lies_feed(xml: bytes) -> list[Beitrag]:
 
 
 def quelle(q: dict) -> Callable[[], list[Beitrag]]:
-    """Zugang für config.yaml: `trump: bluesky:<Konto>` oder `trump: archiv`."""
+    """Zugang für config.yaml: `trump: bluesky:<Konto>` oder `trump: archiv`.
+    verzug = so viele Sekunden zu spät ist die Zeitangabe des Spiegels, wenn die Nummer des Originals fehlt."""
     art, _, konto = str(q["trump"]).partition(":")
+    verzug = timedelta(seconds=float(q.get("verzug", 0)))
 
     def holen() -> list[Beitrag]:
         if art == "bluesky":
             r = requests.get(BLUESKY, params={"actor": konto, "limit": "40", "filter": "posts_and_author_threads"},
                              headers={"User-Agent": USER_AGENT, "Accept": "application/json"}, timeout=8)
             r.raise_for_status()
-            return einordnen_alle(lies_bluesky(r.json()))
+            return einordnen_alle([b if zeit_aus_nummer(b.nummer) else replace(b, zeit=b.zeit - verzug) for b in lies_bluesky(r.json())])
         r = requests.get(q.get("url") or "https://trumpstruth.org/feed", headers={"User-Agent": USER_AGENT}, timeout=10)
         r.raise_for_status()
         return einordnen_alle(lies_feed(r.content))

@@ -1,5 +1,5 @@
 """Trump-Alarm: Aus seinen Beiträgen wird nur dann eine Meldung, wenn sie Kurse bewegen kann. Die Sätze sind kurze Auszüge aus echten
-Beiträgen von 2025, die Antworten der Quellen sind nachgebaut (kein Netz)."""
+Beiträgen von 2025 und 2026, die Antworten der Quellen sind nachgebaut (kein Netz)."""
 from __future__ import annotations
 
 import json
@@ -34,6 +34,8 @@ BEISPIELE = [  # (Satz, Wirkung, Richtung, Überschrift)
     ("We are taking a look at Semiconductors and the WHOLE ELECTRONICS SUPPLY CHAIN in the upcoming National Security Tariff Investigations.", 3, -1, "Trump lässt Zölle prüfen: auf Chips und Elektronik"),
     ("If that is not the case, a Tariff of at least 25% must be paid by Apple to the U.S.", 3, -1, "Trump droht Apple mit Zöllen: 25 %"),
     ("I am announcing a 50% TARIFF on Copper, effective August 1, 2025, after receiving a robust NATIONAL SECURITY ASSESSMENT.", 2, -1, "Trump kündigt Zölle an: 50 % auf Kupfer, ab 1. August"),
+    ("I have just signed documents imposing a 100% Tariff on Anthracite Coal Imports that will make our coal mines BOOM, while at the same time providing additional National Security.", 1, -1,
+     "Trump kündigt Zölle an: 100 % auf Kohle"),
     ("I am very pleased with this initial outcome, and the Tariffs announced on Saturday will be paused for a 30 day period to see whether or not a final Economic deal with Canada can be structured.", 3, 1,
      "Trump setzt Zölle für Kanada aus: 30 Tage"),
     ("I have just signed an Executive Order that will extend the Tariff Suspension on China for another 90 days.", 3, 1, "Trump verlängert die Zoll-Pause für China: 90 Tage"),
@@ -63,6 +65,7 @@ STILL = [  # Davon schreibt er jeden Tag etwas
     "We have done very little business with India, their Tariffs are too high, among the highest in the World.",
     "Hopefully, an acceptable ceasefire will be observed, and both Countries will be held accountable for respecting the sanctity of these direct negotiations.",
     "This is Biden’s Stock Market, not Trump’s.",
+    "The Fed would be MUCH better off CUTTING RATES as U.S. Tariffs start to transition (ease!) their way into the economy.",  # die Zinsen, nicht die Zölle
     "Ellie Cohanim on Israel, and Phill Flynn on Tariffs, were GREAT on Fox & Friends this morning.",
     "As American as Apple Pie, and we will always protect it from Tariffs of 100% on China!"[:25],
     "RT @realDonaldTrumpAny Country aligning themselves with the Anti-American policies of BRICS, will be charged an ADDITIONAL 10% Tariff.",
@@ -83,6 +86,18 @@ def test_echte_beitraege(satz, wirkung, richtung, titel):
 def test_alltag_bleibt_still(satz):
     l = trump.lesen(satz, SOMMER)
     assert l is None or l.wirkung < 2, l
+
+
+@pytest.mark.parametrize("satz,titel", [
+    ("I will be imposing a 200% Tariff on Rare Earth Magnets, effective immediately.", "Trump kündigt Zölle an: 200 % auf ‚Rare Earth Magnets‘, ab sofort"),
+    ("A 35% Tariff will be put on all Ships and Cranes!", "Trump kündigt Zölle an: 35 % auf ‚Ships and Cranes‘"),
+    ("Today I raised the Tariff on Robots to 40%.", "Trump kündigt Zölle an: 40 % auf Roboter und Maschinen"),
+    ("I just signed a 10% Tariff on every single Country in the World.", "Trump kündigt Zölle an: 10 % auf alle Länder"),
+    ("I will be imposing Tariffs on Monday.", "Trump kündigt Zölle an"),
+])
+def test_worauf_die_zoelle_gelten(satz, titel):
+    """„Zölle an: 200 %“ allein klänge nach allem. Kennt das System die Ware nicht, zeigt es seine eigenen Worte."""
+    assert trump.lesen(satz, SOMMER).titel == titel
 
 
 def test_zwei_dinge_in_einem_beitrag():
@@ -166,7 +181,7 @@ def test_bluesky_teile_mit_nummer_davor():
     teile = [bsky("(1/3) The Christmas Ceasefire between Russia and Ukraine (which both sides agreed to upon my request! )", zeit, "3aa"),
              bsky("(2/3) is in effect NOW, and will continue", zeit, "3zz", record=antwort), bsky("(3/3) through December 26th.", zeit, "3bb", record=antwort)]
     faden, = trump.lies_bluesky({"feed": teile[::-1]})
-    assert faden.text == "The Christmas Ceasefire between Russia and Ukraine (which both sides agreed to upon my request! ) is in effect NOW, and will continue through December 26th."
+    assert faden.text == "The Christmas Ceasefire between Russia and Ukraine (which both sides agreed to upon my request!) is in effect NOW, and will continue through December 26th."
     assert faden.ganz and faden.id == archiv.id
     for da in (1, 2):  # die anderen Teile stehen noch nicht dort
         anfang, = trump.lies_bluesky({"feed": teile[:da]})
@@ -178,6 +193,26 @@ def test_bluesky_teile_mit_nummer_davor():
 def test_ein_datum_ist_keine_teilnummer(text):
     b, = trump.lies_bluesky({"feed": [bsky(text, datetime(2026, 9, 11, 13, 0, tzinfo=timezone.utc))]})
     assert b.text == text and b.ganz
+
+
+@pytest.mark.parametrize("spiegel, original", [  # So kommt es beim schnellen Spiegel an, so hat er es geschrieben
+    ("The Ceasefire (which both sides agreed to upon my request! ) is in effect NOW", "The Ceasefire (which both sides agreed to upon my request!) is in effect NOW"),
+    ("They loved the U. S. A. , and wanted to see it become GREAT! ! ! President DJT", "They loved the U.S.A., and wanted to see it become GREAT!!! President DJT"),
+    ("our great U. S. Coal Miners. President DONALD J. TRUMP", "our great U.S. Coal Miners. President DONALD J. TRUMP"),
+    ("I told him, “MAKE A DEAL. ” NO MORE", "I told him, “MAKE A DEAL.” NO MORE"),
+    ("a Tariff of 12. 5% on China", "a Tariff of 12.5% on China"),
+    ("Gasoline just broke $1. 98 a Gallon, and $5. 7 Billion", "Gasoline just broke $1.98 a Gallon, and $5.7 Billion"),
+    ("It starts on April 9. 50% is a lot. In 2025. 50% of all", "It starts on April 9. 50% is a lot. In 2025. 50% of all"),
+    ("He said “We will win” and left", "He said “We will win” and left"),
+])
+def test_luecken_des_schnellen_spiegels(spiegel, original):
+    assert trump.lies_bluesky({"feed": [bsky(spiegel, SOMMER)]})[0].text == original
+
+
+def test_gekuerzter_link_am_ende_heisst_nicht_abgeschnitten():
+    ganz = lambda text: trump.lies_bluesky({"feed": [bsky(text, SOMMER)]})[0].ganz
+    assert ganz("Witkoff, Kushner oversee Russia-Ukraine prisoner exchange: abcnews.com/Internationa...")
+    assert not ganz("I am hereby announcing that, starting on February 1st, we will be charging ...") and not ganz("x" * 290)
 
 
 def test_links_zaehlen_nicht():
@@ -232,6 +267,18 @@ def test_zugang_fragt_nur_freie_schnittstellen(monkeypatch):
     assert len({x.id for liste in geholt for x in liste}) == 1, "derselbe Beitrag, egal von welchem Spiegel"
     assert {url.split("/")[2] for url, *_ in gefragt} == {"public.api.bsky.app", "trumpstruth.org"} and gefragt[0][1]["actor"].endswith(".bsky.social")
     assert not any("@" in agent for *_, agent in gefragt)
+
+
+def test_zeitangabe_des_schnellen_spiegels_ist_zu_spaet(monkeypatch):
+    """Er nennt den Moment, in dem er kopiert hat: zwei Minuten nach dem Original. Ohne Abzug fehlte der erste Ruck in der Kursreaktion."""
+    kopiert = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=5)
+    original = kopiert - timedelta(seconds=97)
+    antwort = {"feed": [bsky(ZOLL, kopiert, "3a"), bsky("MERRY CHRISTMAS TO ALL!", kopiert, "3b", link=f"https://truthsocial.com/@realDonaldTrump/{nummer(original)}")]}
+    monkeypatch.setattr(trump.requests, "get", lambda *a, **k: type("Antwort", (), {"raise_for_status": lambda s: None, "json": lambda s: antwort})())
+    schnell, ersatz = ({b.text[:5]: b.zeit for b in q.holen()} for q in eilnews.quellen_aus_config(lade_config()) if q.name in ("Trump", "Trump 2"))
+    assert schnell[ZOLL[:5]] == kopiert - timedelta(seconds=120), "geschätzt"
+    assert abs(schnell["MERRY"] - original) < timedelta(seconds=1), "mit der Nummer des Originals steht der Zeitpunkt fest"
+    assert ersatz[ZOLL[:5]] == kopiert, "der zweite Spiegel nennt schon den Zeitpunkt des Originals"
 
 
 # ---------------------------------------------------------------- Im laufenden System
