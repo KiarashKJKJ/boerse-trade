@@ -36,6 +36,11 @@ on:
         type: choice
         options: [macos-15-intel, macos-15, macos-26-intel, macos-26, xcode-27]
         default: macos-15-intel
+      teil:
+        description: "Welcher Teil des iPhone-Tests? Jeder braucht einen eigenen Mac"
+        type: choice
+        options: [alle, durchlauf, einrichten, umstieg]
+        default: alle
 
 permissions:
   contents: read
@@ -165,7 +170,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        teil: [durchlauf, einrichten, umstieg]   # gleichzeitig: ein Drittel der Wartezeit
+        teil: ${{ fromJSON(inputs.teil == 'alle' && '["durchlauf", "einrichten", "umstieg"]' || format('["{0}"]', inputs.teil)) }}   # gleichzeitig: ein Drittel der Wartezeit
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

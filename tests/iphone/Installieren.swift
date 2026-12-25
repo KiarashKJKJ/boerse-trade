@@ -14,7 +14,7 @@ final class Installieren: XCTestCase {
     lazy var bild: CGRect = (try? system.snapshot().frame) ?? CGRect(x: 0, y: 0, width: 440, height: 956)
     var nr = 20
 
-    struct Fund { let name: String; let mitte: CGPoint }
+    struct Fund { let name: String; let mitte: CGPoint; let aktiv: Bool }
 
     /// Etwas vom Programm auf dem Mac erledigen lassen (app_iphone.py): Es findet die Datei und löscht sie, wenn es fertig ist.
     func bitte(_ datei: String, _ inhalt: String = "") {
@@ -39,7 +39,7 @@ final class Installieren: XCTestCase {
         let wahl = NSCompoundPredicate(orPredicateWithSubpredicates: namen.map { NSPredicate(format: "label ==[c] %@ OR identifier ==[c] %@", $0, $0) })
         repeat {
             if let s = try? app.descendants(matching: .any).matching(wahl).firstMatch.snapshot(), s.frame.width > 0 {
-                return Fund(name: s.label, mitte: CGPoint(x: s.frame.midX, y: s.frame.midY))
+                return Fund(name: s.label, mitte: CGPoint(x: s.frame.midX, y: s.frame.midY), aktiv: s.isEnabled)
             }
             warte(1)
         } while Date() < ende
@@ -128,6 +128,30 @@ final class Installieren: XCTestCase {
         return nil
     }
 
+    /// „Hinzufügen“ antippen, bis es weg ist. Solange iOS Namen und Symbol noch lädt, ist der Knopf grau und tut nichts.
+    /// Auch hier ist nicht sicher, ab wo die Stellen zählen: erst wie angegeben tippen, und wenn der Knopf danach noch da ist, tiefer.
+    func fuegeHinzu() -> Bool {
+        let ende = Date().addingTimeInterval(360)
+        var getippt = 0
+        while Date() < ende, getippt < 6 {
+            guard let knopf = finde(["Hinzufügen", "Add"], in: safari, frist: getippt == 0 ? 60 : 12) else {
+                if getippt > 0 { return true }
+                break
+            }
+            if knopf.aktiv {
+                let y = knopf.mitte.y + (getippt % 2 == 0 ? 0 : menueOben)
+                antippen(CGPoint(x: knopf.mitte.x, y: y))
+                print("SCHRITT ✅ „\(knopf.name)“ angetippt bei \(Int(knopf.mitte.x)), \(Int(y))")
+                getippt += 1
+                warte(8)
+            }
+            warte(2)
+        }
+        print("SCHRITT ❌ Hinzufügen: \(getippt)-mal angetippt, fertig ist es nicht. Zu sehen ist:\n\(safari.debugDescription)")
+        foto("fehlt_hinzufuegen")
+        return false
+    }
+
     /// In Safari: Teilen, „Zum Home-Bildschirm“, „Hinzufügen“. Danach ist der Home-Bildschirm zu sehen.
     func zumHomeBildschirm() -> Bool {
         if finde(["Teilen", "ShareButton"], in: safari, frist: 2) == nil {
@@ -153,27 +177,23 @@ final class Installieren: XCTestCase {
             if finde(["Hinzufügen", "Add"], in: safari, frist: 45) != nil { break }
         }
         foto("hinzufuegen")
-        // Auch hier ist nicht sicher, ab wo die Stellen zählen: erst wie angegeben tippen, und wenn der Knopf noch da ist, tiefer
-        for versatz in [0, menueOben] {
-            guard let knopf = finde(["Hinzufügen", "Add"], in: safari, frist: versatz == 0 ? 60 : 15) else {
-                if versatz > 0 { break }   // weg, also hat es geklappt
-                print("SCHRITT ❌ Hinzufügen: nicht gefunden. Zu sehen ist:\n\(safari.debugDescription)")
-                foto("fehlt_hinzufuegen")
-                return fehlt("Hinzufügen")
-            }
-            antippen(CGPoint(x: knopf.mitte.x, y: knopf.mitte.y + versatz))
-            print("SCHRITT ✅ „\(knopf.name)“ angetippt bei \(Int(knopf.mitte.x)), \(Int(knopf.mitte.y + versatz))")
-            warte(10)
-        }
+        guard fuegeHinzu() else { return fehlt("Hinzufügen") }
         warte(5)
         foto("home")
         return true
     }
 
-    /// Wo die Symbole der App auf dem Home-Bildschirm liegen.
-    func symbole() -> [CGPoint] {
-        system.icons.matching(NSPredicate(format: "label ==[c] %@", "Signale")).allElementsBoundByIndex
-            .compactMap { try? $0.snapshot().frame }.filter { $0.width > 0 }.map { CGPoint(x: $0.midX, y: $0.midY) }
+    /// Wo die Symbole der App auf dem Home-Bildschirm liegen. Wartet etwas, bis es so viele sind.
+    func symbole(_ anzahl: Int) -> [CGPoint] {
+        let ende = Date().addingTimeInterval(45)
+        var da: [CGPoint] = []
+        repeat {
+            da = system.icons.matching(NSPredicate(format: "label ==[c] %@", "Signale")).allElementsBoundByIndex
+                .compactMap { try? $0.snapshot().frame }.filter { $0.width > 0 }.map { CGPoint(x: $0.midX, y: $0.midY) }
+            if da.count == anzahl { break }
+            warte(2)
+        } while Date() < ende
+        return da
     }
 
     /// Womit beginnt die App? „Passt!“ heißt: noch leer, aber den Code kennt sie schon. „Stand jetzt“ heißt: fertig eingerichtet.
@@ -291,6 +311,9 @@ final class Installieren: XCTestCase {
         if (feld(isin, in: app, frist: 3)?.value as? String) != long {   // damit die nächsten Schritte trotzdem etwas zeigen
             schreibe(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40) + long + "\n", inFeld: isin, app: app, erwartet: long)
         }
+        for _ in 1...3 where feld("Knock-out ($)", in: app, frist: 25) == nil {   // ist der Mac überlastet, kommt die Antwort zu spät, und die App bietet das an
+            if tippe("Noch einmal suchen", in: app, schritt: "Noch einmal suchen", frist: 3) { warte(5) }
+        }
         erwarte("138,87", inFeld: "Knock-out ($)", app: app)
         erwarte("50", inFeld: "Hebel (ungefähr)", app: app)
         foto("schein_gefunden")
@@ -398,36 +421,54 @@ final class Installieren: XCTestCase {
         foto("ende")
     }
 
+    /// Die frisch geöffnete App einrichten, samt Mitteilungen. Fragt iOS nicht, geht es ohne sie weiter.
+    func richteEin(_ app: XCUIApplication, _ welche: String) {
+        _ = tippe("Mitteilungen erlauben", in: app, schritt: "\(welche): „Mitteilungen erlauben“", frist: 120)
+        if !tippe("Erlauben", "Allow", in: system, schritt: "\(welche): iOS fragt", frist: 120) {
+            XCTFail("\(welche): iOS hat nicht gefragt")
+            _ = tippe("Später", in: app, schritt: "\(welche): ohne Mitteilungen weiter")
+        }
+        beginnt(app, mit: "Stand jetzt", "\(welche) ist eingerichtet")
+        erlaubt(app, "\(welche) darf Mitteilungen schicken")
+    }
+
+    /// „Mitteilungen einschalten“ steht nur auf der Startseite, solange iOS sie dieser App nicht erlaubt. „Fast geschafft“ heißt: erlaubt, aber Apple
+    /// hat sie noch nicht angemeldet. Im Simulator ist das normal.
+    func erlaubt(_ app: XCUIApplication, _ was: String) {
+        let karte = finde(["Mitteilungen einschalten", "Fast geschafft"], in: app, frist: 6)?.name ?? "keine Karte"
+        print("SCHRITT \(karte == "Mitteilungen einschalten" ? "❌" : "✅") \(was): „\(karte)“")
+        XCTAssertNotEqual(karte, "Mitteilungen einschalten", was)
+    }
+
     /// Wie bei allen, die die App schon haben: Sie liegt mit altem Symbol auf dem Home-Bildschirm und ist eingerichtet. Dann erscheint eine
     /// Fassung mit neuem Symbol, und die App wird noch einmal hinzugefügt. Zuletzt wird die alte gelöscht.
     func testNebenDerAltenApp() throws {
         continueAfterFailure = true
         let app = XCUIApplication(bundleIdentifier: "com.apple.webapp")
         oeffneLink()
-        guard zumHomeBildschirm(), let alt = symbole().first else { return XCTFail("Altes Symbol fehlt") }
+        guard zumHomeBildschirm(), let alt = symbole(1).first else { return XCTFail("Altes Symbol fehlt") }
         antippen(alt)
-        _ = tippe("Später", in: app, schritt: "Alte App einrichten", frist: 120)
-        beginnt(app, mit: "Stand jetzt", "Die alte App ist eingerichtet")
+        richteEin(app, "Die alte App")
         warte(3)
         app.terminate()
 
         bitte("fassung.neu")
         oeffneLink()
         guard zumHomeBildschirm() else { return }
-        let alle = symbole()
+        let alle = symbole(2)
         print("SCHRITT … Symbole der App auf dem Home-Bildschirm: \(alle.count)")
         guard let neu = alle.first(where: { hypot($0.x - alt.x, $0.y - alt.y) > 20 }) else { return XCTFail("Kein zweites Symbol") }
         antippen(neu)
         print("SCHRITT ✅ Neues Symbol öffnen: „Signale“ bei \(Int(neu.x)), \(Int(neu.y))")
         beginnt(app, mit: "Passt!", "Die neue App ist leer und kennt den Code")
         foto("neue_app")
-        _ = tippe("Später", in: app, schritt: "Neue App einrichten")
-        beginnt(app, mit: "Stand jetzt", "Die neue App ist eingerichtet")
+        richteEin(app, "Die neue App")
         warte(3)
         app.terminate()
         warte(2)
         antippen(alt)
         beginnt(app, mit: "Stand jetzt", "Die alte App ist noch eingerichtet")
+        erlaubt(app, "Die alte App darf weiter Mitteilungen schicken")
         app.terminate()
         warte(5)
         foto("beide")
@@ -443,11 +484,12 @@ final class Installieren: XCTestCase {
             antippen(ja.mitte)
             print("SCHRITT ✅ „\(ja.name)“ angetippt")
         }
-        let uebrig = symbole()
+        let uebrig = symbole(1)
         print("SCHRITT \(uebrig.count == 1 ? "✅" : "❌") Symbole nach dem Löschen: \(uebrig.count)")
         XCTAssertEqual(uebrig.count, 1)
         antippen(uebrig.last ?? neu)
         beginnt(app, mit: "Stand jetzt", "Die neue App ist auch ohne die alte noch eingerichtet")
+        erlaubt(app, "Die neue App darf auch ohne die alte Mitteilungen schicken")
         foto("nur_noch_neu")
     }
 }

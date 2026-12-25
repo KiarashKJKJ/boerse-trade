@@ -158,7 +158,7 @@ def fahrt_zeigen(nachbau) -> None:
 def nachsehen(kennung: str, seit: float) -> None:
     """Etwas ging schief: War der Mac überlastet, ist im Simulator etwas abgestürzt, und was weiß iOS über die Frage nach den Mitteilungen?"""
     frage = 'process == "webpushd" OR (process == "SpringBoard" AND (eventMessage CONTAINS[c] "webapp" OR eventMessage CONTAINS[c] "authorization"))'
-    for was, befehl in (("Mac", ["sh", "-c", "uptime; memory_pressure -Q; ps -Ao pcpu,pmem,comm -r | head -9"]),
+    for was, befehl in (("Mac", ["sh", "-c", "uptime; memory_pressure -Q; df -h /System/Volumes/Data; ps -Ao time,pcpu,comm | sort -t: -k1,1nr -k2,2nr | head -16"]),
                         ("iOS", ["xcrun", "simctl", "spawn", kennung, "log", "show", "--last", "8m", "--style", "compact", "--predicate", frage])):
         try:
             r = subprocess.run(befehl, capture_output=True, text=True, errors="replace", timeout=150)
