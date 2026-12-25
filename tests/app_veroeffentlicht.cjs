@@ -78,21 +78,22 @@ async function bis(tun, sekunden) {
     pruefe("Das System beantwortet eine Frage aus der App", da, seit(t));
     await blatt.getByRole("button", { name: "Schließen" }).click();
     await oeffne("mehr");
-    pruefe("Live-Kurse von Yahoo", await bis(async () => (await s.locator("dd").allInnerTexts()).some((x) => x.includes("verbunden")), 40), seit(t));
-    const aktien = await s.evaluate(async () => { const x = await Speicher.wert("stand"); return { aktien: x.w.map((w) => w.s), handys: x.d.length }; });
+    const aktien = await s.evaluate(async () => { const x = await Speicher.wert("stand"); return { aktien: x.w.map((w) => w.s), handys: x.d.length, handel: x.ph !== "zu" }; });
+    if (aktien.handel) pruefe("Live-Kurse von Yahoo", await bis(async () => (await s.locator("dd").allInnerTexts()).some((x) => x.includes("verbunden")), 40), seit(t));
+    else console.log("In New York handelt gerade niemand (früh am Morgen oder Feiertag): Die Charts zeigen die letzten Kerzen, live läuft nichts");
     console.log("Angemeldete Handys: " + aktien.handys);
     await oeffne("aktie=" + aktien.aktien[0]);
-    const lebt = () => bis(async () => (await s.locator(".chartkarte .chart:visible .chart-zeile").first().innerText()).startsWith("Live"), 45);
-    pruefe("Eigener Kerzen-Chart läuft live mit", await lebt(), aktien.aktien[0]);
+    const lebt = () => bis(async () => (aktien.handel ? /^Live/ : /Schluss\s*\d/).test(await s.locator(".chartkarte .chart:visible .chart-zeile").first().innerText()), 45);
+    pruefe(aktien.handel ? "Eigener Kerzen-Chart läuft live mit" : "Eigener Kerzen-Chart ist da", await lebt(), aktien.aktien[0]);
     if (!(await s.locator(".takte").count())) console.log("Das laufende System schickt noch keine anderen Kerzenlängen (das kann erst der nächste Lauf)");
     else for (const [name, wort] of [["1 Min", "1-Minuten"], ["15 Min", "15-Minuten"], ["1 Std", "Stunden"], ["1 Tag", "Tages"]]) {
       t = Date.now();
       await s.locator(".takte").getByRole("button", { name, exact: true }).click();
       const da = await bis(async () => (await s.locator(".chartkarte .chart:visible").first().getAttribute("aria-label")).includes(` ${wort}-Kerzen von `), 25), nach = seit(t), live = da && await lebt();
       const kerzen = da ? await s.locator(".chartkarte .chart:visible").first().evaluate((e) => [...e.querySelectorAll("path[class^=docht]")].reduce((n, p) => n + p.getAttribute("d").split("M").length - 1, 0)) : 0;
-      pruefe(`Großer Chart: ${name}`, live && kerzen >= 60, `${kerzen} Kerzen nach ${nach}${live ? "" : ", läuft nicht live"}`);
+      pruefe(`Großer Chart: ${name}`, live && kerzen >= 60, `${kerzen} Kerzen nach ${nach}${live || !aktien.handel ? "" : ", läuft nicht live"}`);
     }
-    pruefe("Fokus und das Formular für den eigenen Schein sind da", await s.locator(".merker").isVisible() && await s.locator(".schein").isVisible());
+    pruefe("Fokus und das Formular für den eigenen Schein sind da", await s.locator("button.merker[aria-pressed]").isVisible() && await s.locator(".schein").isVisible());
     t = Date.now(); // ein öffentliches Beispiel von HSBC, dasselbe wie in quellentest.py. Eingetragen wird nichts
     await s.getByLabel("ISIN aus Trade Republic").fill("DE000HS4ZUK6");
     const antwort = s.locator(".schein .fund .text"), gefunden = await antwort.waitFor({ timeout: 26000 }).then(() => antwort.innerText(), () => "");
@@ -106,6 +107,22 @@ async function bis(tun, sekunden) {
   const termine = await bis(() => s.evaluate(async () => { const k = await Speicher.wert("kalender"); return k && { anzahl: k.k.length, bis: k.bis, alter: Math.round(Date.now() / 1000 - k.t) }; }), 6);
   if (termine) pruefe("Kalender mit Terminen", await bis(async () => (await s.locator(".tage button").count()) > 0 && (await s.locator(".termine .zeile").count()) > 0, 6), `${termine.anzahl} bis ${termine.bis}, ${(termine.alter / 3600).toFixed(1)} Stunden alt`);
   else console.log("Kalender: noch keine Termine da, das System legt sie erst hin");
+  // Was neben den Terminen liegt: ISIN (Knopf zu Trade Republic), gewöhnliche Tagesbewegung („Was wäre wenn?“) und die Sprünge nach Zahlen. Ins Protokoll kommen nur Anzahlen
+  const neben = await s.evaluate(async () => { const { q = {}, i = {}, m = {} } = (await Speicher.wert("kalender")) || {}; return { q, i: Object.keys(i).length, m: Object.keys(m).length }; }), mitSprung = Object.keys(neben.q);
+  if (!mitSprung.length) console.log("Sprünge nach Zahlen: noch keine da, das System legt sie erst hin");
+  else {
+    const je = Object.values(neben.q).map((zeilen) => zeilen.length);
+    pruefe("ISIN, gewöhnlicher Tag und Sprünge nach Zahlen sind dabei", neben.i && neben.m && Math.min(...je) > 0, `zu ${neben.i}, ${neben.m} und ${je.length} Aktien, je ${Math.min(...je)} bis ${Math.max(...je)} Berichte`);
+    // Zwei Kursstürze standen in jeder Zeitung: Meta −11,3 % am 30.10.2025, Netflix −10,1 % am 22.10.2025, jeweils am Tag nach den Zahlen
+    const bekannt = [["META", "2025-10-29", -113], ["NFLX", "2025-10-21", -101]].map(([a, tag, soll]) => [neben.q[a]?.find((z) => z[0] === tag), soll]).filter(([z]) => z);
+    if (bekannt.length) pruefe("Die Sprünge stimmen mit dem überein, was in der Zeitung stand", bekannt.every(([z, soll]) => z[1] === "n" && Math.abs(z[5] - soll) <= 4), `${bekannt.length} von 2 nachgesehen`);
+    await s.getByRole("button", { name: "Zahlen", exact: true }).click();
+    const klappe = s.locator(".termine details.klappe").first();
+    await klappe.locator("summary").click().catch(() => {});
+    pruefe("Im Kalender klappen sie auf", await bis(async () => (await klappe.locator(".sprung-chart button").count()) > 0 && /Hebel|Schein/.test(await klappe.locator(".urteil").innerText()), 6));
+    await oeffne("aktie=" + mitSprung[0]);
+    pruefe(`Auf der Seite der Aktie: Knopf zu Trade Republic${wach ? " und „Was wäre wenn?“" : ""}`, await bis(async () => /traderepublic\.com\/instrument\/[A-Z]{2}\w{10}$/.test(await s.locator(".griffe a").getAttribute("href")) && (!wach || await s.locator(".wenn .schieber").isVisible()), 8));
+  }
   const bereich = await s.evaluate(async () => (await navigator.serviceWorker?.getRegistration())?.scope || "");
   pruefe("Hintergrund-Teil für Mitteilungen eingerichtet", bereich === adresse, bereich);
   // Ein einzelner Relay darf ausfallen, dafür gibt es mehrere
