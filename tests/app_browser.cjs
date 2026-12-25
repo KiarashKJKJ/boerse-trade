@@ -95,11 +95,11 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     pruefe("Fadenkreuz zeigt die Kerze unter dem Finger", (await s.locator(".chart-zeile").innerText()) !== werte && await s.locator(".kreuz").getAttribute("visibility") === "visible");
     await bild(s, "fadenkreuz");
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    // iOS 26 rechnet die App nach dem Öffnen manchmal um den oberen Rand zu kurz: Licht, Leiste und Blatt gehen deshalb unten weiter
+    // iOS 26 rechnet die App nach dem Öffnen manchmal um den oberen Rand zu kurz: Licht, Leiste und Blatt gehen deshalb unten mindestens so weit weiter
     await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 62, topMax: 62, bottom: 34, bottomMax: 34 } });
     const rest = await s.evaluate(() => [parseFloat(getComputedStyle(document.body, "::before").height) - innerHeight, -parseFloat(getComputedStyle(document.getElementById("leiste"), "::before").bottom),
-      Number(getComputedStyle(document.getElementById("blatt")).boxShadow.match(/rgb\(10, 15, 17\) 0px (\d+)px/)?.[1])]);
-    pruefe("Unten hört das Licht nicht auf, auch wenn das iPhone die App zu kurz rechnet", rest.every((x) => Math.abs(x - 96) < 1), rest.join(" / "));
+      Number(getComputedStyle(document.getElementById("blatt")).boxShadow.match(/rgb\(10, 15, 17\) 0px ([\d.]+)px/)?.[1])]);
+    pruefe("Unten hört das Licht nicht auf, auch wenn das iPhone die App zu kurz rechnet", rest.every((x) => x >= 96), rest.join(" / "));
     await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
   }
   await s.getByRole("button", { name: "Zurück" }).click();
