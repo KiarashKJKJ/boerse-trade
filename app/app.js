@@ -22,6 +22,9 @@ const ANDROID = !APPLE && /Android/.test(navigator.userAgent), HANDY = APPLE || 
 const SPAM_TIPP = "Steht bei einer Mitteilung „Möglicherweise Spam“? Das ist der Filter von Chrome. Tippe dort auf „Benachrichtigung anzeigen“ und dann auf „Immer zulassen“. Sonst schaltet Chrome sie irgendwann ganz ab.";
 // Der Link ging in einem Messenger auf (dort lässt sich nichts installieren) oder auf dem iPhone in Chrome (das gibt der neuen App den Code nicht mit)
 const FREMD = APPLE ? !/Safari/.test(navigator.userAgent) || /(?:Cr|Fx|Edgi)OS/i.test(navigator.userAgent) : /; wv\)/.test(navigator.userAgent);
+// Die drei Punkte von Safari gibt es seit iOS 27 nicht mehr: „Teilen“ steckt jetzt hinter den drei Strichen. Als iOS-Nummer meldet Safari seit
+// iOS 26 immer 18, auf seine eigene Nummer ist Verlass.
+const PUNKTE = Number(/Version\/(\d+)/.exec(navigator.userAgent)?.[1]) < 27;
 const NYSE = new Set(["ORCL", "LLY", "JPM", "DIS"]);
 const MAERKTE = [["S&P", null, "SPY"], ["Nasdaq", null, "QQQ"]]; // ETFs auf die Indizes: kommen auch vor der Börse live
 const ZEITEN = "Mo–Fr von 6:30 bis 22:20 Uhr";
@@ -898,7 +901,7 @@ function ansichtInstallieren() {
       el("button", { class: "knopf haupt", onclick: () => z.installieren.prompt() }, "App installieren"), weiter);
   }
   const schritte = APPLE ? [
-    ["teilen", "Tippe unten rechts auf ••• und dann auf „Teilen“. Siehst du unten schon dieses Zeichen, tippe direkt darauf."],
+    ["teilen", `Tippe unten ${PUNKTE ? "rechts auf •••" : "in der Adressleiste ganz links auf ≡"} und dann auf „Teilen“. Siehst du unten schon dieses Zeichen, tippe direkt darauf.`],
     ["dazu", "Wähle „Zum Home-Bildschirm“. Nicht zu sehen? Wisch das Menü nach oben oder tippe auf „Mehr“."],
     ["haken", "Tippe oben auf „Hinzufügen“. „Als Web-App öffnen“ muss an sein."],
     ["glocke", "Öffne ab jetzt immer das neue Symbol „Signale“ auf deinem Home-Bildschirm."],

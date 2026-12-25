@@ -84,10 +84,54 @@ final class Installieren: XCTestCase {
         foto("safari")
     }
 
+    /// Alle Knöpfe eines Programms, so wie sie gerade dastehen.
+    func knoepfe(in app: XCUIApplication) -> [XCUIElementSnapshot] {
+        func sammle(_ s: XCUIElementSnapshot) -> [XCUIElementSnapshot] { (s.elementType == .button ? [s] : []) + s.children.flatMap(sammle) }
+        guard let alles = try? app.snapshot() else { return [] }
+        return sammle(alles)
+    }
+
+    /// Das Menü mit „Teilen“: bis iOS 26 die drei Punkte rechts unten, seit iOS 27 die drei Striche links in der Adressleiste.
+    /// Ist beides nicht zu finden, hilft langes Drücken auf die Adresse.
+    func menueOeffnen() {
+        let ende = Date().addingTimeInterval(40)
+        var unten: [XCUIElementSnapshot] = []
+        repeat {
+            unten = knoepfe(in: safari).filter { $0.frame.midY > bild.height * 0.8 && $0.frame.width > 0 }
+            let punkte = unten.first { $0.identifier == "MoreMenuButton" || ["Weitere", "More"].contains($0.label) }
+            let striche = unten.first { ($0.label + $0.identifier).range(of: "men[uü]", options: [.regularExpression, .caseInsensitive]) != nil }
+            if let knopf = punkte ?? striche {
+                antippen(CGPoint(x: knopf.frame.midX, y: knopf.frame.midY))
+                print("SCHRITT ✅ Menü von Safari: „\(knopf.label)“ (\(knopf.identifier)) bei \(Int(knopf.frame.midX)), \(Int(knopf.frame.midY))")
+                return
+            }
+            warte(1)
+        } while Date() < ende
+        let da = unten.map { "„\($0.label)“ (\($0.identifier)) bei \(Int($0.frame.midX)), \(Int($0.frame.midY))" }
+        print("SCHRITT … Menü von Safari nicht gefunden, unten steht nur: \(da.joined(separator: ", ")). Langes Drücken auf die Adresse")
+        system.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bild.midX, dy: bild.height - 58)).press(forDuration: 1.2)
+    }
+
+    /// „Zum Home-Bildschirm“ im Teilen-Menü. Dafür wird das Menü aufgezogen, weitergeschoben und nötigenfalls „Mehr anzeigen“ angetippt.
+    func eintrag() -> Fund? {
+        for _ in 1...6 {
+            wischeHoch()
+            warte(6)
+            if let fund = finde(["Zum Home-Bildschirm", "Add to Home Screen"], in: safari, frist: 15) {
+                if fund.mitte.y + menueOben < bild.height - 40 { return fund }   // sonst steht es noch unter dem Rand
+            } else if let mehr = finde(["Mehr anzeigen", "View More"], in: safari, frist: 1) {
+                antippen(CGPoint(x: mehr.mitte.x, y: mehr.mitte.y + menueOben))
+                print("SCHRITT … „\(mehr.name)“ angetippt")
+                warte(4)
+            }
+        }
+        return nil
+    }
+
     /// In Safari: Teilen, „Zum Home-Bildschirm“, „Hinzufügen“. Danach ist der Home-Bildschirm zu sehen.
     func zumHomeBildschirm() -> Bool {
         if finde(["Teilen", "ShareButton"], in: safari, frist: 2) == nil {
-            guard tippe("Weitere", "MoreMenuButton", "More", in: safari, schritt: "Drei Punkte") else { return fehlt("Menü") }
+            menueOeffnen()
             warte(4)
             foto("menue")
         }
@@ -96,20 +140,18 @@ final class Installieren: XCTestCase {
         _ = finde(["Kopieren", "Copy"], in: safari, frist: 240)
         warte(8)
         foto("teilen")
-        var gefunden: Fund?
-        for _ in 1...5 where gefunden == nil {
-            wischeHoch()
-            warte(6)
-            gefunden = finde(["Zum Home-Bildschirm", "Add to Home Screen"], in: safari, frist: 15)
-        }
+        let gefunden = eintrag()
         foto("teilen_ganz")
         guard let ziel = gefunden else {
             print("SCHRITT ❌ Zum Home-Bildschirm: nicht gefunden. Zu sehen ist:\n\(safari.debugDescription)")
             return fehlt("Zum Home-Bildschirm")
         }
-        antippen(CGPoint(x: ziel.mitte.x, y: ziel.mitte.y + menueOben))
-        print("SCHRITT ✅ „\(ziel.name)“ angetippt")
-        warte(25)
+        for versatz in [menueOben, 0] {
+            antippen(CGPoint(x: ziel.mitte.x, y: ziel.mitte.y + versatz))
+            print("SCHRITT ✅ „\(ziel.name)“ angetippt bei \(Int(ziel.mitte.x)), \(Int(ziel.mitte.y + versatz))")
+            warte(25)
+            if finde(["Hinzufügen", "Add"], in: safari, frist: 45) != nil { break }
+        }
         foto("hinzufuegen")
         // Auch hier ist nicht sicher, ab wo die Stellen zählen: erst wie angegeben tippen, und wenn der Knopf noch da ist, tiefer
         for versatz in [0, menueOben] {
@@ -277,6 +319,19 @@ final class Installieren: XCTestCase {
         foto("stern")
     }
 
+    /// Kam die Frage von iOS nicht? Dann rät die App, sie ganz zu schließen und neu zu öffnen. Hilft das?
+    func nochEinmalFragen(in app: XCUIApplication) -> Bool {
+        app.terminate()
+        warte(3)
+        guard tippe("Signale", in: system, schritt: "App neu öffnen"),
+              tippe("Mitteilungen einschalten", in: app, schritt: "Karte auf der Startseite", frist: 90) else { return false }
+        warte(4)
+        guard tippe("Mitteilungen erlauben", "Noch einmal versuchen", in: app, schritt: "Mitteilungen noch einmal erlauben") else { return false }
+        warte(5)
+        foto("frage_neu")
+        return tippe("Erlauben", "Allow", in: system, schritt: "Erlauben nach dem Neustart der App", frist: 90)
+    }
+
     func testAufDenHomeBildschirm() throws {
         continueAfterFailure = true
         oeffneLink()
@@ -313,9 +368,9 @@ final class Installieren: XCTestCase {
         guard tippe("Mitteilungen erlauben", in: app, schritt: "Mitteilungen erlauben") else { return XCTFail("Mitteilungen") }
         warte(5)
         foto("frage")
-        if !tippe("Erlauben", "Allow", in: system, schritt: "Erlauben", frist: 150) {
+        if !tippe("Erlauben", "Allow", in: system, schritt: "Erlauben", frist: 120) {
             XCTFail("iOS hat nicht gefragt")
-            _ = tippe("Später", in: app, schritt: "Später")   // die übrigen Schritte sollen trotzdem etwas zeigen
+            if !nochEinmalFragen(in: app) { _ = tippe("Zur App", "Später", in: app, schritt: "Ohne Mitteilungen weiter") }   // die übrigen Schritte sollen trotzdem etwas zeigen
         }
         warte(12)
         foto("danach")

@@ -20,11 +20,11 @@ on:
         type: boolean
         default: false
       iphone:
-        description: "Auch im iPhone-Simulator prüfen (dauert etwa 20 Minuten)?"
+        description: "Stattdessen nur im iPhone-Simulator prüfen (dauert 20 bis 60 Minuten)?"
         type: boolean
         default: false
       android:
-        description: "Auch auf echtem Android prüfen (Emulator, dauert etwa 10 Minuten)?"
+        description: "Stattdessen nur auf echtem Android prüfen (Emulator, dauert etwa 10 Minuten)?"
         type: boolean
         default: false
       dauer:
@@ -32,9 +32,9 @@ on:
         type: boolean
         default: false
       mac:
-        description: "Auf welchem Mac? Ist eine Sorte gerade überall belegt, bricht GitHub nach 15 Minuten ab"
+        description: "Auf welchem Mac? xcode-27 hat das iPhone 18 mit iOS 27. Ist eine Sorte gerade überall belegt, bricht GitHub nach 15 Minuten ab"
         type: choice
-        options: [macos-15-intel, macos-15, macos-26]
+        options: [macos-15-intel, macos-15, macos-26-intel, macos-26, xcode-27]
         default: macos-15-intel
 
 permissions:
@@ -65,7 +65,7 @@ jobs:
   tests:
     name: Alle Tests
     needs: geprueft
-    if: needs.geprueft.outputs.schon != 'true' || inputs.bilder || inputs.iphone || inputs.dauer
+    if: needs.geprueft.outputs.schon != 'true' || inputs.bilder || inputs.dauer
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -80,7 +80,7 @@ jobs:
   browser:
     name: App im Browser (${{ matrix.browser }})
     needs: geprueft
-    if: needs.geprueft.outputs.schon != 'true' || inputs.bilder || inputs.iphone || inputs.dauer
+    if: needs.geprueft.outputs.schon != 'true' || inputs.bilder || inputs.dauer
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
@@ -131,7 +131,7 @@ jobs:
   echt:
     name: Mit echtem Push und echten Kursen
     needs: geprueft
-    if: needs.geprueft.outputs.schon != 'true' || inputs.bilder || inputs.iphone
+    if: needs.geprueft.outputs.schon != 'true' || inputs.bilder
     runs-on: ubuntu-latest
     timeout-minutes: 12
     continue-on-error: true
@@ -184,7 +184,7 @@ jobs:
         run: echo "127.0.0.1 signale.example.com" | sudo tee -a /etc/hosts
       - run: mkdir bilder && python -u tests/app_iphone.py bilder --teil=${{ matrix.teil }}
       - name: Bilder ins Protokoll
-        if: always() && inputs.bilder
+        if: always()
         run: python tests/bilder_protokoll.py bilder
       - uses: actions/upload-artifact@v7
         if: always()
@@ -220,9 +220,9 @@ jobs:
     name: App bauen
     needs: [geprueft, tests, browser]
     # Nie ungeprüft: Die Tests sind gerade eben oder schon früher bestanden. Ohne !cancelled() würde GitHub alles überspringen,
-    # was auf die dann ausgelassenen Tests folgt (auch die beiden nächsten Jobs).
+    # was auf die dann ausgelassenen Tests folgt (auch die beiden nächsten Jobs). Ein Lauf nur für iPhone oder Android veröffentlicht nichts.
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' &&
+      !cancelled() && github.ref == 'refs/heads/main' && !inputs.iphone && !inputs.android &&
       (needs.geprueft.outputs.schon == 'true' || (needs.tests.result == 'success' && needs.browser.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 10

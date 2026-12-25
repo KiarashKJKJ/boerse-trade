@@ -355,10 +355,10 @@ Der Code steckt schon darin, niemand muss ihn abtippen.
 Beispiel mit WhatsApp. Er geht auf iPhone und Android, und auch hier steckt der Code schon darin. Wer den Link hat, kann alle
 Signale mitlesen, also gib ihn nur Leuten, die das dürfen.
 
-**Auf dem iPhone:** den Link in **Safari** öffnen → **•••** → **Teilen** → **Zum Home-Bildschirm** → **Hinzufügen**. Dann das
-neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Fragt die App trotzdem nach einem Code: im Browser auf „Code
-kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer nur die Adresse öffnet, gibt den Code einmal ein: Das ist
-**der geheime Name deines ntfy-Themas** (Secret `NTFY_THEMA`).
+**Auf dem iPhone:** den Link in **Safari** öffnen → **≡** links in der Adressleiste (vor iOS 27: **•••** rechts daneben) →
+**Teilen** → **Zum Home-Bildschirm** → **Hinzufügen**. Dann das neue Symbol „Signale“ öffnen und Mitteilungen erlauben.
+Fragt die App trotzdem nach einem Code: im Browser auf „Code kopieren“ tippen, in der App auf „Kopierten Code einfügen“. Wer
+nur die Adresse öffnet, gibt den Code einmal ein: Das ist **der geheime Name deines ntfy-Themas** (Secret `NTFY_THEMA`).
 
 **Auf Android:** den Link in **Chrome** öffnen → **App installieren** (oder die drei Punkte → **Zum Startbildschirm hinzufügen** →
 **Installieren**). Dann das neue Symbol „Signale“ öffnen und Mitteilungen erlauben. Der Code ist schon da. Manchmal fragt das Handy

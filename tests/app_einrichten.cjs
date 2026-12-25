@@ -17,6 +17,12 @@ let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
   await s0.goto(u.adresse);
   await s0.getByRole("heading", { name: "Hol dir die App" }).waitFor();
   pruefe("Anleitung für den Home-Bildschirm", (await s0.locator(".schritte li").count()) === 4);
+  const s27 = await seite("dark", { standalone: false, push: false, browser: GERAET.userAgent.replace("Version/26", "Version/27") });
+  await s27.goto(u.adresse);
+  const erste = (s) => s.locator(".schritte li").first().innerText(), [neu, alt] = [await erste(s27), await erste(s0)];
+  pruefe("Sie nennt den Knopf, den Safari wirklich hat: ab iOS 27 ≡, davor •••", neu.includes("≡") && !neu.includes("•••") && alt.includes("•••") && !alt.includes("≡"), `${neu} / ${alt}`);
+  await bild(s27, "installieren_ios27");
+  await s27.context().close();
   await bild(s0, "installieren_hell");
   // … über den Link mit Code: Das Symbol auf dem Home-Bildschirm nimmt ihn mit
   await s0.goto("about:blank");
