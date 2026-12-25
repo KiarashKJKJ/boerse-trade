@@ -120,7 +120,7 @@ async function aufbau(art, bilder, daten = "") {
     await k.addInitScript(attrappen, wahl);
     await k.route(/tradingview\.com/, (r) => r.fulfill({ contentType: "text/html", body: "<body style='margin:0;background:#888'>TradingView (im Test nicht geladen)" }));
     const s = await k.newPage();
-    s.setDefaultTimeout(9000);
+    s.setDefaultTimeout(15000);
     s.on("pageerror", (e) => fehler.push(String(e)));
     s.on("console", (m) => { if (m.type() === "error" && !m.text().includes("incognito mode")) fehler.push(m.text()); }); // Testfenster sind „inkognito“, dort gibt es kein Push
     return s;

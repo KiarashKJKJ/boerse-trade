@@ -87,7 +87,7 @@ jobs:
     needs: geprueft
     if: needs.geprueft.outputs.schon != 'true' || inputs.bilder || inputs.dauer
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -100,24 +100,17 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: bash werkzeuge/browser_holen.sh ${{ matrix.browser }}
-      - name: Im Browser durchspielen (alle Teile gleichzeitig)
+      - name: Im Browser durchspielen (höchstens drei Teile gleichzeitig, mehr schafft der Rechner mit WebKit nicht)
+        env:
+          BROWSER: ${{ matrix.browser }}
+          TEILE: browser einrichten kauf kalender start woche
         run: |
           mkdir bilder
-          node tests/app_einrichten.cjs ${{ matrix.browser }} bilder > einrichten.txt 2>&1 & eins=$!
-          node tests/app_browser.cjs ${{ matrix.browser }} bilder > danach.txt 2>&1 & zwei=$!
-          node tests/app_kalender.cjs ${{ matrix.browser }} bilder > kalender.txt 2>&1 & drei=$!
-          node tests/app_kauf.cjs ${{ matrix.browser }} bilder > kauf.txt 2>&1 & vier=$!
-          node tests/app_woche.cjs ${{ matrix.browser }} bilder > woche.txt 2>&1 & fuenf=$!
-          node tests/app_start.cjs ${{ matrix.browser }} bilder > start.txt 2>&1 & sechs=$!
-          schlecht=0
-          wait "$eins" || schlecht=1
-          wait "$zwei" || schlecht=1
-          wait "$drei" || schlecht=1
-          wait "$vier" || schlecht=1
-          wait "$fuenf" || schlecht=1
-          wait "$sechs" || schlecht=1
-          cat einrichten.txt danach.txt kalender.txt kauf.txt woche.txt start.txt
-          exit "$schlecht"
+          probe() { node "tests/app_$1.cjs" "$BROWSER" bilder > "$1.txt" 2>&1 || touch "$1.rot"; }
+          export -f probe
+          xargs -n 1 -P 3 bash -c 'probe "$1"' _ <<< "$TEILE"
+          for teil in $TEILE; do echo "--- $teil"; cat "$teil.txt"; done
+          if compgen -G '*.rot'; then exit 1; fi
       - name: Dauerprobe (dreimal gleichzeitig, einmal davon mit Ausfällen)
         if: always() && inputs.dauer
         run: |

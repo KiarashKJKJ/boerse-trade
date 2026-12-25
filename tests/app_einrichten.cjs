@@ -87,7 +87,7 @@ let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
   pruefe("Android: „App installieren“ ist nur ein Tipp", await sa.evaluate(() => window.gefragt === true));
   await bild(sa, "android_knopf");
   const eigene = await sa.context().newPage(); // vom Startbildschirm geöffnet
-  eigene.setDefaultTimeout(9000);
+  eigene.setDefaultTimeout(15000);
   await eigene.addInitScript(attrappen, { standalone: true, push: true });
   if (art === "chromium") await eigene.addInitScript(() => Object.defineProperty(Notification, "permission", { get: () => (window.schonGefragt ? "granted" : "default") }));
   await eigene.goto(u.adresse);
@@ -152,7 +152,7 @@ let abbruch = () => {}; // zeigt bei einem Abbruch, wie weit es gekommen ist
     await sw.clock.resume();
     await sw.context().addInitScript(() => { window.schonErlaubt = true; });
     const wieder = await sw.context().newPage(), vorher = u.pushes.length;
-    wieder.setDefaultTimeout(9000);
+    wieder.setDefaultTimeout(15000);
     await wieder.goto(u.adresse);
     await wieder.locator(".meldung").first().waitFor();
     await u.naechsterPush(vorher).catch(() => {});
