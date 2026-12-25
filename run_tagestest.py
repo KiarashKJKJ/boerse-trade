@@ -4,6 +4,7 @@
     python run_tagestest.py            # deine Einstellungen und einzelne Änderungen daran, mit Kursen in 5-Minuten-Kerzen
                                        # (etwa 60 Tage), Stundenkerzen (etwa 2 Jahre) und 1-Minuten-Kerzen (4 Wochen)
     python run_tagestest.py --suche    # alle Einstellungen gegeneinander: Was hilft über 2 Jahre UND in den letzten 60 Tagen?
+    python run_tagestest.py --waechter # ab wann der Gewinn-Wächter klingeln sollte (1-Minuten-Kerzen, 4 Wochen)
 
 Es gelten dieselben Regeln wie live (config.yaml): Ausbruch aus der Eröffnungsspanne, Tagesdurchschnitt, Trend, Markt,
 Volumen, höchstens ein Trade pro Aktie und Tag, 50 € mit hohem Hebel, Verkauf spätestens 45 Minuten vor Börsenschluss.
@@ -398,9 +399,83 @@ def suche(tests: dict[int, Tagestest], live: Regeln) -> None:
     zeigen("In allen drei Spalten am besten (schlechteste Spalte zählt):", lambda w: min(x["je_trade"] for x in w))
 
 
+# ---------------------------------------------------------------- Gewinn-Wächter: Wann soll er klingeln?
+def pfad(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray) -> np.ndarray:
+    """Vier Kurse je Kerze in der wahrscheinlichsten Reihenfolge: Steigt sie, kommt erst das Tief und dann das Hoch, sonst umgekehrt."""
+    steigt = c >= o
+    return np.stack([o, np.where(steigt, l, h), np.where(steigt, h, l), c], axis=1).ravel()
+
+
+def klingelt(r: np.ndarray, ab: float, weg: float, neu: float) -> list[int]:
+    """Wo der Wächter klingelt. r: Gewinn im Verlauf (0,5 = +50 %) · ab: so hoch muss der Gewinn schon gewesen sein · weg: dieser Teil davon ist
+    wieder verloren · neu: So viel höher als beim letzten Klingeln muss er danach steigen, bevor er noch einmal klingelt."""
+    hoch, stellen, grenze, i = np.maximum.accumulate(r), [], ab, 0
+    while True:
+        an = (hoch[i:] >= grenze) & (r[i:] <= hoch[i:] * (1 - weg))
+        j = int(np.argmax(an))
+        if not an[j]:
+            return stellen
+        i += j
+        stellen.append(i)
+        grenze = hoch[i] + neu
+
+
+def waechter_messen(test: Tagestest) -> None:
+    """Alle 15 Minuten ein gedachter Kauf je Aktie, Long und Short, mit dem Hebel, den auch ein Kaufsignal nähme. Zeigt nur Anteile und Durchschnitte."""
+    k, cfg = test.k, test.cfg
+    spread, wege = float(cfg["live"]["zock"]["spread"]), []
+    for t, s in np.ndindex(len(k.tage), len(k.symbole)):
+        ende = int(k.dauer[t]) - 1
+        if np.isnan(test.atr[t, s]) or np.isnan(k.c[t, s, 0]):
+            continue
+        for ab in range(15, ende - 75, 15):
+            kauf = float(k.o[t, s, ab])
+            h = zock_position("LONG", kauf, float(test.atr[t, s]), cfg)[0].hebel
+            kurse = pfad(*(x[t, s, ab:ende] for x in (k.o, k.h, k.l, k.c)))
+            for vz in (1, -1):
+                r = h * vz * (kurse / kauf - 1)
+                aus = np.flatnonzero(r <= -1)
+                r = np.r_[r[:aus[0]], -1.0] if aus.size else r
+                wege.append((h, np.maximum(-1.0, r - spread)))
+    print(f"\n===== GEWINN-WÄCHTER: {len(wege)} gedachte Käufe an {len(k.tage)} Tagen, je 50 €, gehalten bis kurz vor Börsenschluss =====")
+    hoechste = np.array([r.max() for _, r in wege])
+    print("So viele waren irgendwann im Plus mit mindestens " + ", ".join(f"{g} %: {np.mean(hoechste >= g / 100):.0%}" for g in (20, 30, 40, 50, 75, 100, 150)))
+    print(f"Am Ende im Schnitt {50 * np.mean([r[-1] for _, r in wege]):+.2f} € je Kauf, Knock-out bei {np.mean([r[-1] == -1 for _, r in wege]):.0%}")
+    print(f"\n{'ab':>4} {'weg':>4} {'neu':>4} | {'klingelt':>8} {'je Kauf':>7} {'9 von 10':>8} {'Minuten':>7} | {'Gewinn da':>9} {'1 Min später':>12} | {'neues Hoch':>10} "
+          f"{'fast alles weg':>14} {'keins':>6} | {'verkauft':>9} {'gehalten':>9}")
+    for ab, weg, neu in itertools.product((0.2, 0.3, 0.4, 0.5), (0.25, 1 / 3, 0.4, 0.5), (0.1, 0.25)):
+        je, minuten, da, spaeter, danach, verkauft, gehalten = [], [], [], [], [], [], []
+        for _, r in wege:
+            if not (an := klingelt(r, ab, weg, neu)):
+                continue
+            i = an[0]
+            hoch = r[:i + 1].max()
+            je.append(len(an))
+            minuten.append((i - int(np.argmax(r[:i + 1]))) / 4)
+            da.append(r[i] / hoch)
+            spaeter.append(r[min(i + 4, len(r) - 1)])
+            rest = r[i:]
+            rauf, runter = np.flatnonzero(rest > hoch), np.flatnonzero(rest <= 0.03)
+            danach.append(0 if rauf.size and (not runter.size or rauf[0] < runter[0]) else 1 if runter.size else 2)
+            verkauft.append(spaeter[-1])
+            gehalten.append(r[-1])
+        n, was = len(je), np.bincount(danach, minlength=3) / max(1, len(danach))
+        if n and (neu == 0.1 or weg in (1 / 3, 0.4)):
+            print(f"{ab:>4.0%} {weg:>4.0%} {neu:>4.0%} | {n / len(wege):>8.0%} {np.mean(je):>7.2f} {np.quantile(je, 0.9):>8.0f} {np.median(minuten):>7.1f} | {np.mean(da):>9.0%} "
+                  f"{np.mean(spaeter):>+12.0%} | {was[0]:>10.0%} {was[1]:>14.0%} {was[2]:>6.0%} | {50 * np.mean(verkauft):>+7.2f} € {50 * np.mean(gehalten):>+7.2f} €", flush=True)
+    print("\nNach Hebel (ab 30 %, ein Drittel weg, neu ab +25 Punkten):")
+    for h in sorted({h for h, _ in wege}):
+        teil = [r for x, r in wege if x == h]
+        an = [(r, a) for r in teil if (a := klingelt(r, 0.3, 1 / 3, 0.25))]
+        if an:
+            print(f"  {h:>4.0f}x: {len(teil):>5} Käufe, klingelt bei {len(an) / len(teil):.0%}, je Kauf {np.mean([len(a) for _, a in an]):.2f} Mal, "
+                  f"{np.median([(a[0] - int(np.argmax(r[:a[0] + 1]))) / 4 for r, a in an]):.1f} Minuten nach dem Höchststand")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Tagestest der Live-Signale")
     ap.add_argument("--suche", action="store_true", help="alle Einstellungen gegeneinander")
+    ap.add_argument("--waechter", action="store_true", help="ausmessen, ab wann der Gewinn-Wächter klingeln sollte")
     args = ap.parse_args(argv)
     konsole_utf8()
     cfg = lade_config()
@@ -408,6 +483,11 @@ def main(argv: list[str] | None = None) -> int:
     live = Regeln(spanne=int(lc["eroeffnungsspanne_minuten"]), ziel=lc["zock"]["ziel_prozent"], stop=lc["zock"]["stop_prozent"],
                   min_volumen=lc["kandidat_min_relvolumen"], markt=-lc["markt_filter_prozent"],
                   schluss=lc["zock"]["letzter_einstieg_vor_schluss_minuten"], abstand=lc["zock"]["min_abstand_atr"])
+    if args.waechter:
+        kurse = lade_kerzen([*symbole, index], 1)
+        kerzen = Kerzen({s: kurse[s] for s in symbole if len(kurse[s]) > 100}, kurse[index], 1)
+        waechter_messen(Tagestest(kerzen, tagessignale(kerzen.symbole, kerzen.tage, cfg), cfg))
+        return 0
     gruppen = {"Aktien": symbole, "Nasdaq 100 und S&P 500 (QQQ, SPY)": ["QQQ", "SPY"]}
     tests: dict[str, dict[int, Tagestest]] = {g: {} for g in gruppen}
     for takt in (5, 60) if args.suche else (5, 60, 1):
