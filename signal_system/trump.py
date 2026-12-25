@@ -40,7 +40,7 @@ class Beitrag(Meldung):
     @property
     def spur(self) -> str:
         """Derselbe Beitrag sieht bei jedem Spiegel gleich aus: Der Anfang des Textes genügt."""
-        anfang = re.sub(r"[^a-z0-9]+", "", unicodedata.normalize("NFKC", self.text).lower())[:60]
+        anfang = re.sub(r"[^a-z0-9]+", "", unicodedata.normalize("NFKC", _LINK.sub(" ", self.text)).lower())[:60]
         return hashlib.sha1((anfang or self.nummer).encode()).hexdigest()[:12]
 
     @property
@@ -69,8 +69,9 @@ def _r(muster: str) -> re.Pattern:
 
 
 # ---------------------------------------------------------------- Text aufräumen
+_LINK = _r(r"(?:https?://|\bwww\.)\S+|\b(?:[a-z0-9-]+\.)+(?:com|org|net|gov|edu|tv|co|us|uk|news|app|be|ly)/\S*")  # auch gekürzt, wie Bluesky sie zeigt
 _FLOSKEL = _r(r"\bthank you for (?:your|you) attention to this matter\b\W*|\bpresident (?:donald j\.? trump|djt)\b\W*$|\bdonald j\.? trump,?\s*(?:the )?(?:\d+\w+ )?president of the united states(?: of america)?\W*|"
-              r"\b(?:make america great again|maga)\b\W*$|https?://\S+|\bpic\.twitter\.com/\S+")
+              r"\b(?:make america great again|maga)\b\W*$")
 _SATZANFANG = (r"(?=\s+(?:The|This|That|These|Those|We|I|They|It|Thank|If|In|Our|He|She|But|However|Therefore|Additionally|Likewise|As|For|There|Not|And|All|With|Any|No|Based|On|By|At|Now|You|Nobody|Everyone|Only|When|While|"
                r"After|Before|So|Please|Let|Just|What|Who|Because|Since|Once|My|His|Her|Their|Your|Mexico|Canada|China|Japan|Iran|Starting|Effective)\b)")
 _FREMDZITAT = re.compile(r"\"(?:[^\"\s]+\s+){6,}[^\"\s]+\"")  # ab sieben Wörtern ist es ein Zitat, darunter nur ein Wort in Anführungszeichen
@@ -86,10 +87,10 @@ def glatt(text: str) -> str:
     t = re.sub(r"\bU\.\s?S\." + _SATZANFANG, "US.", t)
     t = re.sub(r"\bU\.\s?S\.", "US", t)
     t = re.sub(r"\b([ap])\.\s?m\.", r"\1m", t, flags=re.IGNORECASE)
-    t = re.sub(r"\b(D)\.(C)\.", r"\1\2", re.sub(r"\b(E)\.(U)\.", r"\1\2", t))
+    t = re.sub(r"\b(D)\.\s?(C)\.|\b(E)\.\s?(U)\.", lambda m: "".join(x or "" for x in m.groups()), t)
     t = re.sub(r"\b(Mr|Mrs|Ms|Dr|Sen|Gov|Rep|St|Inc|Corp|Jr|No|vs)\.(?=\s)", r"\1", t)
     t = re.sub(r"\(([^()]{1,60})[.!?]+\)", r"(\1)", t)  # „all "Heavy (Big!) Trucks"“ ist ein Satz
-    t = _FREMDZITAT.sub(" ", t)
+    t = _FREMDZITAT.sub(" ", _LINK.sub(" ", t))
     for _ in range(3):
         t = _FLOSKEL.sub(" ", t).strip()
     return re.sub(r"\s+", " ", t).strip()
@@ -646,6 +647,18 @@ def _wann(text: str) -> datetime:
     return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(timezone.utc)
 
 
+_VORN = re.compile(r"^\s*[(\[]?(\d{1,2})/(\d{1,2})[)\]]?[:.]?\s+")
+_HINTEN = re.compile(r"\s*[(\[]?\b(\d{1,2})/(\d{1,2})[)\]]?[\s.…🧵⬇\ufe0f]*$")
+
+
+def _teil(text: str, allein: bool) -> tuple[int, int, str]:
+    """„(2/4) …“ oder „… 2/4“: der wievielte Teil von wie vielen, dazu der Text ohne diesen Vermerk. Allein kann nur der erste Teil stehen („9/11“ ist keiner)."""
+    for muster in (_VORN, _HINTEN):
+        if (x := muster.search(text)) and 1 <= (nr := int(x[1])) <= (von := int(x[2])) and von > 1 and (nr == 1 or not allein):
+            return nr, von, (text[:x.start()] + text[x.end():]).strip()
+    return 0, 0, text.strip()
+
+
 def lies_bluesky(antwort: dict) -> list[Beitrag]:
     """Antwort von app.bsky.feed.getAuthorFeed. Lange Beiträge verteilt der Spiegel auf mehrere Antworten unter dem ersten Teil."""
     faeden: dict[str, list[tuple[datetime, str, str, str]]] = {}
@@ -665,12 +678,15 @@ def lies_bluesky(antwort: dict) -> list[Beitrag]:
         faeden.setdefault(wurzel, []).append((_wann(r["createdAt"]), laengster, nummer, post["uri"]))
     ergebnis = []
     for wurzel, teile in faeden.items():
-        teile.sort()
-        text = " ".join(re.sub(r"(?:\s*(?:\(?\d+/\d+\)?|\.\.\.|…|🧵|⬇️))+\s*$", "", t).strip() for _, t, _, _ in teile)
+        if all(uri != wurzel for *_, uri in teile):
+            continue  # der Anfang ist schon aus der Antwort gerutscht: Mitten im Satz sähe er aus wie ein neuer Beitrag
+        stuecke = sorted((nr, zeit, uri, von, t) for zeit, roh, _, uri in teile for nr, von, t in [_teil(roh, len(teile) == 1)])
+        text = " ".join(re.sub(r"^(?:\.\.\.|…)\s*|(?:\s*(?:\.\.\.|…|🧵|⬇️))+\s*$", "", t) for *_, t in stuecke)
         text = re.sub(r"\s*(?:https?://)?truthsocial\.com/\S+", "", text).strip()
         nummer = next((n for *_, n, _ in teile if n), "") or wurzel.rsplit("/", 1)[-1]
-        letzter = teile[-1][1].rstrip()
-        ergebnis.append(_beitrag(text, nummer, teile[0][0], "", not letzter.endswith(("…", "...")) and len(letzter) < 285))
+        letzter, gesamt = stuecke[-1][4], max(von for *_, von, _ in stuecke)
+        ganz = len({nr for nr, *_ in stuecke} - {0}) >= gesamt if gesamt else not letzter.endswith(("…", "...")) and len(letzter) < 285
+        ergebnis.append(_beitrag(text, nummer, min(zeit for zeit, *_ in teile), "", ganz))
     return [b for b in ergebnis if len(b.text) > 3]
 
 
@@ -701,7 +717,7 @@ def quelle(q: dict) -> Callable[[], list[Beitrag]]:
 
     def holen() -> list[Beitrag]:
         if art == "bluesky":
-            r = requests.get(BLUESKY, params={"actor": konto, "limit": "15", "filter": "posts_and_author_threads"},
+            r = requests.get(BLUESKY, params={"actor": konto, "limit": "40", "filter": "posts_and_author_threads"},
                              headers={"User-Agent": USER_AGENT, "Accept": "application/json"}, timeout=8)
             r.raise_for_status()
             return einordnen_alle(lies_bluesky(r.json()))

@@ -732,7 +732,7 @@ const rolle = (s, y) => s.evaluate((y) => { dispatchEvent(new Event("touchstart"
     pruefe("Ist sie nach einem Netzwechsel tot, kommen Frage und Antwort über eine neue", umweg >= 1400 && JSON.parse(lage).extra > danach, `${umweg} ms\n   ${lage}`);
     await w.context().close();
   }
-  const breite = await h.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  const breite = await h.evaluate(() => document.documentElement.scrollWidth - Math.min(innerWidth, screen.width)); // innerWidth wächst in Chromium mit
   pruefe("Nichts ragt seitlich heraus", breite <= 0, `${breite} px`);
   await probe.schluss();
 })().catch(async (e) => { console.error("ABBRUCH", e); await abbruch(); process.exit(2); });

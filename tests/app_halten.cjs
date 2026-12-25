@@ -301,7 +301,10 @@ const gespiegelt = (l) => {
     await s.setViewportSize({ width: b, height: 800 });
     await s.evaluate((g) => { document.documentElement.style.fontSize = g; }, schrift);
     await s.waitForTimeout(150);
-    breite.push(await s.evaluate(() => { const rand = innerWidth + 0.5, raus = [...document.querySelectorAll(".halten *")].filter((e) => e.offsetParent && !e.closest(".waage, .vorlesen") && e.getBoundingClientRect().right > rand); return `${document.documentElement.scrollWidth - innerWidth} ${raus.map((e) => e.className || e.tagName).slice(0, 3)}`; }));
+    breite.push(await s.evaluate((b) => { // nicht mit innerWidth vergleichen: In Chromium wächst es mit
+      const raus = [...document.querySelectorAll(".halten *")].filter((e) => e.offsetParent && !e.closest(".vorlesen") && e.getBoundingClientRect().right > b + 0.5);
+      return `${document.documentElement.scrollWidth - b} ${raus.map((e) => e.className.baseVal ?? (e.className || `${e.tagName} in ${e.parentElement.className}`)).slice(0, 4)}`;
+    }, b));
     if (b !== 440) await bild(s, `schmal_${b}`);
   }
   await s.evaluate(() => { document.documentElement.style.fontSize = ""; });

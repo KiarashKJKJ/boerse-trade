@@ -159,6 +159,35 @@ def test_bluesky_spiegel_lesen():
     assert trump.lies_bluesky({}) == [] and trump.lies_bluesky({"feed": None}) == []
 
 
+def test_bluesky_teile_mit_nummer_davor():
+    """So schreibt es der erste Spiegel (gesehen am 25.12.2026). Erkennt das System darin nicht den Beitrag aus dem Archiv, meldet es ihn zweimal."""
+    zeit, antwort = datetime(2026, 12, 23, 23, 35, tzinfo=timezone.utc), {"reply": {"root": {"uri": "at://did:plc:spiegel/app.bsky.feed.post/3aa"}}}
+    archiv, = trump.lies_feed(feed(("The Christmas Ceasefire between Russia and Ukraine (which both sides agreed to upon my request!) is in effect NOW, and will continue through December 26th.", zeit, nummer(zeit))))
+    teile = [bsky("(1/3) The Christmas Ceasefire between Russia and Ukraine (which both sides agreed to upon my request! )", zeit, "3aa"),
+             bsky("(2/3) is in effect NOW, and will continue", zeit, "3zz", record=antwort), bsky("(3/3) through December 26th.", zeit, "3bb", record=antwort)]
+    faden, = trump.lies_bluesky({"feed": teile[::-1]})
+    assert faden.text == "The Christmas Ceasefire between Russia and Ukraine (which both sides agreed to upon my request! ) is in effect NOW, and will continue through December 26th."
+    assert faden.ganz and faden.id == archiv.id
+    for da in (1, 2):  # die anderen Teile stehen noch nicht dort
+        anfang, = trump.lies_bluesky({"feed": teile[:da]})
+        assert not anfang.ganz and anfang.spur == archiv.spur
+    assert trump.lies_bluesky({"feed": teile[1:]}) == [], "der Anfang ist aus der Antwort gerutscht: kein neuer Beitrag"
+
+
+@pytest.mark.parametrize("text", ["We will never forget the Heroes of 9/11", "9/11 was a terrible day for our Country", "7/4 is the GREATEST day of the year!"])
+def test_ein_datum_ist_keine_teilnummer(text):
+    b, = trump.lies_bluesky({"feed": [bsky(text, datetime(2026, 9, 11, 13, 0, tzinfo=timezone.utc))]})
+    assert b.text == text and b.ganz
+
+
+def test_links_zaehlen_nicht():
+    zeit = datetime(2026, 12, 25, 11, 0, tzinfo=timezone.utc)
+    for archiv, spiegel in (("Witkoff, Kushner oversee prisoner exchange: https://abcnews.com/International/witkoff/story?utm_source=x", "Witkoff, Kushner oversee prisoner exchange:"),
+                            ("Trump signs the Farm Act of 2026: https://www.youtube.com/watch?v=OM8uXyZ", "Trump signs the Farm Act of 2026: www.youtube.com/watch?v=OM8u...")):
+        assert trump._beitrag(archiv, "", zeit, "", True).spur == trump._beitrag(spiegel, "", zeit, "", True).spur
+        assert trump.lesen(archiv) is None and trump.lesen(spiegel) is None, "ein Video auf YouTube ist keine Nachricht über Google"
+
+
 def test_bluesky_langer_text_als_vorschau_oder_bild():
     zeit = datetime(2026, 12, 9, 16, 0, tzinfo=timezone.utc)
     lang = "The European Union, which was formed for the primary purpose of taking advantage of the United States on TRADE, has been very difficult to deal with. " + ZOLL

@@ -299,8 +299,8 @@ table.werte :is(th, td):first-child { text-align: left; }
 .heute-noch { grid-template-columns: auto 1fr; margin-top: .6rem; }
 .heute-noch dd { text-align: left; }
 /* Behalten oder raus?: eine Waage, jeder Grund legt ein bis drei leuchtende Gewichte darauf. Alle Maße stehen in em: Die kleine auf dem Knopf ist dieselbe */
-.waage { position: relative; width: 19em; height: 11.3em; margin: .9rem auto 1rem; font-size: min(1rem, 4.4vw); }
-.waage::before { content: ""; position: absolute; z-index: -1; inset: -2em; background: radial-gradient(closest-side, rgb(70 120 200 / .22), transparent); }
+.waage { position: relative; width: 19em; height: 11.3em; margin: .9rem calc(50% - 9.5em) 1rem; /* auch mittig, wenn sie breiter ist als die Spalte */ font-size: min(1rem, 4.4vw); }
+.waage::before { content: ""; position: absolute; z-index: -1; inset: -2em -1.8em; /* breiter ragte der Schein auf schmalen Handys heraus */ background: radial-gradient(closest-side, rgb(70 120 200 / .22), transparent); }
 .waage[data-urteil="behalten"]::before { background: radial-gradient(closest-side at 71% 50%, rgb(74 206 170 / .34), rgb(74 206 170 / .12) 55%, transparent); }
 .waage[data-urteil="raus"]::before, .waage[data-urteil="wertlos"]::before { background: radial-gradient(closest-side at 29% 50%, rgb(240 104 98 / .32), rgb(240 104 98 / .11) 55%, transparent); }
 .waage .fuss { position: absolute; left: 50%; top: 1.5em; bottom: .1em; width: .18em; margin-left: -.09em; border-radius: 1em; background: linear-gradient(rgb(255 255 255 / .7), rgb(255 255 255 / .16)); }
