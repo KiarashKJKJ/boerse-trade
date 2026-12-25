@@ -170,6 +170,7 @@ const REGULAER = 1; // Handelsphase im Kurs-Strom
     const m = (await Speicher.alle()).find((x) => x.d?.bz);
     await Speicher.merken({ ...m, i: "gestern", h: m.h.replace("startet", "startete"), t: m.t - 90000, d: { bz: m.d.bz.map((t) => t - 90000) } });
     new BroadcastChannel("signale").postMessage({ typ: "neu" });
+    await new Promise((r) => setTimeout(r, 400)); // erst laden lassen: Wer auf der Startseite weiter unten steht, bekommt sonst nur „1 neue Meldung“ zu sehen
   });
   await reiter("Signale");
   const alt = s.locator(".meldung", { hasText: "startete die US-Börse" });
