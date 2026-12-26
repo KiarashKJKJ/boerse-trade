@@ -39,7 +39,7 @@ async function bis(tun, sekunden) {
   s.on("response", (r) => { if (r.status() >= 400 && eigenerPfad(r)) fehlten.push(`${r.status()} ${eigenerPfad(r)}`); });
   s.on("requestfailed", (r) => { if (eigenerPfad(r)) fehlten.push(`abgebrochen ${eigenerPfad(r)}`); });
   let beiNtfy = -1; // so viele Teile von Meldungen hat die App dort bekommen
-  s.on("response", async (r) => { if (r.ok() && /\/json\?poll=1/.test(r.url())) beiNtfy = (await r.text().catch(() => "")).split('"event":"message"').length - 1; });
+  s.on("response", async (r) => { if (r.ok() && /\/json\?poll=1/.test(r.url())) beiNtfy = (await r.text().catch(() => "")).split(/"event": ?"message"/).length - 1; });
   s.on("pageerror", (e) => fehler.push(String(e)));
   s.on("console", (m) => { if (m.type() === "error") fehler.push(m.text()); });
   const oeffne = (ort) => s.evaluate((ort) => { location.hash = ort; }, ort);
@@ -51,7 +51,10 @@ async function bis(tun, sekunden) {
   await s.getByRole("button", { name: /Später|Los geht/ }).click();
   t = Date.now();
   if (await bis(async () => (await s.locator(".meldung").count()) > 0, 20)) pruefe("Verlauf entschlüsselt", true, `${await s.locator(".meldung").count()} Meldungen nach ${seit(t)}`);
-  else pruefe("Verlauf ist leer, weil zwölf Stunden lang nichts kam", beiNtfy === 0 && await s.locator(".leer").isVisible(), `bei ntfy liegen ${beiNtfy}`); // an Feiertagen und am Wochenende normal
+  else { // an Feiertagen und am Wochenende normal: Zwölf Stunden lang kam keine Meldung. Die Charts vom Feierabend liegen trotzdem da, die Startseite zeigt sie nicht
+    const da = await s.evaluate(async () => (await Speicher.alle()).map((m) => m.fr === "aktie"));
+    pruefe("Verlauf ist leer, weil zwölf Stunden lang keine Meldung kam", da.every(Boolean) && (da.length > 0) === (beiNtfy > 0) && await s.locator(".leer").isVisible(), `bei ntfy liegen ${beiNtfy}, davon Charts zu ${da.length} Aktien`);
+  }
   await oeffne("mehr"); // „Freunde einladen“: Der Link geht nur an ein zweites Handy in dieser Probe
   await s.evaluate(() => { navigator.share = async (was) => { window.geteilt = was.url; }; });
   await s.getByRole("button", { name: "Link zur App teilen" }).click();

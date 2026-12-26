@@ -13,9 +13,10 @@ from datetime import datetime, timezone
 
 import requests
 
-from signal_system import konsole_utf8, trumpeffekt
+from signal_system import konsole_utf8, trump, trumpeffekt
 from signal_system.config import lade_config
 from signal_system.kurse import lade_alle
+from signal_system.live_logik import BERLIN
 
 
 def main() -> int:
@@ -37,6 +38,13 @@ def main() -> int:
         name, richtung, _ = trumpeffekt.THEMEN[k]
         print(f"{name:<36}{t['alle']:>6}{t['alle_mal']:>9}{t['spaeter_mal']:>12}{t['schnitt']:>+10.2f}%   {t['mal']} von {t['n']} {'gefallen' if richtung < 0 else 'gestiegen'}, "
               f"normal {t['normal']}{', auffällig' if t['klar'] else ''}{', nach einer Stunde vorbei' if t['gleich'] else ''}")
+    # Zum Nachlesen: jeder Beitrag, der mitzählt, mit der Überschrift, die der Alarm daraus macht. So fällt auf, wenn eine Regel danebenliegt
+    texte, v = dict(beitraege), trumpeffekt.Verlauf(kerzen)
+    for k, zeiten in trumpeffekt.faelle(beitraege).items():
+        print(f"\nBeiträge über {trumpeffekt.THEMEN[k][0]}:")
+        for zeit in zeiten:
+            weg = v.ausgang(zeit)
+            print(f"{zeit.astimezone(BERLIN):%d.%m.%y %H:%M} {'?' if weg is None else '↑' if weg[0] > 0 else '↓'} {trump.lesen(texte[zeit], zeit).titel} | {' '.join(texte[zeit].split())[:260]}")
     return 0
 
 

@@ -217,5 +217,8 @@ def test_einmal_in_der_woche(platz, monkeypatch, capsys):
     monkeypatch.setattr(requests, "get", lambda url, **kw: antwort)
     assert run_trumpeffekt.main() == 0
     d = json.loads((platz / "data" / "trumpeffekt.json").read_text(encoding="utf-8"))
-    assert d["themen"]["streit"]["n"] == 20 and d["themen"]["streit"]["mal"] == 20 and "20 von 20 gefallen" in capsys.readouterr().out
+    ausgabe = capsys.readouterr().out
+    assert d["themen"]["streit"]["n"] == 20 and d["themen"]["streit"]["mal"] == 20 and "20 von 20 gefallen" in ausgabe
+    zeilen = ausgabe.partition("Beiträge über neue Zölle und Handelsstreit:\n")[2].splitlines()
+    assert len(zeilen) == 30 and zeilen[0].startswith("08.09.26 17:05 ↓ ") and zeilen[0].endswith(" | " + ZOLL), "zum Nachlesen steht jeder gezählte Beitrag da, mit deutscher Uhrzeit"
     assert satz("Zölle", -1, datetime.now(timezone.utc)).startswith("📊 Nach seinen letzten 20 Beiträgen")
