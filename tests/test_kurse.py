@@ -103,6 +103,30 @@ def test_tageskerzen_haben_das_richtige_datum(monkeypatch):
     assert df.index[-1].to_pydatetime() - df.index[0].to_pydatetime() == timedelta(days=1)
 
 
+def test_beim_start_wird_eine_gestolperte_aktie_gleich_noch_einmal_geholt():
+    """Am 26.12. hatte Netflix deshalb keinen Chart: „database is locked“, und die Wache fragt nur einmal."""
+    fragen, texte, zweite = [], [], []
+
+    def laden(symbole):
+        fragen.append(tuple(symbole))
+        if zweite and symbole == ["NFLX"]:
+            raise RuntimeError("429")
+        return {s: kerzen(um(17, 1)) for s in symbole if s != "NFLX" or len(fragen) == 2}
+
+    def neu():
+        fragen.clear(); texte.clear()
+        return Kursspeicher(["NVDA", "NFLX"], log=texte.append, strom=False, uhr=lambda: um(17, 1).astimezone(timezone.utc), laden=laden)
+
+    s = neu()
+    assert s.aktualisieren() and s.hole("NFLX") is not None and fragen == [("NVDA", "NFLX"), ("NFLX",)] and not texte
+    assert s.aktualisieren(hoechstens_alt=-1) and len(fragen) == 3, "im laufenden Betrieb reicht die nächste Abfrage in 30 Sekunden"
+
+    zweite.append(True)
+    s = neu()
+    assert s.aktualisieren() and s.hole("NVDA") is not None and s.hole("NFLX") is None, "klappt auch das nicht, bleiben die anderen"
+    assert texte == ["Kurse: zweiter Versuch fehlgeschlagen (RuntimeError: 429)", "Kurse: ohne Daten: NFLX"]
+
+
 def test_ohne_abfrage_nichts(speicher):
     assert speicher.hole("NVDA") is None and not speicher.bereit and not speicher.live
 

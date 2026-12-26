@@ -6,7 +6,7 @@
 # Ist noch Handelszeit (Mo–Fr 6:30–22:20 Uhr), stößt er am Ende den nächsten Lauf an. Der stündliche Zeitplan
 # ist nur die Sicherung, falls die Kette einmal reißt (GitHub startet geplante Läufe oft verspätet).
 # Morgens kommt der Tagesbericht mit Fahrplan, stündlich ein Marktupdate, abends die Bilanz.
-# Nachts und am Wochenende bleibt kein Lauf an: Da sieht nur etwa jede Viertelstunde einer kurz nach, ob etwas
+# Nachts und am Wochenende bleibt kein Lauf an: Da sieht nur etwa jede Stunde einer kurz nach, ob etwas
 # ganz Großes passiert ist (die Wache, signal_system/wache.py).
 # Die Meldungen kommen als Push-Nachricht über die App ntfy (Thema im Secret NTFY_THEMA).
 # Öffentliches Repository = unbegrenzte Gratis-Minuten bei GitHub.

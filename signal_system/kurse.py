@@ -150,9 +150,14 @@ class Kursspeicher:
         if not neu:
             self._fehler += 1
             return False
-        fehlen = [s for s in self.symbole if s not in neu]
-        if fehlen and not self._geladen:
-            self.log(f"Kurse: ohne Daten: {', '.join(fehlen)}")
+        if not self._geladen and (fehlen := [s for s in self.symbole if s not in neu]):
+            # Beim Start stolpert yfinance über seine eigene Datenbank („database is locked“). Die Wache fragt nur einmal: Sonst fehlte stundenlang ein Chart
+            try:
+                neu = {**neu, **self._laden(fehlen)}
+            except Exception as e:
+                self.log(f"Kurse: zweiter Versuch fehlgeschlagen ({type(e).__name__}: {str(e)[:120]})")
+            if fehlen := [s for s in fehlen if s not in neu]:
+                self.log(f"Kurse: ohne Daten: {', '.join(fehlen)}")
         with self._sperre:
             self._kerzen.update(neu)
             self._geladen, self._fehler = time.monotonic(), 0

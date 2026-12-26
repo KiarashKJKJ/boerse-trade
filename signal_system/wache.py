@@ -1,5 +1,5 @@
-"""Die Wache: Nachts und am Wochenende schläft das System. Dann sieht etwa jede Viertelstunde ein kurzer Lauf nach, ob etwas ganz Großes
-passiert ist, und nur dann klingelt es.
+"""Die Wache: Nachts und am Wochenende schläft das System. Dann sieht immer wieder ein kurzer Lauf nach, ob etwas ganz Großes passiert ist,
+und nur dann klingelt es. Geplant ist das alle Viertelstunde, GitHub startet solche Läufe aber oft erst nach 40 bis 70 Minuten.
 
 Kurse, an denen man die Wirkung ablesen könnte, gibt es zu diesen Zeiten kaum. Deshalb ist die Wache streng:
   * Es zählt nur die höchste Stufe: neue Zölle, Krieg, Waffenruhe, ein Zinsentscheid außer der Reihe, eine Übernahme bei einer deiner Aktien …

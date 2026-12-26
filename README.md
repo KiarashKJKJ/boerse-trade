@@ -622,7 +622,7 @@ ist. Sie ist strenger als das laufende System, weil es dann kaum Kurse gibt, an 
 - „Nicht stören“ gilt: Zwischen 23 und 7 Uhr ist keine Meldung als dringend markiert. Abschalten kannst du sie unter „Mehr“ in der App.
 - Sie sagt dazu, wann du wieder handeln kannst. Trade Republic und die US-Börse haben zu diesen Zeiten geschlossen.
 
-Geplant ist das alle Viertelstunde, aber GitHub startet solche Läufe zu spät und lässt viele aus. In der ersten Nacht lagen 40 bis 60 Minuten dazwischen.
+Geplant ist das alle Viertelstunde, aber GitHub startet solche Läufe zu spät und lässt viele aus. In der ersten Nacht lagen 40 bis 70 Minuten dazwischen.
 Rechne also eher mit einer Stunde als mit Minuten. Nachgerechnet mit allen Beiträgen Trumps seit dem 20. Januar 2025 hätte sie seinetwegen meist ein- bis
 fünfmal im Monat geklingelt, in den Monaten des Krieges mit dem Iran (März bis Mai 2026) sechs- bis achtmal, von Oktober bis Dezember 2026 gar nicht.
 
