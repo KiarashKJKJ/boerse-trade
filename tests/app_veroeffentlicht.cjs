@@ -38,6 +38,8 @@ async function bis(tun, sekunden) {
   const eigenerPfad = (r) => (r.url().startsWith(adresse) ? new URL(r.url()).pathname : "");
   s.on("response", (r) => { if (r.status() >= 400 && eigenerPfad(r)) fehlten.push(`${r.status()} ${eigenerPfad(r)}`); });
   s.on("requestfailed", (r) => { if (eigenerPfad(r)) fehlten.push(`abgebrochen ${eigenerPfad(r)}`); });
+  let beiNtfy = -1; // so viele Teile von Meldungen hat die App dort bekommen
+  s.on("response", async (r) => { if (r.ok() && /\/json\?poll=1/.test(r.url())) beiNtfy = (await r.text().catch(() => "")).split('"event":"message"').length - 1; });
   s.on("pageerror", (e) => fehler.push(String(e)));
   s.on("console", (m) => { if (m.type() === "error") fehler.push(m.text()); });
   const oeffne = (ort) => s.evaluate((ort) => { location.hash = ort; }, ort);
@@ -48,8 +50,8 @@ async function bis(tun, sekunden) {
   pruefe("Die App lädt und nimmt den Code an", true, seit(t));
   await s.getByRole("button", { name: /Später|Los geht/ }).click();
   t = Date.now();
-  await s.locator(".meldung").first().waitFor();
-  pruefe("Verlauf entschlüsselt", true, `${await s.locator(".meldung").count()} Meldungen nach ${seit(t)}`);
+  if (await bis(async () => (await s.locator(".meldung").count()) > 0, 20)) pruefe("Verlauf entschlüsselt", true, `${await s.locator(".meldung").count()} Meldungen nach ${seit(t)}`);
+  else pruefe("Verlauf ist leer, weil zwölf Stunden lang nichts kam", beiNtfy === 0 && await s.locator(".leer").isVisible(), `bei ntfy liegen ${beiNtfy}`); // an Feiertagen und am Wochenende normal
   await oeffne("mehr"); // „Freunde einladen“: Der Link geht nur an ein zweites Handy in dieser Probe
   await s.evaluate(() => { navigator.share = async (was) => { window.geteilt = was.url; }; });
   await s.getByRole("button", { name: "Link zur App teilen" }).click();
@@ -62,7 +64,7 @@ async function bis(tun, sekunden) {
   await oeffne("start");
   const wach = await bis(async () => (await s.locator(".zustand").innerText()) === "Live", 60);
   if (!wach) {
-    console.log("Das System schläft gerade (es läuft Mo–Fr von 6:30 bis 22:20 Uhr): ohne Frage und Stand");
+    console.log("Das System schläft gerade (es läuft Mo–Fr von 6:30 bis 22:20 Uhr, mit Quartalszahlen am Abend bis 23:55 Uhr): ohne Frage und Stand");
     const aktien = await s.evaluate(async () => [...new Set((await Speicher.alle()).filter((m) => m.fr === "aktie" && m.c && !m.an).map((m) => m.s))]);
     console.log(`Charts vom Feierabend: ${aktien.length} Aktien`); // liegen 12 Stunden bereit, am Wochenende also nicht mehr
     if (aktien.length) {
@@ -131,6 +133,12 @@ async function bis(tun, sekunden) {
     await s.locator(".startkarte").click().catch(() => {});
     const uhr = await bis(async () => { const x = await s.locator(".uhrwerk > b").first().innerText(); return /^\d/.test(x) && x; }, 6), vorher = Date.now() / 1000 < bz[0];
     pruefe("Börsenstart live: Uhr und Zeiten", uhr && bz[0] < bz[1] && bz[1] < bz[2] && Date.now() / 1000 < bz[2], `${vorher ? "noch" : "seit"} ${uhr}, ${await s.locator(".reihe").count()} Aktien`);
+  }
+  const stimmung = await s.evaluate(async () => (await Speicher.wert("stand"))?.sm?.[1]);
+  if (stimmung === undefined) console.log("Stimmungs-Anzeige: Das System hat noch keinen Wert hingelegt");
+  else {
+    await oeffne("start");
+    pruefe("Stimmungs-Anzeige auf der Startseite", await bis(async () => (await s.locator(".stimmungskarte").getAttribute("aria-label")).includes(` ${stimmung} von 100`), 6), `${stimmung} von 100`);
   }
   const logo = await s.evaluate(async () => {
     const b = await createImageBitmap(await (await fetch(document.querySelector('link[rel="apple-touch-icon"]').href)).blob());

@@ -153,7 +153,7 @@ Er nimmt genau deine Live-Regeln (50 €, 30x–150x, Stop, Ziel, Kosten) und ze
 Die Spalte „sicher“ sagt, ob ein Ergebnis mehr ist als Glück: Zwischen −2 und +2 kann es reiner Zufall sein.
 Stundenkurse der letzten 2 Jahre zeigen gröber, aber über viel mehr Tage, ob etwas wirklich hält.
 `python run_tagestest.py --suche` probiert alle Einstellungen gegeneinander aus (bei GitHub: „Run workflow“ → `tagestest`).
-Backtest und Tagestest laufen jeden Sonntag von selbst.
+Backtest und Tagestest laufen jeden Sonntag von selbst, ebenso `python run_trumpeffekt.py`: Das zählt, was nach Trumps Beiträgen passiert ist (Abschnitt 8).
 
 ## 3. Der Tagesbericht
 
@@ -205,7 +205,7 @@ geprüft, alles Übrige einmal pro Minute.
 | 🌍 US-Zahlen | Sobald sie da sind: Wert, Prognose, letzter Wert und ob das für Aktien eher gut oder schlecht ist. Drei Minuten später die Reaktion des Marktes, falls es eine gibt |
 | 📅 Vor den Zahlen schließen | Quartalszahlen morgen früh oder heute Abend |
 | 🔔 Gewinn-Wächter | Nur zu Käufen, die du in der App eingetragen hast: Du warst gut im Plus, und ein Teil davon ist schon wieder weg |
-| 🇺🇸 Trump-Alarm | Postet Donald Trump etwas zu Zöllen, Chips, der Notenbank oder zu deinen Aktien: etwa zwei Minuten später, mit Wortlaut, deutscher Überschrift und der Bewegung des Nasdaq seitdem. Alles andere von ihm bleibt draußen |
+| 🇺🇸 Trump-Alarm | Postet Donald Trump etwas zu Zöllen, Chips, der Notenbank oder zu deinen Aktien: etwa zwei Minuten später, mit Wortlaut, deutscher Überschrift und der Bewegung des Nasdaq seitdem. Dazu, wie oft der Nasdaq nach solchen Beiträgen bisher gefallen oder gestiegen ist. Alles andere von ihm bleibt draußen |
 | 📊 Zahlen-Abend | Hat eine deiner Aktien nach US-Börsenschluss Quartalszahlen, bleibt das System bis 23:55 Uhr wach. Etwa zwei Minuten nach den ersten Werten kommt: besser oder schlechter als erwartet, und was der Kurs daraus macht. Höchstens drei Meldungen je Aktie, um 23:45 Uhr leise das Ergebnis des Abends |
 | 🌍 Große Nachricht | Nachts und am Wochenende, nur bei ganz Großem: neue Zölle, Krieg oder Waffenruhe, ein Zinsentscheid außer der Reihe, eine Übernahme bei deinen Aktien, der Nasdaq-Future mehr als 2 % im Plus oder Minus (siehe „Die Wache“ in Abschnitt 8) |
 | 📈 Marktupdate | Stündlich: Indizes, stärkste und schwächste Aktien, was kurz vor einem Signal steht |
@@ -434,6 +434,8 @@ Steht bei einer Mitteilung **„Möglicherweise Spam“**, ist das der Filter vo
   letzten 60 Handelstage. Es ist die Stimmung von heute, kein Kaufsignal und keine Vorhersage.
 - *Zahlen-Abend:* Kommen nach Börsenschluss noch Quartalszahlen, steht oben auf der Startseite, von wem. Danach steht da, was die Aktie daraus macht
   („Netflix fällt nach guten Zahlen um 5,2 %“), mit dem Live-Kurs.
+- *Trump-Alarm:* Unter dem Wortlaut stehen bis zu 20 Punkte, einer je früherem Beitrag zum selben Thema. Farbig sind die, nach denen der Nasdaq 100
+  wirklich gefallen (oder nach guten Nachrichten gestiegen) ist. Der Strich zeigt, wie viele es normal wären.
 - *Sonntags-Vorschau:* Die Meldung von Sonntagabend zeigt die fünf Tage der neuen Woche als Streifen. Einen Tag antippen führt zu seinen Terminen.
 - *Kalender:* gut drei Monate voraus stehen dort Quartalszahlen, Zinsentscheide, Inflation und Arbeitsmarkt sowie die Tage, an
   denen Börsen oder Trade Republic wahrscheinlich zu haben oder früher schließen. Tag oder Termin antippen zeigt mehr. Die nächsten
@@ -602,6 +604,13 @@ Gemessen am 25.12.2026: Der schnellere Spiegel hat einen Beitrag meist 2 Minuten
 Den allerersten Ruck machen also andere. Gemeldet wird nur, was Kurse bewegt, denn er postet oft mehr als 20 Mal am Tag. Die Überschrift ist
 nach festen Regeln übersetzt, darunter steht der englische Wortlaut. Nachts und am Wochenende passt nur die Wache auf: Ganz Großes meldet sie,
 alles andere steht im Überblick um 7:45 Uhr oder in der Vorschau am Sonntag.
+
+**Was nach früheren Beiträgen passiert ist** (`signal_system/trumpeffekt.py`): Im Trump-Alarm steht, wie oft der Nasdaq 100 nach seinen letzten 20
+Beiträgen zum selben Thema bis zum nächsten US-Börsenschluss gefallen oder gestiegen ist. Gezählt wird jeden Sonntag neu: Alle Beiträge der letzten
+zwei Jahre kommen aus dem [Archiv, das CNN offen bereitstellt](https://ix.cnn.io/data/truth-social/truth_archive.json) (ersatzweise von Bluesky), dazu
+Stundenkurse des Nasdaq-Futures, der auch nachts läuft. Mehrere Beiträge zum selben Thema vor demselben Schluss zählen einmal. Dabei steht immer, was
+normal wäre, denn an fast jedem zweiten Tag fällt der Nasdaq auch ohne ihn. Kann der Unterschied Zufall sein, steht auch das da. Mit weniger als acht
+Fällen fehlt die Zeile. Es ist eine Statistik und keine Vorhersage.
 
 **Die Wache** (`signal_system/wache.py`, nur Variante B): Schläft das System, sieht alle Viertelstunde ein kurzer Lauf nach, ob etwas ganz Großes passiert
 ist. Sie ist strenger als das laufende System, weil es dann kaum Kurse gibt, an denen man die Wirkung ablesen könnte:

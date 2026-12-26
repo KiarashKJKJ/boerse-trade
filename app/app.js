@@ -2,6 +2,7 @@
 // nimmt Push-Mitteilungen an und stellt dem System Fragen.
 import { el, schlicht, sicherer, symbol, textbild, ueberschrift, zeichenBild } from "./ansicht.js";
 import { anteil, chartsZeichnen, entpacke, kerzenChart, kerzenTabelle, kurslinie, prozent, zahl } from "./chart.js";
+import { frueher } from "./frueher.js";
 import { Halten } from "./halten.js";
 import { Handel } from "./handel.js";
 import { Boersenstart } from "./boersenstart.js";
@@ -256,13 +257,14 @@ function ansichtMeldung(kennung) {
   if (m.d?.w && m.d.k) return ansichtWoche(m);
   if (m.d?.bz && jetzt() < m.d.bz[2]) return ansichtBoersenstart(m); // solange die Börse an diesem Tag noch nicht geschlossen hat
   const { emoji, titel, urteil } = ueberschrift(m.h), [daten, text] = eckdaten(m), link = sicherer(m.l);
+  const [haupttext, danach] = frueher(text); // Trump-Alarm: was nach seinen früheren Beiträgen passiert ist
   const bericht = istNachricht(m), englisch = bericht && /„([^“]{12,})“/.exec(m.x)?.[1], waagen = waagenZu(m);
   return el("article", { class: "ganz" },
     el("header", { class: "kopf" }, el("h1", null, titel), el("p", { class: "unter" }, artBild(m, emoji, urteil), `${urteil ? `Eher ${urteil} · ` : ""}${EINZELN[m.a] || "Meldung"} · ${wann(m.t)} Uhr`)),
     seitdem(m), daten.length > 0 && el("div", { class: "karte" }, daten), !bericht && waagen,
     m.c && el("div", { class: "karte" }, !m.s && m.c.n && el("p", { class: "leise" }, m.c.n), laufend(kerzenChart(m.c, { hoehe: 300, fassbar: true }), m.c.s)), // ohne Aktie in der Überschrift: was der Chart zeigt
     m.b?.w?.length && el("div", { class: "karte" }, el("p", { class: "leise" }, m.b.u), kacheln(m.b)),
-    text && el("div", { class: "karte" }, textbild(text)),
+    haupttext && el("div", { class: "karte" }, textbild(haupttext)), danach,
     foto(m),
     m.k && el("p", { class: "leise" }, "Der ganze Text kommt nach, sobald du online bist."), bericht && waagen,
     el("div", { class: "knoepfe" },

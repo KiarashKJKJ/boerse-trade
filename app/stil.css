@@ -378,6 +378,14 @@ table.werte :is(th, td):first-child { text-align: left; }
 .stimmungslinie circle { fill: #fff; stroke: #0d1517; stroke-width: 2; }
 .skala { position: relative; height: 5px; margin: .65rem 7px .3rem; border-radius: 3px; background: linear-gradient(90deg, #ff7d72, #ffb9b1 30%, #dfe7e6 50%, #a9f5dd 70%, #4fe0b4); opacity: .92; }
 .skala i { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 3px solid #0d1517; border-radius: 50%; background: #fff; box-shadow: 0 0 10px 1px rgb(255 255 255 / .5); }
+/* Trump-Alarm: Was nach früheren Beiträgen passiert ist. Je Beitrag ein Punkt, die farbigen sind eingetroffen, der Strich zeigt, wie viele es normal wären */
+.faelle { --luecke: .22rem; position: relative; display: flex; gap: var(--luecke); margin: 1.05rem 0 2.05rem; }
+.faelle i { flex: 1; aspect-ratio: 1; border-radius: 50%; background: rgb(255 255 255 / .13); }
+.faelle .runter { background: var(--runter); box-shadow: 0 0 .5rem rgb(255 157 148 / .4); }
+.faelle .hoch { background: var(--hoch); box-shadow: 0 0 .5rem rgb(143 240 207 / .4); }
+.faelle u { position: absolute; top: -.4rem; bottom: -.4rem; width: 2px; margin-left: -1px; border-radius: 1px; background: #fff; }
+.faelle small { position: absolute; top: calc(100% + .1rem); left: 50%; transform: translateX(-50%); font-size: .8rem; line-height: 1.3; white-space: nowrap; color: var(--text2); }
+.faelle ~ .leise { margin-top: .55rem; }
 /* Sprünge nach Quartalszahlen: je Quartal ein Balken bis zum Schlusskurs, der Strich dahinter reicht vom tiefsten zum höchsten Kurs */
 .klappe.warnung { display: block; }
 .klappe .nur-zu { color: var(--text); }

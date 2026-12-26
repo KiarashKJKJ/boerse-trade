@@ -717,6 +717,16 @@ def lies_bluesky(antwort: dict) -> list[Beitrag]:
     return [b for b in ergebnis if len(b.text) > 3]
 
 
+def _klartext(roh: str) -> str:
+    return html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>|</p>", "\n", roh))).strip()
+
+
+def lies_archiv(eintraege: list[dict], ab: datetime) -> list[Beitrag]:
+    """Das große Archiv, das CNN offen ins Netz stellt: alle Beiträge seit 2022 mit ganzem Text. Hier nur die seit `ab`."""
+    eigene = [(x, _wann(x["created_at"])) for x in eintraege if x.get("content") and not re.match(r"RT\b", x["content"])]
+    return [_beitrag(_klartext(x["content"]), str(x.get("id") or ""), zeit, x.get("url") or "", True) for x, zeit in eigene if zeit >= ab]
+
+
 def lies_feed(xml: bytes) -> list[Beitrag]:
     """RSS des Archivs trumpstruth.org: ganzer Text, dafür ein paar Minuten später."""
     ergebnis = []
@@ -725,8 +735,7 @@ def lies_feed(xml: bytes) -> list[Beitrag]:
         if re.search(r"re-?(?:truth|post|blog|tweet)|share", feld.get("postType", ""), re.IGNORECASE):
             continue  # weiterverbreitet, nicht von ihm
         roh = re.sub(r"<a\b[^>]*>\s*View (?:image|video|media|attachment)\w*\s*</a>", "", feld.get("description", ""), flags=re.IGNORECASE)
-        text = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>|</p>", "\n", roh))).strip()
-        text = text or re.sub(r"^\[No Title\].*$", "", feld.get("title", ""))
+        text = _klartext(roh) or re.sub(r"^\[No Title\].*$", "", feld.get("title", ""))
         nummer = feld.get("originalId", "") or next((x[1] for t in (feld.get("originalUrl", ""), feld.get("link", "")) if (x := _NUMMER.search(t))), "")
         try:
             zeit = parsedate_to_datetime(feld.get("pubDate", "")).astimezone(timezone.utc)

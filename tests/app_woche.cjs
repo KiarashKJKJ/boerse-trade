@@ -112,8 +112,18 @@ const lang = new Intl.DateTimeFormat("de-DE", { timeZone: "UTC", weekday: "long"
   text = (await s.locator(".ganz").innerText()).replaceAll("\u00a0", " ");
   const lesen = s.locator(".ganz a", { hasText: "Beitrag lesen" }), deutsch = s.locator(".ganz a", { hasText: "Auf Deutsch" });
   pruefe("Geöffnet: der Wortlaut, woher er kommt und welchen Chart man sieht", /Eher schlecht · Trump-Alarm · /.test(text) && /„Testmeldung: We will be putting/.test(text) && /Donald Trump auf Truth Social/.test(text) && /Nasdaq-ETF/.test(text), text);
+  const danach = s.locator(".ganz .karte", { has: s.locator(".faelle") }), gemessen = await danach.locator(".faelle").evaluate((e) => {
+    const ort = (x) => x.getBoundingClientRect(), punkte = [...e.querySelectorAll("i")], strich = ort(e.querySelector("u")), mitte = strich.left + strich.width / 2, wort = ort(e.querySelector("small")), satz = ort(e.nextElementSibling);
+    return { punkte: punkte.length, rot: punkte.findLastIndex((x) => x.className === "runter") + 1, rund: punkte.every((x) => Math.abs(ort(x).width - ort(x).height) < 1 && ort(x).width > 5),
+      davor: punkte.filter((x) => ort(x).right <= mitte).length, dahinter: punkte.filter((x) => ort(x).left >= mitte).length, frei: wort.width > 2 * wort.height && wort.bottom <= satz.top };
+  });
+  pruefe("Was nach früheren Beiträgen passiert ist, steht als Bild da: 14 von 20 Punkten sind rot, der Strich für „normal“ steht nach dem neunten", JSON.stringify(gemessen) === '{"punkte":20,"rot":14,"rund":true,"davor":9,"dahinter":11,"frei":true}'
+    && /^Nach früheren Beiträgen\s+normal\s+Nach seinen letzten 20 Beiträgen über neue Zölle und Handelsstreit ist der Nasdaq 100 bis US-Börsenschluss 14-mal gefallen\. Normal wären 9\.\s+Gezählt aus/.test(await danach.innerText())
+    && text.split("Nach seinen letzten").length === 2 && /Gegen deine offenen Signale: Meta Long/.test(text), `${JSON.stringify(gemessen)} ${await danach.innerText()}`);
   pruefe("Ein Knopf führt zum Beitrag, einer zur Übersetzung", (await lesen.getAttribute("href")) === "https://example.com/beitrag" && /tl=de.*Testmeldung%3A%20We%20will%20be%20putting/.test(await deutsch.getAttribute("href")));
   await bild(s, "trump");
+  await insBild(danach);
+  await bild(s, "trump_frueher");
 
   // 3. Der Schalter
   if (push) {

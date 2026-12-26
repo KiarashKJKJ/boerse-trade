@@ -19,7 +19,7 @@ on:
     - cron: "5 5-20 * * 1-5"   # Mo–Fr stündlich: startet den Dauerlauf, falls gerade keiner läuft
     - cron: "7,22,37,52 0-3,20-23 * * 1-5"   # Mo–Fr nachts: die Wache sieht kurz nach (wer nach 3:30 Uhr kommt, wartet auf den Beginn)
     - cron: "7,22,37,52 * * * 0,6"           # Samstag und Sonntag ebenso, rund um die Uhr
-    - cron: "17 9 * * 0"       # Sonntag: Backtest auffrischen (Kennzahlen je Aktie)
+    - cron: "17 9 * * 0"       # Sonntag: Backtest auffrischen (Kennzahlen je Aktie) und nachzählen, was nach Trumps Beiträgen passiert ist
     - cron: "35 14-17 * * 0"   # Sonntag: Vorschau auf die neue Börsenwoche, wartet bis 18 Uhr (mehrmals wie am Morgen, sie kommt trotzdem nur einmal)
   workflow_dispatch:
     inputs:
@@ -133,6 +133,11 @@ jobs:
       - name: Sonntags-Vorschau
         if: steps.kanal.outputs.bereit == 'true' && (github.event.schedule == '35 14-17 * * 0' || inputs.aufgabe == 'vorschau')
         run: python live.py --vorschau
+
+      - name: Trump-Effekt (was der Nasdaq 100 nach seinen früheren Beiträgen gemacht hat)
+        if: github.event.schedule == '17 9 * * 0' || inputs.aufgabe == 'backtest'
+        continue-on-error: true   # antwortet das Archiv nicht, gilt die Rechnung der letzten Woche weiter
+        run: python run_trumpeffekt.py
 
       - name: Backtest
         if: github.event.schedule == '17 9 * * 0' || inputs.aufgabe == 'backtest'

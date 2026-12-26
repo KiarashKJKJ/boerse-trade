@@ -13,7 +13,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import eilnews, intraday, konjunktur, notify, stimmung
+from . import eilnews, intraday, konjunktur, notify, stimmung, trumpeffekt
 from .alarme import Sprung, bestaetigt, finde_sprung, reaktion, sprung_schwelle
 from .app_kalender import kalender_daten
 from .app_kanal import jetzt_genau
@@ -561,6 +561,8 @@ class Sofort:
             z.append("Achtung: Der Kurs läuft genau andersherum als erwartet. Es zählt der Kurs.")
         if von_trump and (andere := [b["name"] for b in self.cfg["watchlist"] if b["symbol"] in m.lesart.aktien and b is not a]):
             z.append(f"{'Trifft auch' if a else 'Trifft vor allem'}: {', '.join(andere)}")
+        if von_trump and a is None and (frueher := trumpeffekt.satz(m.lesart.klasse, m.lesart.richtung, jetzt)):
+            z.append(frueher)
         if von_trump and a is None and stimmung and (gegen := [t for t in self.depot.offene() if (t.richtung == "LONG") != (stimmung > 0)]):
             z.append("⚠️ Gegen deine offenen Signale: " + ", ".join(f"{t.name} {t.richtung.title()}" for t in gegen))
         if a and not von_trump and eilnews.chipregel(m.titel):

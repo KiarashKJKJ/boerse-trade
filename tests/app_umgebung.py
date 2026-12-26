@@ -427,7 +427,8 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
         elif wort == "trump":
             d = kerzen(141.71, 6)
             kanal.senden(Nachricht("🇺🇸 Zoll von 100 % auf Chips angekündigt – eher schlecht 📉\n„Testmeldung: We will be putting a tariff of 100% on semiconductors“\nDonald Trump auf Truth Social, vor 1 Min\n"
-                                   "Nasdaq −0,4 % seit dem Beitrag\nTrifft vor allem: Nvidia, Broadcom", "trump", "", Chart(d, "QQQ", "Nasdaq-ETF", "$"), link="https://example.com/beitrag", dringend=True))
+                                   "Nasdaq −0,4 % seit dem Beitrag\nTrifft vor allem: Nvidia, Broadcom\n📊 Nach seinen letzten 20 Beiträgen über neue Zölle und "
+                                   "Handelsstreit ist der Nasdaq 100 bis US-Börsenschluss 14-mal gefallen. Normal wären 9.\n⚠️ Gegen deine offenen Signale: Meta Long", "trump", "", Chart(d, "QQQ", "Nasdaq-ETF", "$"), link="https://example.com/beitrag", dringend=True))
         elif wort.startswith("wache"):  # nachts oder am Wochenende: „wache“ = aus der Presse, „wache trump“ = ein Beitrag von ihm, „wache nasdaq“ = der Future fällt
             wieder = "\nKaufen und verkaufen kannst du wieder am Montag ab 8 Uhr, die US-Börse öffnet um 15:30 Uhr."
             texte = {"wache": "🌍 Markt: Zölle – eher schlecht 📉\n„Testmeldung: US to raise tariffs on Chinese goods to 100%“\nReuters und CNBC, vor 12 Min",
