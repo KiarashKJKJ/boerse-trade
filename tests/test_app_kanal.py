@@ -603,6 +603,15 @@ def test_kalender_liegt_zwei_wochen_auf_den_relays(mit_relays):
     assert [v["topic"] for v in netz.kanal] == [k.s.thema_stand]
 
 
+def test_statistik_liegt_neben_dem_kalender(mit_relays):
+    k, relays = mit_relays.k, mit_relays.relays
+    assert k.kalender({"t": 1, "k": []}) and k.statistik({"t": 5, "aktien": {"NVDA": {}}})
+    for relay in relays:
+        assert abgelegt(relay, k, "statistik") == {"statistik": {"t": 5, "aktien": {"NVDA": {}}}} and "kalender" in abgelegt(relay, k, "kalender")
+        dort = next(e for e in relay.eintraege.values() if e["tags"][0][1] == "statistik")
+        assert int(dort["tags"][1][1]) - dort["created_at"] == 14 * 86400
+
+
 def test_kalender_laesst_sich_ohne_dauerlauf_hinlegen(mit_relays, monkeypatch, capsys):
     """Neben dem laufenden System her: Es legt nur die Termine hin. Fragen und Anmeldungen der Handys rührt es nicht an, und niemand bekommt eine Mitteilung."""
     import quellentest

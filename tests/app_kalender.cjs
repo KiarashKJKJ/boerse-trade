@@ -31,7 +31,7 @@ const kurz = (tag) => `${tag.slice(8)}.${tag.slice(5, 7)}.`;
   const nvda = alle.find((t) => t.s === "NVDA"), tsla = alle.find((t) => t.s === "TSLA"), fed = alle.find((t) => t.n === "Fed-Zinsentscheid");
   pruefe("Die Termine kommen vom System aufs Handy", alle.length > 20 && nvda && tsla?.v && fed?.u === "20:00", JSON.stringify(daten).slice(0, 300));
   // Auf der Seite: Überschriften und Zeilen der Liste, der Monat als Blatt
-  const liste = () => s.evaluate(() => [...document.querySelectorAll("#inhalt h3.tag")].map((h) => [h.textContent, h.nextElementSibling.matches(".termine") ? [...h.nextElementSibling.querySelectorAll(".zeile b")].map((b) => b.textContent) : h.nextElementSibling.textContent]));
+  const liste = () => s.evaluate(() => [...document.querySelectorAll("#inhalt h3.tag")].map((h) => [h.textContent, h.nextElementSibling.matches(".termine") ? [...h.nextElementSibling.querySelectorAll(".zeile b")].map((b) => b.textContent.replaceAll("\u00a0", " ")) : h.nextElementSibling.textContent]));
   const blatt = () => s.evaluate(() => ({ monat: document.querySelector(".monat h2").textContent, tage: Object.fromEntries([...document.querySelectorAll(".tage button")].map((b) => [b.dataset.tun,
     { zahl: b.querySelector("b").textContent, arten: [...b.querySelectorAll("i")].map((i) => i.className.slice(-1)).join(""), zu: b.disabled, an: b.getAttribute("aria-pressed") === "true", heute: b.classList.contains("heute") }])) }));
   const punkte = (tag, termine) => ["b", "w", "z"].filter((a) => am(tag, termine).some((t) => t.a === a)).join("");

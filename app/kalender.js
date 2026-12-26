@@ -4,6 +4,7 @@
 import { el, symbol } from "./ansicht.js";
 import { zahl } from "./chart.js";
 import { imSchnitt, schnitt, sprungBlock, urteil } from "./spruenge.js";
+import { zahlentermine } from "./uszahlen.js";
 
 const ARTEN = { "": "Alles", z: "Zahlen", w: "Wirtschaft", b: "Börse" }, BILD = { z: "bilanz", w: "boerse", b: "uhr" };
 const WOCHE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"], ZEILEN = 12; // so viele Termine stehen gleich da, der Rest auf Antippen
@@ -132,14 +133,27 @@ export class Kalender {
     return teile;
   }
 
+  /** Symbol, Name und was darunter steht */
+  _kopf(t) {
+    const zu = t.a === "b" && /(?:geschlossen|zu)$/.test(t.n), unter = t.s ? `Quartalszahlen${t.v ? ", voraussichtlich" : t.z ? " " + t.z : ""}` : t.z;
+    return [symbol(zu ? "schloss" : BILD[t.a], `symbol art-${t.a}`), el("div", { class: "wer" }, el("b", null, t.n.replace(/(\d) (?=Uhr)/g, "$1\u00a0"), t.s && this.imFokus(t.s) && symbol("stern", "symbol stern-bild voll")), unter && el("small", null, unter))];
+  }
+
+  /** Für „Frag die App“: ein paar Termine mit ihrem Tag. Antippen führt zu diesem Tag im Kalender. */
+  auszug(termine) {
+    const [heute] = jetzt();
+    return el("div", { class: "karte liste termine" }, termine.map((t) => el("a", { class: "zeile", href: `#kalender=${t.d}` }, ...this._kopf(t), el("div", { class: "was" }, el("time", null, kurz(t.d, heute)), t.u && el("small", { class: "leise" }, t.u)))));
+  }
+
   _zeile(t) {
-    const zu = t.a === "b" && /(?:geschlossen|zu)$/.test(t.n), unter = t.s ? `Quartalszahlen${t.v ? ", voraussichtlich" : t.z ? " " + t.z : ""}` : t.z, q = this.spruenge(t.s);
-    const inhalt = [symbol(zu ? "schloss" : BILD[t.a], `symbol art-${t.a}`), el("div", { class: "wer" }, el("b", null, t.n, t.s && this.imFokus(t.s) && symbol("stern", "symbol stern-bild voll")), unter && el("small", null, unter)),
+    const q = this.spruenge(t.s);
+    const inhalt = [...this._kopf(t),
       t.u && el("time", null, t.u), q.length > 0 && el("span", { class: "schnitt" }, el("span", { class: "vorlesen" }, "Der Kurs sprang danach "), `±${zahl(100 * schnitt(q), 1)} % `, el("small", null, "im Schnitt"))];
     if (q.length) return this._klappe(t.d, t.s, "", el("summary", { class: "zeile" }, ...inhalt),
       [el("p", null, imSchnitt(q)), /^nach/.test(t.z) && el("p", null, "An dem Abend bleibt das System bis kurz vor Mitternacht wach und schreibt dir, ob die Zahlen gut oder schlecht sind.")].filter(Boolean), [el("a", { class: "knopf breit", href: `#aktie=${t.s}` }, `Zu ${t.n}`)]);
     if (t.s) return el("a", { class: "zeile", href: `#aktie=${t.s}` }, ...inhalt, symbol("weiter", "symbol leise"));
-    return t.x ? el("details", null, el("summary", { class: "zeile" }, ...inhalt), el("p", null, t.x)) : el("div", { class: "zeile" }, ...inhalt);
+    const [zahl_] = zahlentermine([t]); // hat eine eigene Seite mit dem Countdown
+    return t.x ? el("details", null, el("summary", { class: "zeile" }, ...inhalt), el("p", null, t.x), zahl_ && el("a", { class: "knopf breit", href: `#uszahlen=${zahl_.t}` }, symbol("uhr"), "Zum Countdown")) : el("div", { class: "zeile" }, ...inhalt);
   }
 
   /** Die Sprünge zum Aufklappen. Zeichnet sich die Seite neu, ist wieder offen, was offen war, und der angetippte Balken bleibt angetippt. */

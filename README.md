@@ -153,7 +153,8 @@ Er nimmt genau deine Live-Regeln (50 €, 30x–150x, Stop, Ziel, Kosten) und ze
 Die Spalte „sicher“ sagt, ob ein Ergebnis mehr ist als Glück: Zwischen −2 und +2 kann es reiner Zufall sein.
 Stundenkurse der letzten 2 Jahre zeigen gröber, aber über viel mehr Tage, ob etwas wirklich hält.
 `python run_tagestest.py --suche` probiert alle Einstellungen gegeneinander aus (bei GitHub: „Run workflow“ → `tagestest`).
-Backtest und Tagestest laufen jeden Sonntag von selbst, ebenso `python run_trumpeffekt.py`: Das zählt, was nach Trumps Beiträgen passiert ist (Abschnitt 8).
+Backtest und Tagestest laufen jeden Sonntag von selbst, ebenso `python run_trumpeffekt.py` (zählt, was nach Trumps Beiträgen passiert ist, Abschnitt 8)
+und `python run_statistik.py` (zählt für die App, wann sich jede Aktie am stärksten bewegt und wie ihre Tage nach großen Sprüngen zum Start endeten).
 
 ## 3. Der Tagesbericht
 
@@ -428,6 +429,21 @@ Steht bei einer Mitteilung **„Möglicherweise Spam“**, ist das der Filter vo
 - *Börsenstart live:* Ab 15 Minuten vor dem US-Start steht auf der Startseite ein Countdown. Antippen zeigt, welche Aktien schon vorher stark
   laufen. Ab 15:30 Uhr ordnet sich die Rangliste neu: Jetzt zählt jede Aktie ab ihrem ersten Kurs, und wer die Richtung wechselt, ist
   markiert. Den Rest des Tages findest du sie unter „Aktien“.
+- *Frag die App:* Das Feld auf der Startseite oder der runde Knopf: Frage eintippen, etwa „Soll ich Meta behalten?“, „Was kommt heute noch?“ oder „Warum
+  fällt Nvidia?“. Die Antwort setzt das Handy selbst zusammen, aus den Kursen, Signalen, Terminen und Nachrichten, die ohnehin in der App liegen. Der Text
+  deiner Frage verlässt es nicht. Es sind feste Regeln (`app/fragen.js`, `app/antworten.js`) und keine KI: Was die App nicht versteht, sagt sie, und
+  schlägt vor, was sie kann. Geprüft wird das mit gut 800 Übungsfragen.
+- *Warum bewegt sich die Aktie?:* Auf der Seite jeder Aktie steht, ob es an ihr selbst liegt, an ihrer Gruppe (zum Beispiel alle Chip-Aktien, siehe
+  `gruppen` in `config.yaml`) oder am ganzen Markt, dazu die passende Schlagzeile, wenn es zur selben Zeit eine gab. Was die Börse wirklich denkt, weiß
+  niemand, deshalb steht dort „wahrscheinlich“ oder „vielleicht“.
+- *Countdown für US-Zahlen:* Am Tag von Inflation, Arbeitsmarkt oder Fed steht auf der Startseite, wann es so weit ist, was erwartet wird und wie du die Zahl
+  liest. Danach steht groß da, ob sie gut oder schlecht für Long war, mit einer Live-Rangliste ab dieser Minute. Sind die Kurse schneller als die Zahl,
+  zählen die Kurse. Beim Arbeitsmarkt und nach der Fed steht dort, wohin der Kurs läuft: Was die Börse gut findet, ist dann vorher nicht klar.
+- *Was kommt nach so einem Start?:* Zählt aus zehn Jahren Tageskursen, wie die Tage endeten, an denen die Aktie so ähnlich gestartet ist wie heute: ein Pfeil
+  je Tag. Mit dem Regler geht das für jeden anderen Start, darunter steht, wie oft ein Schein bis zum Abend wertlos war. Meistens ist es fast wie an
+  normalen Tagen, und dann steht das auch da.
+- *Börsen-Uhr:* zeigt für jede Aktie, wie weit sie in jeder halben Stunde üblicherweise läuft, gemessen an den letzten rund 60 Tagen. Am längsten sind die
+  Strahlen fast immer nach dem Start um 15:30 Uhr. Dort ist ein hoher Hebel am gefährlichsten.
 - *Stimmungs-Anzeige:* Der Tacho auf der Startseite zeigt, ob an der Börse gerade Angst herrscht (links) oder Gier (rechts). Er rechnet mit fünf
   Anzeigern aus echten Tageskursen, jeder verglichen mit dem Jahr davor: dem Angst-Barometer VIX, dem S&P 500 gegenüber seinem Schnitt, der Zahl deiner Aktien
   über ihrem Schnitt, Aktien gegen Staatsanleihen und riskante gegen sichere Anleihen. 50 ist ein ganz normaler Tag. Antippen zeigt jeden Anzeiger und die
@@ -820,11 +836,15 @@ node tests/app_woche.cjs chromium bilder/        # Sonntags-Vorschau, Trump-Alar
 node tests/app_start.cjs chromium bilder/        # „Börsenstart live“: Countdown, Rangliste, Mitteilung
 node tests/app_stimmung.cjs chromium bilder/     # Stimmungs-Anzeige: Zeiger, Zonen, Seite dazu
 node tests/app_abend.cjs chromium bilder/        # Zahlen-Abend auf der Startseite und im Kalender
+node tests/app_fragen.cjs chromium bilder/       # „Frag die App“: Versteht sie jede Übungsfrage, passt die Antwort zur Lage?
+node tests/app_warum.cjs chromium bilder/        # „Warum bewegt sich die Aktie?“: Aktie, Gruppe oder Markt, mit Schlagzeile
+node tests/app_uszahlen.cjs chromium bilder/     # Countdown für US-Zahlen: letzte Sekunden, Ergebnis, Rangliste
+node tests/app_gezaehlt.cjs chromium bilder/     # Börsen-Uhr und „Was kommt nach so einem Start?“
 node tests/app_dauerprobe.cjs chromium 60        # eine Minute lang auf zwei Handys kaufen und verkaufen: findet seltene Fehler
 node tests/app_dauerprobe.cjs chromium 60 ausfaelle   # dasselbe, aber unterwegs geht ständig etwas verloren
 ```
 
-Rund 1.800 Tests, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,
+Rund 2.000 Tests, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,
 Verschlüsselung (auch gegen das Beispiel aus dem Web-Push-Standard), ntfy (es geht nie eine echte Nachricht
 raus) und ein komplett simulierter Handelstag. Bei jeder Änderung prüft der Workflow `app.yml` das alles auf
 GitHub, dazu die App in Chromium, im Kern von Safari und im iPhone-Simulator sowie einen echten Push.

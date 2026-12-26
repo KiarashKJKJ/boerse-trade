@@ -18,14 +18,35 @@ export function el(name, attribute, ...kinder) {
   return e;
 }
 
-export function symbol(name, klasse = "symbol") {
-  const ns = "http://www.w3.org/2000/svg", bild = document.createElementNS(ns, "svg"), pfad = document.createElementNS(ns, "path");
-  bild.setAttribute("viewBox", "0 0 24 24");
-  bild.setAttribute("class", klasse);
-  bild.setAttribute("aria-hidden", "true");
-  pfad.setAttribute("d", PFADE[name]);
-  bild.append(pfad);
-  return bild;
+export const symbol = (name, klasse = "symbol") => svg("svg", { viewBox: "0 0 24 24", class: klasse, "aria-hidden": "true" }, svg("path", { d: PFADE[name] }));
+
+const SVG = "http://www.w3.org/2000/svg";
+/** Ein Element in einer Zeichnung: svg("circle", { cx: 5, cy: 5, r: 2 }) */
+export function svg(name, attribute = {}, ...kinder) {
+  const e = document.createElementNS(SVG, name);
+  for (const [k, v] of Object.entries(attribute)) e.setAttribute(k, v);
+  e.append(...kinder);
+  return e;
+}
+
+/** Mit dem Finger oder der Maus waagerecht schieben, irgendwo auf der Fläche: tun(0 links … 1 rechts). Mit dem Finger erst, wenn klar ist, dass er
+ *  nicht nur scrollen will. Rückgabe: { zieht }, solange er liegt. */
+export function schiebbar(e, tun, darf = () => true) {
+  const griff = { zieht: null }, zu = (ev) => { const r = e.getBoundingClientRect(); tun((ev.clientX - r.left) / r.width); };
+  e.addEventListener("pointerdown", (ev) => {
+    if (ev.button || !darf()) return;
+    e.setPointerCapture?.(ev.pointerId);
+    griff.zieht = { x: ev.clientX, los: ev.pointerType === "mouse" };
+    if (griff.zieht.los) zu(ev);
+  });
+  e.addEventListener("pointermove", (ev) => {
+    if (!griff.zieht) return;
+    griff.zieht.los ||= Math.abs(ev.clientX - griff.zieht.x) > 4;
+    if (griff.zieht.los) zu(ev);
+  });
+  e.addEventListener("pointerup", (ev) => { if (griff.zieht && !griff.zieht.los) zu(ev); griff.zieht = null; }); // nur angetippt
+  e.addEventListener("pointercancel", () => { griff.zieht = null; });
+  return griff;
 }
 
 const EMOJI = /^((?:\p{Regional_Indicator}{2}|\p{Extended_Pictographic}(?:\uFE0F|\u200D|\p{Emoji_Modifier}|\p{Extended_Pictographic})*))\s*/u;
@@ -89,3 +110,5 @@ export function textbild(text, { zeilen = Infinity } = {}) {
 }
 
 export const sicherer = (link) => (/^https?:\/\//i.test(link || "") ? link : "");
+/** Eine englische Schlagzeile beim Übersetzer von Google öffnen. */
+export const aufDeutsch = (text) => `https://translate.google.com/?sl=auto&tl=de&op=translate&text=${encodeURIComponent(text)}`;

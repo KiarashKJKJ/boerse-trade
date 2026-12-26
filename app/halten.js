@@ -52,7 +52,7 @@ const geld = (x) => `${x < 0 ? "−" : "+"}${zahl(Math.abs(x), 0)}\u00a0€`;
  *  Kalender zu Feiertagen und kurzen Tagen. Scheine handelt Trade Republic meist von 8 bis 22 Uhr, auch wenn die US-Börse zu ist.
  *  rest: dieser Teil der Sitzung kommt noch · davor: Schluss der Sitzung davor · weiter: Dann lässt sich nach der Sitzung wieder verkaufen, lang: dazwischen
  *  liegt mehr als eine Nacht · bis: so lange hat Trade Republic heute nur offen · wieder: Es hat gerade zu, dann geht es weiter */
-function sitzung(bz, jetzt, boerse) {
+export function sitzung(bz, jetzt, boerse) {
   if (!bz) return null;
   const steht = (tag, wort) => wochenende(tag) || boerse.some((b) => b.d === tag && wort.test(b.n)), dort = (tag) => steht(tag, /^(US-Börse|Börsen) geschlossen/);
   const hier = (tag) => steht(tag, /^(Trade Republic wohl zu|Börsen geschlossen)/), naechster = (tag, schritt = 1, ruht = hier) => { do tag = plus(tag, schritt); while (ruht(tag)); return tag; };
@@ -173,11 +173,17 @@ export function begruendung({ urteil, gruende }) {
   return `${satz}${wichtig ? ` Am meisten zählt: ${wichtig.titel}.` : ""}`;
 }
 
+/** Was der Schein gerade wert ist und ob du ihn loswirst. l: was abwaegen bekommt, x: was dabei herauskam. „“ = nichts mehr, oder es ist nicht bekannt. */
+export function erloes(l, x) {
+  const r = x.gruende.length ? rendite(l.p, l.kurs) : -1, wert = `ungefähr ${zahl(l.p.b * (1 + r), 0)}\u00a0€`, plus = `(${geld(l.p.b * r)})`;
+  return r <= -1 ? "" : x.zeit?.wieder ? `Dein Schein ist gerade ${wert} wert ${plus}. Verkaufen kannst du ihn wahrscheinlich erst wieder ${x.zeit.wieder}.` : `Verkaufst du jetzt, bekommst du ${wert} ${plus}.`;
+}
+
 /** Die Waage und die Listen darunter. Sie bleiben dieselben Elemente und gehen mit jedem Kurs mit. */
 export class Halten {
   /** lage(s): was abwaegen braucht, null = zu dieser Aktie gibt es keinen Kauf · still(): Es liegt gerade ein Finger auf dem Bildschirm */
   constructor(lage, still) {
-    Object.assign(this, { lage, still, seiten: new Map(), kacheln: new Map() });
+    Object.assign(this, { lage, still, seiten: new Map(), kacheln: new Map(), auszuege: new Map() });
   }
 
   _waage(klein) {
@@ -206,6 +212,13 @@ export class Halten {
     return this.kacheln.get(s).e;
   }
 
+  /** Für „Frag die App“: die Gründe von beiden Seiten, die am meisten zählen. */
+  auszug(s) {
+    if (!this.auszuege.has(s)) this.auszuege.set(s, { zeilen: new Map(), folge: "", e: el("div", { class: "karte gruende", hidden: true }) });
+    this.auffrischen(s);
+    return this.auszuege.get(s).e;
+  }
+
   /** Die Teile der Seite: oben Waage und Urteil, darunter die Listen. */
   seite(s) {
     if (!this.seiten.has(s)) {
@@ -223,11 +236,12 @@ export class Halten {
   sichtbare() {
     for (const [s, k] of this.kacheln) if (k.e.isConnected) this.auffrischen(s);
     for (const [s, x] of this.seiten) if (x.oben.isConnected) this.auffrischen(s);
+    for (const [s, x] of this.auszuege) if (x.e.isConnected && !this.kacheln.get(s)?.e.isConnected) this.auffrischen(s);
   }
 
   auffrischen(s) {
-    const l = this.lage(s), da = [this.kacheln.get(s), this.seiten.get(s)];
-    if (!l || !da.some(Boolean)) return;
+    const l = this.lage(s), da = [this.kacheln.get(s), this.seiten.get(s)], auszug = this.auszuege.get(s);
+    if (!l || (!da.some(Boolean) && !auszug)) return;
     const x = abwaegen(l), setzen = (e, text) => { if (e.textContent !== text) e.textContent = text; };
     const [kachel, seite] = da, dafuer = x.gruende.filter((g) => g.punkte > 0).length, dagegen = x.gruende.filter((g) => g.punkte < 0).length;
     for (const teil of da) {
@@ -237,20 +251,23 @@ export class Halten {
       teil.wort.className = `wort ${TON[x.urteil]}`;
     }
     if (kachel) setzen(kachel.text, x.gruende.length ? `${dafuer || "Nichts"} fürs Behalten, ${dagegen || "nichts"} fürs Verkaufen` : x.urteil === "wertlos" ? "Der Knock-out ist erreicht." : "Schau in Trade Republic nach.");
+    if (auszug) this._einsetzen(auszug, auszug.e, auszug.e, x.gruende.filter((g) => g.punkte).slice(0, 4), auszug.zeilen);
     if (!seite) return;
     setzen(seite.satz, begruendung(x));
-    const r = x.gruende.length ? rendite(l.p, l.kurs) : -1, wert = `ungefähr ${zahl(l.p.b * (1 + r), 0)}\u00a0€`, plus = `(${geld(l.p.b * r)})`;
-    setzen(seite.geldwert, r <= -1 ? "" : x.zeit?.wieder ? `Dein Schein ist gerade ${wert} wert ${plus}. Verkaufen kannst du ihn wahrscheinlich erst wieder ${x.zeit.wieder}.` : `Verkaufst du jetzt, bekommst du ${wert} ${plus}.`);
+    setzen(seite.geldwert, erloes(l, x));
     seite.waage.e.setAttribute("aria-label", `Waage: ${dafuer} Gründe fürs Behalten, ${dagegen} fürs Verkaufen`);
     const auswahl = [(g) => g.punkte > 0, (g) => g.punkte < 0, (g) => !g.punkte];
-    seite.listen.forEach((b, i) => {
-      const hier = x.gruende.filter(auswahl[i]), folge = hier.map((g) => g.art).join();
-      hier.forEach((g) => this._zeile(seite.zeilen, g));
-      if (folge === b.folge || (b.folge && this.still())) return; // unter dem Finger tauscht nichts den Platz
-      b.folge = folge;
-      b.liste.replaceChildren(...hier.map((g) => seite.zeilen.get(g.art).e));
-      b.e.hidden = !hier.length;
-    });
+    seite.listen.forEach((b, i) => this._einsetzen(b, b.liste, b.e, x.gruende.filter(auswahl[i]), seite.zeilen));
+  }
+
+  /** Diese Gründe in die Liste. block.folge: welche gerade dastehen. */
+  _einsetzen(block, liste, karte, gruende, zeilen) {
+    const folge = gruende.map((g) => g.art).join();
+    gruende.forEach((g) => this._zeile(zeilen, g));
+    if (folge === block.folge || (block.folge && this.still())) return; // unter dem Finger tauscht nichts den Platz
+    block.folge = folge;
+    liste.replaceChildren(...gruende.map((g) => zeilen.get(g.art).e));
+    karte.hidden = !gruende.length;
   }
 
   /** Eine Zeile je Grund. Sie bleibt dieselbe, auch wenn sich die Zahlen darin ändern oder der Grund die Seite wechselt. */

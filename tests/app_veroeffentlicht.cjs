@@ -143,6 +143,37 @@ async function bis(tun, sekunden) {
     await oeffne("start");
     pruefe("Stimmungs-Anzeige auf der Startseite", await bis(async () => (await s.locator(".stimmungskarte").getAttribute("aria-label")).includes(` ${stimmung} von 100`), 6), `${stimmung} von 100`);
   }
+  // Was die Sonntagsrechnung gezählt hat, liegt wie der Kalender zwei Wochen lang bereit. Ins Protokoll kommen nur Anzahlen
+  const gezaehlt = await bis(() => s.evaluate(async () => {
+    const g = await Speicher.wert("statistik"), mit = (was) => Object.keys(g.aktien).filter((a) => g.aktien[a][was]);
+    return g && { alle: Object.keys(g.aktien).length, uhr: mit("uh"), starts: mit("st"), tage: Math.round((Date.now() / 1000 - g.t) / 86400) };
+  }), 4);
+  if (!gezaehlt) console.log("Börsen-Uhr und Starts: noch keine Zahlen da, das System legt sie erst hin");
+  else {
+    await oeffne("uhr=" + gezaehlt.uhr[0]);
+    const strahlen = await bis(async () => (await s.locator(".uhrseite .strahlen rect").evaluateAll((e) => e.filter((x) => x.getBBox().height > 0).length)) || null, 6);
+    pruefe("Börsen-Uhr", strahlen === 24 && /am wildesten$/.test(await s.locator(".uhrseite h1").innerText()), `zu ${gezaehlt.uhr.length} von ${gezaehlt.alle} Aktien, vor ${gezaehlt.tage} Tagen gerechnet`);
+    await oeffne("starts=" + gezaehlt.starts[0]);
+    const pfeile = await bis(async () => (await s.locator(".starts .pfeile i").count()) || null, 6), titel = await s.locator(".starts h1").innerText().catch(() => "");
+    pruefe("„Was kommt nach so einem Start?“", pfeile > 9 && Number(/^Nach (\d+) /.exec(titel)?.[1]) === pfeile, `zu ${gezaehlt.starts.length} Aktien, ein Pfeil für jeden der ${pfeile} Starts`);
+  }
+  if (termine) {
+    await oeffne("uszahlen");
+    pruefe("Countdown für US-Zahlen", await bis(async () => /\d/.test(await s.locator(".uszahlen .uhrwerk b").first().innerText()) || /^(?:Jetzt|Gut|Schlecht|Steigt|Fällt|Ruhig|Gemischt)$/.test(await s.locator(".uszahlen .uhrwerk b").first().innerText()), 6));
+  }
+  const kennt = await s.evaluate(async () => (await Speicher.alle()).filter((m) => m.fr === "aktie" && !m.an).map((m) => [m.s, Boolean(m.d?.wa)])), mitGrund = kennt.filter(([, wa]) => wa);
+  if (!mitGrund.length) console.log(`Warum bewegt sich die Aktie?: Zu ${kennt.length} Aktien liegen Charts bereit, aber noch keine Erklärung`);
+  else {
+    await oeffne("aktie=" + mitGrund[0][0]);
+    pruefe("„Warum bewegt sich die Aktie?“ auf der Seite der Aktie", await bis(async () => (await s.locator("#inhalt .warum h2").innerText()).length > 3, 8), `Erklärung zu ${mitGrund.length} von ${kennt.length} Aktien`);
+  }
+  // Frag die App: Die Antwort rechnet das Handy selbst aus, auch wenn das System schläft
+  await oeffne("start");
+  await s.getByRole("button", { name: "Frag die App" }).click();
+  await s.getByLabel("Deine Frage").fill("Wann öffnet die Börse?");
+  await s.getByLabel("Deine Frage").press("Enter");
+  pruefe("Frag die App: „Wann öffnet die Börse?“", await bis(async () => /^Die US-Börse (?:öffnet .*\d|hat gerade offen, noch bis \d|hat Montag bis Freitag offen)/.test(await s.locator(".antwort > h2").innerText()), 6));
+  await s.locator("#blatt").getByRole("button", { name: "Schließen" }).click();
   const logo = await s.evaluate(async () => {
     const b = await createImageBitmap(await (await fetch(document.querySelector('link[rel="apple-touch-icon"]').href)).blob());
     return `${b.width} × ${b.height}`;

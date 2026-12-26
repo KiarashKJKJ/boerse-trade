@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
 
-from . import chefs, eilnews, marktnews
+from . import chefs, eilnews, marktnews, warum
 from .alarme import reaktion
 from .intraday import ausserboerslich
 from .kurse import Kursspeicher, live_symbole
@@ -35,6 +35,7 @@ FENSTER = timedelta(hours=3)       # so weit zurück zählt eine Meldung als neu
 HOECHSTENS = timedelta(hours=6)    # … und so weit, wenn GitHub Läufe ausgelassen hat
 RUHE = timedelta(hours=12)         # so lange nicht mehr gehört: Dann ist es wieder eine neue Geschichte
 LAUT = 3                           # so viele Meldungen klingeln in zwölf Stunden
+FORM = 2                           # steckt in den Charts oder im Stand für die App etwas Neues, geht die Zahl hoch: Dann legt die Wache sie gleich noch einmal hin
 FRISCH = timedelta(minutes=35)     # ältere Kurse zeigen keine Reaktion (Yahoo liefert Futures rund elf Minuten verspätet)
 SPRUNG = 0.02                      # so weit muss sich der Nasdaq-Future seit dem US-Schluss bewegt haben
 
@@ -114,12 +115,13 @@ class Wache:
                     self.engine._umziehen(f["arg"], f["von"])
         gemeldet = self.auswerten(meldungen, uhr())
         self._startseite(uhr())
+        self.engine.statistik_hinlegen(uhr())  # am Sonntag frisch gerechnet
         self.engine.versand_abwarten()
         return gemeldet
 
     def _startseite(self, jetzt: datetime) -> None:
         """Samstags und sonntags, morgens und abends: ntfy hebt die Charts der App nur zwölf Stunden auf, der letzte Stand ist vom Freitag."""
-        engine, zuletzt = self.engine, self.z.get("stand")
+        engine, zuletzt = self.engine, self.z.get("stand") if self.z.get("form") == FORM else None
         if engine.app is None or jetzt.weekday() < 5 or not 8 <= jetzt.hour < 22 or (zuletzt and jetzt - datetime.fromisoformat(zuletzt) < timedelta(hours=10)):
             return
         speicher = Kursspeicher(live_symbole(self.cfg), log=engine.log, strom=False)
@@ -131,8 +133,8 @@ class Wache:
             engine.stimmung(jetzt)  # rechnet im Hintergrund
             if engine._stimmung_neu is not None:
                 wait([engine._stimmung_neu], timeout=90)
-            engine.feierabend(jetzt)
-            self.z["stand"] = _iso(jetzt)
+            engine.feierabend(jetzt, nachlesen=self._fest is None)
+            self.z.update(stand=_iso(jetzt), form=FORM)
         finally:
             speicher_aktivieren(engine, None)
 
@@ -178,7 +180,10 @@ class Wache:
                 continue
             if not isinstance(m, Beitrag):
                 m.titel = eilnews.saeubern(m.titel, watchlist)
-            treffer += [(m, a, e) for a, e in self._lesen(m) if gross(e, m.titel)]
+            gelesen = self._lesen(m)
+            warum.merken(self.engine.zustand["gruende"], m, watchlist, [(a, e, []) for a, e in gelesen])  # falls die Kurse am Morgen woanders stehen
+            treffer += [(m, a, e) for a, e in gelesen if gross(e, m.titel)]
+        warum.aufraeumen(self.engine.zustand["gruende"], jetzt)
         self._presse([x for x in treffer if x[0].zeit <= ab and not isinstance(x[0], Beitrag)], jetzt, neu=False)
         for b, a, _ in (x for x in treffer if x[0].zeit <= ab and isinstance(x[0], Beitrag)):
             self._merken(*self._wovon(b, a), b.zeit)

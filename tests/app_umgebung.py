@@ -7,7 +7,7 @@ und ein System, das Meldungen schickt und Fragen beantwortet. Die Kurse sind aus
 
 Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "alle" (jede Art Meldung einmal), "woche" (Sonntags-Vorschau), "trump" (Trump-Alarm), "wache", "wache trump" und "wache nasdaq" (große Nachricht nachts), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
 passend zum Fokus jedes Handys), "nacht", "feierabend", "lage" (was zuletzt angekommen und verschickt ist), "stimmung 12" (der Tacho zeigt große Angst), "zahlen DIS gut META ?" (Zahlen-Abend: die von Disney sind gut, die von Meta fehlen noch), "verlieren NVDA" (der nächste
-Stand mit diesem Kauf geht verloren), "termin DIS" (im Kalender kommen Quartalszahlen dazu), "abreissen" (alle Leitungen), "github trödelt" und "github geht",
+Stand mit diesem Kauf geht verloren), "termin DIS" (im Kalender kommen Quartalszahlen dazu), "grund NVDA {…}" (warum sich die Aktie bewegt), "statistik neu" (eine neue Rechnung), "uszahlen 60" (US-Zahlen in einer Minute), "abreissen" (alle Leitungen), "github trödelt" und "github geht",
 "niemand da" (vom System kommt nichts mehr) und "wieder da", "handel" (wird in New York gerade gehandelt?), "version neu2" (die App neu veröffentlichen), "ende".
 Ausgabe: "BEREIT <Adresse> <Code>", danach für jede Push-Mitteilung "PUSH <Inhalt>" und "FOKUS <Handy: Aktien>", sobald sich etwas ändert.
 """
@@ -108,6 +108,34 @@ def meldungen():
     return [gestern, markt, news, signal]
 
 
+# Ausgedacht: So viel Prozent bewegt sich die Aktie an einem gewöhnlichen Tag, und so wild geht es je halbe Stunde ab 10 Uhr zu (bei 2,1 % am Tag)
+WILD = {"NVDA": 2.1, "AAPL": 1.3, "MSFT": 1.2, "AVGO": 2.6, "META": 1.9, "TSLA": 3.4, "ORCL": 2.2, "DIS": 1.4}
+UHR = (14, 12, 12, 13, 12, 14, 16, 18, 22, 30, 34, 118, 92, 71, 60, 52, 45, 41, 38, 40, 44, 47, 52, 66)
+
+
+def gezaehlt(jetzt: int, uhren: bool = True) -> dict:
+    """Die Statistik je Aktie, wie sie am Sonntag aus alten Kursen entsteht (signal_system/statistik.py), hier mit festen, ausgedachten Zahlen."""
+    from statistics import NormalDist
+
+    from signal_system import statistik
+    hoch = (26, 27, 25, 28, 27, 29, 29, 24, 23, 36, 26, 22, 27, 25)  # so oft von 50 ging es bis zum Abend hoch, je Stufe
+
+    def zaehlung(n: int, davon: int, stufe: float, wild: float) -> list:
+        weg = [min(n, round(2 * n * NormalDist(0, wild).cdf(-100 / h))) for h in statistik.HEBEL]
+        return [n, davon, round(n * max(0.15, 0.8 - abs(stufe) / wild / 6)), round(stufe * 70), round(stufe * 135), round(-wild * 68), round(wild * 74), weg, [max(0, x - 2) for x in weg]]
+
+    aktien = {}
+    for i, (s, *_) in enumerate(AKTIEN):
+        wild, da = WILD[s], [round(50 * min(1, 3 * WILD[s] / p / 2)) if p < 3.2 * WILD[s] else 0 for p in statistik.STUFEN]
+        seite = {seite: [zaehlung(n, round(hoch[j % 14] * n / 50) - (seite == "o"), vz * p, wild) if n >= 10 else None for j, (p, n) in enumerate(zip(statistik.STUFEN, da))]
+                 for seite, vz in (("u", -1), ("o", 1))}
+        aktien[s] = {"st": {**seite, "n": zaehlung(50, 26, 0, wild), "a": zaehlung(2514, 1318, 0.8, wild)}, "seit": "2016-12-27",
+                     "uh": [[round(x * wild / 2.1), round(x * wild / 2.1 * 2.2)] for x in UHR] if uhren else None, "b": ["SPY" if s == "DIS" else "QQQ", round(wild / 1.4, 2)], "s": wild, "g": 0.9}
+    gruppen = scheine_cfg()["gruppen"]
+    return {"t": jetzt, "bis": (date.fromtimestamp(jetzt) - timedelta(days=1)).isoformat(), "stufen": list(statistik.STUFEN), "hebel": list(statistik.HEBEL), "aktien": aktien,
+            "gruppen": [[name, list(x)] for name, x in gruppen.items()]}
+
+
 def stimmung(wert: int | None) -> list | None:
     """Ausgedachte Werte für den Tacho. Die Linie endet beim angegebenen Wert."""
     if wert is None:
@@ -136,8 +164,8 @@ def stand(nr: int = 0) -> dict:
             "g": [82, 0.32, -13.0, 9], "rb": [716, 2493, 0.48, -3.16], "pa": False, "li": True, "sm": stimmung(68)}
 
 
-def termine(heute: date, dazu: list[str]):
-    """Ausgedachte Termine, in Werktagen ab heute gezählt. Feiertage und andere Börsenzeiten rechnet das System selbst aus."""
+def termine(heute: date, dazu: list[str], gleich: list):
+    """Ausgedachte Termine, in Werktagen ab heute gezählt. Feiertage und andere Börsenzeiten rechnet das System selbst aus. gleich: siehe Befehl „uszahlen“"""
     from signal_system.kalender import Kalender, Termin
 
     def tag(anzahl: int) -> str:
@@ -152,6 +180,7 @@ def termine(heute: date, dazu: list[str]):
                   *((n, "14:30", "USA: Arbeitsmarktbericht", "") for n in range(8, 60, 5))]
     alle = [Termin(tag(n), "zahlen", "Quartalszahlen", s, zusatz=z, geschaetzt=not z) for n, s, z in zahlen]
     alle += [Termin(tag(n), "makro", titel, zeit=datetime.fromisoformat(f"{tag(n)}T{um}").replace(tzinfo=ZoneInfo("Europe/Berlin")).isoformat(), land="USD", zusatz=z) for n, um, titel, z in wirtschaft]
+    alle += [Termin(zeit.date().isoformat(), "makro", titel, zeit=zeit.isoformat(), land="USD", zusatz=z, original=original) for zeit, titel, z, original in gleich]
     return Kalender(alle, "", alle[-1:])
 
 
@@ -204,7 +233,7 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
     from signal_system.sofort import Sofort
 
     def chart(aktie: str, minuten: int = 5, anzahl: int = 100) -> Chart:
-        s, name, kurs = next(a for a in AKTIEN if a[0] == aktie)
+        s, name, kurs = next((a for a in AKTIEN if a[0] == aktie), (aktie, aktie, 200.0))
         linien = [Linie(round(kurs * 1.006, 2), "Long", "long"), Linie(round(kurs * 0.992, 2), "Short", "short")] if minuten == 5 else []
         return Chart(kerzen(kurs, minuten, anzahl, minuten=minuten), s, name, "$", linien, minuten=minuten)
 
@@ -212,11 +241,13 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
         def __init__(self):
             self.app, self.cfg, self.log, self.namen = kanal, scheine_cfg(), lambda t: ausgeben("# " + t), {a[0]: a[1] for a in AKTIEN}
             self.cfg["live"]["schwerpunkt"] = {"symbole": ["NVDA"], "bis": "2099-12-31"}  # für alle im Fokus, bis es jemand abwählt
-            self.zustand, self._handy, self._auswahl, self._scheine, self._ungespeichert, self._stand_zeit = {}, "", {}, {}, False, 0.0
+            self.zustand, self._handy, self._auswahl, self._scheine, self._ungespeichert, self._stand_zeit = {"statistik": [0, ""], "uszahlen": {}}, "", {}, {}, False, 0.0
             self._schein_sperren, self._gebucht = {}, {}
             self._kalender_ab, self._kalender_liegt, self.dazu, self.vergesslich = 0.0, (None, 0.0), [], False
+            self._statistik_ab, self.gruende, self.gerechnet = 0.0, {}, 0  # siehe Befehle „grund“ und „statistik“
+            self.us: list[tuple] = []  # siehe Befehl „uszahlen“
             self.ticker, self.speicher, self.nr, self.kurse = None, object(), 0, dict(KURSE)
-            self.boersenstart, self.alle = int(time.time()) - 7200, False  # wann die Börse aufmacht, siehe Befehl „boersenstart“
+            self.boersenstart, self.alle, self.vor = int(time.time()) - 7200, False, 0  # wann die Börse aufmacht und wie viel die Uhr vorgeht, siehe Befehle „boersenstart“ und „uhr“
             self.laune = 68  # siehe Befehl „stimmung“
             self.abend: list[tuple[str, str]] = []  # siehe Befehl „zahlen“
             self._app_pool, self._schein_pool = ThreadPoolExecutor(4), ThreadPoolExecutor(2)
@@ -235,7 +266,7 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
             if daten:
                 return daten["staende"][-1]
             self.nr += 1
-            beginn, d, sp, seit = jetzt_genau(), stand(self.nr), self.cfg["live"]["schwerpunkt"], time.time() - self.boersenstart
+            beginn, d, sp, seit = jetzt_genau() + self.vor, stand(self.nr), self.cfg["live"]["schwerpunkt"], time.time() + self.vor - self.boersenstart
             d |= {"ph": "offen" if seit >= 0 else "vor", "bz": [self.boersenstart + s for s in (0, 1800, 23400)], "sm": stimmung(self.laune)}
             if self.laune is None:
                 d.pop("sm")
@@ -254,16 +285,24 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
                 d |= {"ph": "nach", "l": "US-Börse öffnet am Mo um 15:30", "p": [], "za": [[s, KURSE[s], u] for s, u in self.abend]}
                 for w in d["w"]:
                     w["v"] = round(w["k"] / KURSE.get(w["s"], 200.0) - 1, 4)
+            if uz := self._uszahlen_stand(jetzt):
+                d["uz"] = uz
             return {"t": beginn, **d, "sp": sp["symbole"], "spb": sp["bis"], "dr": self._eigene_daten(jetzt)}
 
         def kalender(self, jetzt):
-            return termine(jetzt.date(), self.dazu)
+            return termine(jetzt.date(), self.dazu, self.us)
+
+        def _kerzen(self, symbol, jetzt):
+            """Vor den US-Zahlen steht jede Aktie genau auf ihrem Anfangskurs. So ist die Bewegung danach im Test bekannt."""
+            zeiten = pd.date_range(end=pd.Timestamp(jetzt).floor("5min"), periods=12, freq="5min")
+            return pd.DataFrame({"close": KURSE.get(symbol, 500.0)}, index=zeiten), {}
 
         def zahlen_spruenge(self, jetzt):
             return {} if self.vergesslich else SPRUENGE
 
         def _aktie_nachricht(self, symbol, jetzt, titel="+0,4 %"):
-            return Nachricht(f"🔎 {symbol} {titel}{TEXT}", "antwort", symbol, chart(symbol), rahmen=[chart(symbol, m, 110) for m in (15, 60, 1440)])
+            return Nachricht(f"🔎 {symbol} {titel}{TEXT}", "antwort", symbol, chart(symbol), rahmen=[chart(symbol, m, 110) for m in (15, 60, 1440)],
+                             daten={"wa": self.gruende[symbol]} if symbol in self.gruende else {})
 
         def _minuten_chart(self, symbol):
             return Nachricht(f"{symbol}: 1-Minuten-Kerzen", "antwort", symbol, chart(symbol, 1))
@@ -340,6 +379,9 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
     kanal = app_kanal.AppKanal(code, adresse + "/", ntfy, relays, log=lambda t: ausgeben("# " + t))
     kanal.starten()
     system = system_bauen(kanal, daten, echt)
+    if not echt:
+        (ordner / "data").mkdir(exist_ok=True)
+        (ordner / "data" / "statistik.json").write_text(json.dumps(gezaehlt(int(time.time()) - 86400)), encoding="utf-8")
     verschickt, gefragt, verlieren = deque(maxlen=8), deque(maxlen=16), []  # für die Fehlersuche (Befehl „lage“) und zum Üben eines Ausfalls
     # Dauerprobe mit Ausfällen: Nie gehen zwei Stände hintereinander verloren, und jeder Tipp höchstens einmal
     ausfaelle, stand_weg, tipp_weg = os.environ.get("DAUERPROBE") == "ausfaelle", [False], set()
@@ -371,7 +413,7 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
     kanal.stand, kanal.fragen = stand_schicken, fragen_lesen
 
     def jetzt() -> datetime:
-        return datetime.now(ZoneInfo("Europe/Berlin"))
+        return datetime.now(ZoneInfo("Europe/Berlin")) + timedelta(seconds=system.vor)
 
     def senden_stand():
         kanal.stand(system.stand_daten(jetzt()))
@@ -404,6 +446,7 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             if not system._kalender_liegt[0]:  # nicht erst in einer Minute noch einmal
                 system._kalender_ab = 0.0
             system._app_kalender(jetzt())
+            system._app_statistik(jetzt())
             neu = json.dumps({handy: sp["symbole"] if sp else [] for handy, sp in system._auswahl.items()})
             if neu != fokus:
                 fokus = neu
@@ -438,7 +481,10 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
         elif wort == "stand":
             senden_stand()
         elif wort.startswith("boersenstart "):  # „boersenstart 600“ = in zehn Minuten macht die Börse auf, „boersenstart -60 alle“ = seit einer Minute offen, mit allen Aktien
-            system.boersenstart, system.alle = int(time.time()) + int(wort.split()[1]), wort.endswith("alle")
+            system.boersenstart, system.alle = int(time.time()) + system.vor + int(wort.split()[1]), wort.endswith("alle")
+            senden_stand()
+        elif wort.startswith("uhr "):  # „uhr 3600“: Beim System ist es eine Stunde später, das Handy im Test stellt seine Uhr selbst genauso vor
+            system.vor = int(wort.split()[1])
             senden_stand()
         elif wort.startswith("stimmung "):  # „stimmung 12“ = große Angst, „stimmung weg“ = ein System, das davon noch nichts weiß
             system.laune = int(wort[9:]) if wort[9:].isdigit() else None
@@ -447,6 +493,32 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             teile = [] if wort.endswith("weg") else wort.split()[1:]
             system.abend = [(s, "" if u == "da" else u) for s, u in zip(teile[::2], teile[1::2])]
             senden_stand()
+        elif wort.startswith("uszahlen "):  # „uszahlen 60“ = zur vollen Minute danach kommen Zahlen, „uszahlen 60 jobs“ = die vom Arbeitsmarkt, „uszahlen vorab“ = die Meldung
+            # davor, „uszahlen jetzt“ = sie sind raus, „uszahlen da <Schlagzeile>“ = und das kam heraus, „uszahlen weg“
+            from signal_system import konjunktur
+            _, was, *rest = wort.split(" ", 2)
+            if was.lstrip("-").isdigit() or was == "weg":
+                zeit = was != "weg" and pd.Timestamp(jetzt() + timedelta(seconds=int(was))).ceil("min").to_pydatetime()
+                system.us = [] if not zeit else [(zeit, "USA: Arbeitsmarktbericht", "Prognose 180 Tsd., zuletzt 172 Tsd.", "Non-Farm Employment Change")] if rest else [
+                    (zeit, "USA: Kerninflation (PCE)", "Prognose 0,2 %, zuletzt 0,3 %", "Core PCE Price Index m/m"), (zeit, "USA: Bruttoinlandsprodukt", "Prognose 3,2 %, zuletzt 3,8 %", "Advance GDP q/q")]
+                system.zustand["uszahlen"], system._kalender_ab = {}, 0.0
+                senden_stand()
+            elif was == "vorab":
+                kanal.senden(Nachricht("⏰ In 15 Min: 2 wichtige US-Zahlen\n• Kerninflation (PCE) zum Vormonat: Prognose 0,2 %, zuletzt 0,3 %", "info", daten={"uz": int(system.us[0][0].timestamp())}))
+            else:
+                zahlen = konjunktur.lesen(rest[0], system._prognosen(jetzt())) if rest else []
+                if was == "jetzt":
+                    system._uszahlen(jetzt())
+                else:
+                    system._uszahlen_da(jetzt(), jetzt(), "" if zahlen else rest[0], zahlen)
+                senden_stand()
+        elif wort.startswith("grund "):  # „grund NVDA {"g": -0.021, …}“: Das kommt mit der nächsten Antwort zu dieser Aktie (Aufbau: signal_system/warum.py)
+            _, s, inhalt = wort.split(" ", 2)
+            system.gruende[s] = json.loads(inhalt)
+        elif wort in ("statistik neu", "statistik ohne uhr"):  # eine neue Rechnung, beim zweiten Mal hatte Yahoo keine 5-Minuten-Kerzen
+            system.gerechnet = max(int(time.time()), system.gerechnet + 1)  # Die App nimmt nur neuere, auch bei zwei Befehlen in derselben Sekunde
+            (ordner / "data" / "statistik.json").write_text(json.dumps(gezaehlt(system.gerechnet, uhren=wort.endswith("neu"))), encoding="utf-8")
+            system._statistik_ab = 0.0
         elif wort == "vorab":  # die Meldung 15 Minuten vorher
             bz = system.stand_daten(jetzt())["bz"]
             kanal.senden(Nachricht("🇺🇸 Um 15:30 startet die US-Börse: Nvidia +2,1 % · Meta −2,4 %\nNasdaq-Future −0,3 %\n🌅 Vorbörslich: Nvidia +2,1 %, Meta −2,4 %, Broadcom +1,3 %\n"
@@ -502,6 +574,16 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
                 kanal.nur_an(handy, Nachricht("📈 Marktupdate 18:00\n⭐ Mit deinem Fokus", "markt"))
         elif wort == "feierabend":
             kanal.stand({**system.stand_daten(jetzt()), "aus": 1})
+        elif wort == "wochenende":  # wie am Samstag: Das System schläft seit dem Abend davor, weiter geht es am nächsten Montag. Zu jeder Aktie liegt das Letzte im Verlauf
+            heute = jetzt().replace(hour=15, minute=30, second=0, microsecond=0)
+            von, davor = heute + timedelta(days=7 - heute.weekday()), heute - timedelta(days={6: 2, 0: 3}.get(heute.weekday(), 1))
+            st = system.stand_daten(jetzt())
+            for w in st["w"]:
+                sprung = round(w["v"] * 0.6, 4)
+                system.gruende.setdefault(w["s"], {"g": w["v"], "t0": int(davor.timestamp()) - 63000, "n": 0, "m": -0.0148, "e": [sprung, round((1 + w["v"]) / (1 + sprung) - 1, 4), int(davor.timestamp())]})
+                n = replace(system._aktie_nachricht(w["s"], jetzt(), ""), zeit=datetime.now(timezone.utc) - timedelta(hours=2))
+                kanal.verlauf([{**n.fuer_app(), "fr": "aktie"}], n.id)
+            kanal.stand({**st, "aus": 1, "ph": "zu", "p": [], "te": [], "l": "US-Börse öffnet am Mo um 15:30", "bz": [int((von + timedelta(minutes=m)).timestamp()) for m in (0, 30, 390)]})
         elif wort == "nacht":  # zum Feierabend legt das System zu jeder Aktie Stand und Charts in den Verlauf
             n = replace(system._aktie_nachricht("META", jetzt(), "+1,3 %"), zeit=datetime.now(timezone.utc) - timedelta(hours=2))
             kanal.verlauf([{**n.fuer_app(), "fr": "aktie"}], n.id)

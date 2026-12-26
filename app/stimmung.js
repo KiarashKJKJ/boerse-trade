@@ -1,6 +1,6 @@
 // Stimmungs-Anzeige: ein Tacho. Ganz links haben alle Angst und verkaufen, ganz rechts wollen alle kaufen. Die Zahl von 0 bis 100 rechnet das
 // System aus echten Kursen (signal_system/stimmung.py), hier steht, was sie heißt. Der Zeiger bleibt derselbe und schwenkt zum neuen Wert.
-import { el, symbol } from "./ansicht.js";
+import { el, svg as s, symbol } from "./ansicht.js";
 import { zahl } from "./chart.js";
 
 const ZONEN = [ // bis zu diesem Wert
@@ -44,8 +44,6 @@ export function bedeutung({ wert, werte: [vix], raenge }) {
   return [...saetze, "Das ist kein Kaufsignal. Die Stimmung kann wochenlang so bleiben."];
 }
 
-const SVG = "http://www.w3.org/2000/svg";
-const s = (name, attribute = {}, ...kinder) => { const e = document.createElementNS(SVG, name); for (const [k, v] of Object.entries(attribute)) e.setAttribute(k, v); e.append(...kinder); return e; };
 const ort = (wert, r) => { const w = Math.PI * (1 - wert / 100); return `${(100 + r * Math.cos(w)).toFixed(2)} ${(100 - r * Math.sin(w)).toFixed(2)}`; };
 const bogen = (von, bis, r) => `M${ort(von, r)}A${r} ${r} 0 0 1 ${ort(bis, r)}`;
 

@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 
 from hilfen import BERLIN, NEW_YORK, vorsichtig
-from signal_system import live_engine
+from signal_system import live_engine, statistik
 from signal_system.alarme import bestaetigt, finde_sprung, reaktion, sprung_schwelle
 from signal_system.config import lade_config, ordner
 from signal_system.eilnews import NewsTicker, Quelle
@@ -22,7 +22,7 @@ from signal_system.kurse import Kursspeicher
 from signal_system.live_logik import us_lage
 from signal_system.news import Meldung
 from signal_system.papierdepot import PapierTrade
-from signal_system.sofort import handelsphase, speicher_aktivieren
+from signal_system.sofort import handelsphase, speicher_aktivieren, uszahlen_seite
 
 AKTIEN = {"NVDA": "Nvidia", "AAPL": "Apple", "TSLA": "Tesla", "META": "Meta", "MSFT": "Microsoft"}
 
@@ -548,6 +548,38 @@ def test_kalender_fuer_die_app_wird_hingelegt_bis_er_liegt(buehne, monkeypatch):
     assert nach(4 * 3600) == 5, "ein leerer Abruf überschreibt den guten nicht"
 
 
+def test_statistik_geht_in_die_app_sobald_neu_gerechnet_ist(buehne, monkeypatch):
+    """Am Sonntag rechnet ein eigener Lauf. Wer danach läuft, legt das Ergebnis hin, auch über Neustarts hinweg nur einmal am Tag."""
+    b, gelegt, geht, uhr = buehne(), [], [False], [1000.0]
+    monkeypatch.setattr("signal_system.sofort.time", SimpleNamespace(monotonic=lambda: uhr[0]))
+
+    class Gleich:
+        def submit(self, tun, *arg):
+            tun(*arg)
+    e = b.engine
+    e._app_pool = Gleich()
+    e.app = SimpleNamespace(statistik=lambda d: gelegt.append(d["t"]) or geht[0])
+
+    def rechnung(t: int) -> None:
+        (ordner("data") / "statistik.json").write_text(json.dumps({"t": t, "bis": "2026-12-24", "aktien": {"NVDA": {}}, "stufen": list(statistik.STUFEN),
+                                                                   "hebel": list(statistik.HEBEL)}), encoding="utf-8")
+
+    def nach(sekunden: float) -> list[int]:
+        uhr[0] += sekunden
+        b.zeit += timedelta(seconds=sekunden)
+        e._app_statistik(b.zeit)
+        return list(gelegt)
+    assert nach(0) == []                                   # noch nie gerechnet
+    rechnung(1)
+    assert nach(60) == [] and nach(601) == [1]             # die Leitungen stehen noch nicht …
+    geht[0] = True
+    assert nach(601) == [1, 1] and nach(601) == [1, 1]     # … jetzt liegt sie
+    e.zustand = json.loads(json.dumps(e.zustand))          # der nächste Lauf
+    assert nach(3600) == [1, 1] and nach(86400) == [1, 1, 1]
+    rechnung(2)
+    assert nach(601) == [1, 1, 1, 2] and nach(3600) == [1, 1, 1, 2]
+
+
 def test_spruenge_nach_zahlen_werden_im_hintergrund_geholt(buehne, monkeypatch):
     """Sofort gilt, was vom letzten Mal da ist. Nachsehen kann eine Minute dauern, deshalb läuft es daneben, höchstens alle drei Stunden."""
     b = buehne()
@@ -785,6 +817,75 @@ def test_monats_und_jahresrate_stehen_beide_in_der_vorwarnung(buehne):
     b.engine._makro_vorwarnung(b.zeit)
     assert b.texte[0].split("\n")[:4] == ["⏰ In 45 Min (14:30 Uhr): 3 wichtige US-Zahlen", "• Kerninflation (CPI) zum Vormonat: Prognose 0,3 %, zuletzt 0,2 %",
                                           "• Inflation (CPI) zum Vormonat: Prognose 0,3 %", "• Inflation (CPI) zum Vorjahr: Prognose 2,8 %, zuletzt 2,7 %"]
+
+
+def test_die_app_bekommt_die_us_zahlen_und_die_kurse_davor(buehne):
+    """Ab der Minute, in der sie kommen: Die App zeigt, wer seitdem losläuft. Die Werte kommen in mehreren Meldungen nach."""
+    b = buehne(um(14, 25))
+    _termine_1430(b)
+    e = b.engine
+    e.app = SimpleNamespace(gebraucht=lambda: False, fragen=lambda: [], fokus=lambda: {}, senden=lambda m: None, umzug={})
+    b.weiter(290, QQQ=100.0, NVDA=99.0)
+    e._uszahlen(b.zeit)
+    assert e.zustand["uszahlen"] == {} and "uz" not in e.stand_daten(b.zeit)
+    b.weiter(16, QQQ=100.0, NVDA=99.0)
+    e._uszahlen(b.zeit)
+    uz = e.stand_daten(b.zeit)["uz"]
+    assert uz["t"] == int(um(14, 30).timestamp()) and uz["n"] == "2 wichtige US-Zahlen" and set(uz) == {"t", "n", "b"} and e._stand_sofort
+    assert uz["b"]["NVDA"] == 99.0 and {"NVDA", "QQQ"} <= set(uz["b"])
+    b.meldung("US Core PCE Price Index MoM Actual 0.4% (Forecast 0.2%, Previous 0.3%)", quelle="FinancialJuice", vor_sekunden=5)
+    b.weiter(30, QQQ=99.5, NVDA=97.0)
+    uz = e.stand_daten(b.zeit)["uz"]
+    assert (uz["h"], uz["r"], uz["b"]["NVDA"]) == ("Kerninflation höher als erwartet", -1, 99.0)
+    assert uz["w"] == ["Kerninflation (PCE) zum Vormonat: 0,4 %, erwartet 0,2 %, zuletzt 0,3 % → höher als erwartet"]
+    b.meldung("US GDP QoQ Actual 4.3% (Forecast 4.3%)", quelle="FinancialJuice", vor_sekunden=5)
+    b.weiter(90, QQQ=99.5, NVDA=97.0)
+    uz = json.loads(json.dumps(e.stand_daten(b.zeit)))["uz"]
+    assert uz["h"] == "Kerninflation höher als erwartet" and len(uz["w"]) == 2 and uz["w"][1].startswith("Wirtschaftswachstum")
+    assert "uz" not in e.stand_daten(b.zeit + timedelta(hours=13))
+
+
+def test_meldungen_zu_den_us_zahlen_oeffnen_den_countdown(buehne):
+    """Vorwarnung, Ergebnis und Reaktion tragen die Uhrzeit der Zahlen mit: Ein Tipp darauf zeigt in der App dieselbe Seite."""
+    zp = int(um(14, 30).timestamp())
+    b = buehne(um(13, 45))
+    _termine_1430(b)
+    b.engine.app = SimpleNamespace(gebraucht=lambda: False, fragen=lambda: [], fokus=lambda: {}, senden=lambda m: None, umzug={})
+    b.engine._makro_vorwarnung(b.zeit)
+    assert [n.daten for n in b.engine.nachrichten] == [{"uz": zp}] and b.engine.nachrichten[0].fuer_app()["d"] == {"uz": zp}
+    b.zeit = um(14, 25)
+    b.weiter(304, QQQ=100.0)
+    b.meldung("US Core PCE Price Index MoM Actual 0.4% (Forecast 0.2%, Previous 0.3%)", quelle="FinancialJuice", vor_sekunden=3)
+    b.weiter(20, QQQ=100.0)
+    assert b.texte[-1].startswith("🌍 US-Zahlen: Kerninflation höher als erwartet") and b.engine.nachrichten[-1].daten == {"uz": zp}
+    b.weiter(170, QQQ=99.4)
+    b.engine._makro_danach(b.zeit)
+    assert b.texte[-1].startswith("🌍 Schlechte Reaktion auf die US-Zahlen von 14:30") and b.engine.nachrichten[-1].daten == {"uz": zp}
+
+
+def test_welche_termine_einen_countdown_bekommen():
+    zp = um(14, 30)
+    rede, zahl = us_termin(zp, "Rede des Fed-Chefs", "Fed Chair Speaks"), us_termin(zp, "USA: Arbeitsmarktbericht", "Non-Farm Employment Change")
+    for titel in ("Pressekonferenz der Fed", "Fed-Protokoll", "EZB-Zinsentscheid", "Inflation in der Eurozone"):
+        assert uszahlen_seite(zp, [us_termin(zp, titel, "x")]) is None, titel
+    assert uszahlen_seite(zp, [rede]) is None and uszahlen_seite(zp, [rede, zahl]) == {"uz": int(zp.timestamp())}
+    assert uszahlen_seite(um(20, 0), [us_termin(um(20, 0), "Fed-Zinsentscheid", "FOMC Statement")]) == {"uz": int(um(20, 0).timestamp())}
+
+
+def test_nur_meldungen_zur_rechten_zeit_gehoeren_zu_den_zahlen(buehne):
+    b = buehne(um(14, 31))
+    assert b.engine._uszahlen_zu(b.zeit) is None, "noch keine Zahlen heute"
+    b.engine.zustand["uszahlen"] = {"t": int(um(14, 30).timestamp()), "n": "Kerninflation (PCE)", "b": {}, "z": {}}
+    passt = [bool(b.engine._uszahlen_zu(z)) for z in (um(14, 27), um(14, 28), um(14, 30, 5), um(14, 50), um(14, 51), um(14, 30, tag=10))]
+    assert passt == [False, True, True, True, False, False]
+
+
+def test_eine_rede_ist_keine_zahl(buehne):
+    b = buehne(um(20, 0, 5))
+    b.engine.app = SimpleNamespace()
+    b.engine._kalender_fest = Kalender([us_termin(um(20, 0), "Rede des Fed-Chefs", "Fed Chair Speaks")], "")
+    b.engine._uszahlen(b.zeit)
+    assert b.engine.zustand["uszahlen"] == {}
 
 
 def test_nackter_wert_reicht_die_prognose_steht_im_kalender(buehne):

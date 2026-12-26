@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from . import marktnews, notify, spruenge
+from . import marktnews, notify, spruenge, statistik
 from .alarme import bestaetigt, reaktion
 from .bedienung import Bedienung
 from .bilder import HOCH, RUNTER, Linie, Marke
@@ -49,7 +49,7 @@ from .report import eur, lade_aktuell, pm_eur as _pm_eur, pm_prozent as _pm_proz
 from .risikomodell import Risiko, bewerte_risiko
 from .risk import Position, berechne_position, skaliere_position, zock_haupt, zock_plan, zock_position
 from .sentiment import bewerte_titel
-from .sofort import handelsphase, seit_wort, Sofort, termine_titel
+from .sofort import handelsphase, seit_wort, Sofort, termine_titel, uszahlen_seite
 from .tageslauf import INDEX_NAMEN, fuehre_tageslauf, lade_kalender, naechster_handelstag, termine_text
 from .tiefenanalyse import tiefenanalyse
 from .trump import Beitrag
@@ -84,7 +84,7 @@ STANDARD_ZUSTAND = {
     "telegram_offset": 0, "befehle_gesetzt": False, "gewarnt": [], "einstiege": {}, "news_sperre": {},
     "news_voll": "", "beobachtet": {}, "begruesst": "", "vorgewarnt": [], "fokus": {},
     "vorgewarnt_um": "", "titel_genannt": [], "sprung": {}, "schlagzeilen": {}, "news_gesendet": [], "news_zeiten": [], "news_gesehen": [],
-    "nachsenden": [], "wache": {}, "abend": {},
+    "nachsenden": [], "wache": {}, "abend": {}, "statistik": [0, ""], "gruende": [], "uszahlen": {},
 }
 
 
@@ -183,6 +183,8 @@ class LiveEngine(Sofort, Bedienung, Zahlenabend):
         self._bald_seit: datetime | None = None
         self._stand_zeit, self._stand_sofort = -1e9, False
         self._kalender_ab, self._kalender_liegt = 0.0, (None, 0.0)  # nächster Versuch, was zuletzt für die App hingelegt wurde und wann
+        self._statistik_ab = 0.0
+        self._gruppen = statistik.gruppen(cfg)  # Aktie -> (Name ihrer Gruppe, die übrigen darin)
         self._zahlen_spruenge: dict[str, list[list]] | None = None  # so weit ging es nach den letzten Quartalszahlen (siehe spruenge.py)
         self._zahlen_neu: Future | None = None
         self._zahlen_gefragt: datetime | None = None
@@ -497,10 +499,10 @@ class LiveEngine(Sofort, Bedienung, Zahlenabend):
         self._neuer_tag(jetzt)
         self._fokus_anwenden(jetzt)
         self._markt_ik = {}
-        schritte = (self._nachsenden, self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._makro_danach, self._markt_check,
+        schritte = (self._nachsenden, self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._uszahlen, self._makro_danach, self._markt_check,
                     self._tipps, self._us_eroeffnung, self._fokus_meldungen, self._abend_merken, self._eilnews if self.ticker is not None else self._news, self._zahlen_abend,
                     self._positionen, self._eigene_positionen, self._einstiege, self._marktupdate, self._abendbilanz, self._knoepfe_erklaeren, self._app_stand,
-                    self._app_kalender)
+                    self._app_kalender, self._app_statistik)
         if self.nachtschicht(jetzt):  # Es läuft nur noch wegen der Quartalszahlen: Alles andere hat bis morgen Zeit
             schritte = (self._nachsenden, self._tipps, self._eilnews, self._zahlen_abend, self._app_stand, self._app_kalender)
         elif self.fokus_aktiv(jetzt):
@@ -644,7 +646,7 @@ class LiveEngine(Sofort, Bedienung, Zahlenabend):
                 z.append(f"Von {zp - sperre:%H:%M} bis {zp + sperre:%H:%M} kommen keine neuen Kaufsignale.")
             if offen := self.depot.offene():
                 z.append("Offene Positionen: " + ", ".join(f"{p.name} {p.richtung.title()}" for p in offen) + " – Stops prüfen.")
-            self.senden("\n".join(z), chart=self._chart(self._markt_symbol(jetzt), jetzt))
+            self.senden("\n".join(z), chart=self._chart(self._markt_symbol(jetzt), jetzt), daten=uszahlen_seite(zp, termine))
 
     def _makro_danach(self, jetzt: datetime):
         """Drei Minuten nach wichtigen Zahlen: Wie kommen sie an? Hat keine Quelle die Werte geliefert, sagt es wenigstens der Kurs."""
@@ -677,7 +679,7 @@ class LiveEngine(Sofort, Bedienung, Zahlenabend):
                 z.append("Am stärksten: " + " · ".join(f"{n} {_pm_prozent(x)}" for n, x in aktien[:5]))
             if not gemeldet:
                 z.append("Die genauen Werte habe ich noch nicht. Sie kommen, sobald eine Quelle sie meldet.")
-            self.senden("\n".join(z), art="news", chart=self._chart(symbol, jetzt, marken=[Marke(zp, f"Zahlen {zp:%H:%M}")]))
+            self.senden("\n".join(z), art="news", chart=self._chart(symbol, jetzt, marken=[Marke(zp, f"Zahlen {zp:%H:%M}")]), daten=uszahlen_seite(zp, termine))
 
     # 3a. US-Eröffnung (meist 15:30 Uhr) ------------------------------
     def _us_eroeffnung(self, jetzt: datetime):

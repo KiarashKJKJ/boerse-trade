@@ -1,6 +1,6 @@
 // Was bringt ein Schein, wenn die Aktie bei einem bestimmten Kurs steht? Und „Was wäre wenn?“: den Aktienkurs mit dem Finger hin und her
 // schieben und sehen, was dann aus dem Einsatz wird. Das Element bleibt je Aktie dasselbe, sonst risse ein frischer Stand den Finger vom Regler.
-import { el } from "./ansicht.js";
+import { el, schiebbar } from "./ansicht.js";
 import { prozent, zahl } from "./chart.js";
 
 const SPREAD = 0.015; // Unterschied zwischen Kauf- und Verkaufspreis, derselbe Wert wie live.zock.spread in config.yaml
@@ -35,8 +35,8 @@ export class Rechner {
   /** w: Währung der Aktie */
   constructor(w) {
     // wahl: wohin der Regler gestellt ist, { kurs } oder { schritt } vom Kurs jetzt aus, null = er läuft mit dem Kurs mit · r, h: im Beispiel gewählt
-    // grenzen: von wo bis wo er geht · womit: Kauf, Schein oder Beispiel · zieht: Da ist gerade ein Finger
-    Object.assign(this, { w, wahl: null, r: "", h: 0, daten: null, grenzen: null, fuer: "", womit: "", zieht: null });
+    // grenzen: von wo bis wo er geht · womit: Kauf, Schein oder Beispiel
+    Object.assign(this, { w, wahl: null, r: "", h: 0, daten: null, grenzen: null, fuer: "", womit: "" });
     const block = (oben) => { const teile = [el("small", null, oben), el("b"), el("small")]; return [el("div", null, teile), ...teile]; };
     [this.wo, , this.kursfeld, this.weg] = block("Steht die Aktie bei");
     [this.dann, this.aus, this.wert, this.plus] = block("");
@@ -96,23 +96,7 @@ export class Rechner {
   }
 
   _anfassen() {
-    const s = this.schieber, zu = (e) => {
-      const r = s.getBoundingClientRect(), [von, bis] = this.grenzen;
-      this.stellen(von + ((e.clientX - r.left) / r.width) * (bis - von));
-    };
-    s.addEventListener("pointerdown", (e) => {
-      if (e.button || !this.grenzen) return;
-      s.setPointerCapture?.(e.pointerId);
-      this.zieht = { x: e.clientX, los: e.pointerType === "mouse" }; // mit dem Finger erst, wenn klar ist, dass er nicht nur scrollen will
-      if (this.zieht.los) zu(e);
-    });
-    s.addEventListener("pointermove", (e) => {
-      if (!this.zieht) return;
-      this.zieht.los ||= Math.abs(e.clientX - this.zieht.x) > 4;
-      if (this.zieht.los) zu(e);
-    });
-    s.addEventListener("pointerup", (e) => { if (this.zieht && !this.zieht.los) zu(e); this.zieht = null; }); // nur angetippt
-    s.addEventListener("pointercancel", () => { this.zieht = null; });
+    this.griff = schiebbar(this.schieber, (wo) => { const [von, bis] = this.grenzen; this.stellen(von + wo * (bis - von)); }, () => Boolean(this.grenzen));
   }
 
   // ------------------------------------------------------------ Zeichnen
@@ -162,7 +146,7 @@ export class Rechner {
   _skala(p, nurBeispiel) {
     const fuer = [p.r, p.h, p.ko, p.z, p.b, this.daten.kauf?.t].join(), { kurs, grenzen } = this, zwei = 2 * schrittweite(p, kurs);
     const passt = fuer === this.fuer && grenzen && kurs * (1 - zwei) >= grenzen[0] && kurs * (1 + zwei) <= grenzen[1];
-    if (nurBeispiel || !(passt || this.zieht)) Object.assign(this, { fuer, grenzen: spanne(p, kurs) });
+    if (nurBeispiel || !(passt || this.griff.zieht)) Object.assign(this, { fuer, grenzen: spanne(p, kurs) });
   }
 
   _regler(p, x, r, art) {

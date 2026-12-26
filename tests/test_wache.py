@@ -12,7 +12,7 @@ import yaml
 
 import live
 from hilfen import BERLIN, NEW_YORK
-from signal_system import live_engine, trump, wache
+from signal_system import live_engine, statistik, trump, wache
 from signal_system.eilnews import Quelle, einordnungen
 from signal_system.live_logik import wieder_offen
 from signal_system.news import Meldung
@@ -330,9 +330,36 @@ def test_am_wochenende_bleibt_die_startseite_frisch(nacht, monkeypatch):
     for _ in range(40):  # Samstag 7:45 Uhr bis Sonntag 22:45 Uhr
         n.runde(60)
     assert [f"{t:%a %H:%M}" for t, _ in da] == ["Sat 09:45", "Sat 19:45", "Sun 09:45", "Sun 19:45"] and all(d["aus"] == 1 for _, d in da)
+    n.b.zeit = datetime(2026, 12, 13, 20, 0, tzinfo=BERLIN)
+    n.runde()
+    monkeypatch.setattr(wache, "FORM", wache.FORM + 1)  # neue Fassung: gleich noch einmal, sonst fehlte das Neue bis zum nächsten Morgen
+    n.runde(1)
+    n.runde(1)
+    assert [f"{t:%H:%M}" for t, _ in da[4:]] == ["20:01"]
     m = nacht(NACHT.replace(hour=23))
     m.engine.app = SimpleNamespace(abos={}, fragen=lambda: [], senden=lambda m: None, stand=lambda d: 1 / 0)
     m.runde()
+
+
+def test_die_wache_merkt_sich_warum_sich_etwas_bewegt(nacht):
+    """Was nachts passiert, erklärt am Morgen die Vorbörse. Auch das, was für ein Klingeln zu klein ist."""
+    n = nacht()
+    n.presse("Nvidia shares fall after Google unveils cheaper AI chip")
+    assert n.runde() == []
+    assert [(x["s"], x["e"], x["r"] < 0) for x in n.engine.zustand["gruende"]] == [("NVDA", 1, True)]
+
+
+def test_die_wache_legt_die_frische_statistik_hin(nacht, monkeypatch):
+    """Gerechnet wird am Sonntag um 10:17 Uhr, wenn das System schläft. Die nächste Wache bringt das Ergebnis in die App."""
+    n, da = nacht(datetime(2026, 12, 13, 10, 0, tzinfo=BERLIN)), []
+    n.engine.app = SimpleNamespace(abos={}, fragen=lambda: [], stand=lambda d: None, verlauf=lambda e, i: True, statistik=lambda d: da.append((n.b.zeit, d["t"])) or True)
+    monkeypatch.setattr(n.wache, "_startseite", lambda jetzt: None)
+    n.runde()
+    assert da == []
+    monkeypatch.setattr(statistik, "gespeichert", lambda: {"t": 7, "bis": "2026-12-11", "aktien": {}})
+    for _ in range(4):
+        n.runde(40)
+    assert [(f"{t:%H:%M}", nr) for t, nr in da] == [("10:40", 7)] and n.engine.zustand["statistik"][0] == 7
 
 
 def test_ein_umzug_waehrend_der_wache_geht_nicht_verloren(nacht, monkeypatch):

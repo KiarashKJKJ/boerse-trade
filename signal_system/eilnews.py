@@ -1058,7 +1058,7 @@ def wiederholt(titel: str, klasse: str, andere: str) -> bool:
 
 
 _URTEIL_GILT = timedelta(hours=72)
-_CHIPS = {"NVDA", "AMD", "AVGO", "MU"}  # Exportregeln treffen alle vier
+CHIPS = {"NVDA", "AMD", "AVGO", "MU"}  # Exportregeln treffen alle vier
 _KURSBERICHT = re.compile(r"\b(?:falls?|fell|slides?|slid|slips?|slipped|slumps?|drops?|dropped|sinks?|sank|tumbles?|tumbled|plunges?|plunged|declines?|loses?|lost|sell-?off|under pressure|(?:move|head|trade)s? (?:lower|higher)|down \d|up \d|"
                           r"rises?|rose|jumps?|jumped|gains?|surges?|surged|climbs?|climbed|soars?|rebounds?|rall(?:y|ies|ied)|fällt|fallen|verliert|verlieren|rutscht|sinkt|sinken|unter druck|drück\w+|belaste\w*|steigt|steigen|springt|gewinnt|erholt)\b",
                           re.IGNORECASE)
@@ -1100,8 +1100,8 @@ class NewsGedaechtnis:
         """Kam zu dieser Aktie schon eine Meldung derselben Art, und ist seitdem nichts Neues passiert?
         „AMD falls 7% as export bill passes“ ist nach der Nvidia-Meldung über das Gesetz auch nichts Neues: Dort stand schon, dass es AMD mitbewegt."""
         alte = self._gleiche(symbol, klasse, jetzt, minuten)
-        if symbol in _CHIPS and klasse.startswith("Exportregeln") and _KURSBERICHT.search(titel):
-            alte += [t for s in _CHIPS - {symbol} for t in self._gleiche(s, klasse, jetzt, minuten)]
+        if symbol in CHIPS and klasse.startswith("Exportregeln") and _KURSBERICHT.search(titel):
+            alte += [t for s in CHIPS - {symbol} for t in self._gleiche(s, klasse, jetzt, minuten)]
         return bool(alte) and not _schritte(titel, klasse) - set().union(*(_schritte(t, klasse) for t in alte))
 
     def bekannt(self, titel: str, symbol: str, klasse: str, jetzt: datetime, wirkung: int = 1) -> bool:

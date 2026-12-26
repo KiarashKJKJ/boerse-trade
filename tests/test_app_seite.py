@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 from hilfen import BERLIN
 from PIL import Image
 
@@ -356,6 +357,14 @@ def test_welche_lage_gilt():
               ({"stand": aus, "alter": 6 * 86400, "heute": "Mi", "betrieb": False}, "stumm")]
     ist = js("""import { phaseVon } from "./satz.js"; gib(d.lagen.map(phaseVon));""", lagen=[x for x, _ in faelle])
     assert ist == [soll for _, soll in faelle]
+
+
+def test_antworten_nennen_dieselben_zeiten_wie_das_system():
+    """„Kommt heute noch ein Signal?“ beantwortet die App selbst. Ändert jemand die Einstellungen, muss der Satz dort mitgehen."""
+    antworten, cfg = (APP / "antworten.js").read_text(encoding="utf-8"), yaml.safe_load((WURZEL / "config.yaml").read_text(encoding="utf-8"))
+    assert int(re.search(r"const SPAET = (\d+) \* 60;", antworten)[1]) == cfg["live"]["zock"]["letzter_einstieg_vor_schluss_minuten"]
+    assert "Eine halbe Stunde davor und danach kommen keine Kaufsignale." in antworten and cfg["termine"]["makro_sperre_minuten"] == 30
+    assert "Kaufsignale kommen erst eine halbe Stunde später." in antworten and cfg["live"]["eroeffnungsspanne_minuten"] == 30
 
 
 @node

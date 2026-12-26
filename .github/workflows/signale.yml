@@ -139,6 +139,11 @@ jobs:
         continue-on-error: true   # antwortet das Archiv nicht, gilt die Rechnung der letzten Woche weiter
         run: python run_trumpeffekt.py
 
+      - name: Statistik je Aktie (nach welchem Start es wie weiterging, wann sie sich am stärksten bewegt)
+        if: github.event.schedule == '17 9 * * 0' || inputs.aufgabe == 'backtest'
+        continue-on-error: true   # fehlen Kurse, gilt die Rechnung der letzten Woche weiter
+        run: python run_statistik.py
+
       - name: Backtest
         if: github.event.schedule == '17 9 * * 0' || inputs.aufgabe == 'backtest'
         run: python run_backtest.py --zeitraum 10y

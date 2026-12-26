@@ -67,14 +67,28 @@ function attrappen({ standalone, push }) {
 }
 
 /** Ein neuer Live-Kurs, verpackt wie bei Yahoo (protobuf). spaeter: so viele Millisekunden nach jetzt, denn Kurse zählen nur der Reihe nach.
- *  phase: 1 = richtiger Handel, sonst steht bei Yahoo nichts da (vor dem Start) */
-const kurs = (s, symbol, preis, spaeter = 0, phase = 0) => s.evaluate(async ([sym, p, spaeter, phase]) => {
+ *  phase: 1 = richtiger Handel, sonst steht bei Yahoo nichts da (vor dem Start). prozent: So weit steht sie laut Yahoo heute im Plus oder Minus */
+const kurs = (s, symbol, preis, spaeter = 0, phase = 0, prozent = null) => s.evaluate(async ([sym, p, spaeter, phase, prozent]) => {
   for (let i = 0; i < 100 && !window.kursStrom?.onmessage; i++) await new Promise((r) => setTimeout(r, 50)); // die App verbindet sich noch
   const zeit = BigInt(Date.now() + spaeter) * 2n, b = [10, sym.length, ...new TextEncoder().encode(sym), 21, ...new Uint8Array(new Float32Array([p]).buffer), 24];
   for (let z = zeit; ; z >>= 7n) { if (z < 128n) { b.push(Number(z)); break; } b.push(Number(z & 127n) | 128); }
   if (phase) b.push(56, phase);
+  if (prozent !== null) b.push(69, ...new Uint8Array(new Float32Array([prozent]).buffer));
   window.kursStrom.onmessage({ data: JSON.stringify({ type: "pricing", message: btoa(String.fromCharCode(...b)) }) });
-}, [symbol, preis, spaeter, phase]);
+}, [symbol, preis, spaeter, phase, prozent]);
+
+/** So viele Sekunden muss die Uhr vorgehen, damit es in Deutschland gerade so spät ist (0 bis 24 Stunden). Ein Handy stellt damit vorstellen() vor, das System der Befehl „uhr“. */
+function sekundenBis(stunde, minute) {
+  const da = (t) => Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(t).map((x) => [x.type, Number(x.value)]));
+  const fehlt = (t) => 3600 * (stunde - da(t).hour) + 60 * (minute - da(t).minute) - da(t).second, jetzt = Date.now(), vor = (fehlt(jetzt) + 86400) % 86400;
+  return vor + fehlt(jetzt + 1000 * vor); // dazwischen kann die Zeit umgestellt werden
+}
+/** Vor dem Laden der Seite: Ihre Uhr geht so viele Sekunden vor. Ändern: vorstellen(s, sekunden) noch einmal aufrufen. */
+const vorstellen = async (s, sekunden) => {
+  const stellen = (n) => { if (!window.echteUhr) { window.echteUhr = Date.now.bind(Date); Date.now = () => window.echteUhr() + 1000 * window.uhrVor; } window.uhrVor = n; };
+  await s.addInitScript(stellen, sekunden);
+  await s.evaluate(stellen, sekunden);
+};
 
 /** Sprünge nach Quartalszahlen: Passt die Zeichnung zu den Zahlen? Alles gemessen in Bildpunkten je Promille, von der Nulllinie aus.
  *  linien: wo eine Knock-out-Linie sein muss. Leer = alles richtig */
@@ -143,4 +157,4 @@ async function aufbau(art, bilder, daten = "") {
   return { u, browser, seite, bild, pruefe, fehler, abbruch, schluss };
 }
 
-module.exports = { ANDROID, GERAET, attrappen, aufbau, falschGezeichnet, kurs, lageZeigen, umgebung };
+module.exports = { ANDROID, GERAET, attrappen, aufbau, falschGezeichnet, kurs, lageZeigen, sekundenBis, umgebung, vorstellen };

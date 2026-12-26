@@ -2,9 +2,9 @@
 // Die Zeiten (bz: Start, ab wann Kaufsignale kommen, Schluss) und die Eröffnungskurse (o) schickt das System, die Kurse kommen live.
 import { el, symbol } from "./ansicht.js";
 import { prozent } from "./chart.js";
+import { Rennen } from "./rennen.js";
 
 const VORHER = 15 * 60, NACHHER = 60 * 60; // Sekunden: so lange davor und danach steht die Karte auf der Startseite
-const GANZ = 9, RAND = 4; // bis zu so vielen Aktien stehen alle da, sonst zuerst nur die vier stärksten und die vier schwächsten
 const WIRKLICH = { vor: 0.01, offen: 0.004 }; // ab dieser Bewegung steht eine Aktie im Satz unter der Uhr
 const VORBOERSE = 5.5 * 3600; // so lange vor dem Start wird schon gehandelt (ab 10 Uhr)
 
@@ -54,15 +54,14 @@ export class Boersenstart {
   /** lage(): was die Seite braucht. { stand, kurs(s) → { kurs, v }, unter(s) → was unter dem Namen steht (eigener Kauf, Grund aus den Nachrichten),
    *  marken(w, hoch) → ab welchem Kurs ein Signal nach oben oder unten käme, still → es liegt gerade ein Finger auf dem Bildschirm } */
   constructor(lage) {
-    Object.assign(this, { lage, tag: 0, erste: new Map(), alle: false, reihen: new Map(), folge: [], sortiert: 0, teil: "", wecker: 0, sichtbar: false });
+    Object.assign(this, { lage, tag: 0, erste: new Map(), rennen: new Rennen(), teil: "", wecker: 0, sichtbar: false });
     const ring = () => el("i", { "aria-hidden": "true" });
     Object.assign(this, { zeit: el("b"), wort: el("span"), satz: el("p", { class: "startsatz" }), titel: el("h2"), markt: el("span", { class: "leise" }), hinweis: el("p", { class: "leise" }),
-      rennen: el("div", { class: "rennen" }), kartenTitel: el("b"), kartenText: el("p") });
-    this.mehr = el("button", { type: "button", class: "rennen-mehr", onclick: () => { this.alle = !this.alle; this.auffrischen(true); } });
+      kartenTitel: el("b"), kartenText: el("p") });
     this.uhr = el("div", { class: "uhrwerk", role: "timer" }, ring(), this.zeit, this.wort);
     this.kleineUhr = el("div", { class: "uhrwerk klein", "aria-hidden": "true" }, ring());
     this.oben = el("section", { "aria-label": "Börsenstart" }, this.uhr, this.satz);
-    this.liste = el("section", { class: "karte" }, el("header", null, this.titel, this.markt), this.rennen, this.hinweis);
+    this.liste = el("section", { class: "karte" }, el("header", null, this.titel, this.markt), this.rennen.element, this.hinweis);
     this.karteElement = el("a", { class: "karte tipp startkarte", href: "#boersenstart" }, this.kleineUhr, el("div", null, this.kartenTitel, this.kartenText), symbol("weiter", "symbol leise"));
   }
 
@@ -105,7 +104,7 @@ export class Boersenstart {
   }
 
   _los() {
-    this.sortiert = 0;
+    this.rennen.neu();
     this.auffrischen();
     clearTimeout(this.wecker);
     this.wecker = setTimeout(() => this._takt(), 60);
@@ -145,47 +144,7 @@ export class Boersenstart {
     setzen(this.hinweis, !handel && teil === "vor" ? `Ab ${uhrzeit(auf - VORBOERSE)} siehst du hier, welche Aktien schon vor dem Start laufen.`
       : teil && jetzt < ab ? `Kaufsignale kommen erst ab ${uhrzeit(ab)}. In den ersten Minuten springen die Kurse am wildesten, ein Schein mit hohem Hebel ist dann schnell wertlos.`
         : teil ? "Kaufsignale sind jetzt möglich. Sie kommen wie immer als Mitteilung." : "");
-    this._reihen(liste, { teil, sofort, still, ab: jetzt >= ab, jetzt });
-  }
-
-  /** Die Rangliste. Die Balken gehen jede Sekunde mit, die Plätze wechseln höchstens alle drei Sekunden und nie unter dem Finger. */
-  _reihen(liste, { teil, sofort, still, ab, jetzt }) {
-    const { unter, marken } = this.lage(), namen = new Set(liste.map((x) => x.s));
-    for (const [s, r] of this.reihen) if (!namen.has(s)) { r.e.remove(); this.reihen.delete(s); }
-    const spanne = Math.max(teil === "offen" ? 0.01 : 0.02, ...liste.map((x) => Math.abs(x.v ?? 0)));
-    for (const x of liste) {
-      if (!this.reihen.has(x.s)) {
-        const r = { klein: el("small"), balken: el("i"), wert: el("b") };
-        r.e = el("a", { class: "reihe", href: `#aktie=${x.s}` }, el("div", { class: "wer" }, el("b", null, x.n), r.klein), el("div", { class: "balkenfeld", "aria-hidden": "true" }, r.balken), r.wert);
-        this.reihen.set(x.s, r);
-        this.rennen.append(r.e);
-        sofort = true;
-      }
-      const r = this.reihen.get(x.s), art = x.v === null || Math.abs(x.v) < 0.0005 ? "null" : x.v > 0 ? "hoch" : "runter", breite = `${((50 * Math.abs(x.v ?? 0)) / spanne).toFixed(1)}%`;
-      const text = x.v === null ? "–" : prozent(x.v), klein = [unter(x.s), x.dreht ? `Start ${prozent(x.start)}, dreht` : (ab && x.w.l && marken(x.w, x.v >= 0)) || (x.start !== null && `Start ${prozent(x.start)}`)].filter(Boolean).slice(0, teil === "vor" ? 1 : 2).join(" · ");
-      if (r.wert.textContent !== text) r.wert.textContent = text;
-      if (r.klein.textContent !== klein) r.klein.textContent = klein;
-      r.wert.className = `pille ${art}`;
-      r.balken.className = art;
-      r.balken.style.width = breite;
-      r.e.classList.toggle("dreht", x.dreht);
-    }
-    if (!sofort && (still || jetzt - this.sortiert < 3)) return;
-    this.sortiert = jetzt;
-    const knapp = liste.length > GANZ && !this.alle, zeigen = knapp ? [...liste.slice(0, RAND), null, ...liste.slice(-RAND)] : [...liste, ...(liste.length > GANZ ? [null] : [])];
-    const platz = new Map(zeigen.map((x, i) => [x?.s ?? "", i]));
-    for (const [s, r] of this.reihen) {
-      const da = platz.has(s);
-      r.e.classList.toggle("weg", !da);
-      r.e.inert = !da;
-      r.e.style.setProperty("--platz", String(platz.get(s) ?? RAND));
-    }
-    this.rennen.style.setProperty("--anzahl", String(zeigen.length));
-    this.rennen.hidden = !liste.length;
-    if (liste.length > GANZ) {
-      this.mehr.textContent = knapp ? `${liste.length - 2 * RAND} weitere dazwischen` : "Weniger zeigen";
-      this.mehr.style.setProperty("--platz", String(platz.get("")));
-      if (!this.mehr.isConnected || this.mehr.parentNode !== this.rennen) this.rennen.append(this.mehr);
-    } else this.mehr.remove();
+    const { unter, marken } = this.lage(), wer = (x) => [unter(x.s), x.dreht ? `Start ${prozent(x.start)}, dreht` : (jetzt >= ab && x.w.l && marken(x.w, x.v >= 0)) || (x.start !== null && `Start ${prozent(x.start)}`)].filter(Boolean).join(" · ");
+    this.rennen.zeigen(liste, { unter: wer, spanne: teil === "offen" ? 0.01 : 0.02, sofort, still });
   }
 }

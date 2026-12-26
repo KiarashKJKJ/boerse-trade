@@ -13,7 +13,9 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import eilnews, intraday, konjunktur, notify, stimmung, trumpeffekt
+import pandas as pd
+
+from . import eilnews, intraday, konjunktur, notify, statistik, stimmung, trumpeffekt, warum
 from .alarme import Sprung, bestaetigt, finde_sprung, reaktion, sprung_schwelle
 from .app_kalender import kalender_daten
 from .app_kanal import jetzt_genau
@@ -55,6 +57,14 @@ def handelsphase(jetzt: datetime) -> str:
 def _schlagzeile_mit_quelle(m, jetzt: datetime) -> str:
     """„Fed signals pause“ (Reuters, vor 3 Min). Beiträge von Trump stehen dort mit ihrer deutschen Überschrift."""
     return f"{m.merktext if isinstance(m, Beitrag) else f'„{m.titel}“'} ({m.quelle}, {vor_minuten(m.zeit, jetzt)})"
+
+
+NUR_REDEN = re.compile(r"\bRede\b|konferenz|Protokoll|EZB|Euro")  # Termine ohne eine US-Zahl, nach der alle Kurse auf einmal springen
+
+
+def uszahlen_seite(zp: datetime, termine: list) -> dict | None:
+    """Damit öffnet die Mitteilung in der App gleich den Countdown und danach die Rangliste (app/uszahlen.js). None: nur eine Rede oder etwas aus Europa."""
+    return None if all(NUR_REDEN.search(t.titel) for t in termine) else {"uz": int(zp.timestamp())}
 
 
 def seit_wort(jetzt: datetime) -> str:
@@ -407,13 +417,16 @@ class Sofort:
         for m in neue:
             if not isinstance(m, Beitrag):  # ihn wörtlich
                 m.titel = eilnews.saeubern(m.titel, self.cfg["watchlist"])
-            for a, e in eilnews.einordnungen(m, self.cfg["watchlist"], prognosen):
+            gelesen = warum.lesen(m, self.cfg["watchlist"], prognosen)
+            warum.merken(self.zustand["gruende"], m, self.cfg["watchlist"], gelesen)
+            for a, e, zahlen in gelesen:
                 if e.wirkung:
-                    zahlen = eilnews.zahlenzeilen(m.titel, prognosen) if e.klasse in (eilnews.marktnews.DATEN, eilnews.firmenzahlen.KLASSE) else []
                     if self._abend_sammeln(m, a, e, zahlen, jetzt):
                         continue
                     self._news_warten.append({"m": m, "a": a, "e": e, "seit": jetzt, "zahlen": zahlen,
                                               "bis": jetzt + timedelta(minutes=float(nc.get("reaktion_minuten", 12)))})
+        if neue:
+            warum.aufraeumen(self.zustand["gruende"], jetzt)
         bleiben = []
         for eintrag in self._news_warten:
             if self._news_pruefen(eintrag, jetzt):
@@ -514,6 +527,7 @@ class Sofort:
                 return False
             thema = konjunktur.ueberschrift(list(neu.values()))
             self._zahlen_thema = (x["m"].zeit, thema)
+            self._uszahlen_da(x["m"].zeit, jetzt, thema, list(neu.values()))
         self._zahlen_zeit[symbol] = jetzt
         x["e"].stimmung = 0.6 * (eilnews.firmenzahlen if x["a"] else konjunktur).richtung(list(neu.values()))
         teile = self._kerzen(symbol if x["a"] else self._markt_symbol(jetzt), jetzt)
@@ -521,6 +535,46 @@ class Sofort:
         for klasse in ("Zahlen besser als erwartet", "Zahlen schlechter als erwartet") if x["a"] else ():  # die Artikel dazu wiederholen nur
             self._gedaechtnis.merken(x["m"].titel, symbol, klasse, jetzt)
         return False
+
+    # ------------------------------------------------------------ US-Zahlen in der App
+    def _uszahlen(self, jetzt: datetime):
+        """In der Minute, in der US-Zahlen kommen, die Kurse davor festhalten: Die App zeigt damit live, wer seitdem losläuft."""
+        if self.app is None:
+            return
+        for zp, termine in self._makro_termine(jetzt).items():
+            if not timedelta(0) <= jetzt - zp <= timedelta(minutes=15) or self.zustand["uszahlen"].get("t") == int(zp.timestamp()) \
+                    or all(NUR_REDEN.search(t.titel) for t in termine):
+                continue
+            davor = {}
+            for s in [*self.namen, "QQQ"]:
+                teile = self._kerzen(s, jetzt)
+                kurse = teile[0]["close"][teile[0].index + timedelta(minutes=5) <= zp] if teile else ()
+                if len(kurse):
+                    davor[s] = round(float(kurse.iloc[-1]), 2)
+            self.zustand["uszahlen"] = {"t": int(zp.timestamp()), "n": termine_titel(termine)[0].removeprefix("USA: "), "b": davor, "z": {}}
+            self._stand_sofort = True
+
+    def _uszahlen_da(self, zeit: datetime, jetzt: datetime, thema: str, zahlen: list = ()) -> None:
+        """Die Werte sind da, oft in mehreren Meldungen nacheinander: h Überschrift, r Richtung (0: das entscheidet der Kurs), z {Name: [Text, Wirkung]}."""
+        self._uszahlen(jetzt)
+        if uz := self._uszahlen_zu(zeit):
+            uz["z"] |= {z.name: [z.text, z.wirkung] for z in zahlen}
+            alle = konjunktur.geordnet([eilnews.firmenzahlen.Zahl(name, text, wirkung) for name, (text, wirkung) in uz["z"].items()])
+            uz |= {"h": konjunktur.ueberschrift(alle) if alle else thema, "r": konjunktur.richtung(alle) if alle else 0}
+            self._stand_sofort = True
+
+    def _uszahlen_zu(self, zeit: datetime) -> dict | None:
+        """Der letzte Termin, falls eine Meldung von dieser Zeit seine Zahlen enthält."""
+        uz = self.zustand["uszahlen"]
+        return uz if uz and -120 <= zeit.timestamp() - uz["t"] <= 1200 else None
+
+    def _uszahlen_stand(self, jetzt: datetime) -> dict | None:
+        """„uz“ für die Startseite, bis zum Ende des Tages: t wann, n was, b {Kürzel: Kurs davor}, sobald die Werte da sind h, r und w (die Werte in Worten)."""
+        uz = self.zustand["uszahlen"]
+        if not uz or not 0 <= jetzt.timestamp() - uz["t"] < 12 * 3600:
+            return None
+        alle = konjunktur.geordnet([eilnews.firmenzahlen.Zahl(name, *x) for name, x in uz["z"].items()])
+        return {**{k: uz[k] for k in ("t", "n", "b", "h", "r") if k in uz}, **({"w": [z.text for z in alle[:4]]} if alle else {})}
 
     def _zins_erwartet(self, titel: str, jetzt: datetime) -> str:
         """„, wie erwartet“, wenn die Schlagzeile das offenlässt und der Kalender eine Prognose hat."""
@@ -582,7 +636,10 @@ class Sofort:
         if a is None and e.klasse == "Zinsentscheid":
             thema = eilnews.marktnews.zinsentscheid(m.titel) + self._zins_erwartet(m.titel, jetzt)
             self._zahlen_thema = (m.zeit, thema)
+            self._uszahlen_da(m.zeit, jetzt, thema)
         text, zubehoer, stimmung, reagiert = self._news_meldung(x, r, jetzt, zeilen, thema)
+        if a is None and thema and (uz := self._uszahlen_zu(m.zeit)):
+            zubehoer["daten"] = {"uz": uz["t"]}
         # Wer die Aktie im eigenen Fokus hat, kennt die Nachricht vielleicht schon
         ohne = () if zeilen or not a else tuple(
             h for h in self._auswahl if eilnews.NewsGedaechtnis((self.zustand.get("handys", {}).get(h) or {}).get("news", [])).bekannt(
@@ -757,14 +814,41 @@ class Sofort:
 
     def _aktie_nachricht(self, symbol: str, jetzt: datetime) -> Nachricht:
         """Kurzer Stand zu einer Aktie, dazu der Chart in allen Kerzenlängen: für die Aktien-Seite der App."""
-        chart = self._chart(symbol, jetzt, linien=self._ausloeser_linien(symbol, jetzt))
-        return Nachricht(self.aktie_kurz_text(symbol, jetzt), "antwort", symbol, chart, rahmen=self._rahmen(chart) if chart else [])
+        chart, wa = self._chart(symbol, jetzt, linien=self._ausloeser_linien(symbol, jetzt)), self._warum(symbol, jetzt)
+        return Nachricht(self.aktie_kurz_text(symbol, jetzt), "antwort", symbol, chart, rahmen=self._rahmen(chart) if chart else [], daten={"wa": wa} if wa else None)
 
-    def feierabend(self, jetzt: datetime) -> None:
+    def _warum(self, symbol: str, jetzt: datetime) -> dict | None:
+        """„wa“ für die Aktien-Seite: Wann ist am meisten passiert, und welche Nachricht passt dazu? (siehe warum.py)"""
+        geladen: dict[str, pd.DataFrame | None] = {}
+
+        def kerzen(s: str) -> pd.DataFrame | None:
+            if s not in geladen:
+                teile = self._kerzen(s, jetzt)
+                geladen[s] = teile[0] if teile else None
+            return geladen[s]
+        try:
+            return warum.daten(symbol, kerzen, handelsphase(jetzt), self._aktie(symbol).get("markt", "QQQ"), self._gruppen.get(symbol), self.zustand["gruende"])
+        except Exception as e:  # Chart und Kurs kommen trotzdem
+            self.log(f"Warum {symbol}: {type(e).__name__}: {e}")
+            return None
+
+    def _gruende_nachlesen(self, jetzt: datetime) -> None:
+        """Aktien, die sich deutlich bewegt haben, ohne dass eine Nachricht dazu gemerkt ist: noch einmal zurückschauen, bevor alle schlafen gehen."""
+        offen = [(abs(w["g"]), a, w["t0"]) for a in self.cfg["watchlist"] if (w := self._warum(a["symbol"], jetzt)) and abs(w["g"]) >= 0.01 and not (w.get("s") or w.get("u"))]
+        if offen:
+            offen.sort(key=lambda x: -x[0])
+            stunden = min(96.0, (jetzt.timestamp() - min(t for _, _, t in offen)) / 3600)
+            neu = warum.nachlesen(self.zustand["gruende"], [a for _, a, _ in offen[:8]], self.cfg["watchlist"], stunden)
+            warum.aufraeumen(self.zustand["gruende"], jetzt)
+            self.log(f"Gründe: {len(offen)} Aktien ohne passende Nachricht, {neu} Schlagzeilen aus den letzten {stunden:.0f} Stunden nachgelesen")
+
+    def feierabend(self, jetzt: datetime, nachlesen: bool | None = None) -> None:
         """Von jeder Aktie Stand und Charts in den Verlauf der App legen, ohne Mitteilung: So hat sie ihren eigenen Chart
         auch dann, wenn das System schläft. Danach ein letzter Stand, damit sie sofort weiß, dass jetzt niemand mehr antwortet."""
         if self.app is None:
             return
+        if nachlesen or (nachlesen is None and self.ticker is not None and any(q.name.startswith("Google ") for q in self.ticker.quellen)):
+            self._gruende_nachlesen(jetzt)
         da = 0
         for a in self.cfg["watchlist"]:
             try:
@@ -870,6 +954,20 @@ class Sofort:
             self._kalender_liegt = ({**daten, "t": 0}, time.monotonic())
             self.log(f"App: Kalender liegt bereit ({len(daten['k'])} Termine bis {daten['bis']}, Sprünge nach Zahlen zu {len(daten['q'])} Aktien)")
 
+    def _app_statistik(self, jetzt: datetime):
+        if self.app is not None and time.monotonic() >= self._statistik_ab:
+            self._statistik_ab = time.monotonic() + 600
+            self._app_pool.submit(self.statistik_hinlegen, jetzt)
+
+    def statistik_hinlegen(self, jetzt: datetime) -> None:
+        """Was run_statistik.py am Sonntag gezählt hat: eine neue Rechnung gleich in die App, sonst einmal am Tag (falls ein Relay sie verloren hat)."""
+        liegt, d = self.zustand["statistik"], statistik.gespeichert()
+        if self.app is None or d is None or (d["t"] == liegt[0] and jetzt - datetime.fromisoformat(liegt[1]) < timedelta(days=1)):
+            return
+        if self.app.statistik(d):  # sonst beim nächsten Mal wieder
+            liegt[:] = [d["t"], jetzt.isoformat()]
+            self.log(f"App: Statistik bis {d['bis']} liegt bereit ({len(d['aktien'])} Aktien)")
+
     def stimmung(self, jetzt: datetime) -> dict | None:
         """Für den Tacho in der App: sofort das Gemerkte, nachgerechnet wird im Hintergrund. Solange gehandelt wird alle zehn Minuten
         (das letzte Mal kurz nach Börsenschluss), sonst alle drei Stunden."""
@@ -937,7 +1035,7 @@ class Sofort:
                 "pa": bool(self.zustand["pause"]), "li": bool(self.speicher and self.speicher.live),
                 **({"sp": sp["symbole"], "spb": str(sp.get("bis") or "")} if sp else {}), **({"dr": selbst} if selbst else {}),
                 **({"rb": rb} if (rb := _rueckblick()) else {}), **({"sm": sm} if (sm := stimmung.fuer_app(self.stimmung(jetzt))) else {}),
-                **({"za": za} if (za := self._abend_stand(jetzt)) else {})}
+                **({"za": za} if (za := self._abend_stand(jetzt)) else {}), **({"uz": uz} if (uz := self._uszahlen_stand(jetzt)) else {})}
 
     def _eigene_daten(self, jetzt: datetime) -> list[dict]:
         """Eigene Käufe. „an“: auf welchem Handy eingetragen, nur dort zeigt die App sie an. „q“: Quittung für genau diesen Tipp.

@@ -3,8 +3,8 @@
 importScripts("speicher.js");
 
 const VERSION = "__VERSION__";
-const DATEIEN = ["./", "stil.css", "app.js", "ansicht.js", "chart.js", "frueher.js", "halten.js", "handel.js", "boersenstart.js", "kalender.js", "kanal.js", "krypto.js", "kurse.js", "licht.js", "rechner.js", "rueckweg.js", "satz.js", "schein.js", "speicher.js",
-  "spruenge.js", "stimmung.js", "symbole.js", "waechter.js",
+const DATEIEN = ["./", "stil.css", "app.js", "ansicht.js", "antworten.js", "chart.js", "frageblatt.js", "fragen.js", "frueher.js", "halten.js", "handel.js", "boersenstart.js", "boersenuhr.js", "kalender.js", "kanal.js", "krypto.js", "kurse.js", "licht.js", "rechner.js", "rennen.js", "rueckweg.js", "satz.js", "schein.js", "speicher.js",
+  "spruenge.js", "starts.js", "statistik.js", "stimmung.js", "symbole.js", "uszahlen.js", "waechter.js", "warum.js",
   "lib/secp256k1.js", "schrift/inter-tight.woff2", "korn.png", "manifest.webmanifest", "icons/ausbruch-256.png", "icons/ausbruch-zeichen.png"];
 const PFADE = new Map(DATEIEN.map((d) => [new URL(d, registration.scope).pathname, d]));
 

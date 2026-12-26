@@ -310,9 +310,17 @@ watchlist:
   - {symbol: AMD,   name: AMD,       region: US, isin: US0079031078, suche: ["AMD", "Advanced Micro Devices"]}
   - {symbol: PLTR,  name: Palantir,  region: US, isin: US69608A1088, suche: ["Palantir"]}
   - {symbol: MU,    name: Micron,    region: US, isin: US5951121038, suche: ["Micron"]}
-  - {symbol: LLY,   name: Eli Lilly, region: US, isin: US5324571083, suche: ["Eli Lilly"], auch: ["Zepbound", "Mounjaro"]}
-  - {symbol: JPM,   name: JPMorgan,  region: US, isin: US46625H1005, suche: ["JPMorgan", "JP Morgan"]}
-  - {symbol: DIS, name: "Disney", region: US, isin: US2546871060, suche: ["Disney"], auch: ["ESPN", "Hulu"]}
+  # markt = womit die App sie vergleicht („Fällt nur die Aktie oder der ganze Markt?“), sonst mit dem Nasdaq (QQQ)
+  - {symbol: LLY,   name: Eli Lilly, region: US, isin: US5324571083, suche: ["Eli Lilly"], auch: ["Zepbound", "Mounjaro"], markt: SPY}
+  - {symbol: JPM,   name: JPMorgan,  region: US, isin: US46625H1005, suche: ["JPMorgan", "JP Morgan"], markt: SPY}
+  - {symbol: DIS, name: "Disney", region: US, isin: US2546871060, suche: ["Disney"], auch: ["ESPN", "Hulu"], markt: SPY}
+
+# Aktien, die oft gemeinsam steigen und fallen: „Es liegt nicht an Nvidia, gerade fallen alle Chip-Aktien.“
+# Steht eine in mehreren Gruppen, zählt für sie die erste. Wer in keiner steht, wird nur mit dem Markt verglichen.
+gruppen:
+  Chip-Aktien: [NVDA, AVGO, AMD, MU]
+  Tech-Riesen: [AAPL, MSFT, GOOGL, AMZN, META]
+  KI-Aktien: [ORCL, PLTR, NVDA, AVGO, MSFT]
 
 # ---------------------------------------------------------------------
 # Benachrichtigung aufs Handy per ntfy (kostenlos, ohne Konto, ohne Token)

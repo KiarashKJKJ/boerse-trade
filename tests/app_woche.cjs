@@ -51,7 +51,7 @@ const lang = new Intl.DateTimeFormat("de-DE", { timeZone: "UTC", weekday: "long"
   await karte.click();
   const ganz = s.locator(".ganz.woche");
   await ganz.waitFor();
-  const liste = () => ganz.evaluate((g) => [...g.querySelectorAll("h3.tag")].map((h) => [h.textContent, [...h.nextElementSibling.querySelectorAll(".zeile")].map((z) => [z.querySelector("b").textContent, z.querySelector("time")?.textContent || ""])]));
+  const liste = () => ganz.evaluate((g) => [...g.querySelectorAll("h3.tag")].map((h) => [h.textContent, [...h.nextElementSibling.querySelectorAll(".zeile")].map((z) => [z.querySelector("b").textContent.replaceAll("\u00a0", " "), z.querySelector("time")?.textContent || ""])]));
   const heute = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(Date.now()), wort = (tag) => (tag === heute ? "Heute" : tag === plus(heute, 1) ? "Morgen" : lang.format(new Date(tag)));
   const sollListe = JSON.stringify(tage.filter((t) => am(t).length).map((tag) => [wort(tag), am(tag).map((t) => [t.n, t.u || ""])]));
   da = JSON.stringify(await liste());

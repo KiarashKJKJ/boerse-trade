@@ -68,9 +68,9 @@ class Leitung {
 }
 
 export class Kanal {
-  /** beiDaten(meldungen, kennung), beiStand(stand, weg), beiKalender(termine), beiVerbindung(an): werden aufgerufen, sobald etwas ankommt. */
-  constructor(server, relays, schluessel, { beiDaten, beiStand, beiKalender, beiVerbindung, letzte }) {
-    Object.assign(this, { server: server.replace(/\/$/, ""), relays, s: schluessel, beiDaten, beiStand, beiKalender, beiVerbindung });
+  /** beiDaten(meldungen, kennung), beiStand(stand, weg), beiKalender(termine), beiStatistik(zahlen), beiVerbindung(an): werden aufgerufen, sobald etwas ankommt. */
+  constructor(server, relays, schluessel, { beiDaten, beiStand, beiKalender, beiStatistik, beiVerbindung, letzte }) {
+    Object.assign(this, { server: server.replace(/\/$/, ""), relays, s: schluessel, beiDaten, beiVerbindung, faecher: { stand: beiStand, kalender: beiKalender, statistik: beiStatistik } });
     this.letzte = letzte || "12h"; // ab hier nachladen (ntfy hebt Nachrichten 12 Stunden auf)
     this.teile = new Map();
     this.strom = null;
@@ -95,7 +95,7 @@ export class Kanal {
     if (this.lauf !== lauf) return; // inzwischen getrennt oder neu begonnen
     for (const l of this.leitungen) l.zu();
     const von = { authors: [this.system], kinds: [ART] };
-    const frage = () => JSON.stringify(["REQ", "app", { ...von, "#d": ["stand", "kalender"] }, // Antworten nur, wenn sie eben erst kamen
+    const frage = () => JSON.stringify(["REQ", "app", { ...von, "#d": Object.keys(this.faecher) }, // Antworten nur, wenn sie eben erst kamen
       { ...von, "#d": Array.from({ length: FAECHER }, (_, i) => `antwort-${i}`), since: Math.floor(Date.now() / 1000) - 120, limit: 4 }]);
     this.leitungen = this.relays.map((r) => new Leitung(r, frage, (e) => this._vomRelay(e).catch(() => {}), () => this._zustand()));
   }
@@ -106,9 +106,9 @@ export class Kanal {
     if (this.gesehen.size > 300) this.gesehen = new Set([...this.gesehen].slice(-150));
     this.erneuert = Date.now();
     const [, fach] = e.tags.find((t) => t[0] === "d") || [];
-    if (["stand", "kalender"].includes(fach)) {
+    if (this.faecher[fach]) {
       const daten = await auspacken(unb64(e.content), this.s.kanal, fach);
-      if (daten) (fach === "stand" ? this.beiStand : this.beiKalender)(daten, "relay");
+      if (daten) this.faecher[fach](daten, "relay");
       return;
     }
     const liste = await auspacken(unb64(e.content), this.s.kanal, "daten");
@@ -179,7 +179,7 @@ export class Kanal {
     const inhalt = String(e.message || "");
     if (e.topic === this.s.stand) {
       const stand = await auspacken(unb64(inhalt), this.s.kanal, "stand");
-      if (stand) this.beiStand(stand, "ntfy");
+      if (stand) this.faecher.stand(stand, "ntfy");
       return;
     }
     const [kennung, nr, anzahl] = inhalt.split(".", 3);

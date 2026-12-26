@@ -36,7 +36,7 @@ STAND_GRENZE = 4000            # die Startseite muss in eine einzige ntfy-Nachri
 STAND_NTFY_S = 15 * 60         # so oft geht sie zusätzlich über ntfy, für Handys, die gerade kein Relay erreichen
 FAECHER = 12                   # so viele Antworten liegen auf den Relays höchstens nebeneinander (wie in app/kanal.js)
 ANTWORT_GUELTIG_S = 600
-KALENDER_GUELTIG_S = 14 * 86400
+LANGE_GUELTIG_S = 14 * 86400    # Kalender und Statistik: So lange braucht sie kein laufendes System
 NTFY_FUER_DIE_APP = 170        # hat ein Lauf so viel über ntfy geschickt, bleibt der Rest des Tageslimits für die Meldungen
 FOKUS_AKTIEN = 3               # mehr Aktien im Fokus eines Handys wären zu viele Meldungen
 
@@ -392,7 +392,14 @@ class AppKanal:
 
     def kalender(self, daten: dict) -> bool:
         """Termine für die Kalender-Seite. Sie bleiben zwei Wochen auf den Relays liegen, sind also auch nachts und am Wochenende da."""
-        return self.rueckweg.ablegen("kalender", push.b64(push.einpacken(daten, self.s.kanal, "kalender")), KALENDER_GUELTIG_S)
+        return self._lange("kalender", daten)
+
+    def statistik(self, daten: dict) -> bool:
+        """Was die Sonntagsrechnung zu jeder Aktie gezählt hat (siehe statistik.py), ebenfalls zwei Wochen lang."""
+        return self._lange("statistik", daten)
+
+    def _lange(self, fach: str, daten: dict) -> bool:
+        return self.rueckweg.ablegen(fach, push.b64(push.einpacken(daten, self.s.kanal, fach)), LANGE_GUELTIG_S)
 
     def stand(self, daten: dict) -> bool:
         """Momentaufnahme für die Startseite der App (offene Signale, Aktien, Marktlage). Muss in eine Nachricht
