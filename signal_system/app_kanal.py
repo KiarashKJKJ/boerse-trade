@@ -272,8 +272,8 @@ class AppKanal:
             return ""
         kennung = hashlib.sha256(abo["endpoint"].encode()).hexdigest()[:12]
         aus = [a for a in d.get("aus") or [] if a in ARTEN]
-        if "news" in aus and "trump" not in aus and "trump" not in (d.get("kennt") or ()):
-            aus.append("trump")  # eine ältere App hat den Schalter noch nicht: Wer keine Nachrichten will, will auch das nicht
+        if "news" in aus:  # eine ältere App hat diese Schalter noch nicht: Wer keine Nachrichten will, will auch das nicht
+            aus += [a for a in ("trump", "wache") if a not in aus and a not in (d.get("kennt") or ())]
         with self._sperre:
             alt = self.abos.get(kennung)
             if zeit <= max((alt or {}).get("t", 0), self._weg.get(kennung, 0)):

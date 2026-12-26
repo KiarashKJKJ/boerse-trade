@@ -71,7 +71,7 @@ export class Kanal {
   stand() {
     for (const p of this.selbst) p.mx = (p.r === "SHORT" ? Math.min : Math.max)(p.mx ?? p.e, KURSE.get(p.s)); // bester Kurs seit dem Kauf, für den Gewinn-Wächter
     const w = daten.aktien.map((a) => ({ ...a, k: KURSE.get(a.s), v: veraenderung(a), m: [...a.m.slice(0, -1), KURSE.get(a.s)] }));
-    this.beiStand({ ...daten.stand, t: jetzt(), w, i: daten.indizes, sp: daten.fokus, spb: "2099-12-31", p: this.signale.map((p) => this.gewinn(p)), dr: this.selbst.map((p) => ({ ...this.gewinn(p), an: this.kennung.slice(0, 6) })), d: [this.kennung.slice(0, 6)] });
+    this.beiStand({ ...daten.stand, t: jetzt(), sm: [jetzt() - 300, ...daten.stimmung], w, i: daten.indizes, sp: daten.fokus, spb: "2099-12-31", p: this.signale.map((p) => this.gewinn(p)), dr: this.selbst.map((p) => ({ ...this.gewinn(p), an: this.kennung.slice(0, 6) })), d: [this.kennung.slice(0, 6)] });
   }
 
   async senden(fach, d) {

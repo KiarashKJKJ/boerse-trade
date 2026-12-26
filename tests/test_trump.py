@@ -403,7 +403,7 @@ def test_uebersicht_und_vorschau_nennen_ihn(tmp_path, monkeypatch):
 
 def test_ein_handy_ohne_trump_alarm(aufbau):
     meins, freund, alt = Handy(), Handy("https://web.push.apple.com/QFreund"), Handy("https://web.push.apple.com/QAlt")
-    kennt = ["signal", "news", "trump"]
+    kennt = ["signal", "news", "trump", "wache"]
     anmelden(aufbau, meins, aus=["trump"], kennt=kennt)
     anmelden(aufbau, freund, "n2", aus=["news"], kennt=kennt)
     anmelden(aufbau, alt, "n3", aus=["news"])
@@ -411,4 +411,4 @@ def test_ein_handy_ohne_trump_alarm(aufbau):
     aufbau.k.senden(Nachricht("🇺🇸 Trump droht mit Zöllen: 50 % auf die EU – eher schlecht 📉", "trump"))
     test_app_kanal.wait(aufbau.k._pool.offen)
     assert [url for url, *_ in aufbau.netz.pushes] == [freund.abo["endpoint"]], "die ältere App kennt den Schalter noch nicht: Wer keine Nachrichten will, will auch das nicht"
-    assert json.loads(json.dumps(sorted(a["aus"] for a in aufbau.k.abos.values()))) == [["news"], ["news", "trump"], ["trump"]]
+    assert json.loads(json.dumps(sorted(a["aus"] for a in aufbau.k.abos.values()))) == [["news"], ["news", "trump", "wache"], ["trump"]]

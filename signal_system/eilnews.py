@@ -156,6 +156,7 @@ _KAUFT = (r"".join(rf"(?<!\b{w} )" for w in ("shoppers", "users", "customers", "
 _NICHT_REGEL = rf"(?:(?!\b(?:{_REGEL}|bans|tight\w*|strict\w*|block\w*|halt\w*|stop\w*|prevent\w*)\b).)"
 _SIEHT = r"\b(?:sees?|forecasts?|expects?|projects?|guid(?:es|ed)|predicts?|signals?|flags?)\b"
 _ANALYSTEN = rf"(?:{_ERWARTET}|wall street|street|targets?)"
+_BEI = r"on (?:[\w-]+ ){0,2}(?:revenues?|sales|profits?|earnings|eps|results|both lines|(?:top|bottom)(?:[- ]and[- ](?:top|bottom))?(?:[- ]lines?)?)"  # „misses on revenue“
 KLASSEN = (
     _k("Ausblick besser als erwartet", 3, 1, rf"{_SIEHT}(?:(?!\b(?:miss|below|cut)\w*\b)[^,;]){{0,60}}\b(?:above|ahead of|higher than|topping|beating|exceeding|better than)\b.{{0,25}}\b{_ANALYSTEN}\b|"
                                              rf"\b(?:strong|upbeat|bullish|robust|rosy|better[- ]than[- ]expected|blowout) (?:\w+ ){{0,2}}{_PROGNOSE}|{_PROGNOSE}\b.{{0,25}}\b(?:tops?|beats?|exceeds?|above)\b"),
@@ -169,10 +170,10 @@ KLASSEN = (
     _k("Kursziel gesenkt", 1, -1, rf"{_RUNTER}\b.{{0,60}}{_ZIEL}|{_ZIEL}\b.{{0,25}}\b(?:cut|lowered|trimmed|gesenkt|runter)"),
     _k("Hochgestuft", 2, 1, r"\bupgrad(?:e[sd]?|ing)\b|hochgestuft|hochstufung|aufgestuft|\binitiat\w+\b.{0,50}\b(?:buy|overweight|outperform)\b"),
     _k("Herabgestuft", 2, -1, r"\bdowngrad(?:e[sd]?|ing)\b|(?:her)?abgestuft|abstufung|\binitiat\w+\b.{0,50}\b(?:sell|underweight|underperform)\b"),
-    _k("Zahlen schlechter als erwartet", 3, -1, rf"\bmiss(?:es|ed)?\b.{{0,50}}{_ERWARTET}|(?:earnings|results|revenue|sales|profit|eps|q[1-4]).{{0,30}}\b(?:miss(?:es|ed)?|fell short|disappoint\w*)\b|"
+    _k("Zahlen schlechter als erwartet", 3, -1, rf"\bmiss(?:es|ed)?\b.{{0,50}}{_ERWARTET}|\bmiss(?:es|ed)? {_BEI}\b|(?:earnings|results|revenue|sales|profit|eps|q[1-4]).{{0,30}}\b(?:miss(?:es|ed)?|fell short|disappoint\w*)\b|"
                                                rf"\bfalls? short of\b|\bworse[- ]than[- ]expected\b|verfehl\w+.{{0,40}}{_ERWARTET}|unter (?:den )?erwartungen|schlechter als erwartet|"
                                                rf"{_ERWARTET}\b.{{0,15}}\bverfehl\w+|\b(?:zahlen|umsatz|gewinn|auslieferungen|absatz)\b.{{0,20}}\benttäusch\w+"),
-    _k("Zahlen besser als erwartet", 3, 1, rf"\b(?:(?:beat|exceed|surpass|crush|smash)(?:s|es|ed|ing)?|tops|topped|topping|"  # „Top Analyst Forecasts“ ist nur eine Liste
+    _k("Zahlen besser als erwartet", 3, 1, rf"\b(?:beats?|tops|topped|delivers) {_BEI}\b|\b(?:(?:beat|exceed|surpass|crush|smash)(?:s|es|ed|ing)?|tops|topped|topping|"  # „Top Analyst Forecasts“ ist nur eine Liste
                                            rf"(?:earnings|results|revenues?|sales|profits?|eps|deliveries|bookings|orders|numbers|figures)(?: \w+ly)? top)\b.{{0,50}}{_ERWARTET}|(?:earnings|results|revenue|sales|profit|eps|q[1-4]).{{0,30}}\bbeats?\b|"
                                            rf"\bbetter[- ]than[- ]expected\b|übertr\w+.{{0,40}}{_ERWARTET}|über (?:den )?erwartungen|besser als erwartet|(?<!after )(?<!after a )(?<!after its )(?<!despite )(?<!despite a )\brecord (?:revenue|profit|quarter|sales)\b|rekordgewinn|rekordumsatz|{_ERWARTET}\b.{{0,15}}\bübertr\w+"),
     _k("Exportregeln und Verbote", 3, -1, r"\bexport\w*.{0,25}\b(?:controls?|curbs?|restrict\w+|ban(?:s|ned)?|licen[cs]\w+|rules?|limits?|bills?|crackdown)\b(?! compliance)|\bexport (?:law|act|legislation|package)\b|\bchip (?:curbs?|controls?|restrictions?|ban)\b|\b(?:ban(?:s|ned)?|bar(?:s|red)|block(?:s|ed)?)\b.{0,40}\b(?:chips?|sales?|exports?|imports?|app|iphones?|purchases?|deal)\b|"
@@ -190,7 +191,10 @@ KLASSEN = (
                                           rf"\b(?:china\w*|beijing|peking)\b.{{0,70}}\b{_GEGENMASSNAHME}|\b{_GEGENMASSNAHME}\b.{{0,60}}\b(?:china|beijing|peking)\b|"
                                           r"\b(?:new|tight\w+|strict\w+|weigh\w*|mull\w*|consider\w*|plan\w*|propos\w+)\b.{0,40}\b(?:curbs?|restrictions?|limits?|controls?|ban)\b.{0,40}\b(?:chips?|sales|exports?|china|ai)\b|"
                                           r"\bchina\w*\b.{0,40}\b(?:bans?|blocks?|halts?|bars?|discourag\w+|(?:urges?|tells?|orders?|asks?|warns?)\b.{0,40}\b(?:avoid|stop|halt|not to|against|cancel|limit|suspend|refrain|away from)\w*)\b.{0,50}"
-                                          r"\b(?:chips?|purchas\w+|buying|h20|h200|gpus?|iphones?)\b"),
+                                          r"\b(?:chips?|purchas\w+|buying|h20|h200|gpus?|iphones?)\b|"
+                                          # „China bans government officials from using iPhones“, „China bans Tesla cars from government compounds“
+                                          r"\b(?:china|chinese|beijing|us|u\.s\.|eu|pentagon|white house|trump)\s(?:[\w-]+\s){0,3}?(?:ban(?:s|ned)?|bar(?:s|red))\b.{0,50}\b(?:iphones?|apple phones?|teslas?)\b|"
+                                          r"\b(?:china|chinese|beijing|us|u\.s\.|eu|pentagon|white house|trump)\s(?:[\w-]+\s){0,3}?(?:broaden|expand|widen)\w*\s(?:iphone|apple|tesla) ban\b"),
     _k("Exportregeln gelockert", 3, 1, rf"\b(?:eas(?:es?|ed|ing)|lift(?:s|ed|ing)?|relax\w*|loosen\w*|roll\w* back)\b.{{0,50}}\b(?:export|curbs?|restrictions?|ban|shipments?)\b|"
                                          rf"^(?=.*\b(?:exports?|chips?|china|imports?|{_CHIPGESETZ})\b).*\b(?:drop|scrap|remov|revers|paus|suspend|delay|postpon|waiv|end|kill|veto)\w{{0,4}}\s+{_NAMENWORTE}{_REGEL}\b|"
                                          rf"\b(?:threat|promis|vow|plan)\w*\b.{{0,15}}\bveto\b|"
@@ -309,6 +313,8 @@ _AUFFORDERUNG = re.compile(r"\b(?:urg(?:es?|ed|ing)|calls? on|asks?|press(?:es)?
 _FIRMA_SPRICHT = re.compile(r"\b(?:nvidia|amd|broadcom|micron|huang)\b(?:['’]s)?\s+(?:\w+\s+){0,3}?(?:responds?|says?|sees|expects?|comments?|reacts?|calls?)\b", re.IGNORECASE)
 _EIGENE_KONTROLLE = re.compile(r"\bcompliance (?:overhaul|program\w*|push|team|plan|effort|measures?|changes?|chief|officer|unit)\b|"
                                r"\b(?:overhauls?|tightens?|strengthens?|steps? up|boosts?|bolsters?|beefs? up|revamps?|verschärft|verstärkt)\s+(?:[\w-]+\s+){0,3}(?:compliance|interne\w* kontrollen)\b", re.IGNORECASE)
+# „Apple bans app from App Store“, „Meta blocks news in Canada“: Hier verbietet die Firma selbst etwas
+_FIRMA_VERBIETET = re.compile(r"^(?:apple|meta|google|alphabet|amazon|microsoft|youtube|facebook|instagram|whatsapp|netflix|tesla|disney)\s+(?:to\s+)?(?:bans?|blocks?|bars?|restricts?|prohibits?)\b(?! (?:on|in|over|lifted|looms))", re.IGNORECASE)
 # „Broadcom is co-signing OpenAI's chip bill“: Hier ist „bill“ die Rechnung, nicht das Gesetz
 _RECHNUNG = re.compile(r"\bco-?sign\w*\b.{0,50}\bbill\b|\bfoot(?:s|ing)?\b.{0,40}\bbill\b|\b(?:openai|anthropic|xai|meta|microsoft|google|amazon|oracle|coreweave|customers?)['’]s? (?:\$?[\w.]+ ){0,3}chips? bill\b", re.IGNORECASE)
 _STAAT = re.compile(r"\b(?:us|u\.s\.?|trump\w*|congress|house|senat\w*|commerce|washington|lawmakers?|chin\w+|beijing|eu|usa)\b", re.IGNORECASE)
@@ -403,7 +409,7 @@ def _aus_klassen(titel: str, klassen: tuple[Klasse, ...]) -> Einordnung | None:
         treffer = [k for k in treffer if not k.name.startswith("Exportregeln")]  # „$52 billion chip subsidies bill“ ist Geld, kein Verbot
     if _RECHNUNG.search(titel):
         treffer = [k for k in treffer if not k.name.startswith("Exportregeln")]
-    if _EIGENE_KONTROLLE.search(titel) and not _STAAT.search(titel):
+    if _FIRMA_VERBIETET.search(titel) or (_EIGENE_KONTROLLE.search(titel) and not _STAAT.search(titel)):
         treffer = [k for k in treffer if not k.name.startswith("Exportregeln")]  # „Huang details compliance overhaul to curb export-control leaks“
     if _POLITIKER.search(titel) and not _POLITIK_HILFT.search(titel):
         treffer = [k for k in treffer if k.name != "Auftrag oder Partnerschaft"]
@@ -886,14 +892,19 @@ def gemeint(m: Meldung, watchlist: list[dict]) -> list[dict]:
     return [a for a in watchlist if a["symbol"] in eigene] or betroffen(m.titel, watchlist)
 
 
+def fuer_alle(m: Meldung) -> Einordnung | None:
+    """Was die Schlagzeile für den ganzen Markt bedeutet, egal aus welcher Quelle."""
+    x = marktnews.lesen(m.titel)
+    return Einordnung(x[0], x[1], x[2] * _STAERKE[x[1]], False) if x else None
+
+
 def _einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     if aktie and (serioes(m.quelle) or _SCHNELL_MARKT.search(m.quelle)) and (zahlen := firmenzahlen.lesen(m.titel)) and nennt(firmenzahlen.beginn(m.titel), aktie):
         return Einordnung(firmenzahlen.KLASSE, 3, 0.6 * firmenzahlen.richtung(zahlen), False)
     if ist_muell(m.titel, m.quelle):
         return None
     if aktie is None:
-        x = marktnews.lesen(m.titel) if _SCHNELL_MARKT.search(m.quelle) else None
-        return Einordnung(x[0], x[1], x[2] * _STAERKE[x[1]], False) if x else None
+        return fuer_alle(m) if _SCHNELL_MARKT.search(m.quelle) else None
     if not nennt(m.titel, aktie) and not (aktie["symbol"] == "NVDA" and (_SCHNELL_MARKT.search(m.quelle) or serioes(m.quelle)) and chipregel(m.titel)):
         b = branche(m.titel) if serioes(m.quelle) and not _VERNEINT.search(m.titel) else None
         return b[1] if b and b[0] == aktie["symbol"] else None
@@ -944,6 +955,11 @@ def _einordnen(m: Meldung, aktie: dict | None) -> Einordnung | None:
     return e
 
 
+# „US, China extend trade truce, delaying showdown over chip curbs“: Um das Abkommen geht es zuerst, um die Chips nur am Rand
+_HANDEL = {"Handelsabkommen", "Handelsgespräche geplatzt", "Zölle", "Zölle gelockert"}
+_HANDEL_ZUERST = re.compile(r"^(?:(?!\b(?:chips?|semiconductors?|export\w*)\b).)*\b(?:tariffs?|trade (?:deal|agreement|pact|truce|framework|accord|talks|negotiations))\b", re.IGNORECASE)
+
+
 def einordnungen(m: Meldung, watchlist: list[dict], prognosen: dict[str, tuple[str, str]] | None = None) -> list[tuple[dict | None, Einordnung]]:
     """Für welche Aktien ist die Meldung wichtig (None = für den ganzen Markt)? Sammelmeldungen („Apple, Nvidia, Tesla und …“) zählen nicht je Aktie.
     „100 % Zölle auf Chips, Apple ausgenommen“ nennt zwar eine Aktie, trifft aber alle.
@@ -957,6 +973,8 @@ def einordnungen(m: Meldung, watchlist: list[dict], prognosen: dict[str, tuple[s
     treffer = [(a, e) for a in (aktien if len(aktien) <= 3 else []) if (e := einordnen(m, a)) is not None]
     if not any(e.wirkung for _, e in treffer) and (e := einordnen(m, None)) is not None:
         return [(None, e)]
+    if treffer and _HANDEL_ZUERST.search(m.titel) and not any(nennt(m.titel, a) for a in aktien) and (e := fuer_alle(m)) and e.klasse in _HANDEL:
+        return [(None, e)] if _SCHNELL_MARKT.search(m.quelle) else []
     return treffer
 
 

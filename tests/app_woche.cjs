@@ -1,4 +1,4 @@
-// Die Sonntags-Vorschau und der Trump-Alarm in der App: in der Liste, geöffnet, als Mitteilung und mit dem Schalter dafür.
+// Die Sonntags-Vorschau, der Trump-Alarm und die Wache in der App: in der Liste, geöffnet, als Mitteilung und mit dem Schalter dafür.
 // Was dastehen muss, rechnet dieser Test aus der Meldung selbst aus, er läuft also an jedem Tag im Jahr.
 // Ohne Internet (tests/app_umgebung.py), Termine, Kurse und Schlagzeilen sind ausgedacht.
 //
@@ -136,6 +136,17 @@ const lang = new Intl.DateTimeFormat("de-DE", { timeZone: "UTC", weekday: "long"
     schon = u.pushes.length;
     u.befehl("trump");
     pruefe("Wieder eingeschaltet kommt er wieder", mitteilung(await u.naechsterPush(schon)).a === "trump");
+    const wache = s.getByRole("switch", { name: "Große Nachrichten nachts und am Wochenende" }), an = await wache.isChecked();
+    await insBild(wache);
+    await bild(s, "wache_schalter");
+    await wache.click();
+    await bis(async () => (await aus()).includes("wache"));
+    await s.waitForTimeout(1300);
+    schon = u.pushes.length;
+    u.befehl("wache nasdaq");
+    await finde("Nasdaq-Future");
+    await s.waitForTimeout(400);
+    pruefe("Auch die Wache hat einen eigenen Schalter: ausgeschaltet klingelt nachts nichts", an && u.pushes.length === schon, u.pushes.slice(schon).join().slice(0, 200));
     // Die Einstellungen aus der Zeit vor dem Trump-Alarm: Wer keine Nachrichten wollte, will auch den nicht
     const nachUpdate = async (vorher) => {
       await s.evaluate(async (v) => { await Speicher.setze("aus", v); await Speicher.setze("kennt", undefined); }, vorher);
@@ -144,13 +155,53 @@ const lang = new Intl.DateTimeFormat("de-DE", { timeZone: "UTC", weekday: "long"
       return JSON.stringify([await aus(), await schalter.isChecked()]);
     };
     const [ohne, mit] = [await nachUpdate(["news"]), await nachUpdate(["markt"])];
-    pruefe("Nach dem Update: Wer Nachrichten aus hatte, bekommt auch keinen Trump-Alarm. Alle anderen schon", ohne === '[["news","trump"],false]' && mit === '[["markt"],true]', `${ohne} ${mit}`);
+    pruefe("Nach dem Update: Wer Nachrichten aus hatte, bekommt auch keinen Trump-Alarm und nachts nichts. Alle anderen schon", ohne === '[["news","trump","wache"],false]' && mit === '[["markt"],true]', `${ohne} ${mit}`);
     await nachUpdate(["news"]);
     await schalter.click();
     await bis(async () => !(await aus()).includes("trump"));
     await s.reload();
     await s.locator(".schalter").waitFor();
-    pruefe("Danach gilt, was man selbst einstellt", (await schalter.isChecked()) && JSON.stringify(await aus()) === '["news"]', JSON.stringify(await aus()));
+    pruefe("Danach gilt, was man selbst einstellt", (await schalter.isChecked()) && JSON.stringify(await aus()) === '["news","wache"]', JSON.stringify(await aus()));
+    await wache.click();
+    await bis(async () => (await aus()).join() === "news");
+    await s.waitForTimeout(1300);
   }
+
+  // 4. Die Wache: große Nachrichten nachts und am Wochenende
+  schon = u.pushes.length;
+  u.befehl("wache");
+  await finde("Markt: Zölle");
+  if (push) {
+    const p = mitteilung(await u.naechsterPush(schon));
+    pruefe("Nachts: Die Mitteilung nennt die Nachricht und wann man wieder handeln kann", p.a === "wache" && /^🌍 Markt: Zölle/.test(p.h) && /wieder am Montag ab 8 Uhr/.test(p.x), JSON.stringify(p).slice(0, 400));
+  }
+  u.befehl("wache trump");
+  await finde("50 % auf die EU");
+  u.befehl("wache nasdaq");
+  await finde("Nasdaq-Future");
+  await reiter("Signale");
+  await reiter("Signale");
+  await s.locator(".filter button", { hasText: "News" }).first().click();
+  const nachts = (wort) => s.locator(".meldung", { hasText: wort }).first(), lies = async (e) => (await e.innerText()).replaceAll("\u00a0", " ");
+  await nachts("Nasdaq-Future").waitFor();
+  const zeilen = [await lies(nachts("Markt: Zölle")), await lies(nachts("50 % auf die EU")), await lies(nachts("Nasdaq-Future"))];
+  pruefe("Unter „News“: Man sieht, ob es gut oder schlecht ist und ob es von Trump selbst kommt",
+    /Eher schlecht, um \d\d:\d\d/.test(zeilen[0]) && !/Trump, /.test(zeilen[0]) && /Trump, eher schlecht, um/.test(zeilen[1]) && /−3,1 %/.test(zeilen[2]), zeilen.join(" | "));
+  await insBild(nachts("Nasdaq-Future"));
+  await bild(s, "wache_liste");
+  const geoeffnet = async (wort) => {
+    await nachts(wort).click();
+    await s.locator(".ganz h1", { hasText: wort }).waitFor();
+    const r = { text: await lies(s.locator(".ganz")), lesen: await s.locator(".ganz a.knopf", { hasText: "lesen" }).allInnerTexts(), deutsch: await s.locator(".ganz a", { hasText: "Auf Deutsch" }).count() };
+    await bild(s, "wache_" + wort.slice(0, 6).trim().toLowerCase().replace(/\W/g, ""));
+    await s.goBack();
+    await nachts(wort).waitFor();
+    return r;
+  };
+  const [presse, er, future] = [await geoeffnet("Markt: Zölle"), await geoeffnet("50 % auf die EU"), await geoeffnet("Nasdaq-Future")];
+  pruefe("Geöffnet: von wem, mit Übersetzung und Link, ohne alten Kurs", /Eher schlecht · Große Nachricht · /.test(presse.text) && /Reuters und CNBC/.test(presse.text) && /Kaufen und verkaufen kannst du wieder/.test(presse.text)
+    && presse.lesen.join().trim() === "Artikel lesen" && presse.deutsch === 1 && er.lesen.join().trim() === "Beitrag lesen" && !future.lesen.length, JSON.stringify([presse, er, future]));
+  await reiter("Mehr");
+  pruefe("„Mehr“ sagt, wann das System läuft und was sonst gilt", /Läuft\s+Mo–Fr von 6:30 bis 22:20 Uhr\s+Sonst\s+bei ganz großen Nachrichten und an Abenden mit Quartalszahlen/.test(await lies(s.locator("dl").first())), await lies(s.locator("dl").first()));
   await probe.schluss();
 })().catch(async (e) => { console.error(e); await abbruch(); process.exit(1); });

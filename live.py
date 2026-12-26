@@ -15,7 +15,7 @@ import argparse
 import os
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from signal_system import konsole_utf8
@@ -53,7 +53,8 @@ def begruessen(cfg: dict, engine: LiveEngine) -> None:
     befehle = telegram_aktiv(cfg)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         zeilen = ["✅ Verbunden!",
-                  "Ich laufe jetzt auf GitHub: Mo–Fr von 6:30 bis 22 Uhr, Kurse und Nachrichten im Sekundentakt.",
+                  "Ich laufe jetzt auf GitHub: Mo–Fr von 6:30 bis 22 Uhr, Kurse und Nachrichten im Sekundentakt. "
+                  "Nachts und am Wochenende melde ich mich nur, wenn etwas ganz Großes passiert.",
                   "• Werktags morgens: der Tagesbericht – welche Aktien LONG oder SHORT, mit Hebel, Einsatz, "
                   "Stop und Ziel.",
                   "• Tagsüber: „🟢 JETZT LONG KAUFEN“ bzw. „🔴 JETZT SHORT KAUFEN“, sobald ein Einstieg passt, dazu Ausstiege, "
@@ -75,19 +76,49 @@ def handelszeit(jetzt: datetime) -> bool:
     return jetzt.weekday() < 5 and (6, 30) <= (jetzt.hour, jetzt.minute) < (22, 20)
 
 
+def im_dienst(jetzt: datetime, engine) -> bool:
+    """Handelszeit. An Abenden mit Quartalszahlen läuft das System bis kurz vor Mitternacht weiter (signal_system/zahlenabend.py)."""
+    return handelszeit(jetzt) or bool(getattr(engine, "nachtschicht", lambda _: False)(jetzt))
+
+
 def zu_frueh(jetzt: datetime) -> float:
     """Sekunden bis zum Beginn um 6:30 Uhr, wenn er nah ist (höchstens drei Stunden), sonst 0."""
     rest = (jetzt.replace(hour=6, minute=30, second=0, microsecond=0) - jetzt).total_seconds()
     return rest if jetzt.weekday() < 5 and 0 < rest <= 10800 else 0
 
 
-def uebergabe_moeglich(jetzt: datetime) -> bool:
-    """Beim Wechsel zum nächsten Lauf ist knapp eine Minute Pause – nie rund um den US-Start."""
-    return not (14, 20) <= (jetzt.hour, jetzt.minute) < (17, 45)
+def uebergabe_moeglich(jetzt: datetime, engine=None) -> bool:
+    """Beim Wechsel zum nächsten Lauf ist knapp eine Minute Pause – nie rund um den US-Start und nicht, wenn gleich Quartalszahlen kommen."""
+    return not (14, 20) <= (jetzt.hour, jetzt.minute) < (17, 45) and not getattr(engine, "zahlen_fenster", lambda _: False)(jetzt)
+
+
+def nur_wache(jetzt: datetime, engine=None) -> bool:
+    """Nachts und am Wochenende läuft nichts durch: Da sieht jeder Lauf nur einmal nach, ob etwas ganz Großes passiert ist."""
+    return not im_dienst(jetzt, engine) and not zu_frueh(jetzt)
+
+
+def wachen(cfg: dict, engine: LiveEngine, rest=lambda: 0.0, uhr=lambda: datetime.now(BERLIN), schlafen=time.sleep) -> None:
+    """Die Wache (signal_system/wache.py) sieht einmal nach. Wartet der Lauf sowieso auf etwas, sagt rest(), wie viele Sekunden noch Zeit sind:
+    Solange sieht sie alle zehn Minuten nach. Geht dabei etwas schief, steht es nur im Protokoll und hält nichts anderes auf."""
+    from signal_system.wache import Wache
+    wache = None
+    while True:
+        naechste = uhr() + timedelta(minutes=10)
+        try:
+            _app_starten(cfg, engine)
+            wache = wache or Wache(cfg, engine)
+            wache.runde(uhr, schlafen)
+        except Exception as e:
+            engine.log(f"Wache: {type(e).__name__}: {e}")
+        engine.speichern()
+        while (noch := rest()) > 0 and uhr() < naechste:
+            schlafen(max(1.0, min(noch, 60, (naechste - uhr()).total_seconds())))
+        if noch <= 0:
+            return
 
 
 def _app_starten(cfg: dict, engine: LiveEngine) -> None:
-    if (code := ntfy_thema(cfg)) and (adresse := app_adresse(cfg)):
+    if engine.app is None and (code := ntfy_thema(cfg)) and (adresse := app_adresse(cfg)):
         from signal_system.app_kanal import AppKanal
         engine.app = AppKanal(code, adresse, ntfy_server(cfg), app_relays(cfg), log=engine.log, weckruf=engine.weckruf)
         engine.app.starten()
@@ -96,14 +127,10 @@ def _app_starten(cfg: dict, engine: LiveEngine) -> None:
 def live_dienste(cfg: dict, engine: LiveEngine) -> None:
     """Startet, was im Hintergrund mitläuft: Live-Kurse, Nachrichten-Ticker und die Verbindung zur eigenen App."""
     from signal_system import eilnews
-    from signal_system.kurse import Kursspeicher
+    from signal_system.kurse import Kursspeicher, live_symbole
     from signal_system.sofort import speicher_aktivieren
 
-    m = cfg["markt"]
-    symbole = [a["symbol"] for a in cfg["watchlist"]] + [*(m.get("update") or {}).values(), *(m.get("update_vorboerse") or {}).values(),
-                                                         *(m.get("echtzeit") or {}).values(), m.get("nasdaq"), m.get("vix"), m.get("us_future"),
-                                                         (cfg["live"].get("sprung") or {}).get("markt_symbol")]
-    speicher = Kursspeicher([s for s in symbole if s], log=engine.log)
+    speicher = Kursspeicher(live_symbole(cfg), log=engine.log)
     speicher.starten(float(cfg["live"].get("kurse_sekunden", 20)))
     speicher_aktivieren(engine, speicher)
 
@@ -139,22 +166,22 @@ def dienste_beenden(engine: LiveEngine) -> None:
 
 def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: float,
               uhr=lambda: datetime.now(BERLIN), schlafen=None, sofort: bool = False, takt: float = 4) -> int:
-    """Für GitHub: läuft während der Handelszeit, höchstens `dauer_minuten` (rund um den US-Start länger).
+    """Für GitHub: läuft während der Handelszeit (und an Zahlen-Abenden), höchstens `dauer_minuten` (rund um den US-Start länger).
     Alle `takt` Sekunden und nach jedem Tipp auf einen Knopf, was eilt (puls), alle `intervall` Sekunden der ganze Durchlauf (tick).
     Danach weiter=true, wenn der nächste Lauf direkt anschließen soll (noch Handelszeit).
     sofort=True: nach dem ersten Durchlauf „📍 Stand jetzt“ und die neuesten Nachrichten schicken."""
     schlafen = schlafen or engine.warten
     begruessen(cfg, engine)
-    if sofort and not handelszeit(uhr()):
+    if sofort and not im_dienst(uhr(), engine):
         engine.ueberblick_senden()
         sofort = False
     while rest := zu_frueh(uhr()):  # GitHub startet nach Zeitplan mal früher, mal später: lieber warten als verpassen
         schlafen(min(rest, 60))
     beginn = naechster = uhr()
     gelaufen = None
-    while handelszeit(jetzt := uhr()):
+    while im_dienst(jetzt := uhr(), engine):
         gelaufen = jetzt - beginn
-        if gelaufen >= timedelta(minutes=dauer_minuten) and (uebergabe_moeglich(jetzt) or gelaufen >= LAENGSTENS):
+        if gelaufen >= timedelta(minutes=dauer_minuten) and (uebergabe_moeglich(jetzt, engine) or gelaufen >= LAENGSTENS):
             break
         if notify.KONTINGENT.von_anderen_verbraucht and gelaufen >= timedelta(minutes=5):
             print("ntfy nimmt von dieser Adresse heute nichts mehr an, andere Projekte auf GitHub haben das Limit verbraucht. Der nächste Lauf übernimmt gleich.")
@@ -170,9 +197,11 @@ def dauerlauf(cfg: dict, engine: LiveEngine, dauer_minuten: float, intervall: fl
             engine.puls()
         gebraucht = (uhr() - jetzt).total_seconds()
         schlafen(max(0.5, min(takt, (naechster - jetzt).total_seconds()) - gebraucht))
-    weiter = handelszeit(uhr())
-    if gelaufen and not weiter and (feierabend := getattr(engine, "feierabend", None)):
-        feierabend(uhr())
+    weiter = im_dienst(uhr(), engine)
+    if gelaufen and not weiter:
+        engine.zustand.setdefault("wache", {})["ab"] = uhr().astimezone(timezone.utc).isoformat(timespec="seconds")  # was jetzt schon bekannt ist, meldet sie nicht mehr
+        if feierabend := getattr(engine, "feierabend", None):
+            feierabend(uhr())
     dienste_beenden(engine)
     engine.speichern()
     if os.environ.get("GITHUB_OUTPUT"):
@@ -200,8 +229,10 @@ def vorschau(cfg: dict, engine: LiveEngine, uhr=lambda: datetime.now(BERLIN), sc
     ziel = beginn.replace(hour=stunde, minute=minute, second=0, microsecond=0)
     if beginn.weekday() != 6 or ziel - beginn > timedelta(hours=4):
         ziel = beginn
-    while (rest := (ziel - uhr()).total_seconds()) > 180:  # drei Minuten zum Nachsehen, was es Neues gibt
-        schlafen(min(rest - 180, 60))
+    def rest() -> float:
+        return (ziel - uhr()).total_seconds() - 180  # drei Minuten zum Nachsehen, was es Neues gibt
+    if rest() > 0:
+        wachen(cfg, engine, rest, uhr, schlafen)
     n, termine = erstellen(cfg, uhr(), (engine.bericht() or {}).get("signale"), engine.log)
     _app_starten(cfg, engine)
     schlafen(max(15.0, (ziel - uhr()).total_seconds()))  # solange kommen die Anmeldungen der Handys an, die sich seit Freitag gemeldet haben
@@ -264,8 +295,13 @@ def main(argv: list[str] | None = None) -> int:
         engine.speichern()
     intervall = max(0.5, float(cfg["live"]["intervall_minuten"])) * 60
     takt = max(1.0, float(cfg["live"].get("takt_sekunden", 4)))
-    while args.dauer_minuten and zu_frueh(datetime.now(BERLIN)) > 900:  # die Quellen erst eine Viertelstunde vorher abfragen
-        time.sleep(60)
+    if args.dauer_minuten:
+        if nur_wache(datetime.now(BERLIN), engine) and not args.jetzt and not args.fokus.strip():
+            wachen(cfg, engine)
+            dienste_beenden(engine)
+            return 0
+        if (rest := lambda: zu_frueh(datetime.now(BERLIN)) - 900)() > 0:  # Kurse und Nachrichten erst eine Viertelstunde vorher abfragen
+            wachen(cfg, engine, rest)
     live_dienste(cfg, engine)
     if args.dauer_minuten:
         return dauerlauf(cfg, engine, args.dauer_minuten, intervall, sofort=args.jetzt, takt=takt)

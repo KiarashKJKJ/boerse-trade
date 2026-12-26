@@ -1214,7 +1214,7 @@ def test_zeitplan_startet_jeden_morgen_rechtzeitig():
 
 
 def test_dauerlauf_fragt_die_quellen_erst_kurz_vor_beginn_ab(monkeypatch):
-    """Wer schon um 3:35 Uhr dran ist, wartet still und startet Kurse, Nachrichten und App-Verbindung um 6:15 Uhr."""
+    """Wer schon um 3:35 Uhr dran ist, passt auf wie sonst nachts (tests/test_wache.py) und startet Kurse und Nachrichten um 6:15 Uhr."""
     import live
     zeit, gestartet = [datetime(2026, 12, 10, 3, 35, tzinfo=BERLIN)], []
 
@@ -1224,7 +1224,7 @@ def test_dauerlauf_fragt_die_quellen_erst_kurz_vor_beginn_ab(monkeypatch):
             return zeit[0]
 
     monkeypatch.setattr(live, "datetime", Uhr)
-    monkeypatch.setattr(live.time, "sleep", lambda s: zeit.__setitem__(0, zeit[0] + timedelta(seconds=s)))
+    monkeypatch.setattr(live, "wachen", lambda cfg, engine, rest: zeit.__setitem__(0, zeit[0] + timedelta(seconds=rest())))
     monkeypatch.setattr(live, "lade_config", lambda pfad: {"live": {"intervall_minuten": 1}})
     monkeypatch.setattr(live, "LiveEngine", lambda cfg: SimpleNamespace(ki=SimpleNamespace(hinweis="")))
     monkeypatch.setattr(live, "status_zeile", lambda cfg, engine: "")

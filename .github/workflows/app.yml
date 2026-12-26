@@ -103,7 +103,7 @@ jobs:
       - name: Im Browser durchspielen (höchstens drei Teile gleichzeitig, mehr schafft der Rechner mit WebKit nicht)
         env:
           BROWSER: ${{ matrix.browser }}
-          TEILE: browser einrichten kauf kalender halten start woche
+          TEILE: abend browser einrichten kauf kalender halten start stimmung woche
         run: |
           mkdir bilder
           probe() { node "tests/app_$1.cjs" "$BROWSER" bilder > "$1.txt" 2>&1 || touch "$1.rot"; }

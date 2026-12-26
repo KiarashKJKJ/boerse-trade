@@ -13,7 +13,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import eilnews, intraday, konjunktur, notify
+from . import eilnews, intraday, konjunktur, notify, stimmung
 from .alarme import Sprung, bestaetigt, finde_sprung, reaktion, sprung_schwelle
 from .app_kalender import kalender_daten
 from .app_kanal import jetzt_genau
@@ -21,6 +21,7 @@ from .bilder import Linie, Marke
 from .config import ordner, schwerpunkt
 from .data import KeineDaten
 from .intraday import lade_intraday
+from .kurse import lade_alle
 from .live_logik import boersenschluss, einstiegsfenster, fehlt_kurz, handelstag, markt_offen, us_handelstag, us_lage
 from .nachricht import Chart, Nachricht
 from .papierdepot import Papierdepot, PapierTrade
@@ -250,9 +251,9 @@ class Sofort:
         alle, sp = schwerpunkt(self.cfg, jetzt.date()) or leer, self._schwerpunkt(jetzt) or leer
         symbole = ([s for s in sp["symbole"] if s not in alle["symbole"]] if self._handy else
                    [a["symbol"] for a in self.cfg["watchlist"] if a.get("region") == "US"] + [markt])
-        gesammelt = self._spruenge.setdefault(self._handy, {})
+        gesammelt, abend = self._spruenge.setdefault(self._handy, {}), self.abend(jetzt)
         for sym in symbole:
-            if self.zustand["pause"] and not self.depot.offen_fuer(sym):
+            if (self.zustand["pause"] and not self.depot.offen_fuer(sym)) or sym in abend:  # nach den Quartalszahlen steht der Kurs in deren Meldung
                 continue
             fokus = sym in sp["symbole"]
             normal = (float(sc.get("markt_prozent", 0.45)) / 100 * faktor if sym == markt else
@@ -318,6 +319,8 @@ class Sofort:
                 self._news_gemerkt().merken(grund.merktext, sym, e.klasse, jetzt)  # steht damit schon hier: keine zweite Meldung dazu
         elif termin := self._termin_eben(jetzt):
             z.append(f"📰 Kurz davor: {termin}")
+        elif wer := self._abend_zieht(s.bewegung, jetzt):
+            z.append(f"📰 Wohl wegen der Zahlen von {wer}")
         elif self._handy:
             z.append("📰 Noch keine passende Nachricht gefunden.")
         else:
@@ -351,6 +354,8 @@ class Sofort:
             z.append(f"📰 Wahrscheinlicher Grund: {termin}")
         elif grund:
             z.append(f"📰 Möglicher Grund: {_schlagzeile_mit_quelle(grund, jetzt)}")
+        elif wer := self._abend_zieht(bewegung, jetzt):
+            z.append(f"📰 Wohl wegen der Zahlen von {wer}")
         elif davor := self._kurz_davor(jetzt):
             z.append("📰 Kurz davor gemeldet: " + " · ".join(_schlagzeile_mit_quelle(m, jetzt) for m in davor))
         else:
@@ -405,6 +410,8 @@ class Sofort:
             for a, e in eilnews.einordnungen(m, self.cfg["watchlist"], prognosen):
                 if e.wirkung:
                     zahlen = eilnews.zahlenzeilen(m.titel, prognosen) if e.klasse in (eilnews.marktnews.DATEN, eilnews.firmenzahlen.KLASSE) else []
+                    if self._abend_sammeln(m, a, e, zahlen, jetzt):
+                        continue
                     self._news_warten.append({"m": m, "a": a, "e": e, "seit": jetzt, "zahlen": zahlen,
                                               "bis": jetzt + timedelta(minutes=float(nc.get("reaktion_minuten", 12)))})
         bleiben = []
@@ -417,7 +424,8 @@ class Sofort:
         """Entscheidet über eine wartende Meldung. True = weiter warten, ob der Kurs reagiert."""
         m, a, e = x["m"], x["a"], x["e"]
         symbol = a["symbol"] if a else "_MARKT"
-        if jetzt > x["bis"] or (self.zustand["pause"] and not (a and self.depot.offen_fuer(symbol))):
+        if jetzt > x["bis"] or (self.zustand["pause"] and not (a and self.depot.offen_fuer(symbol))) or (
+                e.wirkung < 3 and self.nachtschicht(jetzt) and symbol not in self.abend(jetzt)):
             return False
         if x["zahlen"]:
             return self._zahlen_pruefen(x, symbol, jetzt)
@@ -524,12 +532,13 @@ class Sofort:
                     return ", wie erwartet" if abs(float(p[0]) - oben) < 0.01 else ", anders als erwartet"
         return ""
 
-    def _news_meldung(self, x: dict, r: float | None, jetzt: datetime, zeilen: list[str] | None = None, thema: str = "") -> tuple[str, dict, float, bool]:
-        """(Text, Zubehör für senden(), Stimmung, hat der Kurs schon reagiert?)"""
+    def _news_meldung(self, x: dict, r: float | None, jetzt: datetime, zeilen: list[str] | None = None, thema: str = "", kurs: bool = True) -> tuple[str, dict, float, bool]:
+        """(Text, Zubehör für senden(), Stimmung, hat der Kurs schon reagiert?)
+        kurs=False: Gerade wird nicht gehandelt (nachts, am Wochenende). Kurs und Chart wären von vorher und würden nur verwirren."""
         m, a, e = x["m"], x["a"], x["e"]
         symbol, name = (a["symbol"], a["name"]) if a else ("_MARKT", "Markt")
-        kurs_symbol = symbol if a else self._markt_symbol(jetzt)
-        reagiert = bestaetigt(r, e.wirkung, self._atr(kurs_symbol, jetzt))
+        kurs_symbol = symbol if a or not kurs else self._markt_symbol(jetzt)
+        reagiert = kurs and bestaetigt(r, e.wirkung, self._atr(kurs_symbol, jetzt))
         stimmung = e.stimmung
         gegenlaeufig = reagiert and stimmung * r < 0
         if reagiert and (stimmung == 0 or gegenlaeufig):
@@ -543,7 +552,7 @@ class Sofort:
             kopf = f"{zeichen} {thema or f'{name}: {e.klasse}'}" + (f" – {e.lage}" if e.stimmung else "")
         z = [kopf] + ([f"• {t}" for t in zeilen] if zeilen else [f"„{zitat(m.titel) if von_trump else m.titel}“"])
         z.append(f"{'Donald Trump auf ' if von_trump else ''}{m.quelle}, {vor_minuten(m.zeit, jetzt)}")
-        heute = self._tagesbewegung(kurs_symbol, jetzt)
+        heute = self._tagesbewegung(kurs_symbol, jetzt) if kurs else None
         if heute:
             seit = "" if r is None else f"seit der Meldung {pm_prozent(r)}" if reagiert else "noch keine klare Reaktion"
             z.append(" · ".join(t for t in ("Kurs " + eur(heute[0], symbol=self._waehrung(symbol)) if a else "", ("Nasdaq 100 " if not a else "") + seit
@@ -562,7 +571,7 @@ class Sofort:
         if t:
             z.append(self._position_zeile(symbol, dagegen=stimmung != 0 and (stimmung > 0) != (t.richtung == "LONG")))
         marke = Marke(m.zeit, f"Nachricht {m.zeit.astimezone(BERLIN):%H:%M}")
-        return "\n".join(z), {"art": "trump" if von_trump else "news", "symbol": "" if a is None else symbol, "chart": self._chart(kurs_symbol, jetzt, marken=[marke]), "foto": m.bild, "link": m.link,
+        return "\n".join(z), {"art": "trump" if von_trump else "news", "symbol": "" if a is None else symbol, "chart": self._chart(kurs_symbol, jetzt, marken=[marke]) if kurs else None, "foto": m.bild, "link": m.link,
                               "dringend": e.wirkung >= 3 or e.kritisch or (e.wirkung == 2 and self._im_fokus(symbol, jetzt))}, stimmung, reagiert
 
     def _news_senden(self, x: dict, r: float | None, jetzt: datetime, zeilen: list[str] | None = None, thema: str = ""):
@@ -576,10 +585,7 @@ class Sofort:
         ohne = () if zeilen or not a else tuple(
             h for h in self._auswahl if eilnews.NewsGedaechtnis((self.zustand.get("handys", {}).get(h) or {}).get("news", [])).bekannt(
                 m.merktext, symbol, e.klasse, jetzt, e.wirkung))
-        for klasse in m.lesart.klassen if isinstance(m, Beitrag) else (e.klasse,):  # „China 125 %, für alle anderen Pause“ sind zwei Themen: Über beide schreibt gleich die Presse
-            self._gedaechtnis.merken(m.merktext, symbol, klasse, jetzt)
-        if isinstance(m, Beitrag):
-            self.zustand["trump"] = [*self.zustand.get("trump", []), m.spur][-60:]
+        self._news_merken(m, a, e, stimmung, reagiert, jetzt, zeilen)
         if reagiert:
             self._news_reaktion[symbol] = (jetzt, r, ohne)
             if a is None:  # Aktien, die nur mitziehen, brauchen keine eigene Meldung mehr
@@ -587,6 +593,15 @@ class Sofort:
         zeiten = self.zustand.setdefault("news_zeiten", [])
         zeiten.append(jetzt.isoformat())
         self.zustand["news_zeiten"] = zeiten[-40:]
+        self.senden(text, **zubehoer, ohne=ohne)
+
+    def _news_merken(self, m, a: dict | None, e, stimmung: float, reagiert: bool, jetzt: datetime, zeilen: list[str] | None = None) -> None:
+        """Was gemeldet ist, kommt nicht noch einmal. Eine große Nachricht sperrt außerdem Käufe, die gegen sie gehen."""
+        symbol = a["symbol"] if a else "_MARKT"
+        for klasse in m.lesart.klassen if isinstance(m, Beitrag) else (e.klasse,):  # „China 125 %, für alle anderen Pause“ sind zwei Themen: Über beide schreibt gleich die Presse
+            self._gedaechtnis.merken(m.merktext, symbol, klasse, jetzt)
+        if isinstance(m, Beitrag):
+            self.zustand["trump"] = [*self.zustand.get("trump", []), m.spur][-60:]
         if a:
             self.zustand.setdefault("schlagzeilen", {})[symbol] = {"titel": zeilen[0] if zeilen else m.merktext, "zeit": jetzt.isoformat(),
                                                                   "stimmung": stimmung, "link": m.link, "klasse": e.klasse}
@@ -596,7 +611,6 @@ class Sofort:
                 self.zustand["news_sperre"][symbol] = {
                     "bis": (jetzt + timedelta(hours=stunden)).isoformat(), "zeit": jetzt.isoformat(),
                     "stimmung": stimmung, "kritisch": e.kritisch and stimmung < 0, "titel": m.merktext}
-        self.senden(text, **zubehoer, ohne=ohne)
 
     def _im_fokus(self, symbol: str, jetzt: datetime) -> bool:
         """Aktie des Tages: für alle (live → schwerpunkt) oder auf dem Handy, um das es gerade geht?"""
@@ -854,6 +868,25 @@ class Sofort:
             self._kalender_liegt = ({**daten, "t": 0}, time.monotonic())
             self.log(f"App: Kalender liegt bereit ({len(daten['k'])} Termine bis {daten['bis']}, Sprünge nach Zahlen zu {len(daten['q'])} Aktien)")
 
+    def stimmung(self, jetzt: datetime) -> dict | None:
+        """Für den Tacho in der App: sofort das Gemerkte, nachgerechnet wird im Hintergrund. Solange gehandelt wird alle zehn Minuten
+        (das letzte Mal kurz nach Börsenschluss), sonst alle drei Stunden."""
+        if self._stimmung is None:
+            self._stimmung = stimmung.gespeichert() or {}
+        if self._stimmung_neu is not None and self._stimmung_neu.done():
+            fertig, self._stimmung_neu = self._stimmung_neu, None
+            if fehler := fertig.exception():
+                self.log(f"Stimmung: {type(fehler).__name__}")
+            else:
+                self._stimmung = fertig.result() or self._stimmung
+        phase = handelsphase(jetzt)
+        zeit, davor = self._stimmung_gefragt or (None, "")
+        takt = timedelta(minutes=10) if "offen" in (phase, davor) else timedelta(hours=3)
+        if self._kalender_fest is None and self._stimmung_neu is None and (zeit is None or jetzt - zeit > takt):
+            self._stimmung_gefragt = (jetzt, phase)
+            self._stimmung_neu = self._hintergrund.submit(stimmung.lade, self.cfg, jetzt, lade_alle, self.log)
+        return self._stimmung or None
+
     def _boersenzeiten(self, jetzt: datetime) -> dict:
         """„bz“ für die App: wann der laufende oder nächste US-Handelstag beginnt, ab wann dann Kaufsignale kommen und wann er endet."""
         auf, zu = us_handelstag(jetzt)
@@ -901,7 +934,8 @@ class Sofort:
                 "g": [g["trades"], round(g["trefferquote"], 2), round(g["summe_eur"], 1), g["knockouts"]],
                 "pa": bool(self.zustand["pause"]), "li": bool(self.speicher and self.speicher.live),
                 **({"sp": sp["symbole"], "spb": str(sp.get("bis") or "")} if sp else {}), **({"dr": selbst} if selbst else {}),
-                **({"rb": rb} if (rb := _rueckblick()) else {})}
+                **({"rb": rb} if (rb := _rueckblick()) else {}), **({"sm": sm} if (sm := stimmung.fuer_app(self.stimmung(jetzt))) else {}),
+                **({"za": za} if (za := self._abend_stand(jetzt)) else {})}
 
     def _eigene_daten(self, jetzt: datetime) -> list[dict]:
         """Eigene Käufe. „an“: auf welchem Handy eingetragen, nur dort zeigt die App sie an. „q“: Quittung für genau diesen Tipp.

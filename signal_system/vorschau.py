@@ -12,14 +12,13 @@ from typing import Callable
 from . import eilnews, spruenge
 from .app_kalender import ERKLAERT, kalender_daten
 from .data import KeineDaten, lade_kurse
-from .kalender import BERLIN, WOCHENTAG_KURZ, Kalender
+from .kalender import BERLIN, WOCHENTAG, WOCHENTAG_KURZ, Kalender
 from .live_logik import NEW_YORK, boersenschluss, feiertag, handelstag, letzter_im_jahr, letzter_us_schluss
 from .nachricht import Nachricht
-from .report import pm_prozent
+from .report import pm_prozent, und
 from .tageslauf import lade_kalender
 from .trump import Beitrag
 
-TAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag")
 GROSSE_TERMINE = 5   # so viele Einträge von oben in ERKLAERT bewegen den ganzen Markt: Fed, Jobs, Inflation
 JE_TAG = 4           # mehr Wirtschaftstermine an einem Tag liest niemand, der Rest steht im Kalender der App
 
@@ -27,10 +26,6 @@ JE_TAG = 4           # mehr Wirtschaftstermine an einem Tag liest niemand, der R
 def naechster_montag(tag: date) -> date:
     """Der Montag der Woche, um die es geht: am Wochenende der nächste, am Montag selbst dieser."""
     return tag + timedelta(days=-tag.weekday() % 7)
-
-
-def _und(worte: list[str]) -> str:
-    return " und ".join([", ".join(worte[:-1]), worte[-1]] if len(worte) > 1 else worte)
 
 
 def _rang(name: str) -> int:
@@ -52,14 +47,14 @@ def _handelszeiten(montag: date) -> list[str]:
     ende = hier[-1]
     for t in woche:
         if t < ende and t not in hier:
-            saetze.append(f"Trade Republic hat am {TAGE[t.weekday()]} wahrscheinlich zu ({feiertag('DE', t)}).")
+            saetze.append(f"Trade Republic hat am {WOCHENTAG[t.weekday()]} wahrscheinlich zu ({feiertag('DE', t)}).")
     if ende < woche[-1] or letzter_im_jahr(ende):
-        saetze.append(f"In Trade Republic kannst du wahrscheinlich nur bis {TAGE[ende.weekday()]}{', 14 Uhr,' if letzter_im_jahr(ende) else ''} handeln.")
+        saetze.append(f"In Trade Republic kannst du wahrscheinlich nur bis {WOCHENTAG[ende.weekday()]}{', 14 Uhr,' if letzter_im_jahr(ende) else ''} handeln.")
     for t in woche:
         if not handelstag("US", t):
-            saetze.append(f"Die US-Börse hat am {TAGE[t.weekday()]} zu ({feiertag('US', t)}).")
+            saetze.append(f"Die US-Börse hat am {WOCHENTAG[t.weekday()]} zu ({feiertag('US', t)}).")
         elif (zu := boersenschluss("US", t)) and zu < time(16, 0):
-            saetze.append(f"Die US-Börse schließt am {TAGE[t.weekday()]} schon um {datetime.combine(t, zu, NEW_YORK).astimezone(BERLIN):%H} Uhr.")
+            saetze.append(f"Die US-Börse schließt am {WOCHENTAG[t.weekday()]} schon um {datetime.combine(t, zu, NEW_YORK).astimezone(BERLIN):%H} Uhr.")
     return saetze
 
 
@@ -69,9 +64,9 @@ def _zahlen(termine: list[dict]) -> str:
     for t in termine:
         if t["a"] == "z":
             je_tag.setdefault(t["d"], []).append(t)
-    teile = [f"am {TAGE[date.fromisoformat(d).weekday()]} von {_und([t['n'] for t in liste])}" for d, liste in sorted(je_tag.items())]
+    teile = [f"am {WOCHENTAG[date.fromisoformat(d).weekday()]} von {und([t['n'] for t in liste])}" for d, liste in sorted(je_tag.items())]
     unsicher = teile and all(t.get("v") for liste in je_tag.values() for t in liste)
-    return f"Quartalszahlen kommen {'voraussichtlich ' if unsicher else ''}{_und(teile)}." if teile else ""
+    return f"Quartalszahlen kommen {'voraussichtlich ' if unsicher else ''}{und(teile)}." if teile else ""
 
 
 def _grosser_termin(termine: list[dict]) -> str:
@@ -80,7 +75,7 @@ def _grosser_termin(termine: list[dict]) -> str:
     if not gross:
         return ""
     t = gross[0]
-    return f"Wichtigster Termin für alle Aktien: {t['n']} am {TAGE[date.fromisoformat(t['d']).weekday()]}{' um ' + t['u'] if t.get('u') else ''}."
+    return f"Wichtigster Termin für alle Aktien: {t['n']} am {WOCHENTAG[date.fromisoformat(t['d']).weekday()]}{' um ' + t['u'] if t.get('u') else ''}."
 
 
 def _als_naechstes(kal: Kalender, cfg: dict, ab: date) -> str:
@@ -90,7 +85,7 @@ def _als_naechstes(kal: Kalender, cfg: dict, ab: date) -> str:
     if not zahlen:
         return ""
     t = zahlen[0]
-    gleich = _und([namen[x.symbol] for x in zahlen if x.datum == t.datum])
+    gleich = und([namen[x.symbol] for x in zahlen if x.datum == t.datum])
     return f"Keine deiner Aktien legt Quartalszahlen vor. Als Nächstes {'voraussichtlich ' if t.geschaetzt else ''}{gleich} am {WOCHENTAG_KURZ[t.tag.weekday()]} {t.tag:%d.%m.}"
 
 
@@ -102,7 +97,7 @@ def _tag(tag: date, termine: list[dict]) -> str:
             zahlen.setdefault(" (voraussichtlich)" if t.get("v") else f" {t['z']}" if t.get("z") else "", []).append(t["n"])
     wirtschaft = [t for t in termine if t["a"] == "w"]
     behalten = sorted(sorted(wirtschaft, key=lambda t: _rang(t["n"]))[:JE_TAG], key=lambda t: t.get("u", ""))
-    teile = [f"⚠️ {t['n']}" for t in termine if t["a"] == "b"] + [f"Zahlen von {_und(namen)}{wann}" for wann, namen in zahlen.items()]
+    teile = [f"⚠️ {t['n']}" for t in termine if t["a"] == "b"] + [f"Zahlen von {und(namen)}{wann}" for wann, namen in zahlen.items()]
     teile += [f"{t.get('u', '')} {t['n']}".strip() for t in behalten]
     if rest := len(wirtschaft) - len(behalten):
         teile.append(f"und {rest} weitere{'r' if rest == 1 else ''}")

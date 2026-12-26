@@ -161,6 +161,12 @@ def lauf(monkeypatch, tmp_path):
     monkeypatch.setattr(live, "_app_starten", lambda cfg, engine: setattr(engine, "app", App(ablauf)) or ablauf.append("app an"))
     monkeypatch.setattr(vorschau, "erstellen", lambda cfg, jetzt, signale, log: (ablauf.append(f"nachgesehen {jetzt:%H:%M}") or text_fuer(jetzt), {}))
 
+    def wachen(cfg, engine, rest, uhr, schlafen):
+        ablauf.append(f"Wache ab {uhr():%H:%M}")
+        while rest() > 0:
+            schlafen(rest())
+    monkeypatch.setattr(live, "wachen", wachen)
+
     def starten(beginn: datetime):
         ablauf.clear()
         zeit = [beginn]
@@ -172,10 +178,10 @@ def lauf(monkeypatch, tmp_path):
 def test_der_erste_lauf_wartet_bis_18_uhr_und_die_spaeteren_schicken_nichts_mehr(lauf):
     ende, ablauf = lauf(datetime(2026, 12, 27, 16, 25, tzinfo=BERLIN))
     assert f"{ende:%H:%M:%S}" == "18:00:00"
-    assert ablauf == ["nachgesehen 17:57", "app an", "anmeldungen", "kalender", "meldung 🗓 Deine Börsenwoche vom 28.12. bis 01.01.", "ende"]
+    assert ablauf == ["Wache ab 16:25", "nachgesehen 17:57", "app an", "anmeldungen", "kalender", "meldung 🗓 Deine Börsenwoche vom 28.12. bis 01.01.", "ende"]
     for stunde in (18, 19, 20):
         assert lauf(datetime(2026, 12, 27, stunde, 26, tzinfo=BERLIN))[1] == []
-    assert len(lauf(datetime(2027, 1, 3, 17, 26, tzinfo=BERLIN))[1]) == 6  # nächste Woche wieder
+    assert len(lauf(datetime(2027, 1, 3, 17, 26, tzinfo=BERLIN))[1]) == 7  # nächste Woche wieder
 
 
 @pytest.mark.parametrize("beginn, kommt", [

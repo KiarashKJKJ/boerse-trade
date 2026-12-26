@@ -184,6 +184,10 @@ def test_promis_und_gesamtmarkt():
     assert ist_muell("Michael Burry says Palantir is overpriced", "CNBC") and not ist_muell("Michael Burry bets against Palantir", "Reuters")
     zoll = einordnungen(m("Trump says he will impose 100% tariffs on chips; Apple exempt", quelle="FinancialJuice"), aktien)
     assert [(a, e.klasse) for a, e in zoll] == [(None, "Zölle")], "nennt Apple, trifft aber den ganzen Markt"
+    # Um das Abkommen geht es zuerst, die Chip-Regeln stehen nur am Rand. Von einer Quelle, die immer spät dran ist, zählt es nicht
+    truce = "US, China extend trade truce, delaying showdown over chip curbs"
+    assert [(a, e.klasse) for a, e in einordnungen(m(truce, quelle="CNBC"), aktien)] == [(None, "Handelsabkommen")] and einordnungen(m(truce, quelle="AP"), aktien) == []
+    assert [a["symbol"] for a, _ in einordnungen(m("US bans chip exports to China despite trade truce", quelle="CNBC"), aktien)] == ["NVDA"]
     beide = einordnungen(m("Microsoft falls after OpenAI signs $38 billion deal with Amazon"), aktien)
     assert {a["symbol"]: e.wirkung for a, e in beide} == {"MSFT": 1, "AMZN": 2}
 

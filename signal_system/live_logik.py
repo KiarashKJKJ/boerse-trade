@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
-from .kalender import BERLIN, WOCHENTAG_KURZ, handelstage_bis
+from .kalender import BERLIN, WOCHENTAG, WOCHENTAG_KURZ, handelstage_bis
 
 NEW_YORK = ZoneInfo("America/New_York")
 BOERSEN = {
@@ -187,6 +187,20 @@ def us_lage(jetzt: datetime) -> str:
     beginn = datetime.combine(tag, auf, zone).astimezone(berlin)
     wann = "" if beginn.date() == jetzt.astimezone(berlin).date() else f"am {WOCHENTAG_KURZ[beginn.weekday()]} "
     return (f"Feiertag: {fest} · " if fest else "") + f"US-Börse öffnet {wann}um {beginn:%H:%M}"
+
+
+def wieder_offen(jetzt: datetime) -> str:
+    """„Kaufen und verkaufen kannst du wieder am Montag ab 8 Uhr, die US-Börse öffnet um 15:30 Uhr.“ Für Meldungen, wenn gerade alles zu hat."""
+    hier = jetzt.astimezone(BERLIN)
+    heute = hier.date()
+    tag = heute if handelstag("DE", heute) and hier.hour < 8 else handelstag_nach("DE", heute)
+    auf = us_handelstag(jetzt)[0].astimezone(BERLIN)
+
+    def wann(d: date) -> str:
+        tage = (d - heute).days
+        return ("heute", "morgen")[tage] if tage < 2 else f"am {WOCHENTAG[d.weekday()]}" + (f" ({d:%d.%m.})" if tage > 6 else "")
+    us = "" if auf.date() == tag else f"{wann(auf.date())} "
+    return f"Kaufen und verkaufen kannst du wieder {wann(tag)} ab 8 Uhr, die US-Börse öffnet {us}um {auf:%H:%M} Uhr."
 
 
 def einstiegsfenster(region: str, jetzt: datetime, nach_minuten: int = 30) -> bool:

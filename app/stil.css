@@ -343,6 +343,41 @@ table.werte :is(th, td):first-child { text-align: left; }
 [data-seite="dagegen"] :is(.merkmal, .staerke) { color: var(--runter); } [data-seite="dagegen"] .merkmal { background: rgb(255 157 148 / .14); }
 .egal h2 { color: var(--text2); }
 .halten .leise.mitte { margin: 1rem .5rem; }
+/* Stimmung: ein Tacho von Angst (links) bis Gier (rechts) */
+.tacho { position: relative; z-index: 0; width: min(19rem, 82vw, 56vh); margin: .9rem auto .2rem; }
+.tacho::before { content: ""; position: absolute; z-index: -1; inset: 4% -4% -6%; background: radial-gradient(closest-side, rgb(110 150 190 / .3), transparent); }
+.tacho[data-ton="hoch"]::before { background: radial-gradient(closest-side at 62% 50%, rgb(74 206 170 / .38), rgb(74 206 170 / .13) 55%, transparent); }
+.tacho[data-ton="runter"]::before { background: radial-gradient(closest-side at 38% 50%, rgb(240 104 98 / .36), rgb(240 104 98 / .12) 55%, transparent); }
+.tacho svg { display: block; width: 100%; height: auto; overflow: visible; }
+.tacho .bogen { fill: none; stroke-width: 9; stroke-linecap: round; }
+.tacho .strich { fill: none; stroke: rgb(255 255 255 / .34); stroke-width: 1; stroke-linecap: round; }
+.tacho .strich.gross { stroke: rgb(255 255 255 / .8); stroke-width: 1.8; }
+.zeiger { transform-origin: 100px 100px; transition: transform 1.3s cubic-bezier(.3, 1.32, .5, 1); }
+.nadel { fill: #fff; filter: drop-shadow(0 0 5px rgb(255 255 255 / .75)); }
+.nabe { fill: #0d1517; stroke: #fff; stroke-width: 3; }
+.enden { display: flex; justify-content: space-between; font-size: .83rem; color: var(--text2); }
+.tacho .enden { margin-top: .1rem; }
+.tacho.klein { flex: none; width: clamp(5.4rem, 27vw, 7.6rem); margin: 0; }
+.tacho.klein::before { inset: -8% -10%; }
+.tacho.klein .bogen { stroke-width: 13; } .tacho.klein .strich.gross { stroke-width: 3; }
+.tacho.klein .nabe { stroke-width: 5; } .tacho.klein .nadel { stroke: #fff; stroke-width: 2.4; stroke-linejoin: round; }
+.tacho.klein .enden { font-size: .72rem; line-height: 1.3; }
+.stimmungskarte { position: relative; flex-wrap: wrap; align-items: center; padding-right: 2.7rem; }
+.stimmungskarte > div:last-of-type { flex: 1 1 6.9rem; min-width: 0; } /* zu schmal? Dann steht der Text unter dem Tacho */
+.stimmungskarte small { display: block; font-size: .83rem; color: var(--text2); }
+.stimmungskarte b { display: block; font-size: 1.3rem; line-height: 1.25; letter-spacing: -.02em; }
+.stimmungskarte > .symbol { position: absolute; right: 1rem; top: 50%; width: 1.1rem; height: 1.1rem; margin-top: -.55rem; color: var(--text3); }
+.stimmungszahl { color: var(--text2); }
+.stimmungszahl b { font-size: clamp(3rem, 17vw, 4.4rem); font-weight: 300; line-height: 1; letter-spacing: -.05em; color: #fff; }
+.rat p + p { margin-top: .6rem; }
+.stimmungslinie { margin: .6rem 0 .15rem; touch-action: pan-y; cursor: crosshair; }
+.stimmungslinie svg { display: block; width: 100%; height: auto; overflow: visible; }
+.stimmungslinie path { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.stimmungslinie .kurve { stroke-width: 2.2; }
+.stimmungslinie :is(.mitte, .lot) { stroke: rgb(255 255 255 / .18); stroke-width: 1; }
+.stimmungslinie circle { fill: #fff; stroke: #0d1517; stroke-width: 2; }
+.skala { position: relative; height: 5px; margin: .65rem 7px .3rem; border-radius: 3px; background: linear-gradient(90deg, #ff7d72, #ffb9b1 30%, #dfe7e6 50%, #a9f5dd 70%, #4fe0b4); opacity: .92; }
+.skala i { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 3px solid #0d1517; border-radius: 50%; background: #fff; box-shadow: 0 0 10px 1px rgb(255 255 255 / .5); }
 /* Sprünge nach Quartalszahlen: je Quartal ein Balken bis zum Schlusskurs, der Strich dahinter reicht vom tiefsten zum höchsten Kurs */
 .klappe.warnung { display: block; }
 .klappe .nur-zu { color: var(--text); }

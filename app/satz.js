@@ -47,8 +47,27 @@ function mehrere(liste, eigen, { kurs, rendite }) {
     : [["Es laufen ", dick(`${liste.length} Signale`), "."], ["Mit je 50\u00a0€ wären es ", mitVorzeichen(euro), "."]] };
 }
 
+/** Zahlen-Abend: Wessen Quartalszahlen kommen heute nach Börsenschluss? Die schon da sind, stehen vorn. stand.za: [[Kürzel, Schlusskurs, Urteil], …],
+ *  siehe _abend_stand in signal_system/zahlenabend.py. Bis zum Ende des Tages, sonst leer. */
+export const zahlenAbend = (stand, vonHeute) => (vonHeute && stand.za && ["nach", "zu"].includes(stand.ph)
+  ? stand.za.map(([s, schluss, u]) => ({ s, schluss, u, da: u !== "?" })).sort((a, b) => b.da - a.da) : []);
+
+const ZAHLEN = { gut: "guten Zahlen", schlecht: "schlechten Zahlen", gemischt: "gemischten Zahlen" };
+
+/** „Netflix fällt nach guten Zahlen um 5,2 %.“ Am Ende des Abends, wenn nichts kam: null. */
+function abendSatz({ phase, abend, name, kurs }) {
+  const da = abend.filter((x) => x.da).map((x) => ({ ...x, n: name(x.s), v: (kurs(x.s)?.kurs ?? x.schluss) / x.schluss - 1 })), fehlt = abend.filter((x) => !x.da).map((x) => name(x.s));
+  const liste = (namen) => (namen.length > 2 ? `${namen.length} Firmen` : namen.join(" und "));
+  if (!da.length) return phase === "zu" ? null : { ton: "", zeilen: [["Heute Abend kommen"], ["noch die Zahlen"], ["von ", dick(liste(fehlt)), "."]] };
+  const [{ n, u, v }] = da, ton = Math.abs(v) < 0.01 ? "" : v < 0 ? "runter" : "hoch", nach = `nach ${ZAHLEN[u] || "den Zahlen"}`;
+  const zeilen = da.length > 1 ? [["Nach den Zahlen:"], ...da.slice(0, 3).map((x) => [`${x.n} `, dick(prozent(x.v))])]
+    : ton ? [[`${n} ${v < 0 ? "fällt" : "steigt"}`], [nach], ["um ", dick(`${zahl(Math.abs(v) * 100, 1)}\u00a0%`), "."]] : [[`${n} bewegt sich`], [`${nach} kaum.`]];
+  if (fehlt.length && phase !== "zu" && da.length < 3) zeilen.push([`${liste(fehlt)} ${fehlt.length > 1 ? "kommen" : "kommt"} noch.`]);
+  return { ton, zeilen };
+}
+
 /**
- * lage: { phase, stand, eigene, signale (offene, die neuesten zuerst), aktie (Kürzel, zu dem es ohne Kauf etwas zu sagen gibt), name(s),
+ * lage: { phase, stand, eigene, signale (offene, die neuesten zuerst), abend (von zahlenAbend), aktie (Kürzel, zu dem es ohne Kauf etwas zu sagen gibt), name(s),
  *         kurs(s) → { kurs, v, live } | null, rendite(p, kurs), heute („Mo“ … „So“), vonHeute (ist der Stand von heute?), wann(t), zeiten }
  * Ergebnis: { zeilen: [[Text, { dick: Text }, …], …], ton: „hoch“, „runter“ oder „“ }
  */
@@ -57,6 +76,8 @@ export function satz(lage) {
   if (phase === "verbinden") return { ton: "", zeilen: [["Einen Moment,"], ["die App verbindet sich."]] };
   if (!stand) return { ton: "", zeilen: [["Warte auf das System."], [`Es läuft ${zeiten}.`]] };
   if (eigene.length) return eigene.length > 1 ? mehrere(eigene, true, lage) : position(eigene[0], true, lage);
+  const zumAbend = lage.abend?.length && phase !== "stumm" ? abendSatz(lage) : null;
+  if (zumAbend) return zumAbend;
   if (signale.length && phase !== "stumm") return signale.length > 1 ? mehrere(signale, false, lage) : position(signale[0], false, lage);
   if (phase === "stumm") return { ton: "", zeilen: [["Das System meldet sich"], ["gerade nicht."], ["Letzter Stand ", dick(wann(stand.t)), "."]] };
 

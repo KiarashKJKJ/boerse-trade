@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import html
 import json
 import os
 import re
@@ -672,47 +671,12 @@ SCHEINE = {"HSBC": ["DE000HS4ZUK6", "DE000HM82L21", "DE000HM71248", "DE000HT5H99
            "UBS": ["DE000UH6F2W6", "DE000WA9FEW7", "DE000WA68ST8"], "Vontobel": ["DE000VM4S9K1", "DE000VC7WJE2", "DE000VK59VE4"], "Aktie": ["US67066G1040"]}
 
 
-TRUMP_KANDIDATEN = [{"name": "Kandidat", "trump": "bluesky:donaldtrumpposts.bsky.social", "sekunden": 20}]  # noch nicht im System: Wären sie schneller?
-TRUMP_TELEGRAM = ["TrumpTruthSocial_Alert"]
-
-
-def _telegram(kanal: str) -> tuple[requests.Response, list[tuple[str, datetime | None, str]]]:
-    """Öffentliche Vorschau eines Kanals: (Nummer der Nachricht, wann sie dort stand, ihr HTML)"""
-    r = requests.get(f"https://t.me/s/{kanal}", headers={"User-Agent": USER_AGENT}, timeout=10)
-    return r, [((re.search(r'data-post="([\w/]+)"', t) or ["", "?"])[1], _zeit((re.search(r'<time datetime="([^"]+)"', t) or ["", ""])[1]), t)
-               for t in r.text.split('<div class="tgme_widget_message_wrap')[1:]]
-
-
-def teste_trump_telegram(kanal: str, archiv: dict) -> None:
-    """Wie schnell ist ein öffentlicher Telegram-Kanal mit seinen Beiträgen, und wie sehen sie dort aus?"""
-    from signal_system import trump
-    try:
-        r, nachrichten = _telegram(kanal)
-    except requests.RequestException as e:
-        print(f"Telegram {kanal}: {type(e).__name__}")
-        return
-    nur = lambda t: re.sub(r"[^a-z0-9]+", "", re.sub(r"<[^>]+>", " ", html.unescape(t)).lower())
-    verzug, nummern = [], 0
-    for _, da, teil in nachrichten:
-        nummer, inhalt = trump._NUMMER.search(teil), nur(teil)
-        nummern += bool(nummer)
-        zeit = trump.zeit_aus_nummer(nummer[1]) if nummer else next((b.zeit for b in archiv.values() if len(a := nur(b.text)[:45]) == 45 and a in inhalt), None)
-        if da and zeit and 0 <= (da - zeit).total_seconds() < 7200:
-            verzug.append((da - zeit).total_seconds())
-    print(f"Telegram {kanal}: HTTP {r.status_code}, {len(nachrichten)} Nachrichten, {nummern} mit Nummer, von {nachrichten[0][1] if nachrichten else '-'} bis {nachrichten[-1][1] if nachrichten else '-'}")
-    if verzug:
-        print(f"    später als auf Truth Social: in der Mitte {statistics.median(verzug):.0f} s ({len(verzug)} Beiträge: {', '.join(f'{v:.0f}' for v in verzug)})")
-    for post, da, teil in nachrichten[-9:]:
-        text = re.search(r'tgme_widget_message_text[^>]*>(.*?)</div>', teil, flags=re.S)
-        print(f"    {post} {da} " + re.sub(r"\s+", " ", text[1] if text else "(kein Text) " + ", ".join(sorted(set(re.findall(r"tgme_widget_message_(\w+)", teil))))[:200])[:900])
-
-
 def teste_trump(cfg: dict, minuten: float = 0) -> None:
     """Trump-Alarm: Antworten die Spiegel, wie viel später als auf Truth Social steht ein Beitrag dort, und was davon käme als Meldung?"""
     from signal_system import trump
     print("\n== Trump-Alarm")
     quellen, beitraege, archiv = [q for q in cfg["news"]["schnelle_quellen"] if q.get("trump")], {}, {}
-    for q in sorted(quellen + TRUMP_KANDIDATEN, key=lambda q: ":" in str(q["trump"])):  # das Archiv zuerst: Es kennt den genauen Zeitpunkt
+    for q in sorted(quellen, key=lambda q: ":" in str(q["trump"])):  # das Archiv zuerst: Es kennt den genauen Zeitpunkt
         name, konto, r = q["name"], str(q["trump"]).partition(":")[2], None
         for warten in (65, 0):
             try:
@@ -765,8 +729,6 @@ def teste_trump(cfg: dict, minuten: float = 0) -> None:
             if s in archiv and b.ganz and (hier := b.text.split()) != (dort := archiv[s].text.split()):
                 i = next((i for i, (u, v) in enumerate(zip(hier, dort)) if u != v), min(len(hier), len(dort)))
                 print(f"{'':15} anders: {' '.join(hier[max(0, i - 2):i + 7])[:90]!r} statt {' '.join(dort[max(0, i - 2):i + 7])[:90]!r}")
-    for kanal in TRUMP_TELEGRAM:
-        teste_trump_telegram(kanal, archiv)
     alle = {b.spur: b for da in beitraege.values() for b in da.values()}
     treffer = [b for b in trump.einordnen_alle(sorted(alle.values(), key=lambda b: b.zeit, reverse=True)) if b.lesart]
     print(f"Zusammen {len(alle)} Beiträge, daraus würden (3 = sofort, 2 = wenn der Kurs reagiert, 1 = Randnotiz):")
@@ -775,26 +737,23 @@ def teste_trump(cfg: dict, minuten: float = 0) -> None:
     if minuten <= 0:
         return
     # Postet er gerade etwas: Wo steht es zuerst? Jede Quelle für sich, mit Uhrzeit
-    kanaele = [{"name": f"Telegram {k}", "sekunden": 20, "kanal": k} for k in TRUMP_TELEGRAM]
-    fragen = [*quellen, *TRUMP_KANDIDATEN, *kanaele]
-    gesehen: dict[str, set] = {q["name"]: set(beitraege.get(q["name"], alle)) for q in fragen if "kanal" not in q}
-    ende, takte, fehler = time.monotonic() + minuten * 60, {q["name"]: time.monotonic() + ("kanal" not in q) * float(q["sekunden"]) for q in fragen}, {}
+    gesehen: dict[str, set] = {q["name"]: set(beitraege.get(q["name"], alle)) for q in quellen}
+    ende, takte, fehler = time.monotonic() + minuten * 60, {q["name"]: time.monotonic() + float(q["sekunden"]) for q in quellen}, {}
     while time.monotonic() < ende:
-        for q in fragen:
+        for q in quellen:
             if time.monotonic() < takte[q["name"]]:
                 continue
             takte[q["name"]] = time.monotonic() + float(q["sekunden"])
             try:
-                da = {post: (zeit, re.sub(r"<[^>]+>", " ", teil.partition("message_text")[2])[:140]) for post, zeit, teil in _telegram(q["kanal"])[1]} if "kanal" in q \
-                    else {b.spur: (b.zeit, b.text[:90]) for b in trump.quelle(q)()}
+                da = {b.spur: (b.zeit, b.text[:90]) for b in trump.quelle(q)()}
             except Exception as e:  # nur berichten
                 fehler[f"{q['name']} {type(e).__name__}"] = fehler.get(f"{q['name']} {type(e).__name__}", 0) + 1
                 continue
             jetzt = datetime.now(timezone.utc)
             for spur, (zeit, text) in da.items():
-                if q["name"] in gesehen and spur not in gesehen[q["name"]]:
-                    print(f"  {jetzt:%H:%M:%S} neu bei {q['name']}: {(jetzt - zeit).total_seconds() if zeit else 0:.0f} s nach der Zeitangabe, {' '.join(text.split())!r}")
-            gesehen.setdefault(q["name"], set()).update(da)
+                if spur not in gesehen[q["name"]]:
+                    print(f"  {jetzt:%H:%M:%S} neu bei {q['name']}: {(jetzt - zeit).total_seconds():.0f} s nach der Zeitangabe, {' '.join(text.split())!r}")
+            gesehen[q["name"]].update(da)
         time.sleep(1)
     print(f"{minuten:g} Minuten im echten Takt gefragt, Fehler: {fehler or 'keine'}")
 
@@ -866,12 +825,33 @@ def teste_scheine() -> None:
             print(f"\n== {haus}", *(z.result() for z in zeilen), sep="\n")
 
 
+def zeige_grosses(cfg: dict) -> None:
+    """Was wäre der Wache (nachts und am Wochenende) aus den letzten 24 Stunden groß genug, und wie viele Häuser melden es?"""
+    from types import SimpleNamespace
+    from signal_system import eilnews, wache
+    from signal_system.trump import Beitrag
+    w, gruppen = wache.Wache(cfg, SimpleNamespace(zustand={}, log=print, app=None)), {}
+    print("\n== Wache: die großen Schlagzeilen der letzten 24 Stunden")
+    meldungen = w._holen()
+    for m in meldungen:
+        if not isinstance(m, Beitrag):
+            m.titel = eilnews.saeubern(m.titel, cfg["watchlist"])
+        for a, e in w._lesen(m):
+            if wache.gross(e, m.titel):
+                gruppen.setdefault((a["symbol"] if a else "_MARKT", e.klasse), []).append((m.zeit, wache.haus(m.quelle), m.titel))
+    for (symbol, klasse), zeilen in sorted(gruppen.items(), key=lambda g: -len({h for _, h, _ in g[1]})):
+        print(f"{symbol} {klasse}: {len({h for _, h, _ in zeilen})} Häuser, {len(zeilen)} Schlagzeilen")
+        for zeit, von, titel in sorted(zeilen, reverse=True)[:6]:
+            print(f"  {zeit.astimezone(BERLIN):%a %H:%M} {von}: {titel[:150]}")
+    print(f"Aus {len(meldungen)} Schlagzeilen, davon {sum(datetime.now(timezone.utc) - m.zeit < timedelta(hours=3) for m in meldungen)} aus den letzten drei Stunden")
+
+
 def probelauf(cfg: dict, minuten: float = 1.0) -> int:
     """Der ganze Dauerlauf mit echten Kursen und Nachrichten. Alle Meldungen gehen an ein zufälliges,
     einmaliges ntfy-Thema (nicht an dich). Danach wird nachgelesen, was wirklich angekommen ist."""
     import secrets
     import tempfile
-    from live import dienste_beenden, live_dienste, vorschau
+    from live import dienste_beenden, live_dienste, vorschau, wachen
     from signal_system import push
     from signal_system import live_engine
     from signal_system.live_engine import LiveEngine
@@ -937,11 +917,19 @@ def probelauf(cfg: dict, minuten: float = 1.0) -> int:
     sonntag = LiveEngine(cfg)
     code = vorschau(cfg, sonntag, uhr=lambda: datetime.now(BERLIN).replace(hour=18, minute=5), schlafen=lambda s: time.sleep(min(s, 10)))
     print(f"Sonntags-Vorschau: Rückgabe {code}, gemerkt für die Woche ab {sonntag.zustand.get('vorschau')}")
+    # Und eine Runde der Wache wie nachts und am Wochenende. Am Wochenende legt sie dabei Startseite und Charts neu hin
+    zeige_grosses(cfg)
+    nachts, t0 = LiveEngine(cfg), time.monotonic()
+    wachen(cfg, nachts)
+    dienste_beenden(nachts)
+    wache = nachts.zustand.get("wache") or {}
+    fehler_wache = int(not wache.get("bis"))
+    print(f"Eine Runde der Wache: {time.monotonic() - t0:.0f} s, sie kennt {len(wache.get('gesagt') or {})} Geschichten, Startseite neu: {wache.get('stand') or 'nein'}")
     if adresse := app_adresse(cfg):
         strom_aus_der_app("/".join(adresse.split("/")[:3]))
 
     # Nachlesen, was angekommen ist
-    fehler = int(app is not None and len(dauer) < 3) + int(len(getippt) < 3) + ohne_kerzen + getrennt
+    fehler = int(app is not None and len(dauer) < 3) + int(len(getippt) < 3) + ohne_kerzen + getrennt + fehler_wache
     for name, t in [("Meldungen", thema)] + ([("App-Verlauf", app.s.thema_daten)] if app else []):
         zeilen = requests.get(f"{ntfy_server(cfg)}/{t}/json", params={"poll": "1", "since": "all"}, timeout=20).text.splitlines()
         nachrichten = [d for d in map(json.loads, zeilen) if d.get("event") == "message"]

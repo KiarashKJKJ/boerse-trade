@@ -53,6 +53,7 @@ from .sofort import handelsphase, seit_wort, Sofort, termine_titel
 from .tageslauf import INDEX_NAMEN, fuehre_tageslauf, lade_kalender, naechster_handelstag, termine_text
 from .tiefenanalyse import tiefenanalyse
 from .trump import Beitrag
+from .zahlenabend import Zahlenabend
 
 BERLIN = ZoneInfo("Europe/Berlin")
 WT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
@@ -83,7 +84,7 @@ STANDARD_ZUSTAND = {
     "telegram_offset": 0, "befehle_gesetzt": False, "gewarnt": [], "einstiege": {}, "news_sperre": {},
     "news_voll": "", "beobachtet": {}, "begruesst": "", "vorgewarnt": [], "fokus": {},
     "vorgewarnt_um": "", "titel_genannt": [], "sprung": {}, "schlagzeilen": {}, "news_gesendet": [], "news_zeiten": [], "news_gesehen": [],
-    "nachsenden": [],
+    "nachsenden": [], "wache": {}, "abend": {},
 }
 
 
@@ -146,7 +147,7 @@ def produkt_suche(name: str, lang: bool, kurs: float, ko: float, waehrung: str, 
             f"{'über' if lang else 'unter'} {eur(ko, symbol=waehrung)} – sonst fliegt man zu schnell raus.")
 
 
-class LiveEngine(Sofort, Bedienung):
+class LiveEngine(Sofort, Bedienung, Zahlenabend):
     def __init__(self, cfg: dict, senden: Callable[[str], None] | None = None, kalender: Kalender | None = None,
                  tageslauf: Callable | None = None, log: Callable[[str], None] = print, speicher=None, ticker=None, app=None):
         self.cfg = cfg
@@ -185,6 +186,9 @@ class LiveEngine(Sofort, Bedienung):
         self._zahlen_spruenge: dict[str, list[list]] | None = None  # so weit ging es nach den letzten Quartalszahlen (siehe spruenge.py)
         self._zahlen_neu: Future | None = None
         self._zahlen_gefragt: datetime | None = None
+        self._stimmung: dict | None = None           # wie viel Angst oder Gier an der Börse herrscht (siehe stimmung.py)
+        self._stimmung_neu: Future | None = None
+        self._stimmung_gefragt: tuple[datetime, str] | None = None
         # Knöpfe unter den ntfy-Meldungen (siehe bedienung.py)
         self.mitleser = None
         self.weckruf = threading.Event()  # gesetzt, sobald jemand getippt hat (in ntfy oder in der App)
@@ -235,7 +239,7 @@ class LiveEngine(Sofort, Bedienung):
         if self._handy:
             self._an_ein_handy(text, art, **zubehoer)
             return
-        if art != "verkauf" and not self._fokus_erlaubt(text):
+        if art not in ("verkauf", "wache") and not self._fokus_erlaubt(text):
             self.log(f"(Fokus: nicht gesendet) {text.splitlines()[0]}")
             return
         n = Nachricht(text, art, **zubehoer)
@@ -271,13 +275,14 @@ class LiveEngine(Sofort, Bedienung):
             self._ungespeichert = True
 
     def _nachsenden(self, jetzt: datetime):
-        """Was der letzte Lauf bei ntfy nicht mehr losgeworden ist. In der eigenen App steht es schon."""
+        """Was der letzte Lauf bei ntfy nicht mehr losgeworden ist. In der eigenen App steht es schon. Nach einer Viertelstunde lohnt es sich nicht mehr,
+        außer bei der Wache: Während sie aufpasst, kann ohnehin niemand handeln."""
         if notify.KONTINGENT.leer or not self.zustand["nachsenden"]:
             return
         liste, self.zustand["nachsenden"] = self.zustand["nachsenden"], []
         for x in liste:
             zeit = datetime.fromisoformat(x["t"]).astimezone(BERLIN)
-            if jetzt - zeit < timedelta(minutes=15):
+            if jetzt - zeit < timedelta(minutes=180 if x["a"] == "wache" else 15):
                 self.senden(f"{x['x']}\n⏱ Von {zeit:%H:%M} Uhr, kommt wegen einer Störung erst jetzt.", art=x["a"], symbol=x["s"], nur_ntfy=True)
 
     def _sicher_senden(self, weg: Callable, n: Nachricht):
@@ -493,10 +498,12 @@ class LiveEngine(Sofort, Bedienung):
         self._fokus_anwenden(jetzt)
         self._markt_ik = {}
         schritte = (self._nachsenden, self._aufraeumen, self._fokus, self._feiertag, self._tagesbericht, self._makro_vorwarnung, self._makro_danach, self._markt_check,
-                    self._tipps, self._us_eroeffnung, self._fokus_meldungen, self._eilnews if self.ticker is not None else self._news,
+                    self._tipps, self._us_eroeffnung, self._fokus_meldungen, self._abend_merken, self._eilnews if self.ticker is not None else self._news, self._zahlen_abend,
                     self._positionen, self._eigene_positionen, self._einstiege, self._marktupdate, self._abendbilanz, self._knoepfe_erklaeren, self._app_stand,
                     self._app_kalender)
-        if self.fokus_aktiv(jetzt):
+        if self.nachtschicht(jetzt):  # Es läuft nur noch wegen der Quartalszahlen: Alles andere hat bis morgen Zeit
+            schritte = (self._nachsenden, self._tipps, self._eilnews, self._zahlen_abend, self._app_stand, self._app_kalender)
+        elif self.fokus_aktiv(jetzt):
             # Fokus: nur die eigenen Werte (jede Minute) und Markt-Schocks – der Rest holt danach auf
             schritte = (self._fokus, self._markt_check)
         self._ausfuehren(schritte, jetzt)
@@ -509,8 +516,10 @@ class LiveEngine(Sofort, Bedienung):
         start = len(self.protokoll)
         self._fokus_anwenden(jetzt)
         schritte = (self._app_fragen, self._tipps, self._positionen, self._eigene_positionen, self._us_eroeffnung, self._fokus_meldungen,
-                    self._kurssprung, self._eilnews, self._einstiege, self._marktupdate, self._app_stand)
-        if self.fokus_aktiv(jetzt):
+                    self._kurssprung, self._eilnews, self._zahlen_abend, self._einstiege, self._marktupdate, self._app_stand)
+        if self.nachtschicht(jetzt):
+            schritte = (self._app_fragen, self._tipps, self._eilnews, self._zahlen_abend, self._app_stand)
+        elif self.fokus_aktiv(jetzt):
             schritte = (self._app_fragen, self._tipps, self._positionen, self._eigene_positionen)
         self._ausfuehren(schritte, jetzt)
         if len(self.protokoll) > start or self._ungespeichert:
@@ -1415,6 +1424,8 @@ class LiveEngine(Sofort, Bedienung):
             z.append("")
             z += [f"📅 Zahlen heute: {namen[t.symbol]} {t.zusatz}".rstrip() + " – vorher keine neuen Trades darauf"
                   for t in zahlen]
+            if any(self._abends(t, jetzt) for t in zahlen):
+                z.append("Ich bleibe heute bis kurz vor Mitternacht wach und schreibe dir, ob sie gut oder schlecht sind.")
         kandidaten = self._schwerpunkt_zuerst(self._live_kandidaten(self.signale(jetzt) or []), jetzt)
         sp = schwerpunkt(self.cfg, heute)
         if sp:
@@ -1963,7 +1974,9 @@ class LiveEngine(Sofort, Bedienung):
         if (jetzt.weekday() >= 5 or z["abendbilanz"] == jetzt.date().isoformat() or jetzt.time() < ab or self._boersenfrei(jetzt)):
             return
         z["abendbilanz"] = jetzt.date().isoformat()
-        self.senden(self.bilanz_text(jetzt, woche=jetzt.weekday() == 4), art="bericht")
+        kopf, _, rest = self.bilanz_text(jetzt, woche=jetzt.weekday() == 4).partition("\n")
+        hinweis = self.abend_hinweis(jetzt)  # Das steht oben: Bis 22 Uhr lässt sich noch etwas tun
+        self.senden("\n".join([kopf, *([hinweis, ""] if hinweis else []), rest]), art="bericht")
 
     def bilanz_text(self, jetzt: datetime, woche: bool = False) -> str:
         tagstart = jetzt.replace(hour=0, minute=0, second=0, microsecond=0)

@@ -136,7 +136,8 @@ export class Kalender {
     const zu = t.a === "b" && /(?:geschlossen|zu)$/.test(t.n), unter = t.s ? `Quartalszahlen${t.v ? ", voraussichtlich" : t.z ? " " + t.z : ""}` : t.z, q = this.spruenge(t.s);
     const inhalt = [symbol(zu ? "schloss" : BILD[t.a], `symbol art-${t.a}`), el("div", { class: "wer" }, el("b", null, t.n, t.s && this.imFokus(t.s) && symbol("stern", "symbol stern-bild voll")), unter && el("small", null, unter)),
       t.u && el("time", null, t.u), q.length > 0 && el("span", { class: "schnitt" }, el("span", { class: "vorlesen" }, "Der Kurs sprang danach "), `±${zahl(100 * schnitt(q), 1)} % `, el("small", null, "im Schnitt"))];
-    if (q.length) return this._klappe(t.d, t.s, "", el("summary", { class: "zeile" }, ...inhalt), [el("p", null, imSchnitt(q))], [el("a", { class: "knopf breit", href: `#aktie=${t.s}` }, `Zu ${t.n}`)]);
+    if (q.length) return this._klappe(t.d, t.s, "", el("summary", { class: "zeile" }, ...inhalt),
+      [el("p", null, imSchnitt(q)), /^nach/.test(t.z) && el("p", null, "An dem Abend bleibt das System bis kurz vor Mitternacht wach und schreibt dir, ob die Zahlen gut oder schlecht sind.")].filter(Boolean), [el("a", { class: "knopf breit", href: `#aktie=${t.s}` }, `Zu ${t.n}`)]);
     if (t.s) return el("a", { class: "zeile", href: `#aktie=${t.s}` }, ...inhalt, symbol("weiter", "symbol leise"));
     return t.x ? el("details", null, el("summary", { class: "zeile" }, ...inhalt), el("p", null, t.x)) : el("div", { class: "zeile" }, ...inhalt);
   }

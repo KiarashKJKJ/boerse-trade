@@ -11,8 +11,9 @@ import { auspacken, b64, kennungAus, schluesselAusCode, unb64 } from "./krypto.j
 import { LiveKurse } from "./kurse.js";
 import { kleinesLicht, Licht, lichterMalen } from "./licht.js";
 import { HEBEL, Rechner, rendite } from "./rechner.js";
-import { phaseVon, satz } from "./satz.js";
+import { phaseVon, satz, zahlenAbend } from "./satz.js";
 import { quittiert, Schein } from "./schein.js";
+import { Stimmung } from "./stimmung.js";
 import { STUFEN, waechterKarte, wartetAuf } from "./waechter.js";
 
 const $ = (id) => document.getElementById(id);
@@ -37,14 +38,16 @@ const LINKCODE = location.hash.match(/^#code=([\w-]{1,64})$/)?.[1] || (INSTALLIE
 const ABO_GUELTIG = 45 * 86400; // Sekunden: so lange liegt die Anmeldung bereit (jedes Öffnen erneuert sie)
 
 const FILTER = {
-  alle: ["Alle"], signale: ["Signale", "kauf", "verkauf", "bald"], alarme: ["Alarme", "alarm"], news: ["News", "news", "trump"],
+  alle: ["Alle"], signale: ["Signale", "kauf", "verkauf", "bald"], alarme: ["Alarme", "alarm"], news: ["News", "news", "trump", "wache"],
   markt: ["Markt", "start", "markt", "bericht"],
 };
 const ARTEN = {
-  kauf: "Kaufsignale", verkauf: "Verkaufen", alarm: "Sofort-Alarme", news: "Nachrichten", trump: "Trump-Alarm", bald: "Gleich interessant", start: "US-Start und Fokus",
+  kauf: "Kaufsignale", verkauf: "Verkaufen", alarm: "Sofort-Alarme", news: "Nachrichten", trump: "Trump-Alarm", wache: "Große Nachrichten nachts und am Wochenende", bald: "Gleich interessant", start: "US-Start und Fokus",
   markt: "Marktupdates", bericht: "Tagesbericht, Bilanz, Vorschau", info: "Hinweise", antwort: "Antwort",
 };
-const EINZELN = { kauf: "Kaufsignal", verkauf: "Verkaufen", alarm: "Alarm", news: "Nachricht", trump: "Trump-Alarm", bald: "Gleich interessant", start: "US-Start", markt: "Marktupdate", bericht: "Bericht", info: "Hinweis", antwort: "Antwort" };
+const EINZELN = { kauf: "Kaufsignal", verkauf: "Verkaufen", alarm: "Alarm", news: "Nachricht", trump: "Trump-Alarm", wache: "Große Nachricht", bald: "Gleich interessant", start: "US-Start", markt: "Marktupdate", bericht: "Bericht", info: "Hinweis", antwort: "Antwort" };
+const istNachricht = (m) => ["news", "trump", "wache"].includes(m.a);
+const vonTrump = (m) => m.a === "trump" || (m.a === "wache" && m.h.startsWith("🇺🇸")); // nachts und am Wochenende kommen auch seine Beiträge von der Wache
 const FRAGEN = { jetzt: "Stand", news: "News", bilanz: "Bilanz" }; // was der runde Knopf unten rechts beantwortet
 
 // ---------------------------------------------------------------- Zustand
@@ -176,14 +179,14 @@ function seitdem(m) {
 /** Das Zeichen vor der Zeile unter der Überschrift: bei Nachrichten, ob sie eher gut oder schlecht sind, sonst die Art. */
 function artBild(m, emoji, urteil) {
   if (urteil) return urteil === "gut" ? symbol("hoch", "symbol hoch") : symbol("runter", "symbol runter");
-  if (m.a === "trump") return symbol("sprecher");
+  if (vonTrump(m)) return symbol("sprecher");
   const zahlen = m.a === "alarm" && /([+−])\d/.exec(m.h)?.[1];
   return zahlen ? symbol("blitz", `symbol ${zahlen === "+" ? "hoch" : "runter"}`) : (emoji && zeichenBild(emoji)) || symbol("glocke");
 }
 
 /** „Eher gut, Kurs seit 19:36 +0,4 %“, „Trump, eher schlecht, um 15:45“ */
 function unterzeile(m, emoji, urteil) {
-  const um = uhr.format(m.t * 1000), vorne = (m.a === "trump" ? "Trump, " : "") + (urteil ? `${m.a === "trump" ? "eher" : "Eher"} ${urteil}, ` : ""), e = el("p", { class: "unter" }, artBild(m, emoji, urteil)), text = el("span");
+  const um = uhr.format(m.t * 1000), vorne = (vonTrump(m) ? "Trump, " : "") + (urteil ? `${vonTrump(m) ? "eher" : "Eher"} ${urteil}, ` : ""), e = el("p", { class: "unter" }, artBild(m, emoji, urteil)), text = el("span");
   e.append(text);
   const nurZeit = () => text.replaceChildren(vorne, el("time", null, `${vorne ? "um" : "Um"} ${um}`));
   if (!laeuftNach(m)) return nurZeit(), e;
@@ -253,7 +256,7 @@ function ansichtMeldung(kennung) {
   if (m.d?.w && m.d.k) return ansichtWoche(m);
   if (m.d?.bz && jetzt() < m.d.bz[2]) return ansichtBoersenstart(m); // solange die Börse an diesem Tag noch nicht geschlossen hat
   const { emoji, titel, urteil } = ueberschrift(m.h), [daten, text] = eckdaten(m), link = sicherer(m.l);
-  const bericht = ["news", "trump"].includes(m.a), englisch = bericht && /„([^“]{12,})“/.exec(m.x)?.[1], waagen = waagenZu(m);
+  const bericht = istNachricht(m), englisch = bericht && /„([^“]{12,})“/.exec(m.x)?.[1], waagen = waagenZu(m);
   return el("article", { class: "ganz" },
     el("header", { class: "kopf" }, el("h1", null, titel), el("p", { class: "unter" }, artBild(m, emoji, urteil), `${urteil ? `Eher ${urteil} · ` : ""}${EINZELN[m.a] || "Meldung"} · ${wann(m.t)} Uhr`)),
     seitdem(m), daten.length > 0 && el("div", { class: "karte" }, daten), !bericht && waagen,
@@ -267,7 +270,7 @@ function ansichtMeldung(kennung) {
         && tippKnopf({ class: "knopf hoch" }, () => scheinMerken(m.s, null) || eintragen(m.s, farbeVon(m) === "runter" ? "SHORT" : "LONG", { g: z.einsatz }),
           "✅ Notiert. Tippe hier und trage noch die ISIN ein.", [symbol("haken"), "Bin drin"], "#schein=" + m.s),
       ["kauf", "verkauf", "alarm"].includes(m.a) && handel.knopf(isinFuer(m.s), "Trade Republic"),
-      link && el("a", { class: "knopf", href: link, target: "_blank", rel: "noopener noreferrer" }, symbol("link"), m.a === "trump" ? "Beitrag lesen" : "Artikel lesen"),
+      link && el("a", { class: "knopf", href: link, target: "_blank", rel: "noopener noreferrer" }, symbol("link"), vonTrump(m) ? "Beitrag lesen" : "Artikel lesen"),
       englisch && el("a", { class: "knopf", target: "_blank", rel: "noopener noreferrer",
         href: `https://translate.google.com/?sl=auto&tl=de&op=translate&text=${encodeURIComponent(englisch)}` }, symbol("sprache"), "Auf Deutsch"),
       m.s && el("a", { class: "knopf", href: "#aktie=" + m.s }, symbol("start"), "Live-Chart")),
@@ -527,15 +530,15 @@ const isinFuer = (s) => (selbstDrin(s) && z.scheine[s]?.i) || kalender.isin(s);
 // ---------------------------------------------------------------- Behalten oder raus? (halten.js)
 /** Eine Nachricht, wie sie auf die Waage kommt. Bei einem Trump-Beitrag steht im Text, welche Aktien er trifft. */
 function bewertet(m, p) {
-  const { titel, urteil } = ueberschrift(m.h), trifft = m.a === "trump" && /^Trifft (?:vor allem|auch): (.*)$/m.exec(m.x)?.[1].split(", ").includes(p.n);
+  const { titel, urteil } = ueberschrift(m.h), trifft = vonTrump(m) && /^Trifft (?:vor allem|auch): (.*)$/m.exec(m.x)?.[1].split(", ").includes(p.n);
   const gegenlaeufig = /andersherum als erwartet/.test(m.x); // es zählt der Kurs, und der liegt schon mit dem Trend auf der Waage
-  return { i: m.i, t: m.t, a: m.a, s: trifft ? p.s : m.s || "", titel: titel.replace(/^(?:Markt|[^:]{2,24}): (?=\S)/, ""), gut: gegenlaeufig ? 0 : { gut: 1, schlecht: -1 }[urteil] || 0, richtung: /JETZT (LONG|SHORT) VERKAUFEN/.exec(m.h)?.[1] || "" };
+  return { i: m.i, t: m.t, a: vonTrump(m) ? "trump" : m.a, s: trifft ? p.s : m.s || "", titel: titel.replace(/^(?:Markt|[^:]{2,24}): (?=\S)/, ""), gut: gegenlaeufig ? 0 : { gut: 1, schlecht: -1 }[urteil] || 0, richtung: /JETZT (LONG|SHORT) VERKAUFEN/.exec(m.h)?.[1] || "" };
 }
 
 const halten = new Halten((s) => {
   const p = selbstDrin(s), k = kursVon(s), stand = z.stand, w = stand?.w.find((x) => x.s === s), [auf] = stand?.bz || [], stunde = auf && stand.t - auf >= 3600;
   return p && { p, kurs: k?.kurs ?? p.k, v: k?.v ?? 0, vorher: (auf && standFrisch() && jetzt() >= auf && (stunde ? w?.m?.at(-5) : w?.o)) || null, seit: stunde ? "in der letzten Stunde" : "seit dem Start",
-    ueblich: kalender.ueblich(s), markt: (stand.i || []).map(([name, v, sym]) => [name, kursVon(sym)?.v ?? v]), meldungen: z.meldungen.filter((m) => ["news", "trump", "verkauf"].includes(m.a)).map((m) => bewertet(m, p)),
+    ueblich: kalender.ueblich(s), markt: (stand.i || []).map(([name, v, sym]) => [name, kursVon(sym)?.v ?? v]), meldungen: z.meldungen.filter((m) => istNachricht(m) || m.a === "verkauf").map((m) => bewertet(m, p)),
     stufe: z.waechter, signal: (standFrisch() && stand.p.find((x) => x.s === s)?.r) || "", bz: stand.bz, jetzt: jetzt(), termine: kalender.daten?.k || [], spruenge: kalender.spruenge(s),
     frisch: Boolean(systemLaeuft() || (k?.live && Date.now() - k.live < 600000)) };
 }, () => Date.now() < finger.bis);
@@ -667,9 +670,12 @@ function satzEinpassen() {
 new ResizeObserver(() => requestAnimationFrame(() => { if (oben.satz.clientWidth !== oben.breite) satzEinpassen(); })).observe(oben.satz); // Handy gedreht. Erst im nächsten Bild: Die Höhe ändert sich dabei auch
 document.fonts?.ready.then(satzEinpassen);
 
-/** Worum es da geht: dein neuester Kauf, sonst das neueste Signal, sonst die erste Aktie in deinem Fokus. */
+const standVonHeute = () => Boolean(z.stand) && tag(z.stand.t) === tag(jetzt());
+
+/** Worum es da geht: dein neuester Kauf, abends die Aktie mit den Quartalszahlen, sonst das neueste Signal, sonst die erste Aktie in deinem Fokus. */
 function hauptsache() {
-  const p = offene()[0] || null, da = (s) => z.stand?.w.some((w) => w.s === s);
+  const p = offene()[0] || null, da = (s) => z.stand?.w.some((w) => w.s === s), [abends] = zahlenAbend(z.stand, standVonHeute());
+  if (abends && !p?.an) return { p: null, aktie: abends.s };
   return { p, aktie: p?.s || fokusListe().find(da) || z.stand?.w[0]?.s || "" };
 }
 
@@ -698,7 +704,7 @@ function kaufpunkt(p, reihe) {
 function obenZeigen() {
   const { p, aktie } = hauptsache(), { stand } = z, heute = wochentag.format(Date.now()).slice(0, 2), um = uhr.format(Date.now());
   const phase = phaseVon({ stand, laeuft: systemLaeuft(), wartet: nochUnklar(), alter: stand ? jetzt() - stand.t : 0, heute, betrieb: !/S[ao]/.test(heute) && um > "06:40" && um < "22:20" });
-  const { zeilen } = satz({ phase, stand, eigene: neueste(eigene()), signale: offene().filter((x) => !x.an), aktie, name: nameVon, kurs: kursVon, rendite, heute, vonHeute: stand && tag(stand.t) === tag(jetzt()), wann, zeiten: ZEITEN });
+  const { zeilen } = satz({ phase, stand, eigene: neueste(eigene()), signale: offene().filter((x) => !x.an), abend: zahlenAbend(stand, standVonHeute()), aktie, name: nameVon, kurs: kursVon, rendite, heute, vonHeute: standVonHeute(), wann, zeiten: ZEITEN });
   const text = JSON.stringify(zeilen), k = aktie && kursVon(aktie);
   if (text !== oben.text) {
     oben.text = text;
@@ -726,7 +732,7 @@ function ansichtStart() {
   }
   return el("div", null, oben.satz, oben.licht.element, hinweisMitteilungen(),
     z.stand?.pa && el("p", { class: "karte warnung" }, symbol("pause"), "Signale sind gerade pausiert."),
-    boersenstart.karte(), offene().flatMap(mitWaage), fokusReihe(), kalender.karte(),
+    boersenstart.karte(), offene().flatMap(mitWaage), fokusReihe(), stimmung.karte(), kalender.karte(),
     el("div", { class: "filter", role: "group", "aria-label": "Meldungen filtern" }, Object.entries(FILTER).map(([k, [name]]) =>
       el("button", { "aria-pressed": String(k === z.filter), onclick: () => { z.filter = k; z.anzahl = 25; zeichne(); } }, name))),
     strecke,
@@ -947,7 +953,8 @@ function ansichtMehr() {
       el("dl", null, el("dt", null, "Zustand"), el("dd", null, systemLaeuft() ? [el("i", { class: "tupfen hoch" }), "läuft"] : "schläft gerade"),
         el("dt", null, "Letzter Stand"), el("dd", null, z.stand ? wann(z.stand.t) + " Uhr" : "–"),
         el("dt", null, "Live-Kurse"), el("dd", { id: "strom" }, stromWort()),
-        el("dt", null, "Läuft"), el("dd", null, ZEITEN))),
+        el("dt", null, "Läuft"), el("dd", null, ZEITEN),
+        el("dt", null, "Sonst"), el("dd", null, "bei ganz großen Nachrichten und an Abenden mit Quartalszahlen"))),
     el("div", { class: "karte einladen" }, el("h2", null, "Freunde einladen"),
       el("p", null, z.konfig?.einladung ? "Schick ihnen diesen Link. Er geht auf iPhone und Android, und der Code steckt schon darin: Sie müssen nichts eintippen."
         : "Schick ihnen den Link zur App. Beim ersten Start brauchen sie denselben Code wie du."),
@@ -1138,9 +1145,12 @@ function ansichtBoersenstart(m = null) {
     m?.x && el("div", { class: "karte" }, el("h2", null, `Die Lage um ${uhr.format(m.t * 1000)} Uhr`), textbild(m.x)));
 }
 
+const stimmung = new Stimmung(() => z.stand, wann);
+const ansichtStimmung = () => el("article", null, stimmung.seite() || leererStand("Stimmung an der Börse"));
+
 // ---------------------------------------------------------------- Zeichnen und Navigation
 const TABS = { start: ["Signale", "start", ansichtStart], aktien: ["Aktien", "aktien", ansichtAktien], trades: ["Trades", "trades", ansichtTrades], kalender: ["Kalender", "kalender", ansichtKalender], mehr: ["Mehr", "mehr", ansichtMehr] };
-const EXTRA = { m: ansichtMeldung, aktie: ansichtAktie, halten: ansichtHalten, boersenstart: () => ansichtBoersenstart(), installieren: ansichtInstallieren, code: ansichtCode, moment: ansichtMoment, fertig: ansichtFertig, mitteilungen: ansichtMitteilungen };
+const EXTRA = { m: ansichtMeldung, aktie: ansichtAktie, halten: ansichtHalten, boersenstart: () => ansichtBoersenstart(), stimmung: ansichtStimmung, installieren: ansichtInstallieren, code: ansichtCode, moment: ansichtMoment, fertig: ansichtFertig, mitteilungen: ansichtMitteilungen };
 
 function ort() {
   let hash = location.hash.slice(1);
@@ -1187,7 +1197,7 @@ function leisteZeichnen() {
   if (!$("leiste").firstChild) {
     $("leiste").append(el("div", { class: "reiter" }, reiter), el("button", { type: "button", class: "standknopf", "aria-label": "Stand jetzt", onclick: blattOeffnen }, symbol("stand"), el("span", null, "Stand")));
   }
-  const [name] = ort(), aktiv = name === "aktie" ? "aktien" : ["m", "boersenstart"].includes(name) ? "start" : name === "halten" ? "trades" : name, offen = offene().length;
+  const [name] = ort(), aktiv = name === "aktie" ? "aktien" : ["m", "boersenstart", "stimmung"].includes(name) ? "start" : name === "halten" ? "trades" : name, offen = offene().length;
   Object.keys(TABS).forEach((k, i) => {
     if (k === aktiv) reiter[i].setAttribute("aria-current", "page");
     else reiter[i].removeAttribute("aria-current");
@@ -1211,7 +1221,7 @@ function zeichne() {
   obenZeigen();
   satzEinpassen(); // der Satz kann sich geändert haben, während die Seite nicht zu sehen war
   for (const l of z.live) if (l.e === oben.satz) z.live.delete(l);
-  for (const s of new Set(["^IXIC", hauptsache().aktie, ...offene().map((p) => p.s)])) z.live.add({ e: oben.satz, s, tun: obenZeigen });
+  for (const s of new Set(["^IXIC", hauptsache().aktie, ...offene().map((p) => p.s), ...zahlenAbend(z.stand, standVonHeute()).map((x) => x.s)])) z.live.add({ e: oben.satz, s, tun: obenZeigen });
 }
 
 /** Nach neuen Daten auffrischen. Liegt gerade ein Finger auf dem Bildschirm, wartet das einen Moment: Würde genau dann der Knopf darunter
@@ -1251,6 +1261,7 @@ function auffrischen(anlass) {
     return z.haltenAuffrischen?.();
   }
   if (name === "boersenstart" && !["stand", "tipp"].includes(anlass)) return kopfZeichnen(); // die Kurse gehen von selbst mit
+  if (name === "stimmung" && (anlass !== "stand" || (stimmung.oben.isConnected && stimmung.seite()))) return kopfZeichnen(); // der Zeiger schwenkt zum neuen Wert, statt neu anzufangen
   if (name === "m" && anlass !== "tipp" && !(anlass === "meldungen" && $("inhalt").querySelector(".leer"))) return;
   if (name === "start" && anlass === "meldungen" && scrollY > 250) {
     kopfZeichnen();
@@ -1258,6 +1269,7 @@ function auffrischen(anlass) {
     $("neues").hidden = !z.neue;
     return;
   }
+  if (name === "start" && anlass === "stand") stimmung.karte(); // der Zeiger geht auch mit, wenn die Seite unten sonst stehen bleibt
   if (name === "start" && ["stand", "kalender"].includes(anlass) && scrollY > 250) return kopfZeichnen();
   if (name === "mehr" && document.activeElement?.closest("#inhalt details, #inhalt .schalter")) return kopfZeichnen();
   const auf = "details:not(.klappe)", offen = [...$("inhalt").querySelectorAll(auf)].map((d) => d.open), hoehe = scrollY; // die Klappen im Kalender merken es sich selbst
@@ -1361,7 +1373,7 @@ async function aufnehmen(liste, kennung) {
       continue;
     }
     if (unbekannt) neu += 1;
-    if (z.frischSeit && m.t > z.frischSeit && !mitteilungenAn()) melde(m.a === "trump" ? m.h.replace(/^\S+ /, "🗣 Trump: ") : m.h, "#m=" + m.i);
+    if (z.frischSeit && m.t > z.frischSeit && !mitteilungenAn()) melde(vonTrump(m) ? m.h.replace(/^\S+ /, "🗣 Trump: ") : m.h, "#m=" + m.i);
   }
   if (kennung) await S.setze("letzte", kennung);
   meldungenLaden(neu, anlass);
@@ -1757,8 +1769,9 @@ async function los() {
   Object.assign(z, { stand: stand || null, aus: aus || [], kennung: kennung || "", vorher: vorher || "", angemeldet: angemeldet || "", takt: takt || 5,
     fokus: fokus || z.fokus, einsatz: einsatz || z.einsatz, scheine: scheine || {}, waechter: STUFEN[waechter] ? waechter : z.waechter, konfig });
   handel.weg = weg || "";
-  // Der Schalter für den Trump-Alarm kam später dazu: Wer keine Nachrichten will, will auch den nicht (so hält es auch das System, siehe _anmelden)
-  if (z.aus.includes("news") && !kennt?.includes("trump")) S.setze("aus", (z.aus = [...new Set([...z.aus, "trump"])]));
+  // Diese Schalter kamen später dazu: Wer keine Nachrichten will, will auch das nicht (so hält es auch das System, siehe _anmelden)
+  const dazu = ["trump", "wache"].filter((art) => !kennt?.includes(art));
+  if (z.aus.includes("news") && dazu.length) S.setze("aus", (z.aus = [...new Set([...z.aus, ...dazu])]));
   if (kennt?.length !== Object.keys(ARTEN).length) S.setze("kennt", Object.keys(ARTEN));
   if (schluessel) z.schluessel = schluessel; // sofort den letzten Stand zeigen
   else z.linkPruefen = Boolean(LINKCODE) && (!HANDY || INSTALLIERT);

@@ -22,6 +22,12 @@ ALARM = {
     ],
     ("Bankenkrise", 2, -1): [
         "Regional bank collapses as depositors flee",
+        "Regulators close Chicago's Pulaski Savings Bank",
+    ],
+    ("Bankenkrise", 3, -1): [
+        "Silicon Valley Bank is shut down by regulators in biggest bank failure since global financial crisis",
+        "Regulators close New York's Signature Bank, citing systemic risk",
+        "US regulators close Signature Bank in third-largest failure in US history",
     ],
     ("Entspannung zwischen USA und China", 2, 1): [
         "China to suspend rare earth export controls for one year",
@@ -51,6 +57,8 @@ ALARM = {
         "US, Taiwan sign trade deal lowering tariffs to 15%",
     ],
     ("Handelsabkommen", 3, 1): [
+        "U.S., China extend trade truce by six months as Trump weighs AI chip export bill",
+        "China Extends US Trade Truce, Delaying Showdown Over Chip Curbs",
         "US and China reach framework for trade deal",
         "US and China agree to extend tariff truce for a year",
         "US, EU strike trade deal with 15% tariff on most goods",
@@ -83,12 +91,19 @@ ALARM = {
     ("Krieg und Angriffe", 3, -1): [
         "Israel strikes Iran nuclear facilities",
         "Israel carries out strikes on Iran's nuclear sites",
+        "Trump says US has completed 'very successful' attack on Iran nuclear sites",
         "Iran launches missiles at Israel",
         "US launches strikes on Iran",
         "US strikes Iranian nuclear sites, Trump says",
         "Iran closes Strait of Hormuz",
         "Iran fires missiles at US base in Qatar",
         "Iran parliament approves closing Strait of Hormuz",
+        # trifft alle, auch ohne Iran oder Taiwan
+        "Russia launches full-scale invasion of Ukraine",
+        "China blockades Taiwan",
+        "Russian missiles hit Poland, NATO calls emergency meeting",
+        "Nato invokes Article 5",
+        "Putin orders nuclear forces on high alert",
     ],
     ("Neue Führung der Notenbank", 2, 0): [
         "Trump picks Warsh as next Fed chair - WSJ",
@@ -106,6 +121,7 @@ ALARM = {
         "China retaliates with new export curbs on rare earths",
         "China halts exports of rare earths to the US",
         "Trump says no deal with China until rare earths flow",
+        "Trump cancels meeting with Xi",
     ],
     ("US-Konjunkturdaten", 3, 0): [
         "US CPI YoY Actual 3.1% (Forecast 2.9%, Previous 2.8%)",
@@ -143,6 +159,18 @@ ALARM = {
     ("USA herabgestuft", 3, -1): [
         "Moody's downgrades US credit rating to Aa1 from Aaa",
         "Fitch downgrades US to AA+",
+        "Moody's strips US of top-notch triple-A credit rating",
+        "US loses last triple-A credit rating as Moody's cites rising debt",
+        "US credit rating cut by Fitch",
+    ],
+    ("Große Nachricht über Trump", 3, 0): [
+        "Trump shot at rally in Pennsylvania",
+        "Trump injured in shooting at Pennsylvania rally",
+        "Trump rushed off stage after gunshots at rally",
+        "Secret Service: shots fired near Trump's motorcade",
+        "President Trump hospitalized with chest pains",
+        "Trump tests positive for Covid-19",
+        "President Trump dead at 80",
     ],
     ("Waffenruhe in Gefahr", 1, -1): [
         "Russia rejects ceasefire proposal",
@@ -198,6 +226,7 @@ ALARM = {
     ("Zölle", 2, -1): [
         "Trump to impose 25% tariffs on countries doing business with Iran",
         "Trump is considering new tariffs on semiconductors - Reuters",
+        "Trump says pharmaceutical tariffs of 100% start October 1",
         "Trump cancels meeting with Xi, threatens massive tariff increase",
         "Trump: I am increasing tariffs on Canada by 10%",
         "Trump threatens tariffs on countries that do not support Greenland plan",
@@ -207,6 +236,7 @@ ALARM = {
     ],
     ("Zölle", 3, -1): [
         "Trump: We will be putting a 100% tariff on chips",
+        "Trump says chip tariffs coming next week",
         "Trump: Tariffs on China will go to 100% on January 1",
         "Trump announces 50% tariffs on EU goods",
         "Trump says new 25% tariffs on imported semiconductors will start in January",
@@ -223,6 +253,29 @@ ALARM = {
     ],
 }
 KEIN_ALARM = [
+    # Krieg nur dem Klang nach
+    "Russia's invasion of Ukraine enters fifth year",
+    "Since Russia invaded Ukraine, wheat prices have doubled",
+    "Trump says US may not honor Article 5",
+    "NATO troops enter Poland for exercises",
+    "How Chinese EVs invaded Europe",
+    "Chinese carmakers invade Mexico",
+    "Missile maker Rheinmetall strikes deal with Poland",
+    # Naturgewalten, Streiks und kleine Worte mit großem Klang
+    "Earthquake strikes Taiwan, TSMC evacuates fabs",
+    "Hurricane hits US base in Florida",
+    "Company completes strike vote at Boeing",
+    "Trump takes shot at Powell over rates",
+    "Trump shot down the idea of a tariff pause",
+    "Trump dead set against Fed's Powell",
+    "Trump shooting suspect trial begins",
+    "Two years after assassination attempt on Trump, questions remain",
+    "Shooting near Trump Tower in New York leaves two injured",
+    "Trump injured by poll numbers",
+    "Trump says tariffs coming down soon",
+    "Tariffs begin to weigh on earnings",
+    "US could lose triple-A rating, Moody's warns",
+    "Government closes bank account of Iran's largest bank",
     "US November retail sales expected to rise 0.4% vs 0.0% prior",
     "US CPI preview: Economists see 3.1% vs 3.0% previously",
     "UK Q3 GDP final reading 0.1% vs 0.1% expected",

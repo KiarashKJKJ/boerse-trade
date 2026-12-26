@@ -206,6 +206,8 @@ geprüft, alles Übrige einmal pro Minute.
 | 📅 Vor den Zahlen schließen | Quartalszahlen morgen früh oder heute Abend |
 | 🔔 Gewinn-Wächter | Nur zu Käufen, die du in der App eingetragen hast: Du warst gut im Plus, und ein Teil davon ist schon wieder weg |
 | 🇺🇸 Trump-Alarm | Postet Donald Trump etwas zu Zöllen, Chips, der Notenbank oder zu deinen Aktien: etwa zwei Minuten später, mit Wortlaut, deutscher Überschrift und der Bewegung des Nasdaq seitdem. Alles andere von ihm bleibt draußen |
+| 📊 Zahlen-Abend | Hat eine deiner Aktien nach US-Börsenschluss Quartalszahlen, bleibt das System bis 23:55 Uhr wach. Etwa zwei Minuten nach den ersten Werten kommt: besser oder schlechter als erwartet, und was der Kurs daraus macht. Höchstens drei Meldungen je Aktie, um 23:45 Uhr leise das Ergebnis des Abends |
+| 🌍 Große Nachricht | Nachts und am Wochenende, nur bei ganz Großem: neue Zölle, Krieg oder Waffenruhe, ein Zinsentscheid außer der Reihe, eine Übernahme bei deinen Aktien, der Nasdaq-Future mehr als 2 % im Plus oder Minus (siehe „Die Wache“ in Abschnitt 8) |
 | 📈 Marktupdate | Stündlich: Indizes, stärkste und schwächste Aktien, was kurz vor einem Signal steht |
 | 🇺🇸 US-Start | 15 Minuten vorher der Ausblick, in der App mit Countdown und Rangliste, danach die Start-Bilanz mit den Auslöse-Kursen |
 | 👀 Gleich interessant | Ein Einstieg steht kurz bevor |
@@ -426,6 +428,12 @@ Steht bei einer Mitteilung **„Möglicherweise Spam“**, ist das der Filter vo
 - *Börsenstart live:* Ab 15 Minuten vor dem US-Start steht auf der Startseite ein Countdown. Antippen zeigt, welche Aktien schon vorher stark
   laufen. Ab 15:30 Uhr ordnet sich die Rangliste neu: Jetzt zählt jede Aktie ab ihrem ersten Kurs, und wer die Richtung wechselt, ist
   markiert. Den Rest des Tages findest du sie unter „Aktien“.
+- *Stimmungs-Anzeige:* Der Tacho auf der Startseite zeigt, ob an der Börse gerade Angst herrscht (links) oder Gier (rechts). Er rechnet mit fünf
+  Anzeigern aus echten Tageskursen, jeder verglichen mit dem Jahr davor: dem Angst-Barometer VIX, dem S&P 500 gegenüber seinem Schnitt, der Zahl deiner Aktien
+  über ihrem Schnitt, Aktien gegen Staatsanleihen und riskante gegen sichere Anleihen. 50 ist ein ganz normaler Tag. Antippen zeigt jeden Anzeiger und die
+  letzten 60 Handelstage. Es ist die Stimmung von heute, kein Kaufsignal und keine Vorhersage.
+- *Zahlen-Abend:* Kommen nach Börsenschluss noch Quartalszahlen, steht oben auf der Startseite, von wem. Danach steht da, was die Aktie daraus macht
+  („Netflix fällt nach guten Zahlen um 5,2 %“), mit dem Live-Kurs.
 - *Sonntags-Vorschau:* Die Meldung von Sonntagabend zeigt die fünf Tage der neuen Woche als Streifen. Einen Tag antippen führt zu seinen Terminen.
 - *Kalender:* gut drei Monate voraus stehen dort Quartalszahlen, Zinsentscheide, Inflation und Arbeitsmarkt sowie die Tage, an
   denen Börsen oder Trade Republic wahrscheinlich zu haben oder früher schließen. Tag oder Termin antippen zeigt mehr. Die nächsten
@@ -453,7 +461,7 @@ mitlesen. Also einen langen, zufälligen Namen wählen (Buchstaben, Ziffern, `-`
 
 **Knöpfe unter den Meldungen** (iPhone ab App-Version 1.7, Android, Firefox). In der ntfy-App stehen sie unter jeder Meldung,
 auf dem Sperrbildschirm erscheinen sie, wenn du die neueste Mitteilung gedrückt hältst. Die Antwort kommt nach ein paar
-Sekunden als neue Meldung, solange der Live-Modus läuft (Mo–Fr 6:30–22:20):
+Sekunden als neue Meldung, solange der Live-Modus läuft (Mo–Fr 6:30–22:20, an Abenden mit Quartalszahlen bis 23:55):
 
 | Knopf | Was er macht |
 |---|---|
@@ -592,8 +600,19 @@ nur an Firmen, laut Berichten für 60.000 bis 100.000 $ im Monat. Das System lie
 (über die offizielle, freie Schnittstelle von Bluesky), und das Archiv [trumpstruth.org](https://trumpstruth.org) von Defending Democracy Together.
 Gemessen am 25.12.2026: Der schnellere Spiegel hat einen Beitrag meist 2 Minuten nach ihm (1,5 bis 4,5 Minuten), der andere nach 6 Minuten.
 Den allerersten Ruck machen also andere. Gemeldet wird nur, was Kurse bewegt, denn er postet oft mehr als 20 Mal am Tag. Die Überschrift ist
-nach festen Regeln übersetzt, darunter steht der englische Wortlaut. Nachts und am Wochenende schläft das System: Was dann kommt, steht im
-Überblick um 7:45 Uhr oder in der Vorschau am Sonntag.
+nach festen Regeln übersetzt, darunter steht der englische Wortlaut. Nachts und am Wochenende passt nur die Wache auf: Ganz Großes meldet sie,
+alles andere steht im Überblick um 7:45 Uhr oder in der Vorschau am Sonntag.
+
+**Die Wache** (`signal_system/wache.py`, nur Variante B): Schläft das System, sieht alle Viertelstunde ein kurzer Lauf nach, ob etwas ganz Großes passiert
+ist. Sie ist strenger als das laufende System, weil es dann kaum Kurse gibt, an denen man die Wirkung ablesen könnte:
+
+- Nur die höchste Stufe zählt. Schreibt Trump selbst, reicht das. Alles andere müssen zwei verschiedene große Redaktionen melden.
+- Dieselbe Geschichte kommt nur einmal, und höchstens drei Meldungen in zwölf Stunden klingeln. Weitere stehen nur in der Liste.
+- „Nicht stören“ gilt: Zwischen 23 und 7 Uhr ist keine Meldung als dringend markiert. Abschalten kannst du sie unter „Mehr“ in der App.
+- Sie sagt dazu, wann du wieder handeln kannst. Trade Republic und die US-Börse haben zu diesen Zeiten geschlossen.
+
+GitHub startet geplante Läufe zu spät, gemessen im Dezember 2026 meist 35 bis 55 Minuten. Rechne also eher mit einer halben bis ganzen Stunde als mit
+Minuten. Nachgerechnet mit allen Beiträgen Trumps vom 20. Januar bis 27. Oktober 2025 hätte sie seinetwegen 25-mal geklingelt, also zwei- bis dreimal im Monat.
 
 investingLive brachte Neues erst nach Stunden und wird nur nebenbei gefragt. Die allgemeine Google-News-Suche hinkt 3 bis 16 Stunden hinterher und dient
 nur noch für den Tagesbericht. Welche Quelle wie schnell ist, misst **Run workflow → quellentest**.
@@ -695,7 +714,8 @@ Startet nach einem Absturz oder Neustart von selbst wieder.
    variables → Actions → New repository secret**, Name `NTFY_THEMA`.
 4. App **ntfy** installieren und genau dieses Thema abonnieren, und/oder die eigene App online stellen
    (beides Abschnitt 6).
-5. **Actions → Börsen-Signale → Run workflow.** Ab dann läuft alles von selbst: Mo–Fr von 6:30 bis 22:20 Uhr.
+5. **Actions → Börsen-Signale → Run workflow.** Ab dann läuft alles von selbst: Mo–Fr von 6:30 bis 22:20 Uhr,
+   an Abenden mit Quartalszahlen bis 23:55 Uhr. Dazwischen sieht alle Viertelstunde die Wache nach (Abschnitt 8).
    Ein Lauf dauert rund 2 Stunden (rund um den US-Start bis zu 5, damit dort keine Pause entsteht) und startet
    dann den nächsten. Beim Wechsel ist knapp eine Minute Pause. Sonntags läuft der Backtest, abends kommt die Wochen-Vorschau.
 
@@ -784,13 +804,15 @@ node tests/app_browser.cjs chromium bilder/      # danach die App im Browser dur
 node tests/app_kalender.cjs chromium bilder/     # der Kalender: blättern, wischen, filtern, neue Termine, Sprünge nach Zahlen, ohne Netz
 node tests/app_kauf.cjs chromium bilder/         # „Was wäre wenn?“, Gewinn-Wächter und der Knopf zu Trade Republic
 node tests/app_halten.cjs chromium bilder/       # „Behalten oder raus?“: Regeln, Waage, Seite
-node tests/app_woche.cjs chromium bilder/        # Sonntags-Vorschau und Trump-Alarm
+node tests/app_woche.cjs chromium bilder/        # Sonntags-Vorschau, Trump-Alarm und die Wache
 node tests/app_start.cjs chromium bilder/        # „Börsenstart live“: Countdown, Rangliste, Mitteilung
+node tests/app_stimmung.cjs chromium bilder/     # Stimmungs-Anzeige: Zeiger, Zonen, Seite dazu
+node tests/app_abend.cjs chromium bilder/        # Zahlen-Abend auf der Startseite und im Kalender
 node tests/app_dauerprobe.cjs chromium 60        # eine Minute lang auf zwei Handys kaufen und verkaufen: findet seltene Fehler
 node tests/app_dauerprobe.cjs chromium 60 ausfaelle   # dasselbe, aber unterwegs geht ständig etwas verloren
 ```
 
-Rund 1.600 Tests, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,
+Rund 1.800 Tests, alle ohne Internet: Signale, Kalender, Papierdepot, Kursstrom, Eilmeldungen, Kurssprünge,
 Verschlüsselung (auch gegen das Beispiel aus dem Web-Push-Standard), ntfy (es geht nie eine echte Nachricht
 raus) und ein komplett simulierter Handelstag. Bei jeder Änderung prüft der Workflow `app.yml` das alles auf
 GitHub, dazu die App in Chromium, im Kern von Safari und im iPhone-Simulator sowie einen echten Push.

@@ -198,6 +198,7 @@ live:
   vorboerse_grenze_prozent: 0.5 # vorbörsliche Bewegungen ab dieser Größe nennen
   abendbilanz_uhrzeit: "21:40"  # Tagesbilanz des Papierdepots (vor dem letzten GitHub-Lauf)
   vorschau_uhrzeit: "18:00"     # Sonntags-Vorschau auf die neue Börsenwoche (Termine, letzte Woche, Nachrichten vom Wochenende)
+  zahlen_abend: true            # Hat eine der Aktien abends nach US-Börsenschluss Quartalszahlen, bleibt das System bis 23:55 Uhr wach und meldet das Ergebnis
   fokus_intervall_minuten: 5    # Fokus-Modus: Zwischenstand so oft (geprüft wird jede Minute)
   news_meldungen: alle         # alle = jede auffällige Meldung zu deinen Aktien | wichtig = nur offene Signale + kritische
   max_offene_signale: 10       # Live: so viele Signale gleichzeitig verfolgen (mit Ausstiegs-Meldungen)
@@ -297,7 +298,7 @@ watchlist:
   - {symbol: NVDA,  name: Nvidia,    region: US, isin: US67066G1040, suche: ["Nvidia"]}
   # auch = Produkte und Dienste, an denen eine Schnellmeldung zur Firma zu erkennen ist („AWS outage“)
   # isin = Nummer der Aktie: Daran erkennt die App, zu welcher ein Knock-out-Schein gehört
-  - {symbol: AAPL,  name: Apple,     region: US, isin: US0378331005, suche: ["Apple"], auch: ["iPhone", "App Store"]}
+  - {symbol: AAPL,  name: Apple,     region: US, isin: US0378331005, suche: ["Apple"], auch: ["iPhone", "iPhones", "App Store"]}
   - {symbol: MSFT,  name: Microsoft, region: US, isin: US5949181045, suche: ["Microsoft"], auch: ["Azure"]}
   - {symbol: GOOGL, name: Alphabet,  region: US, isin: US02079K3059, suche: ["Alphabet", "Google"], auch: ["YouTube", "Waymo"]}
   - {symbol: AMZN,  name: Amazon,    region: US, isin: US0231351067, suche: ["Amazon"], auch: ["AWS"]}

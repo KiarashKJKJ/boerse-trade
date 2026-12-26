@@ -16,10 +16,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .config import ordner
+from .kalender import WOCHENTAG
 from .ki import KI
 
 BERLIN = ZoneInfo("Europe/Berlin")
-WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 
 BEWERTUNG_TOOL = {
     "name": "bewertung_abgeben",
@@ -187,7 +187,7 @@ def tiefenanalyse(ki: KI, cfg: dict, signal: dict, termine_text: str = "", neu: 
     risiko = signal.get("risiko_details") or {}
     schlagzeilen = "\n".join(f"- {n['titel']} ({n['quelle']})" for n in (signal.get("news") or {}).get("schlagzeilen", [])[:6])
     inhalt = (
-        f"Datum: {WOCHENTAGE[heute.weekday()]}, {heute:%d.%m.%Y, %H:%M} Uhr (deutsche Zeit)\n"
+        f"Datum: {WOCHENTAG[heute.weekday()]}, {heute:%d.%m.%Y, %H:%M} Uhr (deutsche Zeit)\n"
         f"Aktie: {signal['name']} ({signal['symbol']}), letzter Kurs {signal['kurs']} {w}\n\n"
         f"Vorschlag des Systems: {plan}\n"
         f"Score {signal['score']:+.2f} (Teilsignale: {json.dumps(signal.get('teil', {}), ensure_ascii=False)})\n"
@@ -252,7 +252,7 @@ def marktbriefing(ki: KI, cfg: dict, termine_text: str = "") -> dict | None:
         return cache
     if not ki.verfuegbar():
         return None
-    inhalt = (f"Heute ist {WOCHENTAGE[heute.weekday()]}, {heute:%d.%m.%Y}, {heute:%H:%M} Uhr deutsche Zeit.\n"
+    inhalt = (f"Heute ist {WOCHENTAG[heute.weekday()]}, {heute:%d.%m.%Y}, {heute:%H:%M} Uhr deutsche Zeit.\n"
               f"Bekannte Termine laut Kalender: {termine_text or 'keine'}")
     if ki.zugang == "abo":
         r = ki.abo_anfrage(SYSTEM_BRIEFING_ABO + "\nNutze höchstens 4 Websuchen.", inhalt,

@@ -6,10 +6,10 @@ import json
 from datetime import datetime
 
 from .config import ordner, schwerpunkt
+from .kalender import WOCHENTAG
 from .risk import zock_haupt, zock_plan
 from .strategy import Signal
 
-WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 WT_KURZ = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 HINWEIS = (
     "Keine Anlageberatung. Die Signale beruhen auf Regeln und Wahrscheinlichkeiten und "
@@ -36,6 +36,11 @@ def pm_eur(x: float | None) -> str:
     return ("+" if x > 0 else "−" if x < 0 else "±") + eur(abs(x), 0)
 
 
+def und(worte: list[str]) -> str:
+    """„Nvidia, AMD und Micron“"""
+    return " und ".join([", ".join(worte[:-1]), worte[-1]] if len(worte) > 1 else worte)
+
+
 def pm_prozent(x: float | None, stellen: int = 1) -> str:
     """0.012 -> „+1,2 %“. Was auf null gerundet wird, bekommt kein Vorzeichen („±0,0 %“)."""
     if x is None:
@@ -53,7 +58,7 @@ def prozent(x: float | None, nachkomma: int = 0) -> str:
 
 
 def datum_text(t: datetime) -> str:
-    return f"{WOCHENTAGE[t.weekday()]}, {t:%d.%m.%Y, %H:%M} Uhr"
+    return f"{WOCHENTAG[t.weekday()]}, {t:%d.%m.%Y, %H:%M} Uhr"
 
 
 def _trades(signale: list[Signal]) -> list[Signal]:

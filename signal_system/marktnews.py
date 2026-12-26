@@ -30,7 +30,7 @@ _WORTE = (r"(?:(?!(?:amid|as|after|over|due|because|on|under|to|with|in|for|ahea
 
 
 # Ohne die USA oder nur für Rindfleisch und Möbel: bewegt die großen US-Aktien kaum
-_USA = _r(r"\b(?:us|u\.s\.|usa|america\w*|trump\w*|white house|washington|bessent|lutnick|greer|retaliat\w*|reciprocal)\b")
+_USA = _r(r"\bu\.s\.(?!\w)|\b(?:us|usa|america\w*|trump\w*|white house|washington|bessent|lutnick|greer|retaliat\w*|reciprocal)\b")
 _LAND = _r(r"\b(?:canad\w+|mexic\w+|india\w*|japan\w*|korea\w*|eu|europ\w*|brazil\w*|turkey|vietnam\w*|indonesia\w*|uk|britain|china|chinese|beijing|russia\w*|switzerland|swiss|australia\w*)\b")
 _NEBENSACHE = _r(r"\b(?:farm|soy\w*|beef|coffee|bananas?|furniture|lumber|timber|steel|alumini?um|copper|films?|movies|wines?|whisk\w*|canola|pork|dairy|trucks?|fertili[sz]er|toys)\b")
 
@@ -147,6 +147,7 @@ _ZOLL_HOCH = _r(
     rf"\b{_HEBT}\s+(?:(?!{_SENKT}\b)[\w'’.&%$-]+\s+){{0,5}}?(?<!to )(?<!on )(?<!by )(?<!in )(?<!for )(?<!over )(?<!with )(?<!from ){_ZOLL}\b{_ZOLL_WEITER}(?! on (?:hold|ice|pause))|"
     rf"\b{_ZOLL}\b[^,;:]{{0,60}}\b(?:takes? effect|go(?:es)? into effect|went into effect|kick(?:s|ed)? in|(?:will|to|set to) (?:start|begin|rise|increase|jump|double|go (?:up|to)|be (?:raised|imposed|increased|doubled))|"
     r"(?:raised|increased|hiked|doubled) to)\b|"
+    rf"\b{_ZOLL}\b{_ZOLL_WEITER}[^,;:]{{0,30}}?\s(?:starts?|begins?|starting|(?:are |is )?coming)\b(?!\s+(?:down|off|under|to an end|to (?:hurt|bite|weigh|hit|show|affect)))|"
     rf"\blift(?:s|ed|ing)?\s+{_WORTE}{_ZOLL}\b.{{0,40}}\bto \d+|"
     rf"\b(?:end|scrap|cancel|remov|lift|eliminat|clos)\w*\s+{_WORTE}{_ZOLL}\s+(?:exemption|relief|pause|truce|waiver|exclusion|loophole)")
 _ZOLL_ZAHL = _r(  # nur „China … 34 % Zölle“ ohne klares Verb: zählt, wenn nichts von einer Senkung dasteht
@@ -181,12 +182,16 @@ _CHINA_STREIT = _r(r"\b(?:china|beijing)\b.{0,60}\b(?:retaliat\w+|rare earths?|c
 _CHINA_RUHE = _r(r"\b(?:china|beijing)\b.{0,60}\b(?:suspend\w*|paus\w+|lift\w*|eas\w+|remov\w+|resum\w+)\b.{0,50}\b(?:export|controls?|curbs?|rare earths?|tariffs?|purchases?|buying)\b")
 
 
+_NEBENSATZ = _r(r"\s(?:as|while|amid|after|ahead of|despite)\s.*$")
+
+
 def _handel(titel: str) -> Lesart | None:
     gross = bool(_GROSS.search(titel))
     if _HANDEL_SCHLECHT.search(titel):
         return "Handelsgespräche geplatzt", 2 if gross else 1, -1
     if _HANDEL_GUT.search(titel):
-        return "Handelsabkommen", _handelsstaerke(titel, 3 if gross else 2), 1
+        haupt = _NEBENSATZ.sub("", titel)  # „US, China extend trade truce as Trump weighs chip bill“: Was er noch überlegt, ist etwas anderes
+        return "Handelsabkommen", _handelsstaerke(haupt if _HANDEL_GUT.search(haupt) else titel, 3 if gross else 2), 1
     if _CHINA_RUHE.search(titel) and not _WUNSCH.search(titel):
         return "Entspannung zwischen USA und China", 2, 1
     if _CHINA_STREIT.search(titel) and not _WUNSCH.search(titel):
@@ -221,17 +226,24 @@ def _zoelle(titel: str) -> Lesart | None:
 _HEISS = _r(r"\b(?:iran(?:ian)?s?|tehran|taiwan\w*|hormuz|nuclear (?:weapons?|strikes?|attacks?|war))\b(?!-(?:backed|aligned|allied))")
 _ARBEITSKAMPF = r"\b(?:workers?|union\w*|walkouts?|pay|wages?|pilots?|teachers?|dock\w*|ports?|staff|employees|nurses|doctors|writers|actors|uaw|teamsters|drivers|rail\w*|crews?|baristas?|labou?r|attendants?|airlines?|airports?|trains?|transit|hospitals?|general strike|strike action)\b"
 _ANGRIFF = _r(
-    r"\b(?:launch(?:es|ed|ing)?|carr(?:y|ies|ied|ying) out|begins?|began|conduct(?:s|ed)?|starts?|started|resum(?:es?|ed)|order(?:s|ed)?|fires?|fired)\b.{0,40}"
+    r"\b(?:launch(?:es|ed|ing)?|carr(?:y|ies|ied|ying) out|begins?|began|conduct(?:s|ed)?|complet(?:es?|ed)|starts?|started|resum(?:es?|ed)|order(?:s|ed)?|fires?|fired)\b.{0,40}"
     r"\b(?:airstrikes?|strikes?|attacks?|invasion|offensive|missiles?|bombing|military operations?|blockade)\b|"
     r"\b(?:strikes|struck|attacks|attacked|bombs|bombed|invades?|invaded|hits)\b.{0,40}\b(?:iran\w*|tehran|taiwan|israel|tel aviv|natanz|fordow|isfahan|saudi|qatar|uae|us (?:base|troop|warship)s?)\b|"
     r"\bdeclares? war\b|\b(?:clos(?:es|ed|ing)|block(?:s|ed|ades?)|mines|shuts?)\b.{0,20}\bhormuz\b|\bhormuz\b.{0,30}\b(?:closed|blocked|shut|mined|blockade)\b|"
     r"\bexplosions?\b.{0,30}\b(?:tehran|isfahan|tel aviv|taipei|doha|riyadh|dubai)\b|\bnuclear (?:strike|attack|test)\b|\bblockade\b")
-_KEIN_ANGRIFF = _r(rf"{_ARBEITSKAMPF}|\bstrikes?\s+(?:(?:a|an|the|new|\w+)\s+){{0,3}}(?:deal|agreement|pact|accord|balance|tone|chord|down)\b|"
+_KEIN_ANGRIFF = _r(rf"{_ARBEITSKAMPF}|\bstrikes?\s+(?:(?:a|an|the|new|\w+)\s+){{0,3}}(?:deal|agreement|pact|accord|balance|tone|chord|down)\b|\bstrike (?:votes?|ballots?|funds?|notice|pay)\b|"
                    r"\battacks? on (?:fed|the fed|powell|media|judges?|critics|democrats|republicans|the press)|\b(?:fed|powell|media|judges?)\b.{0,20}\battack|"
-                   r"\bhack\w*\b|\b(?:cyber\w*|heart|short[- ]seller|shark|ransomware) ?attacks?\b|\bno (?:strikes?|attacks?)\b")
+                   r"\bhack\w*\b|\b(?:cyber\w*|heart|short[- ]seller|shark|ransomware) ?attacks?\b|\bno (?:strikes?|attacks?)\b|"
+                   r"\b(?:(?:earth)?quakes?|magnitude|typhoons?|hurricanes?|cyclones?|tsunamis?|storms?|lightning|flood\w*|heat ?waves?|power (?:cuts?|outages?)|virus|outbreaks?)\b")
 _ANGRIFF_GEPLANT = _r(r"\b(?:prepar\w+|plans?|planning|consider\w*|weigh\w*|mull\w*|threat\w+|warns?|ready|poised|set|could|may|might|would|likely|imminent|options?|vows?)\b.{0,50}"
                       r"\b(?:strikes?|attacks?|military action|invasion|invade)\b")
 _ANGRIFF_MOEGLICH = _r(r"\b(?:will|would|may|might|could)\s+(?:\w+\s+){0,2}(?:strike|attack|bomb|invade)\b|\bmilitary (?:options?|action|strikes?)\b|\bexplosions?\b")
+_GROSSER_KRIEG = _r(  # trifft alle, auch wenn keines der Länder oben darin vorkommt
+    r"^(?!.*\b(?:could|may|might|would|if|fears?|risks?|warns?|threat\w*|drills?|exercises?|simulat\w*|anniversary|since|because|before|when|years?|ago|how|films?|movie|book|evs?|car ?makers?|cars|brands?|firms|companies|retailers|apps|imports|tourists|makers?)\b).*(?:"
+    r"\b(?:russian?|chin(?:a|ese)|north korean?)\b(?:(?! says?\b).){0,25}\b(?:invades?|invaded|(?:launch|begin|began|start)\w*\b.{0,20}\binvasion)\b|"
+    r"\b(?:invok|trigger|activat)(?:es?|ed|s)\b.{0,15}\barticle (?:5|five)\b|\bblockad(?:es|ed|ing)\b.{0,10}\btaiwan\b|"
+    r"\b(?:missiles?|troops|soldiers)\b.{0,20}\b(?:hits?|strikes?|struck|enter(?:s|ed)?|cross(?:es|ed)? into|attack(?:s|ed)?|lands? in|landed in)\b.{0,15}\b(?:poland|polish|nato|estonian?|latvian?|lithuanian?|romanian?|finland)\b|"
+    r"\bnuclear (?:weapon|bomb|warhead)s?\b.{0,20}\b(?:used|dropped|detonated|explodes?)\b|\b(?:uses?|drops?|detonates?)\b.{0,15}\bnuclear (?:weapon|bomb|warhead)s?\b|\bnuclear forces\b.{0,20}\balert\b)")
 _TAIWAN = _r(r"\bchina\w*\b.{0,60}\b(?:drills?|exercises?|man(?:o?euv|euv)\w+)\b.{0,40}\btaiwan\b|\btaiwan\b.{0,60}\b(?:drills?|blockade|exercises?)\b")
 _FRIEDEN = r"(?:ceasefire|cease-fire|truce|peace (?:deal|agreement|accord|plan)|waffenruhe)"
 _FRIEDEN_GUT = _r(rf"\b(?:agree[sd]?|reach(?:es|ed)?|sign(?:s|ed)?|announc(?:es|ed)|accept(?:s|ed)?|declar(?:es|ed)|broker(?:s|ed)?|secur(?:es|ed)|strikes?|struck|extend(?:s|ed)?)\b.{{0,40}}\b{_FRIEDEN}\b|"
@@ -247,6 +259,8 @@ def _krieg(titel: str) -> Lesart | None:
         return "Waffenruhe in Gefahr", 2 if heiss else 1, -1
     if _FRIEDEN_GUT.search(titel) and not _WUNSCH.search(titel):
         return "Waffenruhe", _staerke(titel, 3 if heiss else 2 if re.search(r"\b(?:ukrain|russia|kyiv|moscow)", titel, re.IGNORECASE) else 1), 1
+    if _GROSSER_KRIEG.search(titel) and not _KEIN_ANGRIFF.search(titel):
+        return "Krieg und Angriffe", 3, -1
     if _TAIWAN.search(titel):
         return "Spannungen um Taiwan", 2, -1
     if _KEIN_ANGRIFF.search(titel):
@@ -261,12 +275,24 @@ def _krieg(titel: str) -> Lesart | None:
 # ---------------------------------------------------------------- Regierung, Banken, Börse
 _REGELN: tuple[tuple[str, int, int, re.Pattern], ...] = (
     ("USA herabgestuft", 3, -1, _r(r"\b(?:moody['’]?s|fitch|s&p(?! ?500)(?: global)?)\b.{0,30}\b(?:downgrad\w*|cuts?|strips?|lowers?)\b.{0,40}\b(?:us|u\.s\.|united states)(?![\w-])"
-                                   r"(?=\s*(?:$|[,;:–-]|\b(?:to|from|by|on|over|as|after)\b|(?:credit )?(?:rating|outlook)|sovereign|debt|government))")),
+                                   r"(?=\s*(?:$|[,;:–-]|\b(?:to|from|by|on|over|as|after|of)\b|(?:credit )?(?:rating|outlook)|sovereign|debt|government))|"
+                                   r"^(?!.*\b(?:could|may|might|would|if|risks?|warns?|fears?)\b).*\b(?:us|u\.s\.|united states)(?:['’]s?)? (?:loses|lost|(?:is )?stripped of)\b.{0,30}\b(?:triple[- ]a|aaa|credit rating)\b|"
+                                   r"^(?!.*\b(?:could|may|might|would|if|risks?|warns?|fears?)\b).*\b(?:us|u\.s\.|united states)(?:['’]s?)? (?:sovereign |government )?(?:credit|debt) rating\b.{0,20}\b(?:cut|downgraded|lowered|stripped)\b")),
     ("US-Shutdown vorbei", 2, 1, _r(r"\b(?:pass(?:es|ed)?|sign(?:s|ed)?|approv(?:es|ed)|vot(?:es|ed)|reach(?:es|ed)?|agree[sd]?|strikes?|clear(?:s|ed)?)\b.{0,60}\b(?:end|ending|avert|avoid|reopen)\b.{0,25}\b(?:shutdown|government)\b|"
                                     r"\bshutdown\b.{0,15}\b(?:ends|ended|over|averted)\b")),
     ("US-Shutdown", 2, -1, _r(r"\bgovernment shutdown\b.{0,30}\b(?:begins?|starts?|to begin|looms|imminent|underway)\b|\bgovernment shuts down\b")),
-    ("Bankenkrise", 2, -1, _r(r"\b(?:banks?|lenders?)\b.{0,30}\b(?:collaps(?:es|ed)|fails?(?! to\b)|failed(?! to\b)|seized|goes under|insolven\w*)\b|\b(?:fdic|regulators?)\b.{0,30}\b(?:seiz\w+|takes? over)\b.{0,40}\bbank\b|"
+    ("Bankenkrise", 3, -1, _r(r"^(?=.*\b(?:bigg|larg)est\b|.*\b(?:systemic|contagion|since 2008|financial crisis)\b).*(?:\bbank failures?\b|\b(?:fdic|regulators?)\b.{0,30}\b(?:clos(?:es?|ed)|shuts?(?: down)?|seiz\w+|takes? over|took over)\b.{0,40}\bbank\b(?! (?:accounts?|branch\w*))|"
+                              r"\bbank\b.{0,25}\b(?:shut down|closed|seized|taken over)\b.{0,15}\b(?:by|as)\b)")),
+    ("Bankenkrise", 2, -1, _r(r"\b(?:banks?|lenders?)\b.{0,30}\b(?:collaps(?:es|ed)|fails?(?! to\b)|failed(?! to\b)|seized|goes under|insolven\w*)\b|\b(?:fdic|regulators?)\b.{0,30}\b(?:clos(?:es?|ed)|shuts?(?: down)?|seiz\w+|takes? over|took over)\b.{0,40}\bbank\b(?! (?:accounts?|branch\w*))|"
                               r"\bbank runs?\b|\brun on\b.{0,15}\bbanks?\b")),
+    ("Streit zwischen USA und China", 2, -1, _r(r"\b(?:cancel(?:s|l?ed)?|calls? off|called off|scraps?|scrapped)\b.{0,30}\b(?:meeting|summit|talks|visit|trip)\b.{0,25}\b(?:xi|china|beijing)\b|"
+                                                r"\b(?:cancel(?:s|l?ed)?|calls? off|called off)\b.{0,15}\bchina (?:trip|visit)\b")),
+    # Trump angeschossen, im Krankenhaus oder tot. „Trump takes shot at Powell“, „Trump dead set against …“ und „shooting suspect“ sind etwas anderes
+    ("Große Nachricht über Trump", 3, 0, _r(r"\btrump(?:\s+(?:is|was|has|been|being|reportedly|briefly)){0,3}\s+(?:shot(?!\s+(?:down|back|himself|for|to|in the)\b)(?!\s+at\s+(?!(?:(?:a|an|the|his)\s+)?(?:[\w-]+\s+)?(?:rally|event|speech|dinner)))|"
+                                            r"(?:injured|wounded)(?!\s+by\s+(?!(?:an?\s+)?(?:gun\w*|shots?|bullet|shooter|sniper|attacker|blast|explosion)))|assassinated|hospitali[sz]ed|(?:taken|rushed|flown) to (?:a |the )?(?:hospital|walter reed)|rushed off (?:the )?stage|dies|died|dead(?=\W*$|\s+at\s+\d\d)|"
+                                            r"test(?:s|ed) positive for|incapacitated|in (?:critical|serious) condition)\b(?!\s+(?:down|out)\b)|"
+                                            r"^(?!.*\b(?:suspect|gunman|trial|anniversary|sentenc\w*|charged|guilty|hearing|reports?|probe|since|after|years?|months?|faces?|failures?|supporters?|officials?|voters?|jr)\b)"
+                                            r".*\b(?:assassination attempt|attempt on|shots fired|gunshots?|shooting|gunfire)\b.{0,25}\b(?:at|on|against|near|during)\b.{0,15}\btrump(?:['’]s (?:life|rally|motorcade|speech)| rally)?\b(?!\s+(?:tower|hotel|international|plaza|golf|store|building))")),
     ("Handel ausgesetzt", 3, -1, _r(r"\b(?:s&p|nasdaq|nyse|wall street|us stocks)\b.*\bcircuit breakers?\b|\bcircuit breakers?\b.*\b(?:s&p|nasdaq|nyse|wall street|us stocks)\b|\bmarket-wide (?:trading )?halt\b|"
                                     r"\b(?:nyse|nasdaq|cme)\b.{0,20}\b(?:halts?|suspends?|pauses?|stops?)\b\s+(?:all |futures |equity |options |stock )?trading\b(?!\s+(?:in|of|for)\b)|"
                                     r"\b(?:all|futures|cme) trading (?:halted|suspended|paused)\b")),

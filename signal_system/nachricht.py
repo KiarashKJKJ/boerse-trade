@@ -25,6 +25,7 @@ ARTEN = {
     "alarm": ("Sofort-Alarme", True),
     "news": ("Nachrichten", False),
     "trump": ("Trump-Alarm", False),
+    "wache": ("Große Nachrichten nachts und am Wochenende", False),
     "bald": ("Gleich interessant", False),
     "start": ("US-Start", False),
     "markt": ("Marktupdates", False),

@@ -63,7 +63,8 @@ def test_datenkanal_hin_und_zurueck():
     assert push.unb64("".join(t.split(".", 3)[3] for t in teile)) == bytes(range(256)) * 40 and teile[0].startswith("abc123.1.4.")
 
 
-def test_absender_ausweis():
+def test_absender_ausweis(monkeypatch):
+    monkeypatch.setattr(push, "_JWT", {})  # sonst gilt noch der Ausweis aus einem früheren Test
     s = push.schluessel_aus_code(CODE)
     kopf = push.vapid_kopf("https://web.push.apple.com/abc", s, jetzt=1_000_000)
     token = kopf.split("t=")[1].split(",")[0]

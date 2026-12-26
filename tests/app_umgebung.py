@@ -5,8 +5,8 @@ und ein System, das Meldungen schickt und Fragen beantwortet. Die Kurse sind aus
     python tests/app_umgebung.py 0 --echt     # echter ntfy-Server, echte Relays, Push-Dienste und Herausgeber der Scheine, mit einmaligem Zufalls-Code
     python tests/app_umgebung.py 0 --echt --https=signale.example.com   # dazu unter einem richtigen Namen (für das echte Android)
 
-Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "alle" (jede Art Meldung einmal), "woche" (Sonntags-Vorschau), "trump" (Trump-Alarm), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
-passend zum Fokus jedes Handys), "nacht", "feierabend", "lage" (was zuletzt angekommen und verschickt ist), "verlieren NVDA" (der nächste
+Befehle über die Eingabe: "neu" (Alarm mit Chart schicken), "alle" (jede Art Meldung einmal), "woche" (Sonntags-Vorschau), "trump" (Trump-Alarm), "wache", "wache trump" und "wache nasdaq" (große Nachricht nachts), "stand" (frische Startseite), "kurs NVDA 150", "getrennt" (Marktupdate
+passend zum Fokus jedes Handys), "nacht", "feierabend", "lage" (was zuletzt angekommen und verschickt ist), "stimmung 12" (der Tacho zeigt große Angst), "zahlen DIS gut META ?" (Zahlen-Abend: die von Disney sind gut, die von Meta fehlen noch), "verlieren NVDA" (der nächste
 Stand mit diesem Kauf geht verloren), "termin DIS" (im Kalender kommen Quartalszahlen dazu), "abreissen" (alle Leitungen), "github trödelt" und "github geht",
 "niemand da" (vom System kommt nichts mehr) und "wieder da", "handel" (wird in New York gerade gehandelt?), "version neu2" (die App neu veröffentlichen), "ende".
 Ausgabe: "BEREIT <Adresse> <Code>", danach für jede Push-Mitteilung "PUSH <Inhalt>" und "FOKUS <Handy: Aktien>", sobald sich etwas ändert.
@@ -108,6 +108,19 @@ def meldungen():
     return [gestern, markt, news, signal]
 
 
+def stimmung(wert: int | None) -> list | None:
+    """Ausgedachte Werte für den Tacho. Die Linie endet beim angegebenen Wert."""
+    if wert is None:
+        return None
+    wuerfel = random.Random(5)
+    verlauf = [wert]
+    while len(verlauf) < 60:
+        verlauf.insert(0, max(4, min(96, verlauf[0] + wuerfel.choice((-7, -4, -2, 0, 2, 3, 6)) - (verlauf[0] > 80) * 4)))
+    raenge = [max(0, min(100, wert + x)) for x in (14, -5, -12, 0, 3)]
+    return [int(time.time()) - 120, wert, raenge, [round(40 - wert * 0.32, 1), round((wert - 48) * 0.2, 1), 68.8, round((wert - 50) * 0.13, 1), round((wert - 50) * 0.03, 1)],
+            [round(wert * 0.16), 16], verlauf]
+
+
 def stand(nr: int = 0) -> dict:
     werte = []
     for i, (s, name, kurs) in enumerate(AKTIEN):
@@ -120,7 +133,7 @@ def stand(nr: int = 0) -> dict:
             "p": [{"s": "AVGO", "n": "Broadcom", "r": "SHORT", "e": 351.0, "st": 353.34, "z": 348.66, "ko": 355.68, "h": 75.0, "k": k,
                    "p": round(-75 * (k / 351.0 - 1) - 0.015, 3), "u": round(50 * (-75 * (k / 351.0 - 1) - 0.015), 2), "t": int(time.time()) - 240, "w": "$", "b": 50.0}],
             "e": [["Tesla", "LONG", 22.3, "ziel"], ["Meta", "SHORT", -28.1, "stop"]], "te": [["16:00", "USA: Verbrauchervertrauen"]],
-            "g": [82, 0.32, -13.0, 9], "rb": [716, 2493, 0.48, -3.16], "pa": False, "li": True}
+            "g": [82, 0.32, -13.0, 9], "rb": [716, 2493, 0.48, -3.16], "pa": False, "li": True, "sm": stimmung(68)}
 
 
 def termine(heute: date, dazu: list[str]):
@@ -204,6 +217,8 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
             self._kalender_ab, self._kalender_liegt, self.dazu, self.vergesslich = 0.0, (None, 0.0), [], False
             self.ticker, self.speicher, self.nr, self.kurse = None, object(), 0, dict(KURSE)
             self.boersenstart, self.alle = int(time.time()) - 7200, False  # wann die Börse aufmacht, siehe Befehl „boersenstart“
+            self.laune = 68  # siehe Befehl „stimmung“
+            self.abend: list[tuple[str, str]] = []  # siehe Befehl „zahlen“
             self._app_pool, self._schein_pool = ThreadPoolExecutor(4), ThreadPoolExecutor(2)
             self.depot = SimpleNamespace(offen_fuer=lambda s: next((
                 SimpleNamespace(richtung=t["r"], einstieg=t["e"], ko=t["ko"], stop=t["st"], ziel=t["z"], hebel=t["h"]) for t in stand()["p"] if t["s"] == s), None))
@@ -221,7 +236,9 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
                 return daten["staende"][-1]
             self.nr += 1
             beginn, d, sp, seit = jetzt_genau(), stand(self.nr), self.cfg["live"]["schwerpunkt"], time.time() - self.boersenstart
-            d |= {"ph": "offen" if seit >= 0 else "vor", "bz": [self.boersenstart + s for s in (0, 1800, 23400)]}
+            d |= {"ph": "offen" if seit >= 0 else "vor", "bz": [self.boersenstart + s for s in (0, 1800, 23400)], "sm": stimmung(self.laune)}
+            if self.laune is None:
+                d.pop("sm")
             if self.alle:
                 d["w"] += [{"s": a["symbol"], "n": a["name"], "k": 200.0, "v": 0.0, "m": [200.0, 200.0]} for a in self.cfg["watchlist"] if a["symbol"] not in KURSE]
             for w in d["w"]:
@@ -233,6 +250,10 @@ def system_bauen(kanal, daten: dict | None, echt: bool = False):
                         w.pop(k, None)
                 if seit >= 120:
                     w["o"] = anfang
+            if self.abend:  # nach Börsenschluss, das System hat gerade kein Signal offen
+                d |= {"ph": "nach", "l": "US-Börse öffnet am Mo um 15:30", "p": [], "za": [[s, KURSE[s], u] for s, u in self.abend]}
+                for w in d["w"]:
+                    w["v"] = round(w["k"] / KURSE.get(w["s"], 200.0) - 1, 4)
             return {"t": beginn, **d, "sp": sp["symbole"], "spb": sp["bis"], "dr": self._eigene_daten(jetzt)}
 
         def kalender(self, jetzt):
@@ -407,10 +428,23 @@ def aufbauen(port: int = 0, echt: bool = False, daten: dict | None = None, vorsp
             d = kerzen(141.71, 6)
             kanal.senden(Nachricht("🇺🇸 Zoll von 100 % auf Chips angekündigt – eher schlecht 📉\n„Testmeldung: We will be putting a tariff of 100% on semiconductors“\nDonald Trump auf Truth Social, vor 1 Min\n"
                                    "Nasdaq −0,4 % seit dem Beitrag\nTrifft vor allem: Nvidia, Broadcom", "trump", "", Chart(d, "QQQ", "Nasdaq-ETF", "$"), link="https://example.com/beitrag", dringend=True))
+        elif wort.startswith("wache"):  # nachts oder am Wochenende: „wache“ = aus der Presse, „wache trump“ = ein Beitrag von ihm, „wache nasdaq“ = der Future fällt
+            wieder = "\nKaufen und verkaufen kannst du wieder am Montag ab 8 Uhr, die US-Börse öffnet um 15:30 Uhr."
+            texte = {"wache": "🌍 Markt: Zölle – eher schlecht 📉\n„Testmeldung: US to raise tariffs on Chinese goods to 100%“\nReuters und CNBC, vor 12 Min",
+                     "wache trump": "🇺🇸 Trump kündigt Zölle an: 50 % auf die EU – eher schlecht 📉\n„Testmeldung: a straight 50% Tariff on the European Union“\nDonald Trump auf Truth Social, vor 9 Min",
+                     "wache nasdaq": "📉 Nasdaq-Future −3,1 % seit Börsenschluss\nEr läuft auch nachts und zeigt, wo die US-Börse gerade öffnen würde."}
+            kanal.senden(Nachricht(texte[wort] + wieder, "wache", link="" if "nasdaq" in wort else "https://example.com/wache"))
         elif wort == "stand":
             senden_stand()
         elif wort.startswith("boersenstart "):  # „boersenstart 600“ = in zehn Minuten macht die Börse auf, „boersenstart -60 alle“ = seit einer Minute offen, mit allen Aktien
             system.boersenstart, system.alle = int(time.time()) + int(wort.split()[1]), wort.endswith("alle")
+            senden_stand()
+        elif wort.startswith("stimmung "):  # „stimmung 12“ = große Angst, „stimmung weg“ = ein System, das davon noch nichts weiß
+            system.laune = int(wort[9:]) if wort[9:].isdigit() else None
+            senden_stand()
+        elif wort.startswith("zahlen "):  # „zahlen DIS ?“ = heute Abend kommen die von Disney, „zahlen DIS gut META ?“ = die sind schon da, „DIS da“ = nur am Kurs zu sehen, „zahlen weg“
+            teile = [] if wort.endswith("weg") else wort.split()[1:]
+            system.abend = [(s, "" if u == "da" else u) for s, u in zip(teile[::2], teile[1::2])]
             senden_stand()
         elif wort == "vorab":  # die Meldung 15 Minuten vorher
             bz = system.stand_daten(jetzt())["bz"]

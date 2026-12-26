@@ -165,6 +165,8 @@ def daten() -> dict:
     return {
         "minute": MINUTE, "aktien": aktien, "indizes": INDIZES, "fokus": ["NVDA", "GOOGL"], "offen": [offen], "meldungen": meldungen, "termine": termine(),
         "spruenge": spruenge(), "isin": {a["symbol"]: a["isin"] for a in lade_config(WURZEL / "config.yaml")["watchlist"] if a["symbol"] in KURS}, "ueblich": {s: round(1 / h + 0.006, 3) for s, h in HEBEL.items()},
+        # Der Tacho wie in signal_system/stimmung.py: Wert, Ränge und Werte der fünf Anzeiger, Aktien über ihrem Durchschnitt, die letzten 60 Tage
+        "stimmung": [63, [77, 58, 51, 63, 66], [19.8, 3.0, 68.8, 1.7, 0.4], [10, 16], np.interp(range(60), [0, 6, 13, 19, 27, 34, 41, 47, 53, 59], [44, 52, 31, 37, 26, 49, 58, 74, 55, 63]).round().tolist()],
         "stand": {"l": "US-Börse offen bis 22:00", "ph": "offen", "e": [["Meta", "LONG", 24.0, "ziel"], ["Tesla", "SHORT", -27.0, "stop"]],
                   "te": [["20:00", "USA: Protokoll der Notenbank"]], "g": [82, 0.32, -13.0, 9], "rb": [716, 2493, 0.48, -3.16], "pa": False, "li": True},
         "spaeter": meldung("spaeter", 0, "⚡ Nvidia +1,1 % in 3 Minuten\nKurs 141,70 $ · heute +1,4 %\n📰 Kurz davor gemeldet: „Beispiel: Großer Kunde bestellt mehr KI-Chips“", "alarm", "NVDA",

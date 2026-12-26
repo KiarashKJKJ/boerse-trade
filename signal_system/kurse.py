@@ -39,11 +39,12 @@ def rund_um_die_uhr(symbol: str) -> bool:
     return symbol.endswith("=F") or symbol.endswith("-USD") or symbol.endswith("=X")
 
 
-def lade_alle(symbole: list[str], intervall: str = "5m", zeitraum: str = "5d") -> dict[str, pd.DataFrame]:
-    """Kerzen aller Werte in einer Sammelabfrage (die kurzen mit Vor- und Nachbörse)."""
+def lade_alle(symbole: list[str], intervall: str = "5m", zeitraum: str = "5d", bereinigt: bool = False) -> dict[str, pd.DataFrame]:
+    """Kerzen aller Werte in einer Sammelabfrage (die kurzen mit Vor- und Nachbörse). bereinigt: frühere Kurse um Ausschüttungen
+    verringert, für faire Vergleiche über Wochen."""
     import yfinance as yf
     d = yf.download(symbole, period=zeitraum, interval=intervall, group_by="ticker", threads=8, progress=False,
-                    auto_adjust=False, prepost=intervall in ("1m", "5m"))
+                    auto_adjust=bereinigt, prepost=intervall in ("1m", "5m"))
     if d is None or d.empty:
         return {}
     ergebnis = {}
@@ -89,6 +90,14 @@ def _eintragen(kerzen: dict, beginn: datetime, kurs: float) -> None:
     """Ein Live-Kurs schreibt die Kerze ab `beginn` fort: [o, h, l, c]."""
     k = kerzen.setdefault(beginn, [kurs, kurs, kurs, kurs])
     k[1], k[2], k[3] = max(k[1], kurs), min(k[2], kurs), kurs
+
+
+def live_symbole(cfg: dict) -> list[str]:
+    """Alles, was das laufende System beobachtet: die Aktien, die Indizes, die Futures und wofür es Echtzeitkurse gibt."""
+    m = cfg["markt"]
+    return [s for s in [a["symbol"] for a in cfg["watchlist"]] + [*(m.get("update") or {}).values(), *(m.get("update_vorboerse") or {}).values(),
+                                                                *(m.get("echtzeit") or {}).values(), m.get("nasdaq"), m.get("vix"), m.get("us_future"),
+                                                                (cfg["live"].get("sprung") or {}).get("markt_symbol")] if s]
 
 
 class Kursspeicher:
