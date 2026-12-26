@@ -34,7 +34,7 @@ THEMEN = {  # Kürzel: (Beiträge über …, erwartete Richtung, was in trump.py
     "handel": ("weniger Zölle und Handelsabkommen", 1, {"Zölle gelockert", "Handelsabkommen", "Entspannung zwischen USA und China", "Handelsgespräche",
                                                         "Exportregeln gelockert"}),
     "krieg": ("Krieg und Angriffe", -1, {"Krieg und Angriffe", "Waffenruhe in Gefahr"}),
-    "ruhe": ("eine Waffenruhe", 1, {"Waffenruhe"}),
+    "ruhe": ("Waffenruhe und Entspannung", 1, {"Waffenruhe"}),
     "fed": ("die Notenbank", -1, {"Streit um die Notenbank"}),
     "boerse": ("den Aktienmarkt", 1, {"Trump zum Aktienmarkt"}),
 }

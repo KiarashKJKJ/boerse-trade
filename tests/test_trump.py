@@ -54,6 +54,67 @@ BEISPIELE = [  # (Satz, Wirkung, Richtung, Überschrift)
     ("The easiest way to save money in our Budget, Billions and Billions of Dollars, is to terminate Elon’s Governmental Subsidies and Contracts.", 3, -1, "Trump greift Tesla an"),
     ("Europe today “hit” another great American company, Google, with a $3.5 Billion Dollar fine, effectively taking money that would otherwise go to American Investments and Jobs.", 2, 0, "Trump nimmt Google in Schutz"),
 ]
+BEISPIELE += [  # aus 2026: Venezuela, der Krieg mit dem Iran, neue Zölle nach dem Urteil des Supreme Court
+    ("The United States of America has successfully carried out a large scale strike against Venezuela and its leader, President Nicolas Maduro, who has been, along with his wife, captured and flown out of the Country.", 3, -1,
+     "Trump meldet Militäreinsatz: Venezuela"),
+    ("Moments ago, at my direction, the United States Central Command executed one of the most powerful bombing raids in the History of the Middle East, and totally obliterated every MILITARY target in Iran’s crown jewel, Kharg Island.", 3, -1,
+     "Trump meldet Militäreinsatz: Iran"),
+    ("United States aircraft just struck Iranian missile and drone storage locations, and coastal radar sites, for violating the Cease Fire Agreement, AGAIN!", 3, -1, "Trump meldet Militäreinsatz: Iran"),
+    ("The United States is, as we speak, striking Iranian Targets near the Strait of Hormuz.", 3, -1, "Trump meldet Militäreinsatz: Iran"),
+    ("The United States will be hitting Iran (Whose Navy, Air Force, Radar, Anti Aircraft, and all other forms of Defense, together with most of its offensive capability, are GONE!), VERY HARD TONIGHT.", 3, -1,
+     "Trump droht mit Angriff: Iran"),
+    ("If they don’t, we’ll hit Iran very hard again, just like we did last week, only harder!!!", 3, -1, "Trump droht mit Angriff: Iran"),
+    ("Everyone should immediately evacuate Tehran!", 3, -1, "Trump droht mit Angriff: Iran"),
+    ("Iran is all talk and no action. They’ve taken too long to negotiate a deal that would have been great for them, now they will have to pay the price!!!", 3, -1, "Trump droht mit Angriff: Iran"),
+    ("Effective immediately, the United States Navy, the Finest in the World, will begin the process of BLOCKADING any and all Ships trying to enter, or leave, the Strait of Hormuz.", 3, -1,
+     "Trump kündigt Seeblockade an: Iran"),
+    ("Three World Class American Destroyers just transited, very successfully, out of the Strait of Hormuz, under fire.", 3, -1, "Trump meldet Beschuss: Iran"),
+    ("I have just been informed by our Great Military that last night the Iranians shot down one of our highly sophisticated Apache Helicopters while patrolling over the Strait of Hormuz.", 3, -1,
+     "Trump meldet Beschuss: Iran"),
+    ("There will be no deal with Iran except UNCONDITIONAL SURRENDER!", 3, -1, "Trump lehnt Abkommen mit dem Iran ab"),
+    ("I just cancelled the trip of my representatives going to Islamabad, Pakistan, to meet with the Iranians.", 3, -1, "Trump sagt Gespräche mit dem Iran ab"),
+    ("There are no talks or conversations going on, or scheduled, with the Islamic Republic of Iran.", 3, -1, "Trump: Keine Gespräche mit dem Iran"),
+    ("I have just read the response from Iran’s so-called “Representatives.” I don’t like it — TOTALLY UNACCEPTABLE!", 3, -1, "Trump: Einigung mit dem Iran wackelt"),
+    ("The Islamic Republic of Iran has asked us to continue “talks.” We have agreed to do so, but the United States has stated to them, in no uncertain terms, that the Cease Fire is OVER!", 3, -1,
+     "Trump: Waffenruhe mit dem Iran ist vorbei"),
+    ("Today, I have, as President of the United States of America, cancelled the scheduled strikes and bombings against Iran this evening.", 3, 1, "Trump meldet Entspannung: Iran"),
+    ("Iran’s New Regime President, much less Radicalized and far more intelligent than his predecessors, has just asked the United States of America for a CEASEFIRE!", 3, 1,
+     "Trump stellt Waffenruhe in Aussicht: Iran"),
+    ("Russia and Ukraine will immediately start negotiations toward a Ceasefire and, more importantly, an END to the War.", 2, 1, "Trump meldet Gespräche über Waffenruhe: Russland und Ukraine"),
+    ("The Christmas Ceasefire between Russia and Ukraine (which both sides agreed to upon my request!) is in effect NOW, and will continue through December 26th.", 2, 1,
+     "Trump meldet Waffenruhe: Russland und Ukraine"),
+    ("Talks are continuing, at a rapid pace, with the Islamic Republic of Iran.", 3, 1, "Trump lobt Gespräche mit dem Iran"),
+    ("We are getting very close to meeting our objectives as we consider winding down our great Military efforts in the Middle East with respect to the Terrorist Regime of Iran.", 3, 1,
+     "Trump stellt Kriegsende in Aussicht: Iran"),
+    ("The Deal with the Islamic Republic of Iran is now complete.", 3, 1, "Trump meldet Einigung: Iran"),
+    ("THE STRAIT OF HORMUZ IS COMPLETELY OPEN AND READY FOR BUSINESS AND FULL PASSAGE, BUT THE NAVAL BLOCKADE WILL REMAIN IN FULL FORCE AND EFFECT.", 3, 1, "Trump: Straße von Hormus ist offen"),
+    ("Ships caught in the Strait of Hormuz due to our amazing and unprecedented Naval Blockade, which will now be lifted, may start the process of “heading home!”", 3, 1, "Trump hebt Seeblockade auf: Iran"),
+    ("I, as President of the United States of America, will be, effective immediately, raising the 10% Worldwide Tariff on Countries, many of which have been “ripping” the U.S. off for decades, without retribution (until I came "
+     "along!), to the fully allowed, and legally tested, 15% level.", 3, -1, "Trump kündigt Zölle an: 15 % auf alle Länder, ab sofort"),
+    ("Any Country that wants to “play games” with the ridiculous supreme court decision, especially those that have “Ripped Off” the U.S.A. for years, will be met with a much higher Tariff.", 3, -1,
+     "Trump droht mit Zöllen: auf Länder, die sich nicht an Absprachen halten"),
+    ("Effective immediately, any Country doing business with the Islamic Republic of Iran will pay a Tariff of 25% on any and all business being done with the United States of America.", 3, -1,
+     "Trump kündigt Zölle an: 25 % auf Länder, die mit dem Iran handeln, ab sofort"),
+    ("A Country supplying Military Weapons to Iran will be immediately tariffed, on any and all goods sold to the United States of America, 50%, effective immediately.", 3, -1,
+     "Trump kündigt Zölle an: 50 % auf Länder, die Waffen an den Iran liefern, ab sofort"),
+    ("If Canada makes a deal with China, it will immediately be hit with a 100% Tariff against all Canadian goods and products coming into the U.S.A.", 3, -1, "Trump droht mit Zöllen: 100 % auf Kanada"),
+    ("I am hereby increasing South Korean TARIFFS on Autos, Lumber, Pharma, and all other Reciprocal TARIFFS, from 15% to 25%.", 3, -1,
+     "Trump kündigt Zölle an: 25 % auf Autos und Medikamente sowie Holz und Möbel aus Südkorea, ab sofort"),
+    ("Canada feels entitled. On January First, 2027, Tariffs on all Cars, Trucks, both large and small, Automotive Parts, and Steel, will be increased to 50%.", 3, -1,
+     "Trump kündigt Zölle an: 50 % auf Autos, Lastwagen und Stahl aus Kanada, ab 1. Januar"),
+    ("Numerous European Countries have been discussing a Digital Services Tax on American Companies. Any Country that imposes such a Tax will immediately be met with a 100% TARIFF on any and all Goods sent to the United States of America.",
+     3, -1, "Trump kündigt Zölle an: 100 % auf Länder mit Digitalsteuern"),
+    ("MEXICO MUST STOP THEM, NOW, and if they do not do so, the Tariffs on Mexico will be IMMEDIATELY DOUBLED.", 3, -1, "Trump droht mit doppelten Zöllen: auf Mexiko"),
+    ("I’ve been waiting patiently for the EU to fulfill their side of the Historic Trade Deal we agreed. I agreed to give her until our Country’s 250th Birthday or, unfortunately, their Tariffs would immediately jump to much higher levels.",
+     3, -1, "Trump droht mit Zöllen: auf die EU"),
+    ("I am now heading to China, from the Philippines, where we had a wonderful meeting on Trade. I am pleased to announce that we made a new and completely different Trade Deal with the Philippines.", 2, 1,
+     "Trump meldet Handelsabkommen mit den Philippinen"),
+    ("AI WILL BE DESTROYED IN ITS INFANCY! I will be doing a ONE RULE Executive Order this week.", 2, 0, "Trump kündigt Regeln für KI an"),
+    ("The NVIDIA Board of Directors has made the correct and proper decision to return Jensen Huang to the position of CEO. NVIDIA should continue its thorough internal investigation of the Company’s compliance with U.S. export controls.", 2, 1,
+     "Trump über Nvidia: gute Nachricht"),
+    ("Congress should do its work, but if nothing is found, it should be ended, Jensen should be allowed to focus on growing NVIDIA, and they should continue to dominate China in what has become the single most important weapon, A CHIP.", 2, 0,
+     "Trump nimmt Nvidia in Schutz"),
+]
 STILL = [  # Davon schreibt er jeden Tag etwas
     "Tariffs will help build back our American Copper Industry, and strengthen our National Defense.",
     "BILLIONS OF DOLLARS IN TARIFFS ARE NOW FLOWING INTO THE UNITED STATES OF AMERICA!",
@@ -72,6 +133,28 @@ STILL = [  # Davon schreibt er jeden Tag etwas
     "“The European Union will impose a 25% tariff on American products starting on June 1”",
     "https://truthsocial.com/@realDonaldTrump/114000000000000000",
     "",
+    # Überschriften aus der Zeitung, die er nur teilt
+    "NEW: Trump confirms talks with Cuba, hopeful he will strike deal: https://www.foxnews.com/video/6388671040112",
+    "US allies need to get a grip – step up and help open the Strait of Hormuz: https://nypost.com/2026/03/17/opinion/us-allies-germany-the-uk-owe-america-their-help/",
+    "Trump open to Iran deal as US strikes targets in Tehran tonight: www.foxnews.com/video/6388674503112",
+    # Rückblick, Eigenlob, Wahlkampf
+    "Our recent successful negotiation with China, and many others, put us in a strong position only because we had Tariffs with which to negotiate fair and sustainable Deals.",
+    "The Failing New York Times did everything possible to make my very successful meeting with President Xi, of China, look as bad as possible.",
+    "That heavy inventory purchase is now, however, wearing thin, and soon Tariffs will be paid on everything they apply to, without avoidance.",
+    "Numbers recently released show that TARIFFS have reduced the Trade Deficit of the United States by more than half.",
+    "Our long ago stolen businesses are now coming back to America from Canada in order to avoid paying tariffs.",
+    "Businesses are opening up because these foreign companies and countries don’t want to pay the Tariffs that I imposed on them.",
+    "TERMINATE THE FILIBUSTER NOW, END THE RIDICULOUS SHUTDOWN IMMEDIATELY!",
+    "She sort of reminds me of a Rotten Apple, really bad!",
+    "She is adding so many Taxes, a Food and Beverage Tax, Digital Services Tax, Utilities Tax, and more.",
+    "There was great speculation that highly respected Kevin Hassett was going to be named Chairman of the Fed.",
+    "Google has recently stated that they want to build a massive Plant in Finland, all because they are finding permitting too difficult in the United States.",
+    # Krieg, aber keine Neuigkeit
+    "Last weekend, the United States successfully carried out a massive precision strike on Iran’s nuclear enrichment facilities.",
+    "The choice for the Iran-backed Houthis is clear: Stop shooting at U.S. ships, and we will stop shooting at you.",
+    "I had an excellent conversation with the Prime Minister of Qatar, wherein much was discussed with respect to the Islamic Republic of Iran.",
+    "There will be NO TOLLS in the Hormuz Strait for 60 days during the Cease Fire Period.",
+    "Should there be any change with respect to Iran, the United States of America is “locked and loaded” and ready to go.",
 ]
 
 
@@ -79,7 +162,7 @@ STILL = [  # Davon schreibt er jeden Tag etwas
 def test_echte_beitraege(satz, wirkung, richtung, titel):
     l = trump.lesen(satz, SOMMER)
     assert l and (l.wirkung, l.richtung, l.titel) == (wirkung, richtung, titel)
-    assert l.satz in satz, "das Zitat steht wörtlich so im Beitrag"
+    assert l.satz.strip("… ") in satz, "das Zitat steht wörtlich so im Beitrag"
 
 
 @pytest.mark.parametrize("satz", STILL)
@@ -107,6 +190,27 @@ def test_zwei_dinge_in_einem_beitrag():
     l = trump.lesen(text, SOMMER)
     assert (l.wirkung, l.richtung, l.titel) == (3, 0, "Trump ändert Zölle: 125 % auf China, 90 Tage Pause für alle Länder")
     assert set(l.klassen) == {"Zölle", "Zölle gelockert"} and "NVDA" in l.aktien
+
+
+def test_verhandelt_und_droht():
+    """30. März 2026: erst die gute, dann die schlechte Nachricht. Wer nur eine Hälfte liest, liegt falsch."""
+    text = ("The United States of America is in serious discussions with A NEW, AND MORE REASONABLE, REGIME to end our Military Operations in Iran. Great progress has been made but, if for any reason a deal is not shortly reached, "
+            "we will conclude our lovely “stay” in Iran by blowing up and completely obliterating all of their Electric Generating Plants, Oil Wells and Kharg Island.")
+    l = trump.lesen(text, SOMMER)
+    assert (l.wirkung, l.richtung, l.titel) == (3, 0, "Trump verhandelt und droht zugleich: Iran") and set(l.klassen) == {"Waffenruhe", "Krieg und Angriffe"}
+
+
+def test_strike_deal_ist_kein_angriff():
+    l = trump.lesen("I hope that we can, tonight, strike a deal with Iran.", SOMMER)
+    assert l.wirkung == 1 and "Angriff" not in l.titel and "Militär" not in l.titel
+
+
+def test_geteilte_artikel_nur_aus_der_zeitung():
+    """Die Überschrift einer Zeitung ist keine Ansage von ihm, ein Dokument der Regierung schon."""
+    satz = "Trump imposes a 25% Tariff on Canada, effective immediately: https://"
+    assert trump.lesen(satz + "www.foxnews.com/video/6388674503112", SOMMER) is None or trump.lesen(satz + "www.foxnews.com/video/6388674503112", SOMMER).wirkung == 1
+    selbst = "I am imposing a 25% Tariff on Canada, effective immediately: https://"
+    assert trump.lesen(selbst + "nypost.com/a/", SOMMER).wirkung == 1 and trump.lesen(selbst + "www.whitehouse.gov/presidential-actions/2026/02/x/", SOMMER).wirkung == 3
 
 
 def test_termin_in_deutscher_zeit():
