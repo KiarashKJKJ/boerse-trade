@@ -361,7 +361,7 @@ _KRIEG = tuple((_r(m), auch, _r(rf"\b(?:{nicht})\b") if nicht else None, heiss, 
      r"\b(?:violat\w+|reject\w+|broke|can't imagine)\b[^.;!?]{0,60}\b(?:cease ?-?fire|truce|deal|agreement|acceptable)\b", None, "", 3, 2, -1, "Waffenruhe in Gefahr", "Trump: Einigung {mit} wackelt"),
     (r"\bcancel\w*\b[^.;!?]{0,60}\b(?:trip|visit|meeting|talks|negotiations)\b", None, "", 3, 2, -1, "Waffenruhe in Gefahr", "Trump sagt Gespräche {mit} ab"),
     (r"\bno (?:talks|conversations|negotiations|discussions)\b[^.;!?]{0,60}\b(?:going on|scheduled|planned)\b", None, "", 3, 0, -1, "Waffenruhe in Gefahr", "Trump: Keine Gespräche {mit}"),
-    (r"\bthere will be no deal\b", None, "", 3, 0, -1, "Waffenruhe in Gefahr", "Trump lehnt Abkommen {mit} ab"),
+    (r"\bthere will be no deal\b", None, "or|either|if|unless", 3, 0, -1, "Waffenruhe in Gefahr", "Trump lehnt Abkommen {mit} ab"),
     # Es wird ruhiger
     (r"\bblockade\b[^.;!?]{0,50}\b(?:be |been |is )(?:\w+ )?(?:lifted|removed|ended)\b|\b(?:lift\w*|remov\w+|no further)\b[^.;!?]{0,70}\bblockade\b", None, _WENN + "|until", 3, 1, 1, "Waffenruhe", "Trump hebt Seeblockade auf{wer}"),
     (r"\b(?:postpon\w+|paus(?:e|ed|ing)|suspend\w*|hold(?:ing)? (?:off|our|any)|call(?:ed|ing)? off|cancel\w*|extend\w*)\b[^.;!?]{0,90}\b(?:attacks?|strikes?|bombings?|destruction|deadline)\b", None,
@@ -386,12 +386,12 @@ _KRIEG = tuple((_r(m), auch, _r(rf"\b(?:{nicht})\b") if nicht else None, heiss, 
     (rf"\b{_SEITE},?(?:'ll| will| shall| are going to| is going to| is about to)\b{_NUR}{{0,110}}?\b{_TREFFEN}\b|\b(?:they|iran|iranians?)\b[^.;!?]{{0,30}}\bwill be (?:\w+ ){{0,2}}(?:hit|attacked|struck|bombed|destroyed|obliterated)\b|"
      r"\bordered\b[^.;!?]{0,60}\b(?:shoot|strike|attack|bomb|destroy)\b|\ball hell\b|\bfire,? and fury\b|\bwhole civili[sz]ation\b|\bliving in hell\b|\bpower plant day\b|\bbombing starts\b|\bshould (?:immediately )?evacuate\b|\bbombing\b[^.;!?]{0,30}\bwill continue\b|\b(?:they|iran) will (?:now )?have to pay the price\b", None, _ZITIERT, 3, 2, -1, "Krieg und Angriffe",
      "Trump droht mit Angriff{wer}"),
-    (r"\biran\w*\b[^.;!?]{0,70}\b(?:shot (?:down|at)|fire bullets|fired (?:at|on|upon|\w+ missiles?)|taken (?:some )?shots at|launched)\b|\bunder fire\b", None, _ZITIERT + "|last week|years", 3, 0, -1, "Krieg und Angriffe", "Trump meldet Beschuss{wer}"),
+    (r"\biran\w*\b[^.;!?]{0,70}(?<!been )\b(?:shot (?:down|at)|fire bullets|fired (?:at|on|upon|\w+ missiles?)|taken (?:some )?shots at|launched)\b|\bunder fire\b", None, _ZITIERT + "|last week|years", 3, 0, -1, "Krieg und Angriffe", "Trump meldet Beschuss{wer}"),
     (r"\btargets have been (?:\w+ ){0,2}(?:taken out|hit|struck|destroyed)\b|\bthis massive strike\b|\bbridge\b[^.;!?]{0,30}\btumbling down\b|\b(?:in )?(?:retribution|retaliation) for\b|\bkhamenei\b[^.;!?]{0,60}\bis dead\b", None, _ZITIERT, 3, 0, -1, "Krieg und Angriffe",
      "Trump meldet Militäreinsatz{wer}"),
     # Drohgebärden und Geschäfte: nur, wenn der Kurs reagiert
     (r"\bcrushing economic\b|\beconomic (?:warfare|consequences|d-day)\b|\bsecondary sanctions\b|\b(?:new|additional|massive|major|severe|(?:large scale|banking)) (?:\w+ )?sanctions\b", None, _ZITIERT + "|relief", 2, 2, -1, "Krieg und Angriffe", "Trump droht mit Sanktionen{wer}"),
-    (r"\b(?:will be met with|full strength|will come down|secondary tariffs?|ultimatum|(?:time is|is) running out|clock is ticking|last chance|final warning|severe consequences|unconditional surrender|will be subject to|(?:nothing|anything) left of|never (?:been )?seen before|"
+    (r"\b(?:will be met with|full strength|will come down|secondary tariffs?|ultimatum|(?:time is|is) running out|clock is ticking|last chance|final warning|severe consequences|unconditional surrender|will be subject to|(?:nothing|anything) left of|consequences\b[^.;!?]{0,60}\bnever (?:been )?seen before|"
      r"before it is too late|no turning back|locked and loaded|pay (?:the|a \w+(?: \w+)?) price|shootin'? starts|get (?:their act together|smart|serious|moving)|hasn't even started|armada|ordered (?:\w+ ){1,4}submarines?|not the (?:agreement|deal) we)\b", None, _ZITIERT, 2, 0, -1, "Krieg und Angriffe",
      "Trump droht im Streit {mit}"),
     (r"\bairspace\b[^.;!?]{0,60}\bclosed\b", None, "", 2, 2, -1, "Krieg und Angriffe", "Trump erklärt Luftraum für gesperrt{wer}"),

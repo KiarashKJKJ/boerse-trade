@@ -604,6 +604,8 @@ Gemessen am 25.12.2026: Der schnellere Spiegel hat einen Beitrag meist 2 Minuten
 Den allerersten Ruck machen also andere. Gemeldet wird nur, was Kurse bewegt, denn er postet oft mehr als 20 Mal am Tag. Die Überschrift ist
 nach festen Regeln übersetzt, darunter steht der englische Wortlaut. Nachts und am Wochenende passt nur die Wache auf: Ganz Großes meldet sie,
 alles andere steht im Überblick um 7:45 Uhr oder in der Vorschau am Sonntag.
+Regeln verstehen nicht jeden Satz. Geprüft sind sie an allen Beiträgen seit Januar 2025, und jeden Sonntag schreibt `run_trumpeffekt.py` ins
+Protokoll, wie die der letzten 60 Tage gelesen wurden. Was dort danebenliegt, kommt als Beispiel in `tests/test_trump.py`.
 
 **Was nach früheren Beiträgen passiert ist** (`signal_system/trumpeffekt.py`): Im Trump-Alarm steht, wie oft der Nasdaq 100 nach seinen letzten 20
 Beiträgen zum selben Thema bis zum nächsten US-Börsenschluss gefallen oder gestiegen ist. Gezählt wird jeden Sonntag neu: Alle Beiträge der letzten
@@ -612,7 +614,7 @@ Stundenkurse des Nasdaq-Futures, der auch nachts läuft. Mehrere Beiträge zum s
 normal wäre, denn an fast jedem zweiten Tag fällt der Nasdaq auch ohne ihn. Kann der Unterschied Zufall sein, steht auch das da. Mit weniger als acht
 Fällen fehlt die Zeile. Es ist eine Statistik und keine Vorhersage.
 
-**Die Wache** (`signal_system/wache.py`, nur Variante B): Schläft das System, sieht alle Viertelstunde ein kurzer Lauf nach, ob etwas ganz Großes passiert
+**Die Wache** (`signal_system/wache.py`, nur Variante B): Schläft das System, sieht immer wieder ein kurzer Lauf nach, ob etwas ganz Großes passiert
 ist. Sie ist strenger als das laufende System, weil es dann kaum Kurse gibt, an denen man die Wirkung ablesen könnte:
 
 - Nur die höchste Stufe zählt. Schreibt Trump selbst, reicht das. Alles andere müssen zwei verschiedene große Redaktionen melden.
@@ -620,8 +622,9 @@ ist. Sie ist strenger als das laufende System, weil es dann kaum Kurse gibt, an 
 - „Nicht stören“ gilt: Zwischen 23 und 7 Uhr ist keine Meldung als dringend markiert. Abschalten kannst du sie unter „Mehr“ in der App.
 - Sie sagt dazu, wann du wieder handeln kannst. Trade Republic und die US-Börse haben zu diesen Zeiten geschlossen.
 
-GitHub startet geplante Läufe zu spät, gemessen im Dezember 2026 meist 35 bis 55 Minuten. Rechne also eher mit einer halben bis ganzen Stunde als mit
-Minuten. Nachgerechnet mit allen Beiträgen Trumps vom 20. Januar bis 27. Oktober 2025 hätte sie seinetwegen 25-mal geklingelt, also zwei- bis dreimal im Monat.
+Geplant ist das alle Viertelstunde, aber GitHub startet solche Läufe zu spät und lässt viele aus. In der ersten Nacht lagen 40 bis 60 Minuten dazwischen.
+Rechne also eher mit einer Stunde als mit Minuten. Nachgerechnet mit allen Beiträgen Trumps seit dem 20. Januar 2025 hätte sie seinetwegen meist ein- bis
+fünfmal im Monat geklingelt, in den Monaten des Krieges mit dem Iran (März bis Mai 2026) sechs- bis achtmal, von Oktober bis Dezember 2026 gar nicht.
 
 investingLive brachte Neues erst nach Stunden und wird nur nebenbei gefragt. Die allgemeine Google-News-Suche hinkt 3 bis 16 Stunden hinterher und dient
 nur noch für den Tagesbericht. Welche Quelle wie schnell ist, misst **Run workflow → quellentest**.
@@ -724,7 +727,7 @@ Startet nach einem Absturz oder Neustart von selbst wieder.
 4. App **ntfy** installieren und genau dieses Thema abonnieren, und/oder die eigene App online stellen
    (beides Abschnitt 6).
 5. **Actions → Börsen-Signale → Run workflow.** Ab dann läuft alles von selbst: Mo–Fr von 6:30 bis 22:20 Uhr,
-   an Abenden mit Quartalszahlen bis 23:55 Uhr. Dazwischen sieht alle Viertelstunde die Wache nach (Abschnitt 8).
+   an Abenden mit Quartalszahlen bis 23:55 Uhr. Dazwischen sieht etwa jede Stunde die Wache nach (Abschnitt 8).
    Ein Lauf dauert rund 2 Stunden (rund um den US-Start bis zu 5, damit dort keine Pause entsteht) und startet
    dann den nächsten. Beim Wechsel ist knapp eine Minute Pause. Sonntags läuft der Backtest, abends kommt die Wochen-Vorschau.
 

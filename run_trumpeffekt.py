@@ -19,7 +19,7 @@ from signal_system.config import lade_config
 from signal_system.kurse import lade_alle
 from signal_system.live_logik import BERLIN
 
-NACHLESEN = timedelta(days=425)
+NACHLESEN = timedelta(days=60)
 STICHWORT = re.compile(r"\b(?:tariff\w*|trade (?:deal|agreement|talks|war)|cease ?-?fire|hormuz|iran\w*|tehran|president xi|powell|warsh|fed(?:eral reserve)?|interest rates?|stock ?markets?|nasdaq|semi-?conductors?|chips?|nvidia|"
                        r"export controls?|sanctions?|strikes?|struck|bomb\w*|blockade\w*|troops|taiwan|greenland|venezuela|shutdown|artificial intelligence|a\.?i\.?|apple|google|amazon|microsoft|tesla|elon|oracle|netflix|disney|dimon|"
                        r"pharma\w*|drug prices|credit cards?|digital (?:tax\w*|services?)|press conference|executive order)\b", re.IGNORECASE)

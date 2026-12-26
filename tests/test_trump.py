@@ -54,6 +54,12 @@ BEISPIELE = [  # (Satz, Wirkung, Richtung, Überschrift)
     ("The easiest way to save money in our Budget, Billions and Billions of Dollars, is to terminate Elon’s Governmental Subsidies and Contracts.", 3, -1, "Trump greift Tesla an"),
     ("Europe today “hit” another great American company, Google, with a $3.5 Billion Dollar fine, effectively taking money that would otherwise go to American Investments and Jobs.", 2, 0, "Trump nimmt Google in Schutz"),
 ]
+BEISPIELE += [  # aus dem November 2024: Mit diesen Regeln wurde an ihnen nichts eingestellt
+    ("On January 20th, as one of my many first Executive Orders, I will sign all necessary documents to charge Mexico and Canada a 25% Tariff on ALL products coming into the United States, and its ridiculous Open Borders.", 3, -1,
+     "Trump kündigt Zölle an: 25 % auf Mexiko und Kanada, ab 20. Januar"),
+    ("Until such time as they stop, we will be charging China an additional 10% Tariff, above any additional Tariffs, on all of their many products coming into the United States of America.", 3, -1,
+     "Trump kündigt Zölle an: 10 % auf China"),
+]
 BEISPIELE += [  # aus 2026: Venezuela, der Krieg mit dem Iran, neue Zölle nach dem Urteil des Supreme Court
     ("The United States of America has successfully carried out a large scale strike against Venezuela and its leader, President Nicolas Maduro, who has been, along with his wife, captured and flown out of the Country.", 3, -1,
      "Trump meldet Militäreinsatz: Venezuela"),
@@ -155,6 +161,9 @@ STILL = [  # Davon schreibt er jeden Tag etwas
     "I had an excellent conversation with the Prime Minister of Qatar, wherein much was discussed with respect to the Islamic Republic of Iran.",
     "There will be NO TOLLS in the Hormuz Strait for 60 days during the Cease Fire Period.",
     "Should there be any change with respect to Iran, the United States of America is “locked and loaded” and ready to go.",
+    "The deal with Iran will either be a great and meaningful one, or there will be no deal.",
+    "For the treasonous SCUM that refuses to accurately report on our Military Operation in Iran: We are producing Munitions at levels never seen before.",
+    "Translation: 99.99% of Iranian missiles and drones have been shot down or, in any event, not caused U.S. deaths.",
 ]
 
 
