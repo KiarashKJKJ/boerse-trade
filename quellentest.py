@@ -672,30 +672,39 @@ SCHEINE = {"HSBC": ["DE000HS4ZUK6", "DE000HM82L21", "DE000HM71248", "DE000HT5H99
            "UBS": ["DE000UH6F2W6", "DE000WA9FEW7", "DE000WA68ST8"], "Vontobel": ["DE000VM4S9K1", "DE000VC7WJE2", "DE000VK59VE4"], "Aktie": ["US67066G1040"]}
 
 
-TRUMP_KANDIDATEN = [{"name": "Kandidat", "trump": "bluesky:donaldtrumpposts.bsky.social"}]  # noch nicht im System: Wären sie schneller?
+TRUMP_KANDIDATEN = [{"name": "Kandidat", "trump": "bluesky:donaldtrumpposts.bsky.social", "sekunden": 20}]  # noch nicht im System: Wären sie schneller?
 TRUMP_TELEGRAM = ["TrumpTruthSocial_Alert"]
+
+
+def _telegram(kanal: str) -> tuple[requests.Response, list[tuple[str, datetime | None, str]]]:
+    """Öffentliche Vorschau eines Kanals: (Nummer der Nachricht, wann sie dort stand, ihr HTML)"""
+    r = requests.get(f"https://t.me/s/{kanal}", headers={"User-Agent": USER_AGENT}, timeout=10)
+    return r, [((re.search(r'data-post="([\w/]+)"', t) or ["", "?"])[1], _zeit((re.search(r'<time datetime="([^"]+)"', t) or ["", ""])[1]), t)
+               for t in r.text.split('<div class="tgme_widget_message_wrap')[1:]]
 
 
 def teste_trump_telegram(kanal: str, archiv: dict) -> None:
     """Wie schnell ist ein öffentlicher Telegram-Kanal mit seinen Beiträgen, und wie sehen sie dort aus?"""
     from signal_system import trump
     try:
-        r = requests.get(f"https://t.me/s/{kanal}", headers={"User-Agent": USER_AGENT}, timeout=10)
+        r, nachrichten = _telegram(kanal)
     except requests.RequestException as e:
         print(f"Telegram {kanal}: {type(e).__name__}")
         return
     nur = lambda t: re.sub(r"[^a-z0-9]+", "", re.sub(r"<[^>]+>", " ", html.unescape(t)).lower())
-    teile, verzug = r.text.split('<div class="tgme_widget_message_wrap')[1:], []
-    for teil in teile:
-        da, nummer = _zeit((re.search(r'<time datetime="([^"]+)"', teil) or ["", ""])[1]), trump._NUMMER.search(teil)
-        inhalt = nur(teil)
+    verzug, nummern = [], 0
+    for _, da, teil in nachrichten:
+        nummer, inhalt = trump._NUMMER.search(teil), nur(teil)
+        nummern += bool(nummer)
         zeit = trump.zeit_aus_nummer(nummer[1]) if nummer else next((b.zeit for b in archiv.values() if len(a := nur(b.text)[:45]) == 45 and a in inhalt), None)
         if da and zeit and 0 <= (da - zeit).total_seconds() < 7200:
             verzug.append((da - zeit).total_seconds())
-    print(f"Telegram {kanal}: HTTP {r.status_code}, {len(teile)} Nachrichten, die letzte von {(re.findall(r'<time datetime=.([^ >]{19})', r.text) or ['-'])[-1]}"
-          + (f" · später als auf Truth Social: in der Mitte {statistics.median(verzug):.0f} s, {min(verzug):.0f} bis {max(verzug):.0f} s ({len(verzug)} Beiträge)" if verzug else ""))
-    for teil in teile[-4:]:
-        print("    " + re.sub(r"\s+", " ", (re.search(r'tgme_widget_message_text[^>]*>(.*?)</div>', teil, flags=re.S) or ["", "(kein Text)"])[1])[:700])
+    print(f"Telegram {kanal}: HTTP {r.status_code}, {len(nachrichten)} Nachrichten, {nummern} mit Nummer, von {nachrichten[0][1] if nachrichten else '-'} bis {nachrichten[-1][1] if nachrichten else '-'}")
+    if verzug:
+        print(f"    später als auf Truth Social: in der Mitte {statistics.median(verzug):.0f} s ({len(verzug)} Beiträge: {', '.join(f'{v:.0f}' for v in verzug)})")
+    for post, da, teil in nachrichten[-9:]:
+        text = re.search(r'tgme_widget_message_text[^>]*>(.*?)</div>', teil, flags=re.S)
+        print(f"    {post} {da} " + re.sub(r"\s+", " ", text[1] if text else "(kein Text) " + ", ".join(sorted(set(re.findall(r"tgme_widget_message_(\w+)", teil))))[:200])[:900])
 
 
 def teste_trump(cfg: dict, minuten: float = 0) -> None:
@@ -765,21 +774,27 @@ def teste_trump(cfg: dict, minuten: float = 0) -> None:
         print(f"  {b.lesart.wirkung} {b.zeit:%d.%m. %H:%M} UTC {b.lesart.titel}\n      „{b.lesart.satz[:200]}“")
     if minuten <= 0:
         return
-    gesehen, ende, takte = set(alle), time.monotonic() + minuten * 60, {q["name"]: time.monotonic() + float(q["sekunden"]) for q in quellen}
-    fehler: dict[str, int] = {}
+    # Postet er gerade etwas: Wo steht es zuerst? Jede Quelle für sich, mit Uhrzeit
+    kanaele = [{"name": f"Telegram {k}", "sekunden": 20, "kanal": k} for k in TRUMP_TELEGRAM]
+    fragen = [*quellen, *TRUMP_KANDIDATEN, *kanaele]
+    gesehen: dict[str, set] = {q["name"]: set(beitraege.get(q["name"], alle)) for q in fragen if "kanal" not in q}
+    ende, takte, fehler = time.monotonic() + minuten * 60, {q["name"]: time.monotonic() + ("kanal" not in q) * float(q["sekunden"]) for q in fragen}, {}
     while time.monotonic() < ende:
-        for q in quellen:
+        for q in fragen:
             if time.monotonic() < takte[q["name"]]:
                 continue
             takte[q["name"]] = time.monotonic() + float(q["sekunden"])
             try:
-                neu = [b for b in trump.quelle(q)() if b.spur not in gesehen]
+                da = {post: (zeit, re.sub(r"<[^>]+>", " ", teil.partition("message_text")[2])[:140]) for post, zeit, teil in _telegram(q["kanal"])[1]} if "kanal" in q \
+                    else {b.spur: (b.zeit, b.text[:90]) for b in trump.quelle(q)()}
             except Exception as e:  # nur berichten
                 fehler[f"{q['name']} {type(e).__name__}"] = fehler.get(f"{q['name']} {type(e).__name__}", 0) + 1
                 continue
-            for b in neu:
-                gesehen.add(b.spur)
-                print(f"  neu bei {q['name']}: {(datetime.now(timezone.utc) - b.zeit).total_seconds():.0f} s nach Truth Social, {b.text[:70]!r}")
+            jetzt = datetime.now(timezone.utc)
+            for spur, (zeit, text) in da.items():
+                if q["name"] in gesehen and spur not in gesehen[q["name"]]:
+                    print(f"  {jetzt:%H:%M:%S} neu bei {q['name']}: {(jetzt - zeit).total_seconds() if zeit else 0:.0f} s nach der Zeitangabe, {' '.join(text.split())!r}")
+            gesehen.setdefault(q["name"], set()).update(da)
         time.sleep(1)
     print(f"{minuten:g} Minuten im echten Takt gefragt, Fehler: {fehler or 'keine'}")
 
