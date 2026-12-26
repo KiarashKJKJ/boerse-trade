@@ -1,7 +1,7 @@
 import XCTest
 
 /// Macht im iPhone-Simulator genau das, was du auf dem Handy machst: Seite in Safari öffnen, zum Home-Bildschirm
-/// hinzufügen, öffnen, Mitteilungen erlauben, einen eigenen Kauf eintragen. Der Code steckt im Link und soll von selbst
+/// hinzufügen, öffnen, Mitteilungen erlauben, etwas fragen, einen eigenen Kauf eintragen. Der Code steckt im Link und soll von selbst
 /// mitkommen. Dazu das Gleiche auf einem Handy, das die App mit altem Symbol schon hat. Von jedem Schritt gibt es ein Bild.
 final class Installieren: XCTestCase {
     let umgebung = ProcessInfo.processInfo.environment
@@ -354,6 +354,45 @@ final class Installieren: XCTestCase {
         foto("stern")
     }
 
+    /// „Frag die App“ mit der echten Tastatur: Sie darf das Feld nicht verdecken, und wenn sie weg ist, muss alles wieder an seinem Platz sein.
+    func fragDieApp(in app: XCUIApplication) {
+        guard tippe("Frag die App …", "Frag die App", in: app, schritt: "Frag die App") else { return XCTFail("Frag die App") }
+        let da = tastatur(in: app, frist: 20)
+        warte(2)
+        foto("frage_tastatur")
+        guard da, let f = feld("Deine Frage", in: app)?.frame else {
+            print("SCHRITT ❌ Fragefeld oder Tastatur fehlt. Zu sehen ist:\n\(app.debugDescription)")
+            XCTFail("Fragefeld")
+            _ = tippe("Schließen", in: app, schritt: "Frage schließen", frist: 5)   // die übrigen Schritte sollen trotzdem etwas zeigen
+            return
+        }
+        let tasten: CGFloat = (try? app.keyboards.firstMatch.snapshot())?.frame.minY ?? 0
+        let frei = f.minY > menueOben && f.maxY < tasten
+        print("SCHRITT \(frei ? "✅" : "❌") Das Fragefeld steht frei: \(Int(f.minY)) bis \(Int(f.maxY)), die Tastatur beginnt bei \(Int(tasten))")
+        if !frei { XCTFail("Fragefeld verdeckt") }
+        app.typeText("wann macht die börse auf\n")
+        let antwort = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Die US-Börse"))
+        let ende = Date().addingTimeInterval(20)
+        var stelle = CGRect.zero   // null: Sie ist nicht da
+        repeat {
+            warte(1)
+            stelle = (try? antwort.firstMatch.snapshot())?.frame ?? .zero
+        } while stelle.height == 0 && Date() < ende
+        warte(1)
+        foto("frage_antwort")
+        let zu = !tastatur(in: app, frist: 1)
+        let sichtbar = stelle.minY > menueOben && stelle.maxY < bild.height * 0.8
+        print("SCHRITT \(zu && sichtbar ? "✅" : "❌") Die Antwort ist zu sehen: \(Int(stelle.minY)) bis \(Int(stelle.maxY)), Tastatur \(zu ? "zu" : "noch da")")
+        if !zu || !sichtbar { XCTFail("Antwort nicht zu sehen") }
+        guard tippe("Schließen", in: app, schritt: "Frage schließen") else { return XCTFail("Schließen") }
+        warte(2)
+        let unten: CGFloat = finde(["Mehr"], in: app)?.mitte.y ?? 0
+        let richtig = unten > bild.height * 0.85
+        print("SCHRITT \(richtig ? "✅" : "❌") Danach sitzt die Leiste wieder ganz unten: \(Int(unten)) von \(Int(bild.height))")
+        if !richtig { XCTFail("Leiste verrutscht") }
+        foto("frage_zu")
+    }
+
     /// Kam die Frage von iOS nicht? Dann rät die App, sie ganz zu schließen und neu zu öffnen. Hilft das?
     func nochEinmalFragen(in app: XCUIApplication) -> Bool {
         app.terminate()
@@ -412,6 +451,7 @@ final class Installieren: XCTestCase {
         XCTAssertNotNil(finde(["Stand jetzt"], in: app, frist: 40), "Startseite")
         warte(3)
         foto("start")
+        fragDieApp(in: app)
         wischeHoch()
         warte(3)
         foto("start_unten")

@@ -32,10 +32,10 @@ export function spitzen(uh) {
 /** [11, 12] → „von 15:30 bis 16:30 Uhr“ */
 export const zeitraum = ([von, bis], ab) => `von ${beginn(von, ab)} bis ${beginn(bis + 1, ab)} Uhr`;
 
-/** Wie wild ist diese halbe Stunde, gemessen an der wildesten? */
+/** Wie wild ist diese halbe Stunde, gemessen an der wildesten? 0: Vor der Börse gibt es zu manchen Aktien kaum Kurse, zum Beispiel zu Disney. */
 export function wort(uh, nr) {
   const anteil = uh[nr][0] / Math.max(...uh.map(([x]) => x));
-  return anteil >= 0.999 ? "am wildesten" : anteil >= 0.6 ? "wild" : anteil >= 0.3 ? "normal" : "ruhig";
+  return !anteil ? "kaum Handel" : anteil >= 0.999 ? "am wildesten" : anteil >= 0.6 ? "wild" : anteil >= 0.3 ? "normal" : "ruhig";
 }
 
 /** Was das für einen Schein heißt. */
@@ -69,7 +69,7 @@ export function zifferblatt(klein = false, waehlen = null) {
       if (neu !== stand) {
         stand = neu;
         const max = Math.max(...uh.map(([x]) => x)) || 1;
-        balken = uh.map(([x], nr) => { const b = strahl(nr, ab, Math.max(breite, LANG * (x / max))); b.style.opacity = (0.3 + 0.7 * (x / max)).toFixed(2); return b; });
+        balken = uh.map(([x], nr) => { const b = strahl(nr, ab, Math.max(breite, LANG * (x / max))); b.style.opacity = x ? (0.3 + 0.7 * (x / max)).toFixed(2) : "0.12"; return b; });
         spuren.replaceChildren(...uh.map((_, nr) => strahl(nr, ab, LANG)));
         strahlen.replaceChildren(...balken);
         ziffern.replaceChildren(...(klein ? [] : Array.from({ length: 12 }, (_, i) => {
@@ -117,7 +117,7 @@ export class Boersenuhr {
     this.klein.zeigen({ uh, ab, t: nr >= 0 ? Date.now() : null });
     this.kartenWort.textContent = `Börsen-Uhr für ${this.lage.name(this.kartenAktie)}`;
     this.kartenTitel.textContent = `Am wildesten ${zeitraum(wild, ab)}`;
-    this.kartenText.textContent = nr >= 0 ? `Gerade ${{ "am wildesten": "ist es am wildesten", wild: "ist es wild", normal: "geht es normal zu", ruhig: "ist es ruhig" }[wort(uh, nr)]}: meist bis zu ${hundertstel(uh[nr][0])} in einer halben Stunde.`
+    this.kartenText.textContent = nr >= 0 && !uh[nr][0] ? `Gerade wird ${this.lage.name(this.kartenAktie)} noch kaum gehandelt.` : nr >= 0 ? `Gerade ${{ "am wildesten": "ist es am wildesten", wild: "ist es wild", normal: "geht es normal zu", ruhig: "ist es ruhig" }[wort(uh, nr)]}: meist bis zu ${hundertstel(uh[nr][0])} in einer halben Stunde.`
       : `Dann läuft ${this.lage.name(this.kartenAktie)} oft bis zu ${hundertstel(uh[wild[0]][0])} weg. Ein hoher Hebel ist dann am gefährlichsten.`;
   }
 
@@ -137,11 +137,13 @@ export class Boersenuhr {
     this.zeit.textContent = `${beginn(nr, ab)} bis ${beginn(nr + 1, ab)} Uhr`;
     this.wie.textContent = nr === jetzt ? `jetzt, ${wort(uh, nr)}` : wort(uh, nr);
     this.wie.className = ["wild", "am wildesten"].includes(wort(uh, nr)) ? "warm" : "leise";
-    this.text.replaceChildren(`An einem normalen Tag läuft ${name} in dieser halben Stunde bis zu `, el("b", null, hundertstel(w[0])), " weg, rauf oder runter. An jedem zehnten Tag sind es mehr als ", el("b", null, hundertstel(w[1])), ".");
-    this.folge.textContent = folge(w, this.lage.schein(s));
+    this.text.replaceChildren(...(w[0] ? [`An einem normalen Tag läuft ${name} in dieser halben Stunde bis zu `, el("b", null, hundertstel(w[0])), " weg, rauf oder runter. An jedem zehnten Tag sind es mehr als ", el("b", null, hundertstel(w[1])), "."]
+      : [`So früh wird ${name} in den USA kaum gehandelt. Für diese halbe Stunde gibt es deshalb zu wenige Kurse.`]));
+    this.folge.textContent = w[0] ? folge(w, this.lage.schein(s)) : "";
+    this.folge.hidden = !w[0];
     Object.assign(this.regler, { value: nr });
     this.regler.setAttribute("aria-valuetext", `${this.zeit.textContent}, ${this.wie.textContent}`);
-    this.tabelle.replaceChildren(...uh.map((x, i) => el("tr", { class: i === nr ? "hier" : "" }, el("td", null, `${beginn(i, ab)} Uhr`), el("td", null, hundertstel(x[0])), el("td", null, hundertstel(x[1])))));
+    this.tabelle.replaceChildren(...uh.map((x, i) => el("tr", { class: i === nr ? "hier" : "" }, el("td", null, `${beginn(i, ab)} Uhr`), ...x.map((y) => el("td", null, x[0] ? hundertstel(y) : "–")))));
     this.fuss.textContent = `Gezählt aus den echten Kursen der letzten Wochen. Kommen Quartalszahlen oder US-Zahlen, kann es zu jeder Zeit viel wilder werden.`;
   }
 

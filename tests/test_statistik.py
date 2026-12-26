@@ -114,6 +114,16 @@ def test_an_halben_tagen_fehlt_der_nachmittag():
     assert statistik.uhr(d, "NVDA", HEUTE)[20] == [80, 80]
 
 
+def test_vor_der_boerse_darf_der_handel_fehlen():
+    """So war es am 26.12.2026 bei Oracle, Eli Lilly, JPMorgan und Disney: Morgens gibt es an den meisten Tagen kaum Kerzen, ab 15:30 Uhr sind alle da."""
+    d = fuenf_minuten(30, lambda m: 0.4)
+    stunde, tage = d.index.hour, sorted(set(d.index.date))
+    duenn = (stunde < 7) & ~((d.index.minute % 30 == 0) | np.isin(d.index.date, tage[:5]))  # sonst nur eine Kerze je halbe Stunde
+    u = statistik.uhr(d[~duenn], "DIS", HEUTE)
+    assert u[:6] == [[0, 0]] * 6 and u[6:] == [[40, 40]] * 18
+    assert statistik.uhr(d[~((stunde == 15) & (d.index.minute < 30))], "DIS", HEUTE) is None, "am Handelstag selbst muss alles da sein"
+
+
 def test_ohne_genug_tage_keine_uhr():
     assert statistik.uhr(fuenf_minuten(5, lambda m: 1.0), "NVDA", HEUTE) is None
     assert statistik.uhr(fuenf_minuten(5, lambda m: 1.0).iloc[:0], "NVDA", HEUTE) is None

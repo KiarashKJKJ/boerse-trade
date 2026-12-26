@@ -59,6 +59,15 @@ const komma = (x) => new Intl.NumberFormat("de-DE", { minimumFractionDigits: 1, 
   pruefe("Alle Uhrzeiten auch als Tabelle", zeilen.length === 24 && uh.every(([a, b], i) => glatt(zeilen[i]).replace(/\s+/g, " ") === `${10 + Math.floor(i / 2)}:${i % 2 ? "30" : "00"} Uhr ${komma(a / 100)} % ${komma(b / 100)} %`), zeilen.slice(0, 3).join(" | "));
   await inhalt.getByRole("button", { name: "Tesla" }).click();
   pruefe("Eine andere Aktie wählen", Boolean(await bis(async () => /^Tesla ist von 15:30 bis 16:30 Uhr am wildesten$/.test(await text(blatt.locator("h1"))))) && (await s.evaluate(() => location.hash)) === "#uhr=TSLA", await text(blatt.locator("h1")));
+  await inhalt.getByRole("button", { name: "Walt Disney" }).click();
+  await stellen(s.getByLabel("Halbe Stunde wählen"), 0);
+  const frueh = [await wort(), glatt(await inhalt.locator("details tbody tr").first().innerText()).replace(/\s+/g, " "), (await gezeichnet()).strahlen.length, await s.evaluate(async () => {
+    const { Boersenuhr } = await import("./boersenuhr.js"), uh = Array.from({ length: 24 }, (_, i) => (i < 11 ? [0, 0] : [50, 90]));
+    uh[14] = [0, 0]; // im Test ist es 17:10 Uhr
+    return new Boersenuhr({ zu: () => ({ uh }), name: () => "Disney", schein: () => ({ h: 75 }), heute: () => true }).karte("DIS").querySelector("p").textContent;
+  })];
+  pruefe("Wird eine Aktie morgens kaum gehandelt, steht das da statt einer Null", frueh.join(" ~ ") === "10:00 bis 10:30 Uhr | kaum Handel | So früh wird Walt Disney in den USA kaum gehandelt. Für diese halbe Stunde gibt es deshalb zu wenige Kurse. ~ 10:00 Uhr – – ~ 24 ~ Gerade wird Disney noch kaum gehandelt.", frueh.join(" ~ "));
+  await bild(s, "uhr_frueh");
   const module = await s.evaluate(async () => {
     const { ersteStunde, geradeNr, beginn } = await import("./boersenuhr.js"), t = (x) => Date.parse(x);
     return [ersteStunde(t("2027-01-13T12:00:00Z")), ersteStunde(t("2027-03-15T12:00:00Z")), ersteStunde(t("2027-07-01T12:00:00Z")), beginn(11, 9), geradeNr(10, t("2027-01-13T14:30:00Z")), geradeNr(10, t("2027-01-13T21:00:00Z")), geradeNr(10, t("2027-01-13T08:59:00Z"))].join();

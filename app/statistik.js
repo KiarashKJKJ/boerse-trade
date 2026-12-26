@@ -1,7 +1,7 @@
 // Was das System aus alten Kursen gezählt hat (signal_system/statistik.py), einmal in der Woche frisch. Es liegt auf den Relays und bleibt auf dem
 // Handy: So sind die Börsen-Uhr, „Was kommt nach so einem Start?“ und „Warum bewegt sie sich?“ auch nachts und ohne Netz da. Aufbau je Aktie:
 //   st  { u: je Stufe eine Zählung (Start tiefer), n: Start ohne Sprung, o: je Stufe (Start höher), a: alle Tage zusammen }, siehe zaehlung · seit: ab wann
-//   uh  24 halbe Stunden, die erste beginnt um 4 Uhr New Yorker Zeit: [so weit läuft sie normalerweise, an einem von zehn Tagen mehr als das]
+//   uh  24 halbe Stunden, die erste beginnt um 4 Uhr New Yorker Zeit: [so weit läuft sie normalerweise, an einem von zehn Tagen mehr als das], [0, 0] = kaum Handel
 //   b   [Vergleich für den Markt, so stark geht sie mit] · g so stark geht sie mit ihrer Gruppe mit · s ihre übliche Tagesbewegung in Prozent
 // Kursangaben darin stehen in Hundertstel Prozent.
 import { zahl } from "./chart.js";

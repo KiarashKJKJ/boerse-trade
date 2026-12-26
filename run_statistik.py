@@ -40,9 +40,12 @@ def main() -> int:
         zeile = f"{s:<6}{x['seit']:>11}" + "".join(f"{'–' if w is None else str(w[1]) if w[0] == statistik.FAELLE else f'{w[1]}/{w[0]}':>9}" for w in werte)
         zeile += f"{50 * st['a'][1] / st['a'][0]:>7.0f}   "
         if u:
-            boerse = range(11, 24)
+            boerse, erste = range(statistik.BOERSE, statistik.HALBE), next(i for i in range(statistik.HALBE) if u[i][0])
             oben, unten = max(boerse, key=lambda i: u[i][0]), min(boerse, key=lambda i: u[i][0])
-            zeile += f"{_zeit(oben)} {u[oben][0] / 100:.2f} % (wild {u[oben][1] / 100:.2f} %), {_zeit(unten)} {u[unten][0] / 100:.2f} %, vorbörslich {max(u[i][0] for i in range(11)) / 100:.2f} %"
+            zeile += f"{_zeit(oben)} {u[oben][0] / 100:.2f} % (wild {u[oben][1] / 100:.2f} %), {_zeit(unten)} {u[unten][0] / 100:.2f} %, vorbörslich {max(u[i][0] for i in range(statistik.BOERSE)) / 100:.2f} %"
+            zeile += f" (Kurse erst ab {_zeit(erste)})" if erste else ""
+        elif s in fuenfer:
+            zeile += f"keine Uhr: {len(fuenfer[s])} Kerzen an {len(set(fuenfer[s].index.date))} Tagen"
         print(zeile + (f" · {x['b'][0]} {x['b'][1]:.2f}" if x.get("b") else "") + (f" · Gruppe {x['g']:.2f}" if x.get("g") else ""))
     return 0
 

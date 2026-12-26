@@ -130,7 +130,7 @@ def gezaehlt(jetzt: int, uhren: bool = True) -> dict:
         seite = {seite: [zaehlung(n, round(hoch[j % 14] * n / 50) - (seite == "o"), vz * p, wild) if n >= 10 else None for j, (p, n) in enumerate(zip(statistik.STUFEN, da))]
                  for seite, vz in (("u", -1), ("o", 1))}
         aktien[s] = {"st": {**seite, "n": zaehlung(50, 26, 0, wild), "a": zaehlung(2514, 1318, 0.8, wild)}, "seit": "2016-12-27",
-                     "uh": [[round(x * wild / 2.1), round(x * wild / 2.1 * 2.2)] for x in UHR] if uhren else None, "b": ["SPY" if s == "DIS" else "QQQ", round(wild / 1.4, 2)], "s": wild, "g": 0.9}
+                     "uh": [[0, 0] if s == "DIS" and nr < 6 else [round(x * wild / 2.1), round(x * wild / 2.1 * 2.2)] for nr, x in enumerate(UHR)] if uhren else None, "b": ["SPY" if s == "DIS" else "QQQ", round(wild / 1.4, 2)], "s": wild, "g": 0.9}
     gruppen = scheine_cfg()["gruppen"]
     return {"t": jetzt, "bis": (date.fromtimestamp(jetzt) - timedelta(days=1)).isoformat(), "stufen": list(statistik.STUFEN), "hebel": list(statistik.HEBEL), "aktien": aktien,
             "gruppen": [[name, list(x)] for name, x in gruppen.items()]}

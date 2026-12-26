@@ -24,6 +24,7 @@ OHNE_SPRUNG = 0.25            # Prozent: bis dahin ist es ein Start ohne Sprung
 FAELLE, MINDESTENS = 50, 10   # so viele der ähnlichsten Starts zählen, und bei weniger gibt es keine Aussage
 HEBEL = (30, 50, 75, 100, 150)  # bei welchem Hebel wäre ein Schein, gekauft zur Eröffnung, bis zum Abend wertlos gewesen?
 AB, HALBE = 4, 24             # die Uhr beginnt um 4 Uhr New Yorker Zeit (10 Uhr bei uns) und hat 24 halbe Stunden: genau einmal rundherum
+BOERSE = 11                   # in dieser halben Stunde öffnet die US-Börse (bei uns 15:30 Uhr)
 
 
 def _tage(df: pd.DataFrame, heute: date) -> pd.DataFrame:
@@ -69,7 +70,8 @@ def starts(df: pd.DataFrame, heute: date) -> dict:
 
 def uhr(df: pd.DataFrame, symbol: str, heute: date) -> list[list[int]] | None:
     """Je halbe Stunde: So weit lief der Kurs von seinem Anfang weg, rauf oder runter. [an einem normalen Tag, an einem von zehn Tagen mehr als das],
-    in Hundertstel Prozent. Vor und nach der Börse zählen nur die Schlusskurse der Kerzen: Dort stehen einzelne unsinnige Hochs und Tiefs."""
+    in Hundertstel Prozent. Vor und nach der Börse zählen nur die Schlusskurse der Kerzen: Dort stehen einzelne unsinnige Hochs und Tiefs.
+    [0, 0]: Vor der Börse wird manche Aktie kaum gehandelt, zum Beispiel Disney oder JPMorgan. None: Die Zahlen reichen nicht einmal für den Handelstag."""
     d = df[pd.Index(df.index.date) < heute]
     if d.empty:
         return None
@@ -80,9 +82,10 @@ def uhr(df: pd.DataFrame, symbol: str, heute: date) -> list[list[int]] | None:
     t = t[(t["nr"] >= 0) & (t["nr"] < HALBE)].groupby(["nr", "tag"]).agg(auf=("auf", "first"), hoch=("hoch", "max"), tief=("tief", "min"), n=("auf", "size"))
     # Fehlen in einer halben Stunde die meisten Kerzen, sagt sie nichts (an halben Handelstagen ist nachmittags zu)
     weit = np.maximum(t["hoch"] / t["auf"] - 1, 1 - t["tief"] / t["auf"])[t["n"] >= 4] * 10_000
-    if weit.empty or len(je := weit.groupby(level="nr")) < HALBE or je.size().min() < MINDESTENS:
+    je = {nr: x for nr, x in weit.groupby(level="nr") if len(x) >= MINDESTENS}
+    if not je.keys() >= set(range(BOERSE, HALBE)):
         return None
-    return [[round(float(x.median())), round(float(x.quantile(0.9)))] for _, x in je]
+    return [[round(float(je[nr].median())), round(float(je[nr].quantile(0.9)))] if nr in je else [0, 0] for nr in range(HALBE)]
 
 
 def _folgt(eigen: pd.Series, fremd: pd.Series) -> float:
