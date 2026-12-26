@@ -665,7 +665,7 @@ function satzEinpassen() {
   oben.breite = e.clientWidth;
   e.style.fontSize = "";
   e.classList.remove("umbruch");
-  const platz = e.clientWidth - parseFloat(getComputedStyle(e).paddingLeft), mass = platz / Math.max(1, ...[...e.children].map((zeile) => zeile.scrollWidth));
+  const platz = Math.ceil(e.clientWidth - parseFloat(getComputedStyle(e).paddingLeft)), mass = platz / Math.max(1, ...[...e.children].map((zeile) => zeile.scrollWidth));
   if (mass < 0.78) e.classList.add("umbruch");
   else if (mass < 1) e.style.fontSize = `${Math.floor(parseFloat(getComputedStyle(e).fontSize) * mass * 10) / 10}px`;
 }

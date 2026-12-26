@@ -13,5 +13,5 @@ export function frueher(text) {
   reihe.style.width = `${Math.min(100, 5 * n)}%`; // ein Punkt ist immer gleich groß
   strich.style.left = `calc(${normal / n} * (100% + var(--luecke)) - var(--luecke) / 2)`; // genau zwischen zwei Punkten
   return [text.replace(t[0], "").trimEnd(), el("div", { class: "karte" }, el("h2", null, "Nach früheren Beiträgen"), reihe, el("p", null, satz),
-    el("p", { class: "leise" }, "Gezählt aus den letzten zwei Jahren. Das ist eine Statistik und keine Vorhersage."))];
+    el("p", { class: "leise" }, "Gezählt aus den letzten zwei Jahren, mehrere Beiträge am selben Tag nur einmal. Das ist eine Statistik und keine Vorhersage."))];
 }

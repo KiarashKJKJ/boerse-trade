@@ -72,8 +72,10 @@ const glatt = (t) => t.replaceAll("\u00a0", " ").replaceAll("−", "-").replace(
   for (const [breite, schrift] of [[320, 100], [320, 130], [375, 170], [440, 100]]) {
     await s.setViewportSize({ width: breite, height: 900 });
     await s.evaluate((p) => { document.documentElement.style.fontSize = p === 100 ? "" : `${p}%`; }, schrift);
+    const messen = () => s.evaluate(() => { const h = document.querySelector("h1.satz"); return [document.scrollingElement.scrollWidth, h.scrollWidth - h.clientWidth]; });
     await s.waitForTimeout(250);
-    const [raus, abgeschnitten] = await s.evaluate(() => { const h = document.querySelector("h1.satz"); return [document.scrollingElement.scrollWidth, h.scrollWidth - h.clientWidth]; });
+    await bis(async () => { const [seite, satz] = await messen(); return seite <= breite && satz <= 1; }, 4); // eingepasst wird im nächsten Bild, und das kann auf einem langsamen Rechner dauern
+    const [raus, abgeschnitten] = await messen();
     if (raus > breite || abgeschnitten > 1) eng.push(`${breite} px, ${schrift} %: Seite ${raus} px, Satz ${abgeschnitten} px zu breit`);
   }
   pruefe("Passt auf schmale Handys und zu großer Schrift", !eng.length, eng.join("\n   "));
